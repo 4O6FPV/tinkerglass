@@ -23,7 +23,6 @@
 #define TG_PATH_STATE "/data/tinkerglass/state"
 #define TG_PATH_LOG "/data/tinkerglass/log"
 #define TG_PATH_RUN "/data/tinkerglass/run"
-#define TG_PATH_UPLOADS "/data/tinkerglass/uploads"
 #define TG_PATH_TMP "/data/tinkerglass/tmp"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
 #define TG_PATH_STOCK_BACKGROUND "/system/etc/extern_bitmap/background_disconnect.jpg"
