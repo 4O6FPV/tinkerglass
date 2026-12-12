@@ -69,7 +69,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); the PR site uses a core-only bundle |
 | `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection) |
-| `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
+| `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles. `status`, `config`, `network`, `logs` (not `-f`) and `doctor`'s goggles part read through the control protocol over ADB: this tree's server (built quietly, cached), or `--bundle=<zip>` / `--pr=<n>` |
 | `./tg mod installed` | read installed mod release identities; identify legacy mods |
 | `./tg mod list [--sort=downloads\|stars] [--mod-proxy=<url>] [--allow-untrusted] [--trust=provenance\|org\|maintainer]` | list trusted marketplace mods: built in `tinkerglass-org` or trusted by maintainers. `--allow-untrusted` lists all, `--trust` keeps those with that verified attestation |
 | `./tg mod plan --bundle=<core-only zip> [URL-or-ZIP... \| --updates] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-untrusted]` | preview a complete marketplace selection without changing goggles; releases must be trusted unless `--allow-untrusted` (also for `mod apply`, `mod fetch`, `dev push`) |
@@ -91,7 +91,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev snap [file.png] [--scale=2] [--ui]` / `./tg dev shell [cmd]` | screenshot of what the panel shows (FPV video, front cameras, UI), the display controller's planes (video, both UI layers) read from `/dev/mem` and blended on the PC from its register state (`/proc/display/regcfg`: addresses, strides, crop, alpha, colour matrix). The output names display effects the blend cannot draw (dimming, peaking, zebra, …); read-only, no session needed, at the panel's mode (1920x1080 or 1280x720); a moving video may tear. `--ui`: the UI canvas alone through core.display (needs a session; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png] [--ui]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards (the panel; `--ui`: the UI canvas alone) |
 | `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
-| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
+| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass-*` (`--purge`: the temp folder `/data/local/tmp/tinkerglass` too); an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 ### Local mod checkouts
 
