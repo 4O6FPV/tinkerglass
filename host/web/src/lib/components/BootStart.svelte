@@ -5,7 +5,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
-  import { bootStartNote, bootStartPause, lastBoot, stateUnreadable } from "#core/bootstart.ts";
+  import { bootStartNote, bootStartPause, lastBoot } from "#core/bootstart.ts";
   import Icon from "./Icon.svelte";
 
   const note = bootStartNote("here");
@@ -43,13 +43,12 @@
         <span class="small muted">
           {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start the mods from this app after each power-on.
           {:else if bs === "on"}On: {note.what.replace(/^The mods/, "the mods")}
-          {:else if bs === "unknown"}Unknown: the goggles don't let this connection read it ({stateUnreadable(s)}).
           {:else if bs === "paused"}Turned itself off. It stays off until you turn it on again.
           {:else}Off: after a power-off the goggles start as usual, without mods, until you start them here.{/if}
         </span>
       </div>
     </div>
-    {#if bs !== "unavailable" && bs !== "unknown"}
+    {#if bs !== "unavailable"}
       <label class="switch">
         <span class="sr">Start automatically at power-on</span>
         <input type="checkbox" role="switch" id="boot-start" checked={bs === "on"} disabled={!!app.busy && !(app.finalCheck && bs === "on")}
@@ -67,7 +66,7 @@
     </div>
   {/if}
 
-  {#if bs !== "unavailable" && bs !== "unknown"}
+  {#if bs !== "unavailable"}
     {#if lb || (s?.armed && s.attempts > 0)}
       <div class="facts">
         {#if lb}
