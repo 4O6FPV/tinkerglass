@@ -20,7 +20,7 @@
     "log": "/data/tinkerglass/log",
     "run": "/data/tinkerglass/run",
     "uploads": "/data/tinkerglass/uploads",
-    "tmp": "/data/local/tmp/tinkerglass",
+    "tmp": "/data/tinkerglass/tmp",
     "ui_binary": "/system/bin/dji_glasses",
     "stock_background": "/system/etc/extern_bitmap/background_disconnect.jpg",
     "dji_lib_dir": "/system/lib64",
