@@ -10,6 +10,7 @@
   import Overview from "#web/components/Overview.svelte";
   import UpdateRequired from "#web/components/UpdateRequired.svelte";
   import Working from "#web/components/Working.svelte";
+  import ReportButtons from "#web/components/ReportButtons.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
@@ -41,7 +42,12 @@
 <section class="wrap stack page">
   <!-- the marketplace page shows it beside its buttons -->
   {#if app.error && app.screen !== "working" && app.screen !== "marketplace"}
-    <ErrorNote text={app.error} ondismiss={() => { app.error = null; }} />
+    <div class="note bad" role="alert">
+      <Icon name="alert" />
+      <strong>Something went wrong</strong>
+      <Message text={app.error} />
+      <div class="row"><button class="link" onclick={() => (app.error = null)}>Dismiss</button> <ReportButtons /></div>
+    </div>
   {/if}
 
   {#if !webusb && !app.dev}
