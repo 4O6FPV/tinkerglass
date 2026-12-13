@@ -15,7 +15,6 @@ import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootMode, startSession, uninstall, type BootMode, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
-import { detectLegacy } from "../../core/src/legacy.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
 import { readInstalledLocalMod, readInstalledMods, readInstalledModsFrom } from "../../core/src/mod/installed.ts";
 import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../../core/src/mod/plan.ts";
@@ -559,7 +558,6 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const phase = progress(a, out);
   const res = await install(g, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
     ...base, firmware: fw, target, client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
-    replaceNatartos: a.flags.has("replace-natartos"),
     preflight: async () => {
       if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalled()))
         throw new Error("installed set changed before installation");
@@ -578,8 +576,8 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
 }
 
 register("install", {
-  summary: "install on /vendor (persistent); --bundle=zip or the working tree; --replace-natartos: the one-time migration, removes natartos and its leftovers",
-  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--replace-natartos]",
+  summary: "install on /vendor (persistent); --bundle=zip or the working tree",
+  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--adb]",
   run: (a, out) => installCmd(a, out, "vendor"),
 });
 
@@ -851,7 +849,7 @@ register(`${DEV}key`, {
 
 register("doctor", {
   summary: "read-only check of this machine's tools (what is missing, how to get it) and of the goggles",
-  usage: "tg doctor [--replace-natartos] [--bundle=zip|--pr=<n>]",
+  usage: "tg doctor [--adb] [--bundle=zip|--pr=<n>]",
   run: reading(async (a, out) => {
     const checks: { name: string; ok: boolean; detail: string }[] = [];
     const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
@@ -890,11 +888,6 @@ register("doctor", {
         const df = ["/vendor", "/data"].map((p) => mounts.find((m) => m.path === p)).filter((m) => !!m)
           .map((m) => `${m.device} ${m.totalKb} ${m.usedKb} ${m.availKb} ${m.totalKb ? Math.ceil(m.usedKb * 100 / m.totalKb) : 0}% ${m.path}`);
         add("free space", true, df.join(" "));
-        if (a.flags.has("replace-natartos")) {
-          const legacy = await detectLegacy(g);
-          add("no old natartos", !legacy.present && !legacy.leftovers, legacy.present || legacy.leftovers
-            ? `natartos ${legacy.version ?? ""} ${legacy.present ? "files" : "leftovers in /data"} present${legacy.running ? ", running" : ""} (tg install --replace-natartos removes them)` : "none");
-        }
         if (s !== undefined) {
           add("tinkerglass", true, s ? `${s.version}${s.ram ? " (RAM try)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
           if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");

@@ -14,8 +14,12 @@ import { sleep } from "./device.ts";
 import type { LinkGoggles } from "./goggles.ts";
 import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, type UsbState } from "./link.ts";
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
+<<<<<<< HEAD
 import { detectLegacy } from "./legacy.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
+=======
+import { makePlan, type Plan, type Selection } from "./plan.ts";
+>>>>>>> f01175c2 (remove natartos migration compatibility and stale toolya UI text)
 import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -46,11 +50,14 @@ export interface InstallOpts extends SessionOpts {
   progress?: (done: number, total: number) => void;
   /** label for the device journal, e.g. "web 0.1.0" */
   client?: string;
+<<<<<<< HEAD
   /** the one-time natartos migration: look for natartos and its leftovers, remove them with a
    *  real install (the web app always; `tg` only with --replace-natartos) */
   replaceNatartos?: boolean;
   /** Recheck a confirmed installed snapshot before changing device state. */
   preflight?: () => Promise<void>;
+=======
+>>>>>>> f01175c2 (remove natartos migration compatibility and stale toolya UI text)
   /** a running session was stopped (the stock UI is back and must settle before the mods
    *  start again); not called when the session switches to the new version in place */
   stopped?: () => void;
@@ -223,9 +230,6 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     throw new Error("install exceeds RAM size limit");
   for (const w of plan.warnings) log(`warning: ${w}`);
   await opts.preflight?.();
-  const legacy = opts.replaceNatartos ? await detectLegacy(c.g) : null;
-  // natartos never starts by itself (no init script); a running one was started from a shell
-  if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
   const before = await c.status();
 
   opts.step?.("prepare");
@@ -245,11 +249,6 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   opts.step?.("upload");
   log(`uploading ${plan.files.length} files…`);
   const stage = await upload(c.g, plan, opts);
-  // a real install replaces natartos; a RAM try leaves /vendor alone (inactive files are harmless)
-  if (legacy && (legacy.present || legacy.leftovers) && !ram) {
-    log(`removing natartos${legacy.version ? ` ${legacy.version}` : ""} and its leftovers…`);
-    log(await c.g.link.removeLegacy(stage, opts.detail));
-  }
 
   opts.step?.("commit");
   log(ram ? "installing into RAM…" : "installing: writing /vendor (do not switch the goggles off until this step ends)…");
