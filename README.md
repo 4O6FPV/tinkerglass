@@ -51,7 +51,7 @@ are never modified, and one click puts the goggles back the way they were.
 Mods are small add-ons that extend the goggles with new features, such as screen streaming, custom sounds or analog video, and appear in the goggles' own menu.
 
 - **[`tinkerglass-mod` topic](https://github.com/topics/tinkerglass-mod):** mods on GitHub. Tag your repository with it to be found.
-- **[`mods/`](mods/):** mods whose sources live in this repository. See [Writing a mod](docs/mods.md).
+- **Mod repositories:** each mod lives in its own repository (e.g. `tinkerglass-org/tinkerglass-mod-<id>`). See [Writing a mod](docs/mods.md).
 
 In every build, select the mods you want before installing: only the selected mods are
 installed, and the preselection may not include everything you need (analog video, for

@@ -21,7 +21,7 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
-| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see [analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog)) |
 | A web panel | `web.panel` | sandboxed browser iframe from its installed release or local checkout |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
@@ -802,8 +802,8 @@ flash. core.settings and core.display only read it:
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
 lines with "error", "fail", "cannot" or "refus" count as errors, "warn", "weak", "stale" or "retry"
-as warnings. [mods/template](../mods/template) declares a row and writes its status from the stock
-UI; mods/pcdisplay writes one while its bridge serves a PC. The host tests in
+as warnings. [template](https://github.com/tinkerglass-org/tinkerglass-mod-template) declares a row and writes its status from the stock
+UI; [pcdisplay](https://github.com/tinkerglass-org/tinkerglass-mod-pcdisplay) writes one while its bridge serves a PC. The host tests in
 `device/core/settings/test` run the console with fake mods that are on Home only by declaring it.
 
 ## Code inside dji_glasses

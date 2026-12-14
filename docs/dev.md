@@ -124,7 +124,7 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg clock [sync \| set "YYYY-MM-DD HH:MM[:SS]"]` | the goggles' clock next to the computer's; `sync` sets it to the computer's local time and time zone (the goggles keep whole hours), `set` to a given local time. Both stay set while the goggles are off; on the Goggles 3 the time does only once DJI's 2.4 GHz service has run after the set (Analog stops it). It needs tinkerglass installed: `tgd clock` runs its program (`tg_clock.h`, docs/mods.md), on the N3 through `dji_services` (the goggles on USB). Not while recording or flying: the time jumps |
 | `tg dev snap [file.png] [--scale=2] [--ui]` / `tg dev shell [cmd]` | screenshot of what the panel shows (FPV video, front cameras, UI): one finished frame of the display controller's own output, which it writes to memory in the stock 1080p mode (`wrb` in `/proc/display/plane`, read from `/dev/mem`). In the 720p camera mode there is none: the controller's planes (video, both UI layers) are then blended on the PC from its register state (`/proc/display/regcfg`), a moving video may tear, and the output says so and names what the blend cannot draw (dimming, peaking, zebra, …) and planes that are on but not on the panel. Read-only, no session needed, at the panel's mode (1920x1080 or 1280x720). `--ui`: the UI canvas alone through core.display (needs a session; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `tg dev key DOWN DOWN OK [--snap=ui.png] [--ui]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards (the panel; `--ui`: the UI canvas alone) |
-| `tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
+| `tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Network`, `set Mode join`, `expect …`, `run script.txt` (below, "Driving the UI") |
 | `tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also the temp folder `/data/tinkerglass/tmp` and `/data/local/tmp/tinkerglass-*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 ### Local mod checkouts
@@ -372,9 +372,9 @@ With a session running (`tg dev push`):
 
 ```sh
 tg ui open                              # the console, as a menu tap opens it
-tg ui go "Mods/Button sounds"           # the Mods tab, then OK on that row
-tg ui set Volume 30                     # toggles, choices, sliders, lists; checked afterwards
-tg ui expect 'path="Mods/Button sounds" row:Volume=30'
+tg ui go "Mods/Network"                 # the Mods tab, then OK on that row
+tg ui set Mode join                     # toggles, choices, sliders, lists; checked afterwards
+tg ui expect 'path="Mods/Network" row:Mode=join'
 tg ui back                              # leaves the page (applying staged edits, as Back does)
 tg ui state [--json]                    # what is shown: path, rows and values, the selection
 tg ui close
@@ -395,7 +395,7 @@ tg ui run steps.txt                     # one of these commands per line (# comm
   `note`, `focus` (rail or content), `sel` (the selected row's label), `modal` (its kind),
   `option`, `rail`, `app`, `view` and `row:<label>` (that row's value; `40` matches `40%`, `on`
   matches `1`). Terms are separate arguments, or one argument with quoted values inside
-  (`'path="Mods/Button sounds" row:Volume=30'`). A failure prints what is on screen.
+  (`'path="Mods/Network" row:Mode=join'`). A failure prints what is on screen.
 - **Guard rails**: no key goes out unless one of our apps has the screen (else it would reach
   DJI's UI underneath), a batch stops at a key that closed the app, and no key goes out once the
   app took one `tg ui` did not press (someone on the buttons: the selection may have moved). OK

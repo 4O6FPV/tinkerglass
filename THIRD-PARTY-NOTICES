@@ -1,7 +1,7 @@
 tinkerglass bundles the following third-party packages (web build) and fonts
-(goggles UI, pre-rendered from the TTFs in device/lib/ui/font), OSD font art and
-code (mods).
-Their licenses are reproduced below, as required.
+(goggles UI, pre-rendered from the TTFs in device/lib/ui/font).
+Their licenses are reproduced below, as required. Mods live in their own
+repositories and carry their own notices.
 
 ===================================================================
 @yume-chan/adb 2.6.4
@@ -334,7 +334,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ===================================================================
-Atkinson Hyperlegible 1.006 (fonts, device/lib/ui/font; mods/osd_fonts) and
+Atkinson Hyperlegible 1.006 (fonts, device/lib/ui/font) and
 Atkinson Hyperlegible Mono (device/lib/ui/font, the log screen)
 ===================================================================
 Copyright 2020 Braille Institute of America, Inc.
@@ -433,7 +433,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
-== nanopb 0.4.9.1 (device/lib/nanopb, the PC Display bridge's protobuf runtime) ==
+== nanopb 0.4.9.1 (device/lib/nanopb, the control link's protobuf runtime) ==
 
 Copyright (c) 2011 Petteri Aimonen <jpa at nanopb.mail.kapsi.fi>
 
@@ -455,51 +455,3 @@ redistribute it freely, subject to the following restrictions:
 
 3. This notice may not be removed or altered from any source 
    distribution.
-
-===================================================================
-INAV digital OSD font set (mods/osd_fonts)
-===================================================================
-From iNavFlight/inav-configurator, resources/osd, commit
-95504dcea167685e2f9adb08f5f17d6ff1a7462f (the 36x54 and 24x36 sets), converted
-into the mod's atlas formats. https://github.com/iNavFlight/inav-configurator
-
-GNU General Public License v3.0. The full text is in
-mods/osd_fonts/LICENSE-GPL3.txt and is installed with the mod.
-
-===================================================================
-Betaflight OSD fonts (mods/osd_fonts)
-===================================================================
-From betaflight/betaflight-configurator, resources/osd/1, commit
-6217355e08dec272de5c2fae43bae7427ca78377, converted into the goggles' atlas
-format. https://github.com/betaflight/betaflight-configurator
-
-GNU General Public License v3.0. The full text is in
-mods/osd_fonts/LICENSE-GPL3.txt and is installed with the mod.
-
-===================================================================
-OpenDJI (mods/analog)
-===================================================================
-The receive program for the goggles' radio, the way to load it, the sample
-format and the video decoder, changed. https://github.com/LAP87/OpenDJI
-
-MIT License
-
-Copyright (c) 2026 LAP87
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.

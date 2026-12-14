@@ -340,7 +340,7 @@
     "send_lead_ms": 200
   },
   "network": {
-    "$comment": "The network mod's program (run with its run dir and config) as the core and other mods start it; see mods/network/README.md. hold_poll_ms is the holder's polling interval; stop_wait_ms is the teardown grace. up_ms is the consumer's budget for one bring-up attempt, including a preceding teardown and a cold join (driver, interface, association and DHCP). A caller behind another up shares its result, even on failure; behind a down it waits and then tries. The mod's own values are in mods/network/contract.json.",
+    "$comment": "The network mod's program (run with its run dir and config) as the core and other mods start it; see the tinkerglass-mod-network repository's README.md. hold_poll_ms is the holder's polling interval; stop_wait_ms is the teardown grace. up_ms is the consumer's budget for one bring-up attempt, including a preceding teardown and a cold join (driver, interface, association and DHCP). A caller behind another up shares its result, even on failure; behind a down it waits and then tries. The mod's own values are in mods/network/contract.json.",
     "mod": "network",
     "bin": "mods/network/bin/network",
     "hold_poll_ms": 1000,
