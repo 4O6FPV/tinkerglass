@@ -20,8 +20,24 @@ interface PlatformFirmware {
   selinux_state?: string[];
   adb_cmd_id: number | null;
   scan_cmd_ids?: number[];
+  n3_adb?: {
+    sender: number;
+    target: number;
+    cmd_set: number;
+    cmd_id: number;
+    cmd_type: number;
+    seq: number;
+    payload_prefix: number[];
+    command_prefix: string;
+    max_client_bytes: number;
+    adb_command: string;
+    allowed_commands: string[];
+  };
   firmware: Record<string, FirmwareEntry>;
 }
+
+/** A platform's dji_blackbox ADB command (Goggles N3: no WMS ADB command). */
+export type N3Adb = NonNullable<PlatformFirmware["n3_adb"]>;
 
 const platforms = firmware.platforms as Record<string, PlatformFirmware>;
 
@@ -51,6 +67,8 @@ export interface FirmwareInfo {
   latest: string | null;         // latest supported formal version on this platform (null when none yet)
   adbCmdId: number | null;
   scanCmdIds: number[];
+  /** dji_blackbox ADB command config when the platform has one (zv300), else null */
+  n3Adb: N3Adb | null;
   selinuxState: string[];
   selinuxEnforceOffset: number;
   /** whether init on this firmware reads our .rc (boot start possible) */
@@ -68,6 +86,7 @@ export function firmwareInfo(version: string | null, platform: string = device.p
     latest: p?.latest ?? null,
     adbCmdId: p?.adb_cmd_id ?? null,
     scanCmdIds: p?.scan_cmd_ids ?? [],
+    n3Adb: p?.n3_adb ?? null,
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
     bootStart: e?.boot_start === true,
@@ -110,4 +129,9 @@ export function firmwareFromIncremental(incremental: string, platform: string = 
   for (const [formal, e] of Object.entries(fw))
     if (e.incremental && e.incremental === v) return formal;
   return null;
+}
+
+/** The dji_blackbox ADB command config of a platform, or null when it has none. */
+export function n3AdbConfig(platform: string): N3Adb | null {
+  return platforms[platform]?.n3_adb ?? null;
 }

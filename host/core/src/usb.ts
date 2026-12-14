@@ -3,8 +3,8 @@
 // WebUSB client). Works with navigator.usb in the browser and with the `usb`
 // package's WebUSB implementation in Node. Sends the firmware's known cmd_id
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
-import { detectPlatform, device as contract, firmwareInfo, type FirmwareInfo } from "./contract.ts";
-import { enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
+import { detectPlatform, device as contract, firmwareInfo, n3AdbConfig, type FirmwareInfo } from "./contract.ts";
+import { blackboxCommandFrame, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
 import { sleep } from "./device.ts";
 
 export interface EnableResult {
@@ -21,6 +21,8 @@ export interface EnableOpts {
   /** Called after the handshake; return false to stop before enabling. */
   confirmFirmware: (fw: FirmwareInfo) => Promise<boolean>;
   allowScan?: boolean;
+  /** Override N3 detection (default: the handshake platform has an n3_adb config, i.e. zv300). */
+  isN3?: (hs: { device?: string; firmware?: string }) => boolean;
 }
 
 export class UsbClaimError extends Error {
@@ -162,16 +164,26 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     throw new Error("stopped before enabling ADB");
   }
 
-  if (fw.adbCmdId === null) {
-    try { await d.close(); } catch { /* ignore */ }
-    throw new Error(`enabling ADB over DUML is not supported on ${fw.platform}`);
-  }
-  const plan = enablePlan(fw.adbCmdId, opts.allowScan ? fw.scanCmdIds : []);
-  log(`enabling ADB (cmd_id 0x${fw.adbCmdId.toString(16)})…`);
-  let cmdId = await sendUntilGone(usb, d, live, [plan.enable], 5000);
-  if (cmdId === null && opts.allowScan && plan.candidates.length) {
-    log("no switch; scanning other cmd_ids (Developer mode)…");
-    cmdId = await sendUntilGone(usb, d, live, plan.candidates, 0);
+  // N3 handshake XML carries <device id="zv300">, whose platform config holds the
+  // dji_blackbox ADB command (no WMS cmd_id). opts.isN3 overrides the detection.
+  const useN3 = opts.isN3 ? opts.isN3({ device: hsDevice, firmware: fwVersion }) : fw.n3Adb !== null;
+  let cmdId: number | null;
+  if (useN3) {
+    const n3 = (fw.n3Adb ?? n3AdbConfig("zv300"))!;
+    log(`enabling ADB (N3 blackbox 0x${n3.cmd_set.toString(16)}/0x${n3.cmd_id.toString(16)})…`);
+    cmdId = await sendUntilGone(usb, d, live, [blackboxCommandFrame(n3.adb_command, n3.seq, n3)], 5000);
+  } else {
+    if (fw.adbCmdId === null) {
+      try { await d.close(); } catch { /* ignore */ }
+      throw new Error(`enabling ADB over DUML is not supported on ${fw.platform}`);
+    }
+    const plan = enablePlan(fw.adbCmdId, opts.allowScan ? fw.scanCmdIds : []);
+    log(`enabling ADB (cmd_id 0x${fw.adbCmdId.toString(16)})…`);
+    cmdId = await sendUntilGone(usb, d, live, [plan.enable], 5000);
+    if (cmdId === null && opts.allowScan && plan.candidates.length) {
+      log("no switch; scanning other cmd_ids (Developer mode)…");
+      cmdId = await sendUntilGone(usb, d, live, plan.candidates, 0);
+    }
   }
   try { await d.close(); } catch { /* re-enumerating */ }
   if (cmdId === null) throw new Error("the goggles did not switch to ADB");
