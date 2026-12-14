@@ -2,11 +2,14 @@ import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { prerelease, valid } from "semver";
 import { readModRelease } from "../../core/src/mod/release.ts";
+import { modImageType } from "../../core/src/mod/manifest.ts";
 import type { ModSource } from "../../core/src/mod/source.ts";
-import { parseAttestationBundle } from "../../core/src/mod-attestation.ts";
-import { bundleId, canonicalJson, MAX_BUNDLE_BYTES } from "./attest.ts";
+import { parseAttestationBundle } from "../../core/src/mod/attestation.ts";
+import { verifyAttestation } from "../../core/src/sigstore.ts";
+import { githubMaintainers, TRUST_POLICY } from "../../core/src/mod/trust.ts";
+import { bundleId, canonicalJson, logIndexes, MAX_BUNDLE_BYTES } from "./attest.ts";
 import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./config.ts";
-import { GITHUB_HOST, makeForge, type Forge, type ForgeAsset, type ForgeRelease } from "./forge.ts";
+import { attestationsOf, GITHUB_HOST, makeForge, type Forge, type ForgeAsset, type ForgeRelease } from "./forge.ts";
 import { ProxyError } from "./http.ts";
 import { RateLimitError, RateLimiter } from "./rate-limit.ts";
 import {
@@ -14,6 +17,9 @@ import {
   type AdminTokenScope,
 } from "./admin-auth.ts";
 import { sha256, Store, type ReleasePinRow, type ReleaseRow } from "./store.ts";
+
+const MAX_ANONYMOUS_BUNDLES = 8;
+const MAX_ANONYMOUS_ATTESTATIONS_PER_DIGEST = 32;
 
 export interface ProxyOptions {
   dir?: string;
@@ -28,6 +34,10 @@ export interface ProxyOptions {
   refresh?: boolean;
   /** per upstream request deadline */
   timeoutMs?: number;
+  /** verifies a bundle uploaded without an admin token (default: Sigstore verification against the public-good root) */
+  verifyUpload?: typeof verifyAttestation;
+  /** GitHub users whose attestations are stored with every archive (default: the contract's maintainers) */
+  maintainers?: readonly string[];
 }
 
 export interface Proxy {
@@ -57,6 +67,8 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
     status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers },
   });
 }
+
+const LOG_INDEX = /^(0|[1-9]\d{0,15})$/;
 
 function deletedResponse(): Response {
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
@@ -98,6 +110,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   if (prefix && !/^\/[^?#]*$/.test(prefix)) throw new Error("--prefix must be an absolute path");
   const dir = options.dir ?? defaultDir(env);
   const store = new Store(dir);
+  const maintainers = options.maintainers ?? githubMaintainers(TRUST_POLICY);
+  const verifyUpload = options.verifyUpload ?? verifyAttestation;
   const master = new AbortController();
   const forge = makeForge({ fetch: options.fetch ?? fetch, signal: master.signal, timeoutMs: options.timeoutMs ?? 60_000, env });
   if (env.TG_PROXY_TOKEN_GITHUB_COM || env.GITHUB_TOKEN)
@@ -125,13 +139,29 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     };
   }
 
-  function pinned(rows: ReleasePinRow[], fr: ForgeRelease) {
-    if (rows.length !== fr.assets.length || rows.some((row) => {
-      const asset = fr.assets.find((a) => a.assetId === row.asset_id);
-      return row.release_id !== fr.releaseId || !asset ||
-        (asset.size !== undefined && asset.size !== row.size) || (asset.sha256 !== undefined && asset.sha256 !== row.sha256);
-    }))
-      throw new ProxyError(502, "release changed upstream");
+  /** Pair each pin with its upstream asset; ids may change when a release is recreated, content may not. */
+  function pinned(rows: ReleasePinRow[], fr: ForgeRelease): { row: ReleasePinRow; asset: ForgeAsset }[] {
+    if (rows.length !== fr.assets.length) throw new ProxyError(502, "release changed upstream");
+    const used = new Set<ForgeAsset>();
+    return rows.map((row) => {
+      const asset = fr.assets.find((a) => !used.has(a) && (a.sha256 !== undefined
+        ? a.sha256 === row.sha256
+        : a.assetId === row.asset_id && fr.releaseId === row.release_id));
+      if (!asset || (asset.size !== undefined && asset.size !== row.size)) throw new ProxyError(502, "release changed upstream");
+      used.add(asset);
+      return { row, asset };
+    });
+  }
+
+  function repin(ref: Ref, fr: ForgeRelease, pairs: { row: ReleasePinRow; asset: ForgeAsset }[]) {
+    if (pairs.every(({ row, asset }) => row.release_id === fr.releaseId && row.asset_id === asset.assetId)) return;
+    try {
+      store.repin(ref.key, fr.tag, fr.releaseId, pairs.map(({ row, asset }) => [row.asset_id, asset.assetId]));
+      log(`release ${ref.key}@${fr.tag} was recreated upstream with identical archives; ids updated`);
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== "stale repin mapping") throw error;
+      log(`release ${ref.key}@${fr.tag} pins changed concurrently; keeping newer ids`);
+    }
   }
 
   async function download(ref: Ref, asset: ForgeAsset): Promise<Uint8Array> {
@@ -146,10 +176,12 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (version === undefined) return;
     await flight(`a:${ref.key}:${digest}:${version}`, async () => {
       try {
-        const found = (await ref.forge.attestations(ref.path, digest)).map((b) => parseAttestationBundle(b, digest));
-        const items = new Map<string, string>();
-        for (const b of found) items.set(bundleId(b), canonicalJson(b));
-        store.finishLookup(digest, version, [...items].map(([id, text]) => ({ id, text })), iso(), null);
+        const found = (await attestationsOf(ref.forge, ref.path, digest, maintainers)).map((b) => ({ bundle: parseAttestationBundle(b.bundle, digest), githubId: b.githubId }));
+        const items = new Map<string, { text: string; githubId?: number }>();
+        for (const { bundle, githubId } of found) {
+          items.set(bundleId(bundle), { text: canonicalJson(bundle), ...(githubId !== undefined ? { githubId } : {}) });
+        }
+        store.finishLookup(digest, version, [...items].map(([id, item]) => ({ id, ...item })), iso(), null);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (store.finishLookup(digest, version, [], iso(), message))
@@ -162,13 +194,15 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, tag, digest);
   }
 
-  async function resolve(ref: Ref, tag: string, force: boolean, beforeUpstream: () => void): Promise<ReleaseRow[]> {
+  async function resolve(
+    ref: Ref, tag: string, force: boolean, beforeUpstream: () => void, upstream?: ForgeRelease,
+  ): Promise<ReleaseRow[]> {
     const cached = store.release(ref.key, tag);
     if (cached.length && !force) return cached;
     beforeUpstream();
     const { rows, fresh } = await flight(`r:${ref.key}:${tag}`, async () => {
       let fr: ForgeRelease;
-      try { fr = await ref.forge.release(ref.path, tag); }
+      try { fr = upstream ?? await ref.forge.release(ref.path, tag); }
       catch (error) {
         if (cached.length && error instanceof ProxyError && error.transient) {
           log(`forge ${ref.host} unavailable, serving cached ${ref.key}@${cached[0].tag}: ${error.message}`);
@@ -184,10 +218,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       let rows: ReleaseRow[];
       let fresh = false;
       if (existing.length) {
-        const pins = store.releasePins(ref.key, fr.tag);
-        pinned(pins, fr);
-        for (const row of pins) {
-          const asset = fr.assets.find((a) => a.assetId === row.asset_id)!;
+        const pairs = pinned(store.releasePins(ref.key, fr.tag), fr);
+        for (const { row, asset } of pairs) {
           if (asset.sha256 !== undefined) continue;
           let bytes: Uint8Array | undefined;
           try { bytes = await download(ref, asset); }
@@ -199,28 +231,58 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           if (bytes && (bytes.length !== row.size || sha256(bytes) !== row.sha256))
             throw new ProxyError(502, "release changed upstream");
         }
-        rows = existing;
+        repin(ref, fr, pairs);
+        rows = store.release(ref.key, fr.tag);
       } else {
         rows = [];
         const staged: { digest: string; path: string }[] = [];
+        const stagedDigests = new Set<string>();
+        const releaseImages: {
+          mod_id: string; variant_sha256: string; image_index: number; path: string;
+          sha256: string; size: number; media_type: string;
+        }[] = [];
         try {
           for (const asset of fr.assets) {
             const bytes = await download(ref, asset);
             if (asset.size !== undefined && bytes.length !== asset.size) throw new ProxyError(502, "archive size differs from the forge's");
             const digest = sha256(bytes);
             if (asset.sha256 !== undefined && digest !== asset.sha256) throw new ProxyError(502, "archive digest differs from the forge's");
-            let manifest;
-            try { manifest = (await readModRelease(bytes, fr.tag)).meta.manifest; }
+            let release;
+            try { release = await readModRelease(bytes, fr.tag); }
             catch (error) { throw new ProxyError(422, `not a valid mod release: ${error instanceof Error ? error.message : error}`); }
+            const manifest = release.meta.manifest;
             if (rows.some((row) => row.mod_id === manifest.id && row.sha256 === digest))
               throw new ProxyError(422, "duplicate mod variant");
-            staged.push({ digest, path: store.stageBlob(digest, bytes) });
+            if (!stagedDigests.has(digest)) {
+              staged.push({ digest, path: store.stageBlob(digest, bytes) });
+              stagedDigests.add(digest);
+            }
+            const imageEntries = (manifest.images ?? []).map((path, image_index) => {
+              const image = release.images.get(path);
+              if (!image) throw new ProxyError(422, `not a valid mod release: image ${path} missing`);
+              const media_type = modImageType(path);
+              if (!media_type) throw new ProxyError(422, `not a valid mod release: unsupported image type ${path}`);
+              return {
+                image_index, path, sha256: sha256(image), size: image.length,
+                media_type, bytes: image,
+              };
+            });
+            for (const image of imageEntries) {
+              if (!stagedDigests.has(image.sha256)) {
+                staged.push({ digest: image.sha256, path: store.stageBlob(image.sha256, image.bytes) });
+                stagedDigests.add(image.sha256);
+              }
+              releaseImages.push({
+                mod_id: manifest.id, variant_sha256: digest, image_index: image.image_index,
+                path: image.path, sha256: image.sha256, size: image.size, media_type: image.media_type,
+              });
+            }
             rows.push({
               mod: ref.key, tag: fr.tag, mod_id: manifest.id, release_id: fr.releaseId, asset_id: asset.assetId,
               sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), downloads: 0, yanked: null,
             });
           }
-          fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, rows, staged);
+          fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, rows, staged, releaseImages);
           if (fresh) log(`cached ${ref.key}@${fr.tag} (${rows.length} archives)`);
           else {
             const concurrent = store.release(ref.key, fr.tag);
@@ -252,11 +314,12 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       log(`blob ${row.sha256} missing or corrupt; downloading ${ref.key}@${row.tag} again`);
       const fr = await ref.forge.release(ref.path, row.tag);
       if (fr.tag !== row.tag) throw new ProxyError(502, "forge returned a different tag");
-      pinned(store.releasePins(ref.key, row.tag), fr);
-      const asset = fr.assets.find((a) => a.assetId === row.asset_id)!;
+      const pairs = pinned(store.releasePins(ref.key, row.tag), fr);
+      const asset = pairs.find((pair) => pair.row.asset_id === row.asset_id)!.asset;
       const fresh = await download(ref, asset);
       if (sha256(fresh) !== row.sha256 || fresh.length !== row.size) throw new ProxyError(502, "release changed upstream");
       if (!store.repairBlob(row.sha256, fresh)) throw new ProxyError(404, "mod variant not found");
+      repin(ref, fr, pairs);
     });
     const repaired = await store.openBlob(row.sha256);
     if (!repaired) throw new Error(`blob ${row.sha256} missing or corrupt after repair`);
@@ -288,9 +351,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     const check = store.check(digest);
     const ids = store.bundleIds(digest).filter((id) => after === undefined || id > after);
     const selected = after === undefined ? ids : ids.slice(0, 1);
+    const entries = selected.flatMap((id) => {
+      const bundle = store.readBundle(id);
+      return bundle === undefined ? [] : [{ bundle, githubId: store.bundleGithubId(digest, id) }];
+    });
     return {
       sha256: digest,
-      bundles: selected.map((id) => store.readBundle(id)).filter((b) => b !== undefined),
+      bundles: entries.map(({ bundle }) => bundle),
+      githubIds: entries.map(({ githubId }) => githubId),
       github: check ? { checkedAt: check.checked_at, ...(check.error ? { error: check.error } : {}) } : null,
       ...(after !== undefined ? { next: ids.length > 1 ? selected[0] : null } : {}),
     };
@@ -345,12 +413,57 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     } finally { if (!streaming) await file.close(); }
   }
 
+  async function image(
+    request: Request, ref: Ref, tag: string, modId: string, variantSha256: string, indexText: string,
+  ): Promise<Response> {
+    allow(request, ["GET", "HEAD"]);
+    checkTag(tag);
+    if (!MOD_ID.test(modId) || !DIGEST.test(variantSha256) || !/^(0|[1-9][0-9]*)$/.test(indexText))
+      throw new ProxyError(400, "invalid mod id, variant digest or image index");
+    const index = Number(indexText);
+    if (!Number.isSafeInteger(index)) throw new ProxyError(400, "invalid mod id or image index");
+    const row = store.releaseImage(ref.key, tag, modId, variantSha256, index);
+    if (!row) throw new ProxyError(404, "mod image not found");
+    const file = await store.openBlob(row.sha256);
+    if (!file) throw new Error(`image blob ${row.sha256} missing or corrupt`);
+    let streaming = false;
+    try {
+      const etag = `"sha256-${row.sha256}"`;
+      const headers = {
+        "content-type": row.media_type, "content-length": String(row.size), etag,
+        "cache-control": "public, max-age=0, s-maxage=300, must-revalidate",
+      };
+      const match = request.headers.get("if-none-match");
+      if (match && match.split(",").some((t) => {
+        const value = t.trim().replace(/^W\//, "");
+        return value === "*" || value === etag;
+      })) return new Response(null, { status: 304, headers });
+      if (request.method === "HEAD") return new Response(null, { status: 200, headers });
+      const stream = file.createReadStream({ start: 0 });
+      const body = Readable.toWeb(stream, {
+        strategy: { highWaterMark: stream.readableHighWaterMark, size: (chunk: Uint8Array) => chunk.byteLength },
+      }) as ReadableStream<Uint8Array<ArrayBuffer>>;
+      streaming = true;
+      return new Response(body, { status: 200, headers });
+    } finally { if (!streaming) await file.close(); }
+  }
+
   async function repoRoute(request: Request, segments: string[], beforeUpstream: () => void): Promise<Response> {
     const host = segments[0]?.toLowerCase();
     const rest = segments.slice(1);
     const dash = rest.indexOf("-");
     if (dash >= 0) {
       const tail = rest.slice(dash + 1);
+      if (tail.length === 1 && tail[0] === "latest") {
+        allow(request, ["POST"]);
+        const ref = makeRef(host, rest.slice(0, dash));
+        beforeUpstream();
+        const upstream = await ref.forge.release(ref.path);
+        try { checkTag(upstream.tag); } catch { throw new ProxyError(422, "release tag is not a stable SemVer version"); }
+        const rows = await resolve(ref, upstream.tag, true, beforeUpstream, upstream);
+        await lookupRelease(ref, upstream.tag, rows);
+        return jsonResponse(200, { tag: upstream.tag, repo: view(ref.key) });
+      }
       if (tail.length === 2 && tail[0] === "releases") {
         if (request.method === "DELETE") {
           if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
@@ -388,6 +501,11 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
         if (!store.deleteVariant(ref.key, tag, tail[3], tail[5])) throw new ProxyError(404, "mod variant not found");
         return deletedResponse();
+      }
+      if (tail.length === 8 && tail[0] === "releases" && tail[2] === "mods" &&
+        tail[4] === "variants" && tail[6] === "images") {
+        const ref = makeRef(host, rest.slice(0, dash));
+        return image(request, ref, tail[1], tail[3], tail[5], tail[7]);
       }
       if (tail.length === 1 && tail[0] === "stars") {
         allow(request, ["GET"]);
@@ -453,16 +571,29 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     allow(request, ["GET", "POST", "DELETE"]);
     checkTag(tag);
     if (!MOD_ID.test(modId) || !DIGEST.test(digest)) throw new ProxyError(400, "invalid mod id or digest");
-    if (request.method === "POST" || request.method === "DELETE") {
-      if (config.adminPublicKey === undefined)
-        throw new ProxyError(404, request.method === "POST" ? "uploads are disabled" : "admin operations are disabled");
-      const scope = request.method === "POST" ? ATTESTATIONS_WRITE_SCOPE : CACHE_DELETE_SCOPE;
-      if (!bearer(request, scope)) throw new ProxyError(401, "invalid admin token");
+    // Anyone may upload bundles that verify against the Sigstore public-good root for this digest;
+    // an admin token also allows bundles this proxy cannot verify (other Sigstore instances).
+    let anonymousUpload = false;
+    if (request.method === "DELETE") {
+      if (config.adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
+      if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+    } else if (request.method === "POST") {
+      if (request.headers.has("authorization")) {
+        if (config.adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
+        if (!bearer(request, ATTESTATIONS_WRITE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+      } else anonymousUpload = true;
     }
     if (!store.release(ref.key, tag).some((row) => row.mod_id === modId && row.sha256 === digest))
       throw new ProxyError(404, "mod variant not found");
     if (request.method === "DELETE") {
-      store.deleteAttestations(digest);
+      const index = new URL(request.url).searchParams.get("log-index");
+      if (index === null) store.deleteAttestations(digest);
+      else {
+        if (!LOG_INDEX.test(index)) throw new ProxyError(400, "invalid log index");
+        const ids = store.bundleIds(digest).filter((id) => logIndexes(store.readBundle(id)).includes(index));
+        if (!ids.length) throw new ProxyError(404, "attestation not found");
+        store.deleteBundles(digest, ids);
+      }
       return deletedResponse();
     }
     if (request.method === "GET") {
@@ -481,13 +612,39 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     const items = new Map<string, string>();
     try { for (const b of list) { parseAttestationBundle(b, digest); items.set(bundleId(b), canonicalJson(b)); } }
     catch (error) { throw new ProxyError(422, error instanceof Error ? error.message : "invalid bundle"); }
+    if (anonymousUpload) {
+      if (list.length > MAX_ANONYMOUS_BUNDLES) throw new ProxyError(413, `at most ${MAX_ANONYMOUS_BUNDLES} bundles per upload without an admin token`);
+      for (const bundle of list) {
+        const verdict = await verifyUpload(bundle, digest);
+        if (!verdict.verified) throw new ProxyError(422, `bundle does not verify: ${verdict.error ?? "not verified"}`);
+      }
+    }
     const known = new Set(store.bundleIds(digest));
     const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
     if (!store.variant(ref.key, tag, modId, digest)) throw new ProxyError(404, "mod variant not found");
     if (store.releasesByDigest(digest, GITHUB_HOST).every((owner) => owner.yanked !== null))
       throw new ProxyError(410, "release yanked");
+    if (anonymousUpload && known.size + fresh.length > MAX_ANONYMOUS_ATTESTATIONS_PER_DIGEST)
+      throw new ProxyError(413, `at most ${MAX_ANONYMOUS_ATTESTATIONS_PER_DIGEST} attestations per archive without an admin token`);
     if (fresh.length) store.addBundles(digest, fresh);
     return jsonResponse(200, attestationSet(digest));
+  }
+
+  /** Removes the bundles with a Rekor log index from every digest; needs no variant. */
+  async function logIndexRoute(request: Request, index: string): Promise<Response> {
+    allow(request, ["DELETE"]);
+    if (!LOG_INDEX.test(index)) throw new ProxyError(400, "invalid log index");
+    if (config.adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
+    if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+    const byDigest = new Map<string, string[]>();
+    for (const { digest, id } of store.allBundles()) {
+      let found: string[];
+      try { found = logIndexes(store.readBundle(id)); } catch { continue; }
+      if (found.includes(index)) byDigest.set(digest, [...(byDigest.get(digest) ?? []), id]);
+    }
+    if (!byDigest.size) throw new ProxyError(404, "attestation not found");
+    for (const [digest, ids] of byDigest) store.deleteBundles(digest, ids);
+    return deletedResponse();
   }
 
   async function yankRoute(request: Request, ref: Ref, tag: string, modId: string, digest: string): Promise<Response> {
@@ -547,6 +704,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (segments.length !== 1) break;
         allow(request, ["GET", "HEAD"]);
         return jsonResponse(200, { status: "ok" });
+      case "attestations":
+        if (segments.length !== 3 || segments[1] !== "log") break;
+        return logIndexRoute(request, segments[2]);
       case "repos":
         if (segments.length === 1) {
           allow(request, ["GET"]);

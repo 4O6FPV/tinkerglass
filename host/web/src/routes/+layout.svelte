@@ -75,7 +75,7 @@
     <!-- the app is the centrepiece: always in the middle, the same on every page; it is lit
          while you are in it, and a green dot on its corner says the mods run (the dot is out of
          the layout flow, so the header never changes size or moves) -->
-    <a class="app" href={resolve("/app")} aria-current={here("/app/")}>
+    <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
       <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
       {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
     </a>
@@ -119,7 +119,7 @@
       <span>
         tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
         toolya - <a class="plain" href="https://toolya.dev">https://toolya.dev</a> and <a class="plain" href="https://github.com/grom-labs/natartos">natartos</a>,
-        not affiliated with, authorized, or endorsed by DJI.
+        not affiliated with, authorized, or endorsed by DJI. No tracking.
       </span>
     </p>
   </div>

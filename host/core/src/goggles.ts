@@ -25,7 +25,7 @@ export interface Goggles {
   /** change some settings; the goggles check them against the installed schema */
   setConfig(mod: string, values: Record<string, string>): Promise<SetResult>;
   /** a whole file, null when there is none */
-  readFile(path: string): Promise<Uint8Array | null>;
+  readFile(path: string, limit?: number): Promise<Uint8Array | null>;
   /** a whole file, replaced at once (never half written); not below /system or /vendor */
   writeFile(path: string, data: Uint8Array): Promise<void>;
   removeFile(path: string): Promise<void>;
@@ -69,7 +69,7 @@ export class LinkGoggles implements Goggles {
     return { config: { ...(await this.getConfig(mod)), ...settings(r.values) }, reload: r.reloadNeeded };
   }
 
-  readFile(path: string) { return this.link.readWhole(path); }
+  readFile(path: string, limit?: number) { return this.link.readWhole(path, limit); }
   writeFile(path: string, data: Uint8Array) { return this.link.writeFile(path, data); }
   removeFile(path: string) { return this.link.removeFile(path); }
 
@@ -116,9 +116,9 @@ export class AdbGoggles implements Goggles {
   getConfig(mod: string) { return getConfig(this.dev, mod); }
   setConfig(mod: string, values: Record<string, string>) { return setConfig(this.dev, mod, values); }
 
-  async readFile(path: string): Promise<Uint8Array | null> {
+  async readFile(path: string, limit?: number): Promise<Uint8Array | null> {
     if ((await this.dev.sh(`[ -e ${shq(path)} ]`)).code !== 0) return null;
-    return this.dev.pull(path);
+    return this.dev.pull(path, limit);
   }
 
   async writeFile(path: string, data: Uint8Array) {

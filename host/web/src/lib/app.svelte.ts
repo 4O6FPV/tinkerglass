@@ -10,15 +10,22 @@
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
+import { device, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
-import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
+import type { GitHubRelease } from "#core/github-mod.ts";
+import { tgd, isHealthy, status as tgdStatus, suspect, type TgdStatus } from "#core/tgd.ts";
 import { enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
+import { readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
+import {
+  localBuildRelease, localPlatformBundle, planMarketplace,
+  type MarketplaceModSelection, type MarketplacePlan,
+} from "#core/mod/plan.ts";
+import { readLocalModRelease } from "#core/mod/compose.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
-import { defaultSelection, downgradeFor, updateFor, type Update } from "#core/plan.ts";
+import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
 import { stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
@@ -27,8 +34,15 @@ import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
+import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
 
-export type Screen = "start" | "connecting" | "install" | "working" | "overview";
+export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean;
+  downgrade: Update | null; localBuild: boolean; trustedIds: string[]; bundleRevision?: string };
+export const localMods: { id: string; directory: string }[] =
+  import.meta.env?.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
+export const localModIds = localMods.map(({ id }) => id);
+
+export type Screen = "start" | "connecting" | "install" | "marketplace" | "working" | "overview";
 /** where a connect is: enabling ADB over DUML, waiting for the goggles to come back, reading */
 export type ConnectStage = "usb" | "waiting" | "reading";
 export type OpKind = "install" | "try" | "update" | "downgrade" | "restart" | "save";
@@ -85,6 +99,8 @@ class App {
   /** counts presses on controls the running operation disabled: the progress flashes */
   nudges = $state(0);
   devMode = $state(stored("tg.dev", false));
+  /** Allow untrusted mods for this page session only. */
+  allowUntrusted = $state(false);
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
    *  `status` says is the last sighting, not what the goggles do now */
@@ -121,12 +137,18 @@ class App {
   get suspect() { return suspect(this.status); }
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
-    return this.status?.installed && this.bundle ? updateFor(this.status, this.bundle) : null;
+    if (!this.status?.installed || !this.bundle) return null;
+    return this.status.mods?.some((mod) => mod.kind !== "core")
+      ? platformUpdateFor(this.status, this.bundle)
+      : updateFor(this.status, this.bundle);
   }
   /** What this site's bundle would change when it is older than what the goggles run (developer
    *  mode only: the normal install never goes back) */
   get downgrade(): Update | null {
-    return this.devMode && this.status?.installed && this.bundle ? downgradeFor(this.status, this.bundle) : null;
+    if (!this.devMode || !this.status?.installed || !this.bundle) return null;
+    return this.status.mods?.some((mod) => mod.kind !== "core")
+      ? platformDowngradeFor(this.status, this.bundle)
+      : downgradeFor(this.status, this.bundle);
   }
   /** Reachable, but in DJI's own USB mode: the control interfaces (PC apps, the PC Display panel)
    *  need the tinkerglass mode, which only a power-on start enters by itself. */
@@ -139,6 +161,7 @@ class App {
   /** Developer mode keeps ADB connected (the terminal and the remote screen use it). */
   setDevMode(on: boolean) {
     this.devMode = on;
+    if (!on) this.allowUntrusted = false;
     store("tg.dev", on);
     if (!this.usb || !this.link && !this.dev) return;
     if (on && !this.dev) void WebAdbDevice.connect(false, this.usb).then((d) => { this.dev = d; }, (e) => { this.error = String(e?.message ?? e); });
@@ -567,15 +590,186 @@ class App {
       .reduce((s, m) => s + m.files.reduce((t, f) => t + f.size, 0), 0);
   }
 
+  private async previewSnapshot(goggles: Goggles, link: ControlLink | null, dev: Device | null): Promise<InstalledMods | null> {
+    if (link) return readInstalledModsFrom(() => goggles.status(), async (path, limit) => {
+      const bytes = await link.readWhole(path, limit + 1);
+      if (!bytes) throw new Error(`installed file missing: ${path}`);
+      if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    });
+    if (dev) return readInstalledMods(dev);
+    throw new Error("installed metadata is unavailable");
+  }
+
+  /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
+  private marketplaceAdb = false;
+
+  /** The marketplace reads the installed set and prepares plans through `g`. Right after an install
+   *  the control link is still being re-opened and there is none; use ADB until it is back. */
+  async ensureGoggles(): Promise<void> {
+    if (this.g || !this.usb || this.disconnected || this.lost) return;
+    const d = await WebAdbDevice.connect(false, this.usb);
+    if (this.g) { await d.close().catch(() => {}); return; }
+    this.adopt(d);
+    this.marketplaceAdb = true;
+    this.log("connected ADB for the marketplace (the control link is not up yet)");
+  }
+
+  /** The marketplace page was left: hand the USB device back to the control link. */
+  async releaseMarketplace(): Promise<void> {
+    if (!this.marketplaceAdb) return;
+    this.marketplaceAdb = false;
+    if (this.busy || this.devMode || !this.usb || !this.dev || this.link) return;
+    if (await this.tinkerglassDevice()) await this.releaseAdb();
+  }
+
+  async installedSnapshot(): Promise<InstalledMods | null> {
+    await this.ensureGoggles();
+    const goggles = this.g;
+    if (!goggles) throw new Error("Connect the goggles in the app to view installed mod details.");
+    const snapshot = await this.previewSnapshot(goggles, this.link, this.dev);
+    if (this.g !== goggles) throw new Error("goggles disconnected while reading installed mods");
+    return snapshot;
+  }
+
+  async localRelease(snapshot: InstalledMods, mod: InstalledMod) {
+    const goggles = this.g, link = this.link;
+    if (!goggles) throw new Error("goggles disconnected");
+    const release = await readInstalledLocalMod(snapshot, mod, (path, limit) =>
+      link ? link.readWhole(path, limit + 1) : goggles.readFile(path, limit + 1));
+    if (this.g !== goggles) throw new Error("goggles disconnected while reading local mod");
+    return release;
+  }
+
+  async installedPanel(snapshot: InstalledMods, mod: InstalledMod) {
+    const goggles = this.g, link = this.link;
+    if (!goggles) throw new Error("goggles disconnected");
+    const panel = await readInstalledPanel(snapshot, mod, (path, limit) =>
+      link ? link.readWhole(path, limit + 1) : goggles.readFile(path, limit + 1));
+    if (this.g !== goggles) throw new Error("goggles disconnected while reading panel");
+    return panel;
+  }
+
+  private previewDowngrade(snapshot: InstalledMods | null, bundle: Bundle): Update | null {
+    if (snapshot && this.status?.version !== snapshot.version)
+      throw new Error("installed version changed; refresh the status and preview again");
+    const downgrade = snapshot ? platformDowngradeFor({ version: snapshot.version, mods: this.status?.mods }, bundle) : null;
+    if (downgrade && !this.devMode) throw new Error("platform downgrades require Developer mode");
+    return downgrade;
+  }
+
+  async previewMarketplace(selections: MarketplaceModSelection[], remove: string[], files: File[] = [],
+    expected?: InstalledMods | null, localIds: string[] = []): Promise<MarketplacePreview> {
+    const allowUntrusted = this.allowUntrusted;
+    if (new Set(localIds).size !== localIds.length || localIds.some((id) => !localModIds.includes(id)))
+      throw new Error("local mods are only available from the local development server");
+    await this.ensureGoggles();
+    const goggles = this.g, link = this.link, dev = this.dev;
+    if (!goggles) throw new Error("goggles disconnected");
+    const snapshot = await this.previewSnapshot(goggles, link, dev);
+    if (expected !== undefined && (snapshot?.dir !== expected?.dir || !!snapshot?.ram !== !!expected?.ram))
+      throw new Error("installed set changed; reopen the mod catalogue");
+    let bundle: Bundle;
+    let bundleRevision: string | undefined;
+    if (localIds.length && import.meta.env.DEV && import.meta.env.VITE_TG_LIVE_BUNDLE) {
+      const response = await this.liveBundle();
+      bundleRevision = response.headers.get("x-tg-revision") ?? undefined;
+      if (!bundleRevision) throw new Error("local bundle has no revision");
+      bundle = await readBundle(new Uint8Array(await response.arrayBuffer()), SOURCE);
+    } else {
+      bundle = await this.loadBundle();
+    }
+    const platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
+    const downgrade = this.previewDowngrade(snapshot, platform);
+    const trustedIds = new Set<string>();
+    const noteTrust = async (release: GitHubRelease) => {
+      const id = release.mod.meta.manifest.id;
+      if (!allowUntrusted || await trustedMod(release.source, release.tag, id, release.digest)) trustedIds.add(id);
+      return release;
+    };
+    const exact = async (source: Parameters<typeof downloadBrowserMod>[0], identity: { tag: string; sha256: string }) =>
+      noteTrust(await downloadBrowserMod(source, identity.tag, allowUntrusted, { sha256: identity.sha256 }));
+    const latest = async (source: Parameters<typeof downloadBrowserMod>[0],
+      selection?: Pick<MarketplaceModSelection, "id"> & Partial<Pick<MarketplaceModSelection, "tag" | "sha256">>) => {
+      if (!selection?.id) throw new Error(`Select a marketplace variant for ${source.url}.`);
+      if (!selection.tag || !selection.sha256) throw new Error(`Select a marketplace version for ${selection.id}.`);
+      return noteTrust(await downloadSelectedMod({ source, ...selection, tag: selection.tag, sha256: selection.sha256 }, allowUntrusted));
+    };
+    if (files.length && !allowUntrusted) throw new Error("mod ZIPs require the Developer setting for untrusted mods");
+    const local = [];
+    for (const file of files) {
+      if (file.size > device.limits.ram_bytes) throw new Error(`${file.name}: mod archive exceeds size limit`);
+      const archive = new Uint8Array(await file.arrayBuffer());
+      local.push(await readLocalModRelease(archive));
+    }
+    for (const id of localIds) {
+      const mod = bundle.meta.mods.find((item) => item.manifest.id === id);
+      if (!mod || isCore(id) || mod.manifest.schema !== 3) throw new Error(`${id}: selected local mod is missing or invalid`);
+      local.push(await localBuildRelease(bundle, mod));
+    }
+    const readLocal = (mod: InstalledMod) => {
+      if (!snapshot) throw new Error("installed snapshot unavailable");
+      if (!allowUntrusted && !localModIds.includes(mod.id)) throw new Error(`${mod.id}: installed locally; uncheck it to remove it, select a marketplace release to replace it, or enable untrusted mods in Developer settings`);
+      return this.localRelease(snapshot, mod);
+    };
+    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal);
+    if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
+    const bootStart = !!(await goggles.status())?.armed;
+    if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
+    return { snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,
+      trustedIds: [...trustedIds], bundleRevision };
+  }
+
+  private async liveBundle(): Promise<Response> {
+    const response = await fetch((asset as (p: string) => string)("__tg_live/bundle"), { cache: "no-store" });
+    if (!response.ok) throw new Error(await response.text());
+    return response;
+  }
+
+  private async checkLocalRevision(preview: MarketplacePreview): Promise<void> {
+    if (!preview.bundleRevision) return;
+    const response = await this.liveBundle();
+    const revision = response.headers.get("x-tg-revision");
+    await response.body?.cancel();
+    if (revision !== preview.bundleRevision)
+      throw new Error("local mods changed; preview the plan again");
+  }
+
   /** Install (or update) the mods and start them. Boot start stays as it is: an armed one
    *  stays armed; it is never switched on here (that is its own switch on the overview).
    *  `ram`: a try, gone after the goggles restart. */
-  install = (mods: string[], opts: { ram: boolean; downgrade?: boolean }) => {
+  install = (mods: string[], opts: { ram: boolean; downgrade?: boolean; marketplace?: MarketplacePreview }) => {
     const update = !!this.status?.installed && !opts.ram;
     return this.guard(opts.ram ? "Trying" : opts.downgrade ? "Downgrading" : update ? "Updating" : "Installing", () => this.withAdb(async () => {
       const fw = this.fw ?? firmwareInfo(null);
       if (fw.status !== "supported" && !this.fwAccepted && !(await this.askFirmware(fw, "install"))) return;
-      const bundle = await this.loadBundle();
+      let snapshot = await readInstalledMods(this.dev!);
+      const confirmed = opts.marketplace;
+      // a persistent install made from a reviewed plan ends the temporary install as its first step
+      const endsTry = !opts.ram && !!snapshot?.ram;
+      if (endsTry && !confirmed?.snapshot?.ram)
+        throw new Error("preview the plan first: installing persistently ends the temporary install");
+      if (confirmed?.downgrade && (!this.devMode || !opts.downgrade))
+        throw new Error("platform downgrades require Developer mode and an explicit downgrade confirmation");
+      if (confirmed?.localBuild && (!opts.ram || !localModIds.length)) throw new Error("local previews are only valid for temporary installs");
+      if (confirmed?.localBuild) await this.checkLocalRevision(confirmed);
+      if (confirmed) {
+        if (JSON.stringify(snapshot) !== JSON.stringify(confirmed.snapshot))
+          throw new Error("installed set changed; preview the marketplace plan again");
+        if (!!(await tgdStatus(this.dev!))?.armed !== confirmed.bootStart)
+          throw new Error("boot start changed; preview the marketplace plan again");
+        const selected = confirmed.prepared.plan.mods.filter((mod) => !isCore(mod.manifest.id)).map((mod) => mod.manifest.id);
+        if (JSON.stringify(mods) !== JSON.stringify(selected)) throw new Error("selection changed; preview the plan again");
+      } else if (snapshot?.mods.length) {
+        throw new Error("installed mods require an explicit marketplace preview; open Add or remove mods");
+      }
+      const bundle = confirmed?.prepared.bundle ?? await this.loadBundle();
+      if (endsTry) {
+        this.log("ending the temporary install");
+        const left = await tgd(this.dev!, "leave-ram");
+        if (!left.ok) throw new Error(left.error);
+        snapshot = await readInstalledMods(this.dev!);
+      }
       this.op = {
         kind: opts.ram ? "try" : opts.downgrade ? "downgrade" : update ? "update" : "install",
         title: opts.ram ? "Trying the mods" : opts.downgrade ? `Downgrading to ${bundle.meta.version}` : update ? `Updating to ${bundle.meta.version}` : "Installing tinkerglass",
@@ -588,8 +782,15 @@ class App {
       this.screen = "working";
       const s = this.session();
       try {
-        const res = await install(this.dev!, bundle, { mods, bootStart: !!this.status?.armed && !opts.ram }, {
+        const res = await install(this.dev!, bundle, { mods, bootStart: (confirmed?.bootStart ?? !!this.status?.armed) && !opts.ram }, {
           firmware: fw, target: opts.ram ? "ram" : "vendor", log: this.log, replaceNatartos: true,
+          preflight: async () => {
+            if (confirmed?.localBuild) await this.checkLocalRevision(confirmed);
+            if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(this.dev!)))
+              throw new Error("installed set changed before installation");
+            if (confirmed && !!(await tgdStatus(this.dev!))?.armed !== confirmed.bootStart)
+              throw new Error("boot start changed before installation");
+          },
           // the session was stopped (no in-place switch): its stock UI settles from here
           stopped: () => { if (this.progress) this.progress.stoppedAt = Date.now(); },
           step: (st) => {
@@ -657,6 +858,14 @@ class App {
 
   stop = () => this.guard("Stopping", () => this.withAdb(async (dev) => {
     const r = await tgd(dev, "stop");
+    if (!r.ok) throw new Error(r.error);
+    this.status = await new AdbGoggles(dev).status();
+  }));
+
+  /** End a temporary install now, as a restart would: the stock UI is back and the version on
+   *  /vendor (if any) is current again. */
+  endTry = () => this.guard("Ending the try", () => this.withAdb(async (dev) => {
+    const r = await tgd(dev, "leave-ram");
     if (!r.ok) throw new Error(r.error);
     this.status = await new AdbGoggles(dev).status();
   }));
@@ -752,7 +961,14 @@ class App {
 
   private bootStartNow = (on: boolean) => this.guard(on ? "Turning on start at power-on" : "Turning off start at power-on", async () => {
     // an install from before boot.rc was always installed: reinstall once, then arm
-    if (on && !this.status?.boot_start_installed) await this.install(this.selection(), { ram: false });
+    if (on && !this.status?.boot_start_installed) {
+      if (this.status?.mods?.some((mod) => mod.kind !== "core")) {
+        this.screen = "install";
+        throw new Error("preview and install the current mod set before enabling boot start");
+      }
+      await this.install(this.selection(), { ram: false });
+      if (this.error) throw new Error(this.error);
+    }
     await this.withAdb(async (dev) => {
       await setBootStart(dev, on);
       this.status = await new AdbGoggles(dev).status();

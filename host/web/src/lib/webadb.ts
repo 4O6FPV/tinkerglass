@@ -127,17 +127,20 @@ export class WebAdbDevice implements Device {
     }
   }
 
-  async pull(path: string): Promise<Uint8Array> {
+  async pull(path: string, max = Infinity): Promise<Uint8Array> {
     const sync = await this.adb.sync();
     try {
       const reader = sync.read(path).getReader();
       const parts: Uint8Array[] = [];
+      let size = 0;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        size += value.length;
+        if (size > max) throw new Error("file exceeds size limit");
         parts.push(value);
       }
-      const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+      const out = new Uint8Array(size);
       let o = 0;
       for (const p of parts) { out.set(p, o); o += p.length; }
       return out;

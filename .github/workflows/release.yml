@@ -25,7 +25,7 @@ jobs:
       - run: pnpm test
       - name: Version matches the tag
         run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
-      - run: ./tg dev build --no-cache
+      - run: ./tg dev build --core-only --no-cache
       # the zip's name and its bundle.json (what the app and the goggles read) carry the tag's version
       - name: Bundle version matches the tag
         run: |
@@ -37,6 +37,8 @@ jobs:
           fi
       # the site embeds the plain device bundle; the release zip then adds the site, a local server and a README to it
       - run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)" && node host/release/pack-release.mjs out/tinkerglass-*.zip
+        env:
+          VITE_TG_MOD_PROXY: ${{ vars.MOD_PROXY_URL }}
       # Build provenance: links each release file to this commit and workflow run; anyone can check
       # a download with `gh attestation verify <file> -R <owner>/<repo>`. No signing keys to keep.
       # Private repositories need Enterprise Cloud; attestation failure blocks publication.

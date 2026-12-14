@@ -6,17 +6,138 @@
 // origin, so a PR never shares them with your own dev server).
 // The app talks to the public mod proxy unless --local-proxy starts one with
 // the dev server (host/cli/src/proxy-dev.ts).
-import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, normalize, sep } from "node:path";
+import { extname, join, normalize, relative, sep } from "node:path";
+import { promisify } from "node:util";
+import { readBundle } from "../../core/src/bundle.ts";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
-import { build, findNdk } from "./build.ts";
+import { isCore } from "../../core/src/mod/manifest.ts";
+import { build, findNdk, localBuildModDirs, selectBuildMods } from "./build.ts";
+import { watchLocalMods } from "./local-watch.ts";
 import { proxyOptions } from "./proxy-options.ts";
 import { ROOT, register, type Args } from "./registry.ts";
 
 const WEB = join(ROOT, "host/web");
+
+export function selectedLocalMods(root: string) {
+  const localDirs = new Set(localBuildModDirs(root));
+  return selectBuildMods(root, {}).filter(({ dir }) => localDirs.has(dir))
+    .map((mod) => ({ ...mod, directory: relative(join(root, "mods-external"), mod.dir) }));
+}
+
+export function devServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...env, NODE_ENV: "development" };
+}
+
+export function launchVite(env: NodeJS.ProcessEnv): ChildProcess {
+  const vite = join(ROOT, "node_modules/vite/bin/vite.js");
+  return spawn(process.execPath, [vite, "dev", "--open", "/app/"], { cwd: WEB, env, stdio: "inherit" });
+}
+
+async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: string) => void, experimental: boolean): Promise<number> {
+  const updateLocalIds = () => {
+    const mods = selectedLocalMods(ROOT);
+    env.VITE_TG_LOCAL_MODS = JSON.stringify(mods.map(({ manifest, directory }) => ({ id: manifest.id, directory })));
+    env.TG_LIVE_PANEL_MODS = JSON.stringify(mods.map(({ manifest, dir }) => ({ id: manifest.id, dir, panel: manifest.web?.panel })));
+  };
+  updateLocalIds();
+  const tmp = mkdtempSync(join(tmpdir(), "tg-local-mods-"));
+  env.TG_LIVE_BUNDLE_DIR = tmp;
+  writeFileSync(join(tmp, "changed"), "initial");
+  writeFileSync(join(tmp, "ready"), "initial");
+  copyFileSync(join(WEB, "static/bundle/tinkerglass.zip"), join(tmp, "bundle.zip"));
+  const controller = new AbortController();
+  const vite = join(ROOT, "node_modules/vite/bin/vite.js");
+  let stopping = false, restarting = false;
+  let child = launchVite(env);
+  let active: Promise<void> = Promise.resolve();
+  let finish: (code: number) => void = () => { };
+  const ended = new Promise<number>((resolve) => { finish = resolve; });
+  const monitor = () => {
+    child.once("error", (error) => { out(`dev server failed: ${error.message}`); finish(1); });
+    child.once("exit", (code) => { if (!restarting && !stopping) finish(code ?? 1); });
+  };
+  monitor();
+  let closeWatch: () => void;
+  try {
+    closeWatch = watchLocalMods(dirs, (webOnly) => {
+      active = (async () => {
+        const revision = readFileSync(join(tmp, "changed"), "utf8");
+        out("local mod changed; rebuilding…");
+        try {
+          const { stdout } = await promisify(execFile)(process.execPath, [
+            ...process.execArgv, join(ROOT, "host/cli/src/main.ts"), "dev", "build", "--json", `--out=${tmp}`,
+            ...(experimental ? ["--experimental"] : []),
+          ], { cwd: ROOT, env, signal: controller.signal, maxBuffer: 2 * 1024 * 1024 });
+          const result = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as { ok?: boolean; zip?: string; error?: string };
+          if (!result.ok || !result.zip) throw new Error(result.error ?? "local mod build returned no bundle");
+          updateLocalIds();
+          if (stopping) return;
+          if (webOnly) {
+            copyFileSync(join(ROOT, result.zip), join(tmp, "bundle.zip"));
+            writeFileSync(join(tmp, "ready"), revision);
+            out("local mod bundle rebuilt; preview again to use it");
+            return;
+          }
+          restarting = true;
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = once(child, "exit");
+            if (!child.kill("SIGTERM")) throw new Error("could not stop dev server for reload");
+            await exited;
+          }
+          if (stopping) return;
+          copyFileSync(join(ROOT, result.zip), join(WEB, "static/bundle/tinkerglass.zip"));
+          copyFileSync(join(ROOT, result.zip), join(tmp, "bundle.zip"));
+          writeFileSync(join(tmp, "ready"), revision);
+          child = spawn(process.execPath, [vite, "dev"], { cwd: WEB, env, stdio: "inherit" });
+          restarting = false;
+          monitor();
+          out("local mod bundle rebuilt; reload the app to use it");
+        } catch (error) {
+          if (!stopping) {
+            const e = error as Error & { stdout?: string; stderr?: string };
+            writeFileSync(join(tmp, "failure"), JSON.stringify({ revision, message: e.stdout?.trim() || e.stderr?.trim() || e.message }));
+          }
+          throw error;
+        }
+      })();
+      return active;
+    }, (error) => {
+      if (!stopping) {
+        const e = error as Error & { stdout?: string; stderr?: string };
+        out(`local mod rebuild/watch failed: ${e.stdout?.trim() || e.stderr?.trim() || e.message}`);
+        if (restarting) finish(1);
+      }
+    }, (error) => {
+      out(`local mod watcher failed: ${error instanceof Error ? error.message : String(error)}`);
+      finish(1);
+    });
+  } catch (error) {
+    child.kill("SIGTERM");
+    rmSync(tmp, { recursive: true, force: true });
+    throw error;
+  }
+  const interrupt = () => finish(0);
+  process.once("SIGINT", interrupt);
+  process.once("SIGTERM", interrupt);
+  try { return await ended; }
+  finally {
+    stopping = true;
+    closeWatch();
+    controller.abort();
+    const exited = child.exitCode === null && child.signalCode === null ? once(child, "exit") : null;
+    if (exited) child.kill("SIGTERM");
+    await active.catch(() => { });
+    if (exited) await exited;
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
 /** Download the "bundle" artifact of the successful CI run for a commit. */
 export function ciBundle(sha: string, repo: string[] = []): string {
@@ -51,19 +172,24 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
-/** Minimal static server for a prerendered SvelteKit site (dir/index.html, dir/app/index.html, …). */
-function serveStatic(dir: string, port: number): Promise<number> {
+/** Minimal static server for a prerendered SvelteKit site. */
+export function staticServer(dir: string) {
   const root = normalize(dir + sep);
-  const server = createServer((req, res) => {
+  return createServer((req, res) => {
     const url = decodeURIComponent((req.url ?? "/").split("?")[0]);
     let p = normalize(join(root, url));
     if (!p.startsWith(root)) { res.writeHead(403).end(); return; }
     if (existsSync(p) && statSync(p).isDirectory()) p = join(p, "index.html");
     if (!existsSync(p) && existsSync(`${p}.html`)) p = `${p}.html`;
+    if (!existsSync(p) && /^\/mod\/(?:local(?:\/[^/]+)?|installed\/[^/]+|[^/]*\.[^/]+\/[^/]+\/[^/]+(?:\/[^/]+)?)\/?$/.test(url)) p = join(root, "fallback.html");
     if (!existsSync(p)) { res.writeHead(404).end("not found"); return; }
     res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream", "cache-control": "no-store" });
     res.end(readFileSync(p));
   });
+}
+
+function serveStatic(dir: string, port: number): Promise<number> {
+  const server = staticServer(dir);
   return new Promise((resolve) => {
     server.listen(port, "127.0.0.1");
     process.on("SIGINT", () => { server.close(); resolve(0); });
@@ -91,8 +217,15 @@ register("web", {
   summary: "start the web app with this tree's mods (--build: static site; --pr=<n>: a pull request's CI site, local); the app uses the public mod proxy, or with --local-proxy one the dev server runs",
   usage: "tg web [--bundle=zip] [--build] [--base=/path] [--experimental] [--pr=<n> [--repo=owner/name]] [--local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]]",
   run: async (a, out) => {
-    const env = { ...process.env };
+    let env = { ...process.env };
     setProxyEnv(a, env);
+    const staticBuild = a.flags.has("build");
+    const modsRoot = join(ROOT, "mods-external");
+    const ndk = !!findNdk();
+    const found = staticBuild || a.flags.has("bundle") || a.flags.has("pr") ? [] : localBuildModDirs(ROOT);
+    if (found.length && !ndk) out("no Android NDK: local mods in ./mods-external are not built");
+    const localMods = ndk ? found : [];
+    const dirs = localMods.length ? [modsRoot] : [];
     const pr = typeof a.flags.get("pr") === "string" ? String(a.flags.get("pr")) : "";
     if (pr) {
       if (!/^\d+$/.test(pr)) throw new Error("usage: tg web --pr=<number>");
@@ -106,15 +239,19 @@ register("web", {
     }
     let zip = typeof a.flags.get("bundle") === "string" ? String(a.flags.get("bundle")) : "";
     if (!zip) {
-      if (findNdk()) {
+      if (ndk) {
         out("building the mods…");
-        const experimental = a.flags.has("experimental");
-        zip = join(ROOT, (await build(ROOT, { experimental, log: a.json ? undefined : (s) => out(`  ${s}`) })).zip);
+        zip = join(ROOT, (await build(ROOT, { coreOnly: staticBuild, experimental: a.flags.has("experimental"), log: a.json ? undefined : (s) => out(`  ${s}`) })).zip);
       } else {
         const sha = execFileSync("git", ["-C", ROOT, "rev-parse", "HEAD"]).toString().trim();
         out(`no Android NDK: using the CI bundle of ${sha.slice(0, 8)}…`);
         zip = ciBundle(sha);
       }
+    }
+    if (staticBuild) {
+      const bundle = await readBundle(new Uint8Array(readFileSync(zip)), "local");
+      if (bundle.meta.mods.some(({ manifest }) => !isCore(manifest.id)))
+        throw new Error("static sites require a core-only bundle; build one with ./tg dev build --core-only");
     }
     mkdirSync(join(WEB, "static/bundle"), { recursive: true });
     copyFileSync(zip, join(WEB, "static/bundle/tinkerglass.zip"));
@@ -123,14 +260,19 @@ register("web", {
     if (typeof a.flags.get("source-pr") === "string") { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = String(a.flags.get("source-pr")); }
     // vite's own entry through this Node (node_modules/.bin/vite is a shell script, vite.cmd on Windows)
     const vite = [join(ROOT, "node_modules/vite/bin/vite.js")];
-    if (a.flags.has("build")) {
+    if (staticBuild) {
       rmSync(join(WEB, "build"), { recursive: true, force: true });
       execFileSync(process.execPath, [...vite, "build"], { cwd: WEB, env, stdio: a.json ? "ignore" : "inherit" });
       out("static site in host/web/build", { ok: true, dir: "host/web/build" });
       return 0;
     }
+    env = devServerEnv(env);
     out("starting http://localhost:5173/app/ (WebUSB works on localhost); Ctrl-C to stop");
-    const p = spawn(process.execPath, [...vite, "dev", "--open", "/app/"], { cwd: WEB, env, stdio: "inherit" });
-    return await new Promise<number>((res) => p.on("exit", (code) => res(code ?? 0)));
+    if (localMods.length && !a.flags.has("bundle")) return await serveLocalMods(dirs, env, (s) => out(s), a.flags.has("experimental"));
+    const p = launchVite(env);
+    return await new Promise<number>((res) => {
+      p.once("error", (error) => { out(`dev server failed: ${error.message}`); res(1); });
+      p.once("exit", (code, signal) => res(code ?? (signal === "SIGINT" ? 0 : 1)));
+    });
   },
 });

@@ -12,15 +12,15 @@ static field_t f;
 static scaler_t s;
 static uint32_t argb[FIELD_H * FIELD_W];
 #define STRIDE 2048
-static int width;                       /* the picture's: PIC_W, then PIC_WIDE */
+static int width, height;               /* the picture's: PIC_W x PIC_H, PIC_WIDE x PIC_H, PIC_2X_W x PIC_2X_H */
 static uint8_t out[STRIDE * PIC_H * 3 / 2];
 #define Y(row, x)  out[(row) * STRIDE + (x)]
-#define UV(row, x) out[(PIC_H + (row)) * STRIDE + (x)]
+#define UV(row, x) out[(height + (row)) * STRIDE + (x)]
 
 static void scale(void) {
     picture_begin(&s, &f);
     picture_across(&s, &f, 0, f.h);
-    picture_down(&s, &f, out, out + STRIDE * PIC_H, STRIDE, 0, PIC_H);
+    picture_down(&s, &f, out, out + STRIDE * height, STRIDE, 0, height);
 }
 static void fill(uint32_t c) { for (int i = 0; i < FIELD_H * FIELD_W; i++) argb[i] = c; }
 
@@ -59,11 +59,12 @@ static void bursts(void) {
     CHECK(white() == 240, "and then all of it: %d", white());
 }
 
-/* Every pixel across by the rule itself: the cubic filter at the pixel's place, the edges repeated */
+/* Every pixel across by the rule itself: 2x pixel doubling for Native 2x, cubic filter elsewhere */
 static void across_by_rule(void) {
     int bad = 0;
     for (int p = 0; p < 3; p++) for (int l = 0; l < f.h; l++) for (int x = 0, out_w = p ? width / 2 : width, in = p ? FIELD_W / 2 : FIELD_W; x < out_w; x++) {
         const uint8_t *src = p ? f.c[p - 1][l] : f.y[l];
+        if (width == PIC_2X_W) { bad += s.across[p][l * width + x] != src[x / 2]; continue; }
         const double at = (x + 0.5) * in / out_w - 0.5;
         const int x0 = (int)floor(at);
         const taps_t t = cubic(at - x0);
@@ -76,10 +77,11 @@ static void across_by_rule(void) {
 
 /* want: the checksum of the pictures below. In 4:3 it is that of the scaler before it had a second width; a change of the filter or of the
  * text's rule on purpose changes both */
-static void pictures(int w, uint32_t want_sum) {
+static void pictures(int w, int h_out, uint32_t want_sum) {
     uint32_t sum = 2166136261u;
     width = w;
-    picture_init(w);
+    height = h_out;
+    picture_init(w, h_out);
     memset(&s, 0, sizeof s);
 
     static const struct { uint32_t c; int y, u, v; } flat[] = {
@@ -88,8 +90,8 @@ static void pictures(int w, uint32_t want_sum) {
     for (unsigned i = 0; i < sizeof flat / sizeof *flat; i++) {
         fill(flat[i].c); f.h = 240; field_lines_from_argb(&f, argb, 0, 240); f.lower = i & 1; scale();
         int ok = 1;
-        for (int r = 0; r < PIC_H; r++) for (int x = 0; x < width; x++) ok &= abs(Y(r, x) - flat[i].y) <= 1;
-        for (int r = 0; r < PIC_H / 2; r++) for (int x = 0; x < width; x += 2)
+        for (int r = 0; r < height; r++) for (int x = 0; x < width; x++) ok &= abs(Y(r, x) - flat[i].y) <= 1;
+        for (int r = 0; r < height / 2; r++) for (int x = 0; x < width; x += 2)
             ok &= abs(UV(r, x) - flat[i].u) <= 1 && abs(UV(r, x + 1) - flat[i].v) <= 1;
         CHECK(ok, "flat %08x: got %d %d %d", flat[i].c, Y(500, 700), UV(250, 700), UV(250, 701));
     }
@@ -109,7 +111,7 @@ static void pictures(int w, uint32_t want_sum) {
         picture_begin(&g, &all);
         g.osd = v >> 2 & 1;
         picture_across(&g, &all, 0, all.h);
-        picture_down(&g, &all, want, want + STRIDE * PIC_H, STRIDE, 0, PIC_H);
+        picture_down(&g, &all, want, want + STRIDE * height, STRIDE, 0, height);
         f = all;
         memset(f.y, 0x77, sizeof f.y); memset(f.c, 0x77, sizeof f.c);
         memset(&g, 0x77, sizeof g);
@@ -124,13 +126,13 @@ static void pictures(int w, uint32_t want_sum) {
             for (int p = 0; p < 2; p++) memcpy(f.c[p][l], all.c[p][l], (size_t)(e - l) * FIELD_W / 2);
             picture_across(&g, &f, l, e);
             const int r = picture_ready(&g, &f, rows, e);
-            if (r > rows) picture_down(&g, &f, got, got + STRIDE * PIC_H, STRIDE, rows, r);
+            if (r > rows) picture_down(&g, &f, got, got + STRIDE * height, STRIDE, rows, r);
             rows = r;
-            if (e < f.h && e - rows * f.h / PIC_H > 3) waits++;
+            if (e < f.h && e - rows * f.h / height > 3) waits++;
         }
-        CHECK(rows == PIC_H && !waits, "%d lines, lower %d: %d rows, %d times more than 3 lines behind", f.h, f.lower, rows, waits);
+        CHECK(rows == height && !waits, "%d lines, lower %d: %d rows, %d times more than 3 lines behind", f.h, f.lower, rows, waits);
         int bad = 0;
-        for (int r = 0; r < PIC_H * 3 / 2; r++) bad += memcmp(want + r * STRIDE, got + r * STRIDE, width) != 0;
+        for (int r = 0; r < height * 3 / 2; r++) bad += memcmp(want + r * STRIDE, got + r * STRIDE, width) != 0;
         CHECK(!bad, "%d lines, lower %d, text %d: %d rows differ", f.h, f.lower, g.osd, bad);
     }
 
@@ -142,10 +144,10 @@ static void pictures(int w, uint32_t want_sum) {
             for (int l = 0; l < h; l++) memset(f.y[l], 16 + (2 * l + lower) * 200 / (2 * h), FIELD_W);
             memset(f.c, 128, sizeof f.c);
             scale();
-            for (int r = 0; r < PIC_H; r++) at[lower][r] = Y(r, 720);
+            for (int r = 0; r < height; r++) at[lower][r] = Y(r, 720);
         }
         int worst = 0;
-        for (int r = 12; r < PIC_H - 12; r++) { int d = abs(at[0][r] - at[1][r]); if (d > worst) worst = d; }
+        for (int r = 12; r < height - 12; r++) { int d = abs(at[0][r] - at[1][r]); if (d > worst) worst = d; }
         CHECK(worst <= 1, "h=%d: the fields differ by %d", h, worst);
     }
 
@@ -161,25 +163,26 @@ static void pictures(int w, uint32_t want_sum) {
         picture_begin(&s, &f);
         s.osd = text ? OSD_SURE : -OSD_SURE;
         picture_across(&s, &f, 0, h);
-        across_by_rule();
-        picture_down(&s, &f, out, out + STRIDE * PIC_H, STRIDE, 0, PIC_H);
+        if (width != PIC_2X_W) across_by_rule();
+        picture_down(&s, &f, out, out + STRIDE * height, STRIDE, 0, height);
         int ok = 1;
-        for (int r = 0; r < PIC_H * 3 / 2; r++) for (int x = width; x < STRIDE; x++) ok &= out[r * STRIDE + x] == 7;
+        for (int r = 0; r < height * 3 / 2; r++) for (int x = width; x < STRIDE; x++) ok &= out[r * STRIDE + x] == 7;
         CHECK(ok, "wrote outside the picture");
-        for (int r = 0; r < PIC_H * 3 / 2; r++) for (int x = 0; x < width; x++) sum = (sum ^ out[r * STRIDE + x]) * 16777619u;
+        for (int r = 0; r < height * 3 / 2; r++) for (int x = 0; x < width; x++) sum = (sum ^ out[r * STRIDE + x]) * 16777619u;
     }
-    CHECK(sum == want_sum, "%d wide: checksum %08x, not %08x", width, sum, want_sum);
+    CHECK(sum == want_sum, "%dx%d: checksum %08x, not %08x", width, height, sum, want_sum);
 
     struct timespec a, b;
     clock_gettime(CLOCK_MONOTONIC, &a);
     for (int i = 0; i < 50; i++) { f.h = 240; field_lines_from_argb(&f, argb, 0, 240); scale(); }
     clock_gettime(CLOCK_MONOTONIC, &b);
-    fprintf(stderr, "%d wide: %.2f ms per field\n", width, ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / 50);
+    fprintf(stderr, "%dx%d: %.2f ms per field\n", width, height, ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / 50);
 }
 
 int main(void) {
-    pictures(PIC_W, 0xfab9dd1du);
-    pictures(PIC_WIDE, 0xdc6c90a7u);
+    pictures(PIC_W, PIC_H, 0xfab9dd1du);
+    pictures(PIC_WIDE, PIC_H, 0xdc6c90a7u);
+    pictures(PIC_2X_W, PIC_2X_H, 0x17661987u);
 
     /* Field order */
     parity_t p = { 0 };

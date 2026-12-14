@@ -9,7 +9,9 @@
 #define FIELD_H  288            /* PAL; NTSC has 240 lines */
 #define PIC_W    1440           /* 4:3 on the 1920x1080 panel */
 #define PIC_WIDE 1920           /* 16:9, from a camera that squeezes it into the same signal */
+#define PIC_2X_W 1280           /* Native 2x: exact 2x width (640 -> 1280), 4:3 */
 #define PIC_H    1080
+#define PIC_2X_H 960            /* Native 2x: exact 2x NTSC height (480 -> 960), centred */
 
 /* One field as the decoder drew it, before scaling. */
 typedef struct {
@@ -28,8 +30,8 @@ typedef struct {
 typedef struct { int alternating, constant; unsigned n; } parity_t;
 int parity_next(parity_t *p, float vsync_line_fraction);
 
-/* The picture's width for this run, PIC_W or PIC_WIDE; before anything else here */
-void picture_init(int width);
+/* The picture's size for this run, e.g. PIC_W x PIC_H, PIC_WIDE x PIC_H, or PIC_2X_W x PIC_2X_H; before anything else here */
+void picture_init(int width, int height);
 /* Lines [line0, line1) of the decoder's picture (f->h is set) */
 void field_lines_from_argb(field_t *f, const uint32_t *argb, int line0, int line1);
 
@@ -66,7 +68,7 @@ typedef struct {
     uint8_t text[FIELD_H][PIC_WIDE / OSD_BLOCK];
     uint16_t white[2][FIELD_H];             /* per line: this field's and the one before */
     int h, lower, osd;                      /* osd > 0: the rule applies */
-    int taps_h;                             /* field height the tables below are for */
+    int taps_h, taps_out_h;                 /* field and picture heights the tables below are for */
     row_tap_t luma[2][PIC_H], text_taps[2][PIC_H], chroma[2][PIC_H / 2];  /* by lower */
     int16_t need[2][2][PIC_H / 2];          /* [lower][osd > 0][row / 2]: picture_ready's lowest line */
 } scaler_t;                                 /* one per thread of use */

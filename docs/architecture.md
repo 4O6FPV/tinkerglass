@@ -6,7 +6,7 @@ share one contract ([`contract/`](../contract)):
 | Part | Where it runs | Language | Directory |
 |---|---|---|---|
 | runtime: `tgd`, loader, core services | goggles | C (Android NDK, bionic, API 28) | [`device/`](../device) |
-| mods | goggles (+ optional first-party web panel) | C | [`mods/`](../mods) |
+| mods | goggles (+ optional sandboxed web panel) | C | separate Git repositories |
 | host core + `tg` dev CLI | browser and Node | TypeScript | [`host/core`](../host/core), [`host/cli`](../host/cli) |
 | web app | browser (static site) | SvelteKit | [`host/web`](../host/web) |
 
@@ -87,7 +87,7 @@ started it. Which domain a part runs in depends on who started `tgd`:
 | Part | Process | Started by | Domain at boot start | Domain in a host session |
 |---|---|---|---|---|
 | boot trigger (the fixed command line) | `sh -c` under DJI's `upgrade_test` | `start_dji_system.sh` → `product_config.sh` → `start_upgrade_test.sh -r` → `upgrade_test load_cmd` → `system()` | `start_dji_system` | — |
-| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, RAM try, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
+| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, temporary install, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
 | `tgd status`, `commit`, `arm`, … | short-lived `tgd` | the ADB shell | — | `su` |
 | modded UI | `dji_glasses` (DJI's binary), child of `tgd` | `tgd` (fork, exec with `LD_PRELOAD`) | `dji_services` | `dji_services` |
 | loader, `core.display`, `core.menu`, mod libraries (`background`, `sounds`) | inside that `dji_glasses` | `LD_PRELOAD` (loader first) | same as the UI | same as the UI |
@@ -354,7 +354,7 @@ everything in adbd's cgroup, setsid children of an ADB shell and a session start
 included (the first try, from a detached child, left USB unbound and the goggles dark). The
 service switches about 3 s after tgd answered, which ends the host's ADB connection. The goggles come back as the same USB device (same VID/PID; only bcdDevice and the
 interfaces differ), so the browser's access carries over and the page reconnects over the
-control link by itself. The mode then lasts until the goggles restart. A RAM try has no
+control link by itself. The mode then lasts until the goggles restart. A temporary install has no
 `boot.rc`, so it cannot switch. The interfaces:
 
 | Interface | Function | Use |

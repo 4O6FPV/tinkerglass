@@ -27,8 +27,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: ./tg dev build --no-cache
+      - run: ./tg dev build --core-only --no-cache
       - run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)"
+        env:
+          VITE_TG_MOD_PROXY: ${{ vars.MOD_PROXY_URL }}
       # the bundle the site serves carries the release's version (the tag's, or package.json's when run by hand)
       - name: Bundle version is the release's
         run: |

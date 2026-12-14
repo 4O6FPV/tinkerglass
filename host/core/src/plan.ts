@@ -91,6 +91,12 @@ export interface Plan {
   bootStart: boolean;       // arm boot start after the install
 }
 
+// tgd reserves the remaining tmpfs space for staging and rollback.
+export function fitsRamInstall(plan: Pick<Plan, "files">): boolean {
+  return plan.files.reduce((sum, file) => sum + file.data.length, 0) <= Math.floor(device.limits.ram_bytes / 3);
+}
+
+/** One line per menu entry: id, priority, label, subtitle, icon, run, args. */
 export function menuText(mods: BundleMod[]): string {
   const clean = (s: string) => s.replace(/[\t\r\n]/g, " ").trim();
   const rows: { prio: number; line: string }[] = [];
@@ -201,6 +207,8 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
     path: device.files.settings, data: settings,
     entry: { path: device.files.settings, sha256: await sha256Hex(settings), size: settings.length, mode: "0644", label: "file" },
   });
+  if (files.length > device.limits.max_files) throw new Error("install exceeds device file limit");
+  if (files.some((f) => f.path.length > device.limits.max_path)) throw new Error("install path exceeds device limit");
   files.sort((a, b) => a.path.localeCompare(b.path));
 
   const idHash = await sha256Hex(new TextEncoder().encode(files.map((f) => `${f.path} ${f.entry.sha256}\n`).join("")));
@@ -267,6 +275,14 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/** Find platform updates without treating independently installed mods as removals. */
+export function platformUpdateFor(
+  installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] },
+  bundle: Bundle,
+): Update | null {
+  return updateFor({ ...installed, mods: installed.mods?.filter((mod) => mod.kind === "core") }, bundle);
+}
+
 /** What installing `bundle` over the installed version changes, and whether that goes back to an
  * older tinkerglass version, an older mod or an older core module. Null when nothing differs. */
 function diffInstalled(
@@ -321,4 +337,12 @@ export function downgradeFor(
 ): Update | null {
   const d = diffInstalled(installed, bundle);
   return d?.older ? d.change : null;
+}
+
+/** Find platform downgrades without treating independently installed mods as removals. */
+export function platformDowngradeFor(
+  installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] },
+  bundle: Bundle,
+): Update | null {
+  return downgradeFor({ ...installed, mods: installed.mods?.filter((mod) => mod.kind === "core") }, bundle);
 }

@@ -6,7 +6,7 @@ import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
-import { makePlan, type Plan, type Selection } from "./plan.ts";
+import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
 import { requirePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
@@ -25,6 +25,8 @@ export interface InstallOpts {
   /** the one-time natartos migration: look for natartos and its leftovers, remove them with a
    *  real install (the web app always; `tg` only with --replace-natartos) */
   replaceNatartos?: boolean;
+  /** Recheck a confirmed installed snapshot before changing device state. */
+  preflight?: () => Promise<void>;
   /** a running session was stopped (the stock UI is back and must settle before the mods
    *  start again); not called when the session switches to the new version in place */
   stopped?: () => void;
@@ -175,8 +177,11 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
+  if (ram && !fitsRamInstall(plan))
+    throw new Error("install exceeds RAM size limit");
   for (const w of plan.warnings) log(`warning: ${w}`);
   requirePermissive(dev);
+  await opts.preflight?.();
   const legacy = opts.replaceNatartos ? await detectLegacy(dev) : null;
   // natartos never starts by itself (no init script); a running one was started from a shell
   if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
@@ -429,7 +434,7 @@ export async function setBootMode(dev: Device, mode: BootMode) {
   requirePermissive(dev);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
-  if (mode === "on" && s?.ram) throw new Error("a RAM try is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
+  if (mode === "on" && s?.ram) throw new Error("a temporary install is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
   const never = s?.disabled !== false;   // unknown: lift it anyway (a no-op when it is off)
   if (mode === "off") {
     const r = await tgdOk(dev, "disarm");

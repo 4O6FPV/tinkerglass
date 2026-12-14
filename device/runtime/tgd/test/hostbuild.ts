@@ -54,7 +54,7 @@ trap 'echo "stop pid=$$" >> "$R/link.log"; exit 0' TERM
 while [ -d "$R" ]; do sleep 0.05; done
 `;
 
-// Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | silent | late-crash
+// Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | silent | late-crash | report-then-crash
 // (reports healthy modules, then crashes after a second: fine at the early report, never healthy)
 // | held (modules loaded but no frame drawn until $TG_ROOT/ui.draw exists).
 // On SIGTERM it first runs $TG_ROOT/ui.onstop once (sh), as a writer that publishes on its way out.
@@ -68,6 +68,9 @@ case "$(cat "$R/ui.mode" 2>/dev/null)" in
   crash-in-init) echo "init $R/vendor/tinkerglass/vX/mods/bad/bad.so" > "$RUN/breadcrumb"; kill -SEGV $$ ;;
   silent) ;;
   late-crash) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=10" > "$RUN/health"; sleep 1; kill -SEGV $$ ;;
+  report-then-crash) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=10" > "$RUN/health"
+                     while [ ! -e "$R/ui.crash" ]; do sleep 0.01; done
+                     kill -SEGV $$ ;;
   held) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=0 t=1" > "$RUN/health"
         while [ ! -e "$R/ui.draw" ]; do sleep 0.05; done
         echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=30" > "$RUN/health" ;;

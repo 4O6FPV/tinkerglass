@@ -175,12 +175,17 @@ static void clock_keep(void) {
 
 /* With a clear picture the panel can follow it. Otherwise whole fields, as they are done. */
 static int g_follow;
+static int g_width = PIC_W, g_height = PIC_H;      /* the picture's, set before the HUD starts */
+
+static const char *shape_name(int shape) {
+    return shape == PIC_SHAPE_169 ? "16:9" : shape == PIC_SHAPE_2X ? "Native 2x" : "4:3";
+}
 
 static void show_black(void) {
     screen_buf_t *b = screen_get();
     if (!b) return;
-    memset(b->y, 16, (size_t)b->stride * PIC_H);
-    memset(b->uv, 128, (size_t)b->stride * PIC_H / 2);
+    memset(b->y, 16, (size_t)b->stride * g_height);
+    memset(b->uv, 128, (size_t)b->stride * g_height / 2);
     screen_push(b);
 }
 
@@ -221,12 +226,12 @@ static void *scaler(void *arg) {
             const uint64_t t0 = now_us();
             if (b) {
                 /* a few lines at a time: their scaled copies are still in the cache when used */
-                for (int l = lines; l < have || (state == SHOW && rows < PIC_H);) {
+                for (int l = lines; l < have || (state == SHOW && rows < g_height);) {
                     const int e = l + 8 < have ? l + 8 : have;
                     field_calm(&calm, f, l, e);
                     picture_across(&s, f, l, e);
                     l = e;
-                    const int r = state == SHOW && l >= have ? PIC_H : picture_ready(&s, f, rows, l);
+                    const int r = state == SHOW && l >= have ? g_height : picture_ready(&s, f, rows, l);
                     if (r > rows) {
                         picture_down(&s, f, b->y, b->uv, b->stride, rows, r);
                         if (chase) screen_rows(b, rows, r);
@@ -234,7 +239,7 @@ static void *scaler(void *arg) {
                             const double t = (double)now_us();
                             pthread_mutex_lock(&G.mu);
                             if (G.p.vsync > 0) {
-                                const double w = pace_rows(&G.p, rows, t), all = t + w - (sent - (have - rows * f->h / PIC_H) * (f->h == 288 ? 64.0 : 63.5556));
+                                const double w = pace_rows(&G.p, rows, t), all = t + w - (sent - (have - rows * f->h / g_height) * (f->h == 288 ? 64.0 : 63.5556));
                                 if (chase) {
                                     if (w > pace_period(&G.p) - 2000) G.tears++;
                                     G.n++; G.sum += all; if (all > G.max) G.max = all;
@@ -682,7 +687,6 @@ static int signal_db(int peak, int gain) {
     return (int)lrint(20 * log10((peak < 1 ? 1 : peak) / 2047.0)) - gain - 30;
 }
 
-static int g_width = PIC_W;             /* the picture's, set before the HUD starts */
 static int g_video = 1;                 /* status()'s verdict; atomic */
 
 /* For the HUD's thread, every 200 ms: the lines on time of the last second. Not the fields status() calls clear: a
@@ -843,16 +847,18 @@ int main(int argc, char **argv) {
     if (fast) g_gain = GAIN_FAST_START;
     if (!file) radio_gain(g_gain);
     if (!file && radio_tune(mhz) < 0) { fprintf(stderr, "radio: cannot tune to %d MHz\n", mhz); goto out; }
-    g_width = set.shape_wide ? PIC_WIDE : PIC_W;
-    picture_init(g_width);
+    g_width = set.shape == PIC_SHAPE_169 ? PIC_WIDE : set.shape == PIC_SHAPE_2X ? PIC_2X_W : PIC_W;
+    g_height = set.shape == PIC_SHAPE_2X ? PIC_2X_H : PIC_H;
+    picture_init(g_width, g_height);
     fm_cvbs_init(&D, RADIO_RATE, 1);
     settings_apply(&set, &D.despike, &D.steady_black, &g_calm, &g_lowpass, &D.flywheel, &g_hold_lost);
-    if (screen_open(g_width, PIC_H, still_wanted) < 0) goto out;
+    if (screen_open(g_width, g_height, still_wanted) < 0) goto out;
     show_black();
     int h, v;
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
     clock_read();
     pace_init(&G.p, skew_now(&g_skew));
+    pace_window(&G.p, ((TG_SCREEN_H - g_height) / 2) & ~1, g_height);
     if ((G.on = g_chase && screen_timing(&h, &v) == 0)) { G.p.h = h; G.p.v = v; }
     if (pthread_create(&pa, NULL, pacer, NULL) != 0) goto out;
     pacing = 1;
@@ -868,7 +874,7 @@ int main(int argc, char **argv) {
     __atomic_store_n(&g_mrc4_dc, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? 3 : 2, __ATOMIC_RELAXED);
     g_flags = flags;
     if (!file && g_status) hud_start(hud_sample, TG_PATH_CONFIG "/" SETTINGS_FILE);   /* before first_in_line: not real-time */
-    if (!file && g_status) flight_log("picture starts: %s, %d MHz, %s MHz wide, gain %d, %s", g_name, mhz, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", g_gain, g_width == PIC_WIDE ? "16:9" : "4:3");
+    if (!file && g_status) flight_log("picture starts: %s, %d MHz, %s MHz wide, gain %d, %s", g_name, mhz, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", g_gain, shape_name(set.shape));
     if (!file && g_status && (flags & (IQP_F_COMBINE | IQP_F_FOUR)))
         flight_log("antennas: %s combined%s", (flags & IQP_F_FOUR) ? "all four" : "the best two",
                    (flags & IQP_F_CP_OFFLOAD) ? " (CP offload)" : "");
@@ -915,7 +921,7 @@ int main(int argc, char **argv) {
         if (g_status && t - last >= (g_fields < 60 ? 250000 : 1000000)) {
             status(mhz); clock_keep(); last = t;
             /* the filters change at once; another bandwidth, antennas, shape or offload start again, which the service does */
-            const int wide = set.wide, combine = set.combine, shape_wide = set.shape_wide, cp_off = set.cp_offload;
+            const int wide = set.wide, combine = set.combine, shape = set.shape, cp_off = set.cp_offload;
             if (__atomic_load_n(&g_set_read, __ATOMIC_ACQUIRE)) {
                 set = g_set_next;
                 __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
@@ -923,7 +929,7 @@ int main(int argc, char **argv) {
             }
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
-            if (!file && set.shape_wide != shape_wide) { flight_log("picture shape set to %s: the picture starts again", set.shape_wide ? "16:9" : "4:3"); rc = VIEW_RESTART; break; }
+            if (!file && set.shape != shape) { flight_log("picture shape set to %s: the picture starts again", shape_name(set.shape)); rc = VIEW_RESTART; break; }
             if (!file && !fixed_flags && set.combine != combine) { flight_log("antennas: %s, the picture starts again", set.combine == 2 ? "all four combined" : set.combine ? "two combined" : "the best one"); rc = VIEW_RESTART; break; }
             if (!file && !fixed_flags && set.combine == 2 && set.cp_offload != cp_off) { flight_log("CP offload %s: the picture starts again", set.cp_offload ? "on" : "off"); rc = VIEW_RESTART; break; }
         }

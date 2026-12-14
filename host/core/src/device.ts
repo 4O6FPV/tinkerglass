@@ -15,7 +15,7 @@ export interface Device {
   /** Run a command in the root shell. Never throws for a non-zero exit. */
   sh(cmd: string): Promise<ShellResult>;
   push(path: string, data: Uint8Array, mode?: number): Promise<void>;
-  pull(path: string): Promise<Uint8Array>;
+  pull(path: string, max?: number): Promise<Uint8Array>;
   /** Recorded by selinux.ts `connected`; `permissive` absent (never connected) counts as true,
    *  false without `firmware` means not known (a reconnect that did not finish). */
   firmware?: FirmwareInfo;

@@ -146,13 +146,16 @@ test("proxy admin commands use scoped JWTs and send matching requests", async ()
     assert.equal(requests[3]?.method, "DELETE");
     assert.equal(requests[3]?.url, `/mounted/repos/github.com/owner/repo/-/releases/v1.2.3/mods/example/variants/${sha256}/attestations`);
     verifyScope(3, CACHE_DELETE_SCOPE);
+    await invoke("mod proxy attestation remove", { ...shared, key: keyPath, "log-index": "123" });
+    assert.equal(requests[4]?.url, `/mounted/repos/github.com/owner/repo/-/releases/v1.2.3/mods/example/variants/${sha256}/attestations?log-index=123`);
+    await assert.rejects(invoke("mod proxy attestation remove", { ...shared, key: keyPath, "log-index": "x" }), /--log-index/);
 
     const deleteToken = createAdminToken(privateKey, Date.now(), 300, [CACHE_DELETE_SCOPE]);
     await invoke("mod proxy drop repo", { url, repo: "owner/repo", token: deleteToken });
     await invoke("mod proxy drop release", { url, repo: "owner/repo", tag: "v1.2.3", key: keyPath });
     await invoke("mod proxy drop mod", { url, repo: "owner/repo", tag: "v1.2.3", mod: "example", token: deleteToken });
     await invoke("mod proxy drop variant", { ...shared, key: keyPath });
-    assert.deepEqual(requests.slice(4).map(({ method, url: path }) => [method, path]), [
+    assert.deepEqual(requests.slice(5).map(({ method, url: path }) => [method, path]), [
       ["DELETE", "/mounted/repos/github.com/owner/repo"],
       ["DELETE", "/mounted/repos/github.com/owner/repo/-/releases/v1.2.3"],
       ["DELETE", "/mounted/repos/github.com/owner/repo/-/releases/v1.2.3/mods/example"],
@@ -162,6 +165,7 @@ test("proxy admin commands use scoped JWTs and send matching requests", async ()
     verifyScope(5, CACHE_DELETE_SCOPE);
     verifyScope(6, CACHE_DELETE_SCOPE);
     verifyScope(7, CACHE_DELETE_SCOPE);
+    verifyScope(8, CACHE_DELETE_SCOPE);
 
     const child = spawn(process.execPath, [
       cli, "mod", "proxy", "drop", "repo", `--url=${url}`, `--token=${deleteToken}`,
@@ -174,7 +178,7 @@ test("proxy admin commands use scoped JWTs and send matching requests", async ()
     const [code] = await once(child, "close") as [number | null];
     assert.equal(code, 0, stderr);
     assert.equal(JSON.parse(stdout).ok, true);
-    assert.equal(requests[8]?.url, "/mounted/repos/github.com/owner/repo");
+    assert.equal(requests[9]?.url, "/mounted/repos/github.com/owner/repo");
 
     const destinations: string[] = [];
     globalThis.fetch = async (input) => {
@@ -185,6 +189,8 @@ test("proxy admin commands use scoped JWTs and send matching requests", async ()
     await invoke("mod proxy drop repo", { url: `${origin}//evil/`, repo: "owner/repo", token: deleteToken });
     assert.equal(new URL(destinations[0]).origin, origin);
     assert.equal(new URL(destinations[0]).pathname, "//evil/repos/github.com/owner/repo");
+    await invoke("mod proxy drop repo", { repo: "owner/repo", token: deleteToken });
+    assert.equal(destinations[1], "https://api.tinkerglass.org/repos/github.com/owner/repo");
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

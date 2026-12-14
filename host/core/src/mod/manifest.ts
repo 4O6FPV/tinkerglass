@@ -105,6 +105,19 @@ export type ModMaturity = "stable" | "alpha" | "beta" | "eol";
 /** DJI internal platform ID → SemVer range of the supported official firmware versions. */
 export type ModPlatforms = Record<string, string>;
 
+const MOD_IMAGE_TYPES: Record<string, string> = {
+  avif: "image/avif", gif: "image/gif", jpeg: "image/jpeg", jpg: "image/jpeg",
+  png: "image/png", svg: "image/svg+xml", webp: "image/webp",
+};
+
+export function modImageType(path: string): string | undefined {
+  const filename = path.slice(path.lastIndexOf("/") + 1);
+  const dot = filename.lastIndexOf(".");
+  if (dot < 0) return undefined;
+  const extension = filename.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(MOD_IMAGE_TYPES, extension) ? MOD_IMAGE_TYPES[extension] : undefined;
+}
+
 interface ManifestFields {
   id: string;
   name: string;
@@ -117,6 +130,7 @@ interface ManifestFields {
   capabilities?: string[];
   build?: { preload?: BuildUnit; bins?: Record<string, BuildUnit>; images?: Record<string, ImageUnit>; protos?: BuildProto[] };
   assets?: string[];      // globs relative to the mod directory
+  images?: string[];      // screenshot paths relative to the mod directory, shown in order
   menu?: MenuEntry[];
   config?: Record<string, ConfigField>;
   data?: Record<string, DataSlot>;
@@ -137,6 +151,12 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   const fail = (msg: string): never => { throw new Error(`${where}: ${msg}`); };
   validateModSchema(m, where);
   const x = m;
+  const imagePaths = new Set<string>();
+  for (const path of x.images ?? []) {
+    if (imagePaths.has(path)) fail(`images: duplicate path ${JSON.stringify(path)}`);
+    imagePaths.add(path);
+    if (!modImageType(path)) fail(`images: ${path} must use a supported image format`);
+  }
   if (x.schema === 3) {
     if ("firmware" in x) fail("firmware is not supported in schema 3; use platforms");
     if ("experimental" in x) fail("experimental is not supported in schema 3; use maturity");

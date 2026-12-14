@@ -9,6 +9,7 @@ export interface Args {
   cmd: string;
   pos: string[];
   flags: Map<string, string | true>;
+  modRemovals?: (string | true)[];
   json: boolean;
 }
 

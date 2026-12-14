@@ -1,9 +1,10 @@
 // Device commands of `tg`. Each prints a short human answer, or with --json
 // one JSON object; exit code 0 means success.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readBundle, type Bundle } from "../../core/src/bundle.ts";
+import { createInterface } from "node:readline/promises";
+import { readBundle, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
 import { device, devPath, firmware, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
@@ -12,16 +13,21 @@ import { launchApp } from "../../core/src/apps.ts";
 import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
+import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
+import { readInstalledLocalMod, readInstalledMods } from "../../core/src/mod/installed.ts";
+import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../../core/src/mod/plan.ts";
+import { readLocalModRelease } from "../../core/src/mod/compose.ts";
+import { modSource, type ModSource } from "../../core/src/mod/source.ts";
 import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
-import { defaultSelection } from "../../core/src/plan.ts";
+import { defaultSelection, fitsRamInstall } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
-import { build, discoverMods, findNdk, ndkMissing } from "./build.ts";
-import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
+import { build, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
+import { DEV, MOD, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
 import { screencast } from "./screencast.ts";
@@ -29,6 +35,7 @@ import { serveNetwork, stopServing } from "./serve.ts";
 import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
+import { modReader, modSelection } from "./mod-reader.ts";
 import { enablePlan } from "../../core/src/duml.ts";
 
 /** `--serial S` (with a space) parses as a bare flag and a positional: refused, or the command would act on
@@ -61,13 +68,14 @@ const progress = (a: Args, out: Out) =>
 /** Read once when the connection opened (connectDevice). */
 const deviceFirmware = (dev: Device): FirmwareInfo => (dev as AdbDevice).firmware;
 
-async function loadBundle(a: Args, out: Out): Promise<Bundle> {
+async function loadBundle(a: Args, out: Out, includeLocalMods: boolean, namedLocalMods: boolean): Promise<Bundle> {
   const file = flagStr(a, "bundle");
   if (file) return readBundle(new Uint8Array(readFileSync(file)), "local");
   // every built file only with --verbose; otherwise what changed in the tree and a summary
   const verbose = a.flags.has("verbose");
   const r = await build(ROOT, {
-    experimental: a.flags.has("experimental"),
+    coreOnly: !includeLocalMods,
+    experimental: a.flags.has("experimental") || namedLocalMods,
     log: a.json ? undefined : (s) => { if (verbose || s.startsWith("updated ")) out(s); },
   });
   for (const w of r.warnings) out(`warning: ${w}`);
@@ -91,8 +99,8 @@ function describe(s: TgdStatus | null): string {
     stateUnreadable(s) ? `boot start: unknown (${stateUnreadable(s)})` :
     s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
     `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
-      `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}`,
-    `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (RAM try: a restart brings back what is on /vendor)" : ""}`,
+      `${s.ram && s.armed ? " (from the /vendor install; the temporary install has no boot rc)" : ""}`,
+    `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (temporary install: a restart brings back what is on /vendor)" : ""}`,
     `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
   ];
   if (s.usb) lines.push(`USB mode: ${s.usb.enabled ? "on" : "off"} at boot start, ${s.usb.active ? "active now" : "not active now"}`);
@@ -114,6 +122,155 @@ register("status", {
     out(describe(s), { ok: true, installed: !!s, status: s, suspect: suspect(s) });
     return 0;
   },
+});
+
+register(`${MOD}installed`, {
+  summary: "show installed mod release identities and legacy mods",
+  usage: "tg mod installed [--serial=S]",
+  run: async (a, out) => {
+    for (const flag of a.flags.keys())
+      if (!["serial", "json"].includes(flag)) throw new Error(`unknown mod installed option --${flag}`);
+    const snapshot = await readInstalledMods(await connectDevice(serial(a)));
+    const lines = snapshot?.mods.map((mod) => mod.release
+      ? `${mod.id} ${mod.version} ${mod.release.identity.source} ${mod.release.identity.tag} sha256:${mod.release.identity.sha256}`
+      : mod.local ? `${mod.id} ${mod.version} local ZIP sha256:${mod.local.sha256}`
+      : `${mod.id} ${mod.version} (legacy: no release source)`) ?? [];
+    out(snapshot ? lines.join("\n") || "no mods installed" : "tinkerglass is not installed", {
+      ok: true, snapshot,
+    });
+    return 0;
+  },
+});
+
+async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number> {
+    for (const flag of a.flags.keys())
+      if (!["bundle", "remove", "mod-proxy", "updates", "temporary", "serial", "json", "allow-untrusted", "id", "tag", "sha256", ...(apply ? ["confirm", "yes"] : [])].includes(flag))
+        throw new Error(`unknown marketplace option --${flag}`);
+    if (typeof a.flags.get("temporary") === "string") throw new Error("--temporary takes no value");
+    const temporary = a.flags.has("temporary");
+    const confirmation = a.flags.get("confirm");
+    if (apply && confirmation !== undefined && (typeof confirmation !== "string" || !/^[0-9a-f]{64}$/.test(confirmation)))
+      throw new Error("--confirm needs the full confirmation from mod plan");
+    if (typeof a.flags.get("yes") === "string") throw new Error("--yes takes no value");
+    if (apply && confirmation !== undefined && a.flags.has("yes")) throw new Error("--confirm and --yes cannot be combined");
+    const file = a.flags.get("bundle");
+    if (typeof file !== "string" || !file) throw new Error("--bundle needs a core-only platform zip");
+    if (typeof a.flags.get("updates") === "string") throw new Error("--updates takes no value");
+    if (a.flags.has("updates") && a.pos.length) throw new Error("--updates cannot be combined with repository URLs or mod ZIPs");
+    const variant = modSelection(a);
+    if (variant && (a.flags.has("updates") || a.pos.length !== 1 || !/^https?:\/\//i.test(a.pos[0]) || !a.flags.has("mod-proxy")))
+      throw new Error("an exact mod variant requires one repository URL and --mod-proxy, without --updates");
+    if (a.flags.has("serial") && !flagStr(a, "serial")) throw new Error("--serial needs a device serial");
+    const remove = (a.modRemovals ?? []).flatMap((value) => {
+      if (value === true || !value || value.split(",").some((id) => !/^[a-z][a-z0-9_]{1,31}$/.test(id)))
+        throw new Error("--remove needs comma-separated mod IDs");
+      return value.split(",");
+    });
+    const read = modReader(a);
+    const sources = a.pos.filter((arg) => /^https?:\/\//i.test(arg))
+      .map((arg) => variant ? { source: modSource(arg), ...variant } : modSource(arg));
+    const local = [];
+    for (const path of a.pos.filter((arg) => !/^https?:\/\//i.test(arg))) {
+      let stat: ReturnType<typeof statSync>;
+      try { stat = statSync(path); }
+      catch { throw new Error(`${path} is neither an https:// repository URL nor a mod ZIP file`); }
+      if (!stat.isFile() || stat.size > device.limits.ram_bytes) throw new Error(`invalid or oversized mod ZIP: ${path}`);
+      const archive = new Uint8Array(readFileSync(path));
+      if (archive.length > device.limits.ram_bytes) throw new Error(`oversized mod ZIP: ${path}`);
+      local.push(await readLocalModRelease(archive));
+    }
+    const platform = await readBundle(new Uint8Array(readFileSync(file)), "local");
+    const dev = await connectDevice(serial(a));
+    const firmware = await deviceFirmware(dev);
+    const snapshot = await readInstalledMods(dev);
+    if (snapshot?.ram && !temporary) throw new Error("end the temporary install before previewing a persistent marketplace install");
+    const readExact = (source: ModSource, identity: ModReleaseIdentity) =>
+      read(source, identity.tag, { sha256: identity.sha256 });
+    const readLatest = (source: ModSource, selection?: { id: string; tag?: string; sha256?: string; installed?: { tag: string; sha256: string } }) =>
+      read(source, selection?.tag, selection && a.flags.has("updates")
+        ? { ...selection, compatibility: { platform: device.platform, firmware: firmware.version, sdk: platform.meta.sdk } }
+        : selection);
+    const readLocal = (mod: NonNullable<typeof snapshot>["mods"][number]) => {
+      if (!snapshot) throw new Error("installed snapshot unavailable");
+      return readInstalledLocalMod(snapshot, mod, (path) => dev.pull(path));
+    };
+    const prepared = a.flags.has("updates")
+      ? await planMarketplaceUpdates(platform, snapshot, remove, firmware.version, readExact, readLatest, readLocal)
+      : await planMarketplace(platform, snapshot, sources, remove, firmware.version, readExact, readLatest, local, readLocal);
+    if (temporary && !fitsRamInstall(prepared.plan)) throw new Error("install exceeds RAM size limit");
+    if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+      throw new Error("installed set changed while preparing the preview");
+    const bootStart = !!(await status(dev))?.armed;
+    const confirm = await sha256Hex(new TextEncoder().encode(JSON.stringify({
+      snapshot, index: prepared.plan.index, changes: prepared.changes, firmware: firmware.version, bootStart, temporary,
+    })));
+    const lines = prepared.changes.map((change) => {
+      const describe = (item: typeof change.from | typeof change.to) => item
+        ? `${item.version} ${item.identity ? `${item.identity.source} ${item.identity.tag} sha256:${item.identity.sha256}` : "localSha256" in item && item.localSha256 ? `local ZIP sha256:${item.localSha256}` : "(local or legacy)"}`
+        : "none";
+      return `${change.action} ${change.id}: ${describe(change.from)} -> ${describe(change.to)}`;
+    });
+    lines.unshift(`${apply ? "plan" : "preview only"}: ${temporary ? "temporary install" : "tinkerglass"} ${platform.meta.version}, ${prepared.plan.dir}${apply ? "" : "; no device changes"}`);
+    lines.push(`boot start: ${temporary ? "off for temporary install" : bootStart ? "keep armed" : "off"}`);
+    for (const change of prepared.changes)
+      if (change.to) {
+        if (change.to.capabilities.length) lines.push(`${change.id} declared behavior: ${change.to.capabilities.join("; ")}`);
+        if (change.to.panel) lines.push(`${change.id} includes a web panel`);
+      }
+    lines.push(...prepared.plan.warnings.map((warning) => `warning: ${warning}`));
+    lines.push("mods run with device privileges; verify each repository or ZIP before installation");
+    if (!apply) lines.push(`to install this exact plan, run mod apply with the same arguments (it asks first), or add --confirm=${confirm}`);
+    if (apply) {
+      if (confirmation !== undefined) {
+        if (confirmation !== confirm) throw new Error("confirmation does not match the current plan; run mod plan again");
+      } else if (!a.flags.has("yes")) {
+        if (a.json || !process.stdin.isTTY)
+          throw new Error("mod apply needs --confirm=<hash> from mod plan or --yes when it cannot ask");
+        out(lines.join("\n"));
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        const answer = await rl.question("install this plan? [y/N] ").finally(() => rl.close());
+        if (!/^y(es)?$/i.test(answer.trim())) {
+          out("not installed; the goggles are unchanged", { ok: false, aborted: true });
+          return 1;
+        }
+      } else if (!a.json) out(lines.join("\n"));
+      if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+        throw new Error("installed set changed before installation");
+      const result = await install(dev, prepared.bundle, {
+        mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
+        bootStart: bootStart && !temporary,
+      }, {
+        firmware, target: temporary ? "ram" : "vendor", log: progress(a, out), client: `tg marketplace ${platform.meta.version}`,
+        preflight: async () => {
+          if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+            throw new Error("installed set changed before installation");
+          if (!!(await status(dev))?.armed !== bootStart)
+            throw new Error("boot start changed before installation");
+        },
+        ...(temporary ? {} : { usbSwitch: { reconnect: () => connectDevice(serial(a)) } }),
+      });
+      out(result.ok ? `${result.plan.dir} installed and healthy` : `failed: ${result.error}${result.rolledBack ? " (rolled back)" : ""}`, {
+        ok: result.ok, dir: result.plan.dir, rolledBack: result.rolledBack, error: result.error, suspect: result.suspect,
+      });
+      return result.ok ? 0 : 1;
+    }
+    out(lines.join("\n"), {
+      ok: true, preview: true, platform: platform.meta.version, dir: prepared.plan.dir,
+      changes: prepared.changes, warnings: prepared.plan.warnings, bootStart: bootStart && !temporary, temporary, confirm,
+    });
+    return 0;
+}
+
+register(`${MOD}plan`, {
+  summary: "preview a complete marketplace mod set without installing it",
+  usage: "tg mod plan --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--id=<id> --tag=<tag> --sha256=<digest>] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-untrusted] [--serial=S]",
+  run: (a, out) => marketplaceCmd(a, out, false),
+});
+
+register(`${MOD}apply`, {
+  summary: "install a marketplace mod set: shows the plan and asks first (--yes: no question; --confirm=<hash>: install exactly the plan mod plan showed)",
+  usage: "tg mod apply --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--id=<id> --tag=<tag> --sha256=<digest>] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-untrusted] [--yes | --confirm=<confirmation>] [--serial=S]",
+  run: (a, out) => marketplaceCmd(a, out, true),
 });
 
 /** --since: "90s", "5m", "2h", "session" (the running session's UI start) or a date → epoch ms */
@@ -225,17 +382,88 @@ async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
 }
 
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
+  const localMods = target === "ram" && !a.flags.has("bundle") && !a.flags.has("pr")
+    ? [...trackedBuildModDirs(ROOT), ...localBuildModDirs(ROOT)] : [];
+  const hasLocalMods = localMods.length > 0;
+  const sources = hasLocalMods ? a.pos.filter((arg) => /^https?:\/\//i.test(arg)).map(modSource) : [];
+  const localNames = hasLocalMods ? a.pos.filter((arg) => !/^https?:\/\//i.test(arg)) : a.pos;
   const pr = flagStr(a, "pr");
   if (pr !== undefined) return withPrBundle(a, out, pr, () => installCmd(a, out, target));
-  const bundle = await loadBundle(a, out);
   const dev = await connectDevice(serial(a));
+  const bundle = await loadBundle(a, out, hasLocalMods, localNames.length > 0);
   const fw = deviceFirmware(dev);
   if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
+  const installedSnapshot = await readInstalledMods(dev);
+  if (target === "vendor" && installedSnapshot?.ram)
+    throw new Error("end the temporary install before installing persistently; the underlying install must be previewed");
+  if ((a.flags.has("preview") || a.flags.has("confirm")) && !hasLocalMods)
+    throw new Error("--preview and --confirm require development mods in ./mods or ./mods-external and a temporary install");
+  if (hasLocalMods && (sources.length || installedSnapshot?.mods.length || a.flags.has("preview") || a.flags.has("confirm"))) {
+    if (["boot-start", "no-boot-start", "replace-natartos"].some((flag) => a.flags.has(flag)))
+      throw new Error("boot-start and natartos options cannot be combined with a local temporary install preview");
+    if (a.flags.has("mods")) throw new Error("use positional local IDs instead of --mods for a local preview");
+    if (typeof a.flags.get("preview") === "string") throw new Error("--preview takes no value");
+    if (a.flags.has("preview") && a.flags.has("confirm")) throw new Error("--preview cannot be combined with --confirm");
+    const localIds = bundle.meta.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id);
+    const selected = localNames.length ? localNames : localIds;
+    if (selected.some((id) => !localIds.includes(id))) throw new Error("positional IDs must name local mods");
+    const read = modReader(a);
+    const prepared = await planLocalMods(bundle, installedSnapshot, selected, fw.version,
+      (source, identity) => read(source, identity.tag, { sha256: identity.sha256 }),
+      (mod) => {
+        if (!installedSnapshot) throw new Error("installed snapshot unavailable");
+        return readInstalledLocalMod(installedSnapshot, mod, (path) => dev.pull(path));
+      }, { sources, readLatest: (source, selection) => read(source, undefined, selection) });
+    if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
+      throw new Error("installed set changed while preparing the preview");
+    const confirmation = await sha256Hex(new TextEncoder().encode(JSON.stringify({
+      snapshot: installedSnapshot, index: prepared.plan.index, changes: prepared.changes,
+      firmware: fw.version,
+    })));
+    if (a.flags.has("preview")) {
+      const lines = prepared.changes.map((change) => {
+        const from = change.from ? `${change.from.version} ${change.from.identity
+          ? `${change.from.identity.source} ${change.from.identity.tag} sha256:${change.from.identity.sha256}`
+          : change.from.localSha256 ? `local ZIP sha256:${change.from.localSha256}` : "(legacy or local source unknown)"}` : "none";
+        const to = change.to.identity ? `${change.to.version} ${change.to.identity.source} ${change.to.identity.tag} sha256:${change.to.identity.sha256}`
+          : change.to.localSha256 ? `${change.to.version} local ZIP sha256:${change.to.localSha256}` : `${change.to.version} local directory`;
+        return `${change.action} ${change.id}: ${from} -> ${to}`;
+      });
+      lines.unshift(`preview only: temporary install ${prepared.plan.dir}; no device changes`);
+      for (const change of prepared.changes) {
+        if (change.to.capabilities.length) lines.push(`${change.id} declared behavior: ${change.to.capabilities.join("; ")}`);
+        if (change.to.panel) lines.push(`${change.id} includes a web panel`);
+      }
+      lines.push(...prepared.plan.warnings.map((warning) => `warning: ${warning}`));
+      lines.push(`repeat with --confirm=${confirmation} instead of --preview`);
+      out(lines.join("\n"), { ok: true, preview: true, changes: prepared.changes, warnings: prepared.plan.warnings, confirm: confirmation });
+      return 0;
+    }
+    if (flagStr(a, "confirm") !== confirmation)
+      throw new Error("local temporary install needs the current confirmation; run dev push with --preview");
+    const result = await install(dev, prepared.bundle, {
+      mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
+      bootStart: false,
+    }, {
+      firmware: fw, target: "ram", log: progress(a, out), client: `tg local ${bundle.meta.version}`,
+      preflight: async () => {
+        if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
+          throw new Error("installed set changed before installation");
+      },
+    });
+    out(result.ok ? `${result.plan.dir} running from RAM and healthy` : `failed: ${result.error}${result.rolledBack ? " (rolled back)" : ""}`,
+      { ok: result.ok, dir: result.plan.dir, rolledBack: result.rolledBack, error: result.error, suspect: result.suspect });
+    return result.ok ? 0 : 1;
+  }
+  if (installedSnapshot?.mods.length)
+    throw new Error("installed mods require mod plan and mod apply; this command would replace them without a preview");
   const cur = await status(dev);
   const listed = flagStr(a, "mods")?.split(",").filter(Boolean);
   const pushed = a.pos.filter((p) => !p.startsWith("-"));
   const installed = (cur?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id);
-  const mods = listed ?? (pushed.length ? [...new Set([...installed, ...pushed])] : installed.length ? installed : defaultSelection(bundle));
+  const mods = listed ?? (pushed.length ? [...new Set([...installed, ...pushed])]
+    : hasLocalMods ? bundle.meta.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id)
+    : installed.length ? installed : defaultSelection(bundle));
   if (a.flags.has("boot-start") && !fw.bootStart)
     throw new Error(`boot start is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
   // reinstalling keeps a boot start the user armed; it is never turned on implicitly
@@ -245,6 +473,10 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const res = await install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
     firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
     replaceNatartos: a.flags.has("replace-natartos"),
+    preflight: async () => {
+      if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
+        throw new Error("installed set changed before installation");
+    },
     usbSwitch: target === "vendor"
       ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
   });
@@ -263,15 +495,17 @@ register("install", {
 });
 
 register(`${DEV}push`, {
-  summary: "build the working tree (or a pull request's CI bundle: --pr=<n>, needs gh) and install it to RAM (gone after a reboot) — the dev loop; --undo: end the RAM try now, as a restart would",
-  usage: "tg dev push [mod...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--experimental] | tg dev push --undo",
+  summary: "build the working tree (or a pull request's CI bundle: --pr=<n>, needs gh) and install it to RAM (gone after a reboot) — the dev loop; --undo: end the temporary install now, as a restart would",
+  usage: "tg dev push [mod or repository URL ...] [--experimental] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--mod-proxy=<url>] [--allow-untrusted] [--preview|--confirm=<hash>] | tg dev push --undo",
   run: async (a, out) => {
+    if (a.flags.has("undo") && (a.flags.has("preview") || a.flags.has("confirm")))
+      throw new Error("--undo cannot be combined with --preview or --confirm");
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connectDevice(serial(a));
-    requirePermissive(dev);   // unmounts the RAM try
+    requirePermissive(dev);   // unmounts the temporary install
     const r = await tgdOk(dev, "leave-ram");
-    out(r.ram ? "RAM try ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
-      : "no RAM try was running", r);
+    out(r.ram ? "temporary install ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
+      : "no temporary install was running", r);
     return 0;
   },
 });
@@ -321,13 +555,13 @@ register("shutdown", {
 });
 
 register("rollback", {
-  summary: "swap back to the previous version (if one is kept); tg start runs it",
+  summary: "swap back to the previous version; running mods are not stopped",
   usage: "tg rollback",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
     requirePermissive(dev);   // remounts /vendor
     const r = await tgdOk(dev, "rollback");
-    out("done", r);
+    out(`rolled back to ${r.current}; removed ${r.removed}; running mods are unchanged`, r);
     return 0;
   },
 });
@@ -360,7 +594,7 @@ register("boot", {
     if (!BOOT_MODES.includes(mode)) throw new Error(`usage: tg boot ${BOOT_MODES.join("|")}`);
     const dev = await connectDevice(serial(a));
     const s = await status(dev).catch(() => null);
-    if (mode === "on" && s?.ram) throw new Error("a RAM try is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
+    if (mode === "on" && s?.ram) throw new Error("a temporary install is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
     const r = await setBootMode(dev, mode);
     if (mode === "on") await usbIfWanted(dev, a, out);
     out(mode === "on" ? ARMED_NOTE
@@ -544,7 +778,7 @@ register("doctor", {
       }
       const s = await status(dev).catch((e: Error) => { add("tinkerglass", false, e.message); return undefined; });
       if (s !== undefined) {
-        add("tinkerglass", true, s ? `${s.version}${s.ram ? " (RAM try)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
+        add("tinkerglass", true, s ? `${s.version}${s.ram ? " (temporary install)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
         if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");
       }
       const ui = (await dev.sh("getprop init.svc.dji_glasses")).out.trim();

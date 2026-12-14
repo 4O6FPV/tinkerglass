@@ -62,15 +62,22 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 
 | Command | Does |
 |---|---|
-| `./tg dev build [--only=a,b] [--experimental] [--no-cache]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). `--experimental` includes alpha mods; beta mods are included by default. `--no-cache` compiles everything without it (release and attested builds) |
-| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); beta mods are included and shown by default; `--experimental` includes alpha mods, which still require Developer mode in the app to see them |
-| `./tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it (`VITE_TG_MOD_PROXY`, which nothing in the app reads yet); without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
+| `./tg dev build [--only=a,b] [--experimental] [--no-cache]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). Tracked alpha mods require `--experimental` or `--only`; local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds) |
+| `./tg dev build --core-only` | build a platform-only bundle for marketplace composition, excluding local mods |
+| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; local checkouts are included when building with the NDK |
+| `./tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it; without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
-| `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); PR builds include alpha mods and show them in the install list and mod catalog |
+| `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); the PR site uses a core-only bundle |
 | `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection) |
 | `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
-| `./tg dev push [mod...] [--experimental] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. For a working-tree build, beta mods are included by default and `--experimental` includes alpha mods. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
-| `./tg dev push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
+| `./tg mod installed` | read installed mod release identities; identify legacy mods |
+| `./tg mod list [--sort=downloads\|stars] [--mod-proxy=<url>] [--allow-untrusted] [--trust=provenance\|org\|maintainer]` | list trusted marketplace mods: built in `tinkerglass-org` or trusted by maintainers. `--allow-untrusted` lists all, `--trust` keeps those with that verified attestation |
+| `./tg mod plan --bundle=<core-only zip> [URL-or-ZIP... \| --updates] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-untrusted]` | preview a complete marketplace selection without changing goggles; releases must be trusted unless `--allow-untrusted` (also for `mod apply`, `mod fetch`, `dev push`) |
+| `./tg mod apply` | `mod plan` arguments: shows the plan and asks `[y/N]` before installing; `--yes` skips the question, `--confirm=<digest>` (from `mod plan`) installs only that exact plan, for scripts |
+| `./tg mod attest <repository URL> [--id=<id> --tag=<tag> --sha256=<digest>] [--out=<bundle.json>] [--no-upload] [--url=<proxy>]` | sign a release with your own identity: opens the browser to sign in through Sigstore (GitHub, Google or Microsoft; `--oidc-provider=` picks one), then uploads the attestation bundle to the mod proxy (default the public one, no token needed) and/or writes it (`--out`; `--no-upload`: only that). `--identity-token=<jwt>` or `SIGSTORE_ID_TOKEN` skips the sign-in; `--no-browser` only prints the sign-in URL |
+| `./tg dev panel --dir=<mod checkout>` | build a standalone web panel into `out/panels/<id>` |
+| `./tg dev push [mod or repository URL ...] [--experimental] [--mod-proxy=<url>] [--preview\|--confirm=<hash>] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
+| `./tg dev push --undo` | end the temporary install now, as a restart would: stock UI back, the version on `/vendor` current again |
 | `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
 | `./tg start [--full]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
 | `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
@@ -78,7 +85,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg shutdown` | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press |
 | `./tg boot on\|off\|never` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started), `never` is the kill switch: no session at all, at power-on or by hand (a running one stops), until `on` or `off` |
 | `./tg dev usb [on\|off\|switch]` | the tinkerglass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
-| `./tg rollback` | swap back to the previous version |
+| `./tg rollback` | swap back to the previous version and remove the version rolled back from; running mods are not stopped; `./tg start` runs the restored version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `./tg config <mod> [k=v...]` | show or change settings |
 | `./tg dev snap [file.png] [--scale=2] [--ui]` / `./tg dev shell [cmd]` | screenshot of what the panel shows (FPV video, front cameras, UI), the display controller's planes (video, both UI layers) read from `/dev/mem` and blended on the PC from its register state (`/proc/display/regcfg`: addresses, strides, crop, alpha, colour matrix). The output names display effects the blend cannot draw (dimming, peaking, zebra, …); read-only, no session needed, at the panel's mode (1920x1080 or 1280x720); a moving video may tear. `--ui`: the UI canvas alone through core.display (needs a session; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
@@ -86,6 +93,81 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
 | `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
+### Local mod checkouts
+
+Place a checkout with a schema 3 `mod.json` under `mods-external/`, either as the `mods-external/`
+directory itself or in an immediate child directory. A checkout's own `mod.json`
+takes precedence; nested directories are ignored. `tg dev build` and `tg dev push`
+include local mods automatically; `tg install` remains platform-only. Use
+`--core-only` to build a platform-only bundle.
+CI, release and Nix bundles are platform-only so marketplace plans can compose
+them with selected mods.
+Builds include external checkouts regardless of maturity; install previews still warn about
+alpha and beta mods.
+
+```sh
+git clone https://github.com/example/tinkerglass-mod-sounds ./mods-external/sounds
+./tg dev build
+./tg dev push sounds
+./tg web
+```
+
+The web development server watches mod checkouts under `mods-external/`, rebuilds and
+restarts after changes, and retains the last successful bundle on a build
+failure. The Mods page lists these local checkouts alongside remote mods. The
+browser reloads; deploying to the goggles is always manual. Building local mods
+needs the Android NDK; without it `tg web` skips them and serves this commit's CI
+bundle. Local mods carry indexed metadata so later temporary
+plans can retain them, including mods without panels. Local web panels are built
+into the bundle and installed with the mod; older installs without panel metadata
+need a reinstall. The app
+opens panels automatically instead of generic settings and data uploads, reading
+both local and remote panels from the goggles. Web edits in a local checkout rebuild
+its panel and reload it in a sandboxed iframe without restarting the app or reinstalling. Reloading resets panel state and closes its device session.
+The installed manifest still scopes the panel's `PanelClient` API. The install bundle
+rebuilds separately; local previews wait for a successful rebuild. Manifest and native
+edits still require rebuilding and deploying. Live reload never replaces repository-sourced panels.
+`tg web --build` builds a core-only static site; its mod catalog comes from the
+proxy. A supplied `--bundle` must also be core-only for a static build. `--bundle`
+and `--pr` use their supplied bundle/site instead of local sources, so they have no
+local mods and no live panels.
+
+Remote mod details use `/mod/<host>/<owner>/<repo>/<tag>`. Static hosts must rewrite those
+paths to `fallback.html` without redirecting the browser. The build supplies Cloudflare
+Workers `_redirects` rules; other hosts need equivalent rewrites, including the configured
+`--base` path. Local checkout details use `/mod/local/<directory>`, or `/mod/local` when
+`mods/` itself is a checkout; those paths also need the rewrite. `tg web --pr` handles these
+paths itself.
+
+With installed mods, `tg dev push --preview` previews a temporary install.
+Repeat the command with `--confirm=<hash>` instead of `--preview`; changed
+files or device state invalidate the confirmation. The local web server offers
+the same preview and confirmation in the app. A local mod replaces only its
+matching ID for the temporary install. The web app retrieves other repository releases by
+exact tag through the configured proxy. `tg mod fetch` uses the mod proxy's local cache and
+registry by default; `--proxy-dir` and `--proxy-config` match `tg mod proxy`. If the cache is
+already in use, use `--mod-proxy=<url>` to fetch through its running proxy. Other CLI mod
+operations use direct GitHub downloads by default. The bundled proxy supports github.com only.
+Select additional repository releases in the web app, or add their URLs to
+`tg dev push`. A repository selection always requires a preview, even on a
+fresh device. The preview fetches the latest release; repeating the command
+with its confirmation fetches and checks the current release again. Selecting
+both a local directory and a repository with the same mod ID is an error.
+For example:
+
+```sh
+./tg dev push sounds https://github.com/example/tinkerglass-mod-other \
+  --mod-proxy=http://localhost:8787 --preview
+# Repeat with --confirm=<hash> instead of --preview.
+```
+
+Installed ZIP mods are read from the goggles. Missing releases and unselected
+legacy mods block the try. Configuration and data stay on the goggles. Restart or
+`tg dev push --undo` restores the persistent install.
+
+Extracted mods run their own tests; `pnpm test` and `./tg dev test` here test
+the platform only. See each checkout's README for its test command and
+platform requirements. PC Display's bridge and hub integration tests require Linux.
 
 ## Testing a branch or a PR
 
@@ -117,11 +199,20 @@ qualifies; `./tg dev test --container` provides an executable tmpfs.
   offers the release over them, never them over the release. Only release.yml and site.yml set
   `TG_VERSION_SUFFIX=none` for the plain version, and both fail unless the built bundle's version
   is the release's.
+  Runs on the main ref attest the bundle ZIP before uploading it; other runs remain
+  unattested. Verify an extracted ZIP with `gh attestation verify <zip> -R
+  tinkerglass-org/tinkerglass --signer-workflow tinkerglass-org/tinkerglass/.github/workflows/ci.yml`.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
   The one zip is the device bundle (`tg install --bundle=<zip>`) plus the built web app, a dependency-free local
   server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/release](../host/release).
+- Provenance uses GitHub OIDC and Sigstore to bind the exact ZIP's SHA-256 to its source
+  commit and Actions run. Attestations are stored in GitHub's attestation API; no signing
+  secrets are needed. Attestation failure blocks release publication. Public repositories
+  support attestations; private/internal repositories require GitHub Enterprise Cloud.
+  Add `--source-digest <commit-sha>` to verification to require a specific source commit,
+  or `--format json` to inspect the signed provenance, including the run URL.
 - Production site: [site.yml](../.github/workflows/site.yml) deploys on every release tag to
   Cloudflare Workers (static assets only, [host/web/wrangler.jsonc](../host/web/wrangler.jsonc)): worker
   `tinkerglass` at `https://tinkerglass.org/`. It needs the secrets `CLOUDFLARE_API_TOKEN` and
@@ -145,7 +236,9 @@ qualifies; `./tg dev test --container` provides an executable tmpfs.
 
 Once the site was opened online, it works without internet: all pages, the app's code, the
 icons and the mod bundle are in the browser, so connecting and installing to the goggles need no
-connection. Chrome and Edge offer to install it as an app (desktop: the install icon in the
+connection for the platform bundle. Marketplace downloads require the mod proxy;
+installed panels load directly from the goggles.
+Chrome and Edge offer to install it as an app (desktop: the install icon in the
 address bar; Android: menu → "Install app"); it opens on the app page. WebUSB, and so the app,
 works only in Chromium-based browsers: Chrome, Edge, Opera, Brave on a computer, Chrome on
 Android. No browser on iPhone or iPad can connect; the start screen says so.
@@ -296,8 +389,7 @@ The same calls drive the app's Remote panel (Developer mode).
 
 ## Tests
 
-`./tg dev test` runs every host test: the repository's `test` script (`pnpm test`) and the PC
-Display bridge's C tests (`mods/pcdisplay/bridge/tests/run.sh`). On Linux with a C compiler it
+`./tg dev test` runs the platform's host tests (`pnpm test`). On Linux with a C compiler it
 runs them here; elsewhere in the container of `host/dev/Dockerfile` (Node, pnpm, gcc; Docker or
 Podman), which gets the checkout read-only and tests a copy, so nothing in the tree changes and
 this machine's `node_modules` never meet the container's (pnpm's store is a volume,
@@ -331,4 +423,4 @@ reported as skipped, with the reason, where it can't run.
   is the file `$TG_ROOT/mcu`, so it outlives its process as on the goggles) and clients on the
   SDK helper: fan-out, reference counts, slow clients, every exit path of the MCU stop,
   protocol refusals, `-Z`, and the real hub under the real host `tgd`;
-- `mods/pcdisplay/test`: the host bridge as a hub client, with a TCP client as the PC.
+- Each extracted mod repository runs its own tests separately.

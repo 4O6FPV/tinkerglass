@@ -58,6 +58,11 @@
       ]
     },
     "assets": { "$ref": "#/$defs/strings" },
+    "images": {
+      "description": "Screenshot paths relative to the mod directory, shown in array order.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/relativePath" }
+    },
     "menu": { "type": "array", "items": { "$ref": "#/$defs/menuEntry" } },
     "config": {
       "type": "object",
