@@ -257,10 +257,6 @@ may import shared styles from `#tg/panel.css`.
 A panel or a program built from `host/index.ts` may use npm packages: list them in a `package.json` with its `pnpm-lock.yaml` in the root of the
 mod's repository. The workflows install them (without their install scripts) before building; locally run `pnpm install` there.
 
-The in-tree Network panel is a legacy site-bundled panel, not a standalone release panel. It uses
-`web/LegacyPanel.svelte` and its manifest does not declare `web.panel`; an app without that bundled
-panel shows generic settings instead.
-
 Build and pack a standalone panel with:
 
 ```sh

@@ -164,22 +164,6 @@ export async function demo(name: string) {
       s.mods = s.mods?.map((m, i) => (m.kind === "mod" && i === s.mods!.findIndex((x) => x.kind === "mod") ? { ...m, version: "0.0.1" } : m));
       app.status = s; app.screen = "overview"; break;
     }
-    case "network":
-    case "network-join": {
-      // the Network panel: the hotspot with the public password, or a joined network
-      connect();
-      const s = status(), m = app.bundle?.meta.mods.find((x) => x.manifest.id === "network");
-      if (m) s.mods = [...(s.mods ?? []), { id: "network", version: m.manifest.version, kind: "mod" as const }];
-      app.status = s; app.screen = "overview";
-      let config: Record<string, string> = base === "network-join" ? { mode: "join", ssid: "home", psk: "correct horse" } : { mode: "hotspot" };
-      const g = app.g!;
-      g.getConfig = async () => ({ ...config });
-      g.setConfig = async (_, values) => {
-        config = { ...config, ...values };
-        return { config: { ...config }, reload: false, reloading: false };
-      };
-      break;
-    }
     case "downgrade": connect(); app.status = status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
   }
