@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { genHeader, genMod, genModHeader, modContractHeader } from "../src/gen.ts";
+import { genHeader, genMod, genModHeader } from "../src/gen.ts";
 import device from "../../../contract/device.json" with { type: "json" };
-
-const root = join(import.meta.dirname, "../../..");
 
 test("a mod contract becomes TG_<BLOCK>_<KEY> defines", () => {
   const h = genModHeader("my_mod", {
@@ -83,20 +81,4 @@ test("genMod writes the header into the mod's gen/ and reports drift in check mo
     assert.match(readFileSync(join(dir, "gen/tg_my_mod_contract.h"), "utf8"), /#define TG_MY_MOD_X 1/);
     assert.equal(genMod(dir, "my_mod", true)[0].changed, false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-const modId = (dir: string) => (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { id: string }).id;
-
-test("every tracked mod's committed contract header is current", () => {
-  for (const f of globSync("mods/*/contract.json", { cwd: root })) {
-    const dir = join(root, dirname(f));
-    for (const g of genMod(dir, modId(dir), true)) assert.equal(g.changed, false, `${basename(dir)}: run tg dev build --experimental and commit ${g.path}`);
-  }
-});
-
-test("every committed mod contract header has its contract.json", () => {
-  for (const f of globSync("mods/*/gen/tg_*_contract.h", { cwd: root })) {
-    const dir = join(root, dirname(dirname(f)));
-    assert.ok(existsSync(join(dir, "contract.json")) && f.endsWith(modContractHeader(modId(dir))), `${f}: no contract.json generates it; delete it`);
-  }
 });

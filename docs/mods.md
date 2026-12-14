@@ -296,7 +296,7 @@ installed panels. Panel-specific styles can override the app's defaults with mor
 Panels have no separate open/close controls. Device access
 closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
 need a reinstall; panels are never downloaded from the marketplace.
-For local checkout development, put the checkout under `./mods-external`, install it with
+For local checkout development, put the checkout under `./mods`, install it with
 `tg dev push` or from the app that `tg web` serves. Web edits rebuild the panel and reload its sandboxed iframe without
 reinstalling the mod. Reloading resets panel state and closes its device session. The client
 is scoped to the installed manifest. For a local checkout only the rebuilt `index.html` is
@@ -518,7 +518,7 @@ range covering the firmware, and its code must respect those constraints.
 
 | Command | Does |
 |---|---|
-| `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
+| `tg dev check [mod ...]` | check the mod checkouts in `mods/` against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
 | `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |

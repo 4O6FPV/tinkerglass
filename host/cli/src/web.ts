@@ -30,7 +30,7 @@ const WEB = join(ROOT, "host/web");
 export function selectedLocalMods(root: string) {
   const localDirs = new Set(localBuildModDirs(root));
   return selectBuildMods(root, {}).filter(({ dir }) => localDirs.has(dir))
-    .map((mod) => ({ ...mod, directory: relative(join(root, "mods-external"), mod.dir) }));
+    .map((mod) => ({ ...mod, directory: relative(join(root, "mods"), mod.dir) }));
 }
 
 export function devServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -270,10 +270,10 @@ web.action(act<WebOpts>(async ({ opts, out, json }) => {
     }
     setProxyEnv(opts, env);
     const staticBuild = !!opts.build;
-    const modsRoot = join(ROOT, "mods-external");
+    const modsRoot = join(ROOT, "mods");
     const ndk = !!findNdk();
     const found = staticBuild || opts.bundle || opts.pr !== undefined ? [] : localBuildModDirs(ROOT);
-    if (found.length && !ndk) out("no Android NDK: local mods in ./mods-external are not built");
+    if (found.length && !ndk) out("no Android NDK: local mods in ./mods are not built");
     const localMods = ndk ? found : [];
     const dirs = localMods.length ? [modsRoot] : [];
     if (opts.pr !== undefined) {

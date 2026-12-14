@@ -32,7 +32,24 @@ before(() => {
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-const realBackground = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/background/mod.json"), "utf8")));
+// the Network mod's settings as it ships them (its own repository has the manifest)
+const networkMod = validateManifest({
+  schema: 2, id: "network", name: "Network", version: "0.3", summary: "s", build: { preload: { src: ["n.c"] } },
+  config: {
+    mode: {"type": "enum", "label": "Mode", "default": "hotspot", "options": ["hotspot", "join"], "live": true},
+    ssid: {"type": "string", "label": "Network name", "default": "", "live": true, "when": {"mode": "join"}},
+    psk: {"type": "string", "label": "Network password", "default": "", "live": true, "secret": true, "when": {"mode": "join"}},
+    ap_ssid: {"type": "string", "label": "Hotspot name", "default": "tinkerglass", "live": true, "when": {"mode": "hotspot"}},
+    ap_psk: {"type": "string", "label": "Hotspot password", "default": "tinkerglass", "live": true, "when": {"mode": "hotspot"}},
+    hotspot_5g: {"type": "bool", "label": "5 GHz hotspot", "default": true, "live": true, "when": {"mode": "hotspot"}},
+    channel: {"type": "int", "label": "2.4 GHz channel", "default": 6, "min": 1, "max": 13, "step": 1, "live": true, "when": {"mode": "hotspot", "hotspot_5g": false}},
+    channel_5g: {"type": "enum", "label": "5 GHz channel", "default": "36", "options": ["36", "40", "44", "48"], "live": true, "when": {"mode": "hotspot", "hotspot_5g": true}},
+    band: {"type": "enum", "label": "Join band", "default": "both", "options": ["both", "5low", "5", "24"], "live": true, "when": {"mode": "join"}},
+    country: {"type": "string", "label": "Hotspot country", "default": "US", "live": true, "when": {"mode": "hotspot"}},
+  },
+  home: { order: 10, glyph: "signal", idle: "Off", hint: "Mode picks the hotspot or a network to join", card: true, footer: "Network", pills: ["signal", "person"] },
+  page: { status: true },
+});
 // a mod with a normal setting (needs a reload) and a live one: background 3.x's two choices
 const background = validateManifest({
   schema: 2, id: "background", name: "Background", version: "3", summary: "s", build: { preload: { src: ["b.c"] } },
@@ -101,10 +118,6 @@ test("schema lines come from mod.json config (strings too: read-only on the gogg
     config: { name: { type: "string", label: "Your name", default: "goggles" } },
   });
   assert.equal(settingsText(bundle(named)), "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n");
-  assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
-    "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
-    "live\tbackground\tpicture\n");
   assert.equal(settingsText([{ manifest: background, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
     "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
@@ -430,7 +443,7 @@ test("two options are a choice: left/right steps it, OK also steps forward", () 
 });
 
 test("a setting shows only while its when holds, as edited on the page; the focus stays on its row", () => {
-  const network = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
+  const network = networkMod;
   const text = settingsText(bundle(network));
   assert.match(text, /^int\tnetwork\tchannel\t.*\nlive\tnetwork\tchannel\nwhen\tnetwork\tchannel\tmode\thotspot\nwhen\tnetwork\tchannel\thotspot_5g\t0\n/m);
   assert.match(text, /^when\tnetwork\tssid\tmode\tjoin$/m);
@@ -802,7 +815,7 @@ test("the Mods list is in name order, whatever the case", () => {
 });
 
 test("the network page shows the hotspot password and the join name, never the join password", () => {
-  const network = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
+  const network = networkMod;
   const r = root(undefined, bundle(network));
   const strings = () => of(last(r, `${RAIL},OK`), K.ROW).map((i) => [i.label, i.value]);
   assert.deepEqual(strings(), [["Hotspot name", "tinkerglass"], ["Hotspot password", "tinkerglass"], ["Hotspot country", "US"]]);

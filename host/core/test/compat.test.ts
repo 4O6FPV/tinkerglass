@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { sha256Hex, type FileEntry } from "../src/bundle.ts";
 import { device } from "../src/contract.ts";
 import {
@@ -12,8 +11,6 @@ import {
 } from "../src/mod/compat.ts";
 import { validateManifest, type Manifest } from "../src/mod/manifest.ts";
 import { writeModRelease } from "../src/mod/release.ts";
-
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const baseManifest = (extra: Record<string, unknown> = {}): Manifest => validateManifest({
   schema: 3, sdk: "^1.0.0", id: "demo", name: "Demo", version: "1.0.0", summary: "test",
@@ -349,14 +346,4 @@ test("invalid mod.json is reported as a compatibility issue", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("repo optional mods report the expected N3 findings", () => {
-  const template = checkModDir(join(REPO, "mods/template"));
-  assert.equal(template.ok, false);
-  assert.deepEqual(ruleIds(template), ["manifest.platform-missing"]);
-
-  const background = checkModDir(join(REPO, "mods/background"));
-  assert.equal(background.ok, true, JSON.stringify(background.issues));
-  assert.deepEqual(ruleIds(background), []);
 });

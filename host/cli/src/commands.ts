@@ -31,7 +31,7 @@ import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, connectDevice, type AdbDevice } from "./adb.ts";
-import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
+import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing } from "./build.ts";
 import { Argument, Command, Option } from "commander";
 import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
 import { embeddedBundle } from "./packaged.ts";
@@ -568,7 +568,7 @@ interface PushOpts extends ReviewOpts { experimental?: boolean }
 async function devPush(r: Run<PushOpts>): Promise<number> {
   const { opts, args, out } = r;
   if (opts.pr !== undefined) return withPrBundle(r, () => devPush(r));
-  const hasLocalMods = !opts.bundle && [...trackedBuildModDirs(ROOT), ...localBuildModDirs(ROOT)].length > 0;
+  const hasLocalMods = !opts.bundle && localBuildModDirs(ROOT).length > 0;
   const localNames = args.filter((arg) => !isUrl(arg));
   const sources = args.filter(isUrl).map((arg) => modSource(arg));
   return withGoggles(r, async ({ g, firmware: fwOf, o }) => {
@@ -578,7 +578,7 @@ async function devPush(r: Run<PushOpts>): Promise<number> {
     const snapshot = await readInstalledMods(g);
     const { readExact, readLatest, readLocal, untrusted } = modReaders(opts, g, snapshot, { platform: fw.platform, firmware: fw.version, sdk: bundle.meta.sdk });
     const localIds = bundle.meta.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id);
-    if (localNames.some((id) => !localIds.includes(id))) throw new Error("mod IDs must name local mods in ./mods-external");
+    if (localNames.some((id) => !localIds.includes(id))) throw new Error("mod IDs must name local mods in ./mods");
     const prepared = localIds.length
       ? await planLocalMods(bundle, snapshot, localNames.length ? localNames : localIds, fw.version, readExact, readLocal,
         { sources, readLatest }, fw.platform)

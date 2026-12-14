@@ -1,5 +1,6 @@
 node_modules/
-mods-external/
+/mods/*
+!/mods/README.md
 out/
 dist/
 build/

@@ -184,12 +184,6 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
 }
 
 export function localBuildModDirs(root: string): string[] {
-  const dir = join(root, "mods-external");
-  if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
-}
-
-export function trackedBuildModDirs(root: string): string[] {
   const dir = join(root, "mods");
   if (!existsSync(dir)) return [];
   return modDirsAt([dir], true);
@@ -201,22 +195,16 @@ export function selectBuildMods(
   if (opts.coreOnly && (opts.only || opts.externalMod))
     throw new Error("--core-only cannot be combined with --only or an explicit mod");
   const discovered = discoverMods(root);
-  const readMods = (dirs: string[], kind: string) => {
-    const ids = new Set<string>();
-    return dirs.map((dir) => {
-      const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
-      if (manifest.schema !== 3) throw new Error(`${dir}: ${kind} mods require manifest schema 3`);
-      if (ids.has(manifest.id)) throw new Error(`duplicate ${kind} mod id ${manifest.id}`);
-      ids.add(manifest.id);
-      return { dir, manifest };
-    });
-  };
   if (opts.coreOnly) return discovered;
-  const tracked = opts.externalMod ? [] : readMods(trackedBuildModDirs(root), "tracked");
-  const local = readMods(opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root), "local");
-  const overrides = new Set(local.map(({ manifest }) => manifest.id));
-  const mods = [...tracked.filter(({ manifest }) => !overrides.has(manifest.id)), ...local];
-  return modsForBuild([...discovered, ...mods], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
+  const ids = new Set<string>();
+  const local = (opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root)).map((dir) => {
+    const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
+    if (manifest.schema !== 3) throw new Error(`${dir}: local mods require manifest schema 3`);
+    if (ids.has(manifest.id)) throw new Error(`duplicate local mod id ${manifest.id}`);
+    ids.add(manifest.id);
+    return { dir, manifest };
+  });
+  return modsForBuild([...discovered, ...local], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
 }
 
 /** The version a build gets: package.json's plus a suffix, so no build shares a version with a
