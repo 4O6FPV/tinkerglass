@@ -62,7 +62,7 @@ async function freePort(): Promise<number> {
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-test("the bridge answers the panel's codec: Info, Configure acknowledged, Video shown", { skip: !hasCc && "no gcc", timeout: 60_000 }, async () => {
+test("the bridge answers the panel's codec: Info, Configure acknowledged, Video shown", { skip: (!hasCc && "no gcc") || (process.platform !== "linux" && "needs Linux headers (the bridge is Linux-only)"), timeout: 60_000 }, async () => {
   execFileSync(join(REPO, "mods/pcdisplay/bridge/build.sh"), [TMP], { stdio: "ignore" });
   const port = await freePort();
   // -N: null decoder (every access unit is "shown"), -H: no head tracking, -1: one client
