@@ -69,6 +69,7 @@ export function downloadSelectedMod(selection: ModVariantSelection, allowUntrust
 
 export async function addBrowserRepository(
   input: string, selected: string[], firmware: string, sdk = device.sdk, allowUntrusted = false,
+  platform: string = device.platform,
 ): Promise<KnownMod[]> {
   const url = input.trim();
   if (/\s/.test(url)) throw new Error("Enter one repository URL at a time.");
@@ -80,7 +81,7 @@ export async function addBrowserRepository(
   const mods = await marketplaceRequest(() => listMods(proxy, true));
   const releaseMods = mods.filter((item) => item.source.url === source.url && item.tag === tag);
   const compatible = releaseMods.filter((mod) => mod.yanked === undefined &&
-    compatibleManifest(mod.manifest, device.platform, firmware, false, sdk));
+    compatibleManifest(mod.manifest, platform, firmware, false, sdk));
   if (!compatible.length) {
     const reason = releaseMods.length && releaseMods.every((mod) => mod.yanked !== undefined)
       ? releaseMods[0].yanked : undefined;
@@ -91,7 +92,7 @@ export async function addBrowserRepository(
   const selectedMods: KnownMod[] = [];
   for (const id of new Set(compatible.map((mod) => mod.id))) {
     const release = await downloadBrowserMod(source, tag, allowUntrusted, {
-      id, compatibility: { platform: device.platform, firmware, sdk },
+      id, compatibility: { platform, firmware, sdk },
     });
     const mod = compatible.find((item) => item.id === id && item.sha256 === release.digest);
     if (!mod) throw new Error(`${id}: marketplace catalog changed; select a variant explicitly`);

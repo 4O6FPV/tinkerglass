@@ -66,6 +66,7 @@
   } = $props();
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
+  const platform = $derived(app.fw?.platform ?? device.platform);
   const sdk = $derived(app.bundle?.meta.sdk ?? device.sdk);
   let variants = $state<Record<string, string>>({});
   let loading = $state(true);
@@ -89,7 +90,7 @@
       mods,
       installed,
       app.allowUntrusted,
-      device.platform,
+      platform,
       firmwareVersion,
       browseAllWhenDisconnected,
       sdk,
@@ -144,7 +145,7 @@
         !!mod.manifest &&
         compatibleManifest(
           mod.manifest,
-          device.platform,
+          platform,
           firmwareVersion,
           browseAllWhenDisconnected,
           sdk,

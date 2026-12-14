@@ -43,7 +43,7 @@
     detail = null;
     untrack(() => loadModDetails(current, {
       locals: localMods,
-      platform: device.platform,
+      platform: app.fw?.platform ?? device.platform,
       firmware: app.fw?.version ?? "",
       listKnownMods,
       loadBundle: () => app.loadBundle(),
