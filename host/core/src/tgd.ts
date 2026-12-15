@@ -81,7 +81,7 @@ export function kv(line: string | null | undefined): Record<string, number> {
 
 /** tgd's JSON in the link's shape: the run/session and run/health lines read as tgd reads them */
 export function fromJson(j: TgdJson): TgdStatus {
-  const { running, info, health } = j.session;
+  const { running = false, info = null, health = null } = j.session ?? {};
   const i = kv(info), h = kv(health), mode = /mode=(\w+)/.exec(info ?? "")?.[1];
   return {
     ...j,

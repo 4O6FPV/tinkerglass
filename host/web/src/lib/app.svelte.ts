@@ -640,15 +640,13 @@ class App {
       .reduce((s, m) => s + m.files.reduce((t, f) => t + f.size, 0), 0);
   }
 
-  private async previewSnapshot(goggles: Goggles, link: ControlLink | null, dev: Device | null): Promise<InstalledMods | null> {
-    if (link) return readInstalledModsFrom(() => goggles.status(), async (path, limit) => {
-      const bytes = await link.readWhole(path, limit + 1);
+  private async previewSnapshot(goggles: LinkGoggles): Promise<InstalledMods | null> {
+    return readInstalledModsFrom(() => goggles.status(), async (path, limit) => {
+      const bytes = await goggles.link.readWhole(path, limit + 1);
       if (!bytes) throw new Error(`installed file missing: ${path}`);
       if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
       return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     });
-    if (dev) return readInstalledMods(dev);
-    throw new Error("installed metadata is unavailable");
   }
 
   /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
@@ -657,10 +655,12 @@ class App {
   /** The marketplace reads the installed set and prepares plans through `g`. Right after an install
    *  the control link is still being re-opened and there is none; use ADB until it is back. */
   async ensureGoggles(): Promise<void> {
-    if (this.g || !this.usb || this.disconnected || this.lost) return;
+    if (this.g || this.link || this.busy || !this.usb || this.disconnected || this.lost) return;
+    if (this.dev) { await this.overAdb(this.dev); return; }
     const d = await WebAdbDevice.connect(false, this.usb);
-    if (this.g) { await d.close().catch(() => {}); return; }
+    if (this.g || this.link || this.dev) { await d.close().catch(() => {}); return; }
     this.adopt(d);
+    await this.overAdb(d);
     this.marketplaceAdb = true;
     this.log("connected ADB for the marketplace (the control link is not up yet)");
   }
@@ -677,25 +677,25 @@ class App {
     await this.ensureGoggles();
     const goggles = this.g;
     if (!goggles) throw new Error("Connect the goggles in the app to view installed mod details.");
-    const snapshot = await this.previewSnapshot(goggles, this.link, this.dev);
+    const snapshot = await this.previewSnapshot(goggles);
     if (this.g !== goggles) throw new Error("goggles disconnected while reading installed mods");
     return snapshot;
   }
 
   async localRelease(snapshot: InstalledMods, mod: InstalledMod) {
-    const goggles = this.g, link = this.link;
+    const goggles = this.g;
     if (!goggles) throw new Error("goggles disconnected");
     const release = await readInstalledLocalMod(snapshot, mod, (path, limit) =>
-      link ? link.readWhole(path, limit + 1) : goggles.readFile(path, limit + 1));
+      goggles.link.readWhole(path, limit + 1));
     if (this.g !== goggles) throw new Error("goggles disconnected while reading local mod");
     return release;
   }
 
   async installedPanel(snapshot: InstalledMods, mod: InstalledMod) {
-    const goggles = this.g, link = this.link;
+    const goggles = this.g;
     if (!goggles) throw new Error("goggles disconnected");
     const panel = await readInstalledPanel(snapshot, mod, (path, limit) =>
-      link ? link.readWhole(path, limit + 1) : goggles.readFile(path, limit + 1));
+      goggles.link.readWhole(path, limit + 1));
     if (this.g !== goggles) throw new Error("goggles disconnected while reading panel");
     return panel;
   }
@@ -714,9 +714,9 @@ class App {
     if (new Set(localIds).size !== localIds.length || localIds.some((id) => !localModIds.includes(id)))
       throw new Error("local mods are only available from the local development server");
     await this.ensureGoggles();
-    const goggles = this.g, link = this.link, dev = this.dev;
+    const goggles = this.g;
     if (!goggles) throw new Error("goggles disconnected");
-    const snapshot = await this.previewSnapshot(goggles, link, dev);
+    const snapshot = await this.previewSnapshot(goggles);
     if (expected !== undefined && (snapshot?.dir !== expected?.dir || !!snapshot?.ram !== !!expected?.ram))
       throw new Error("installed set changed; reopen the mod catalogue");
     let bundle: Bundle;
