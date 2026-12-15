@@ -13,7 +13,7 @@
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
   import type { Manifest } from "#core/mod/manifest.ts";
-  import { readInstalledMods, readInstalledModsFrom, type InstalledMods } from "#core/mod/installed.ts";
+  import { readInstalledMods, type InstalledMods } from "#core/mod/installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
   import { IS_DEV } from "#web/site.ts";
 
@@ -23,18 +23,13 @@
   let marketplace = $state<InstalledMods | null>(null);
   let marketplaceError = $state("");
   $effect(() => {
-    const g = app.g, link = app.link, dev = app.dev, dir = installedDir;
+    const g = app.g, dir = installedDir;
     void installedRam;
     marketplace = null;
     marketplaceError = "";
     if (!g || !dir) return;
     let active = true;
-    const read = link ? readInstalledModsFrom(() => g.status(), async (path, limit) => {
-      const bytes = await link.readWhole(path, limit + 1);
-      if (!bytes) throw new Error(`installed file missing: ${path}`);
-      if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
-      return new TextDecoder().decode(bytes);
-    }) : dev ? readInstalledMods(dev) : Promise.reject(new Error("installed metadata is unavailable"));
+    const read = readInstalledMods(g);
     read.then((snapshot) => { if (active) marketplace = snapshot; },
       (error) => { if (active) marketplaceError = error instanceof Error ? error.message : String(error); });
     return () => { active = false; };

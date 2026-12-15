@@ -24,7 +24,7 @@ import { connectAdb, serverOf } from "#core/adblink.ts";
 import { LinkGoggles, dataPath } from "#core/goggles.ts";
 import { InterfaceBusy, OutdatedGoggles, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
-import { readInstalledLocalMod, readInstalledModsFrom, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
+import { readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
   localBuildRelease, localPlatformBundle, planMarketplace,
   type MarketplaceModSelection, type MarketplacePlan,
@@ -758,13 +758,8 @@ class App {
       .reduce((s, m) => s + m.files.reduce((t, f) => t + f.size, 0), 0);
   }
 
-  private async previewSnapshot(goggles: LinkGoggles): Promise<InstalledMods | null> {
-    return readInstalledModsFrom(() => goggles.status(), async (path, limit) => {
-      const bytes = await goggles.link.readWhole(path, limit + 1);
-      if (!bytes) throw new Error(`installed file missing: ${path}`);
-      if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    });
+  private previewSnapshot(goggles: LinkGoggles): Promise<InstalledMods | null> {
+    return readInstalledMods(goggles);
   }
 
   /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
@@ -787,8 +782,8 @@ class App {
   async releaseMarketplace(): Promise<void> {
     if (!this.marketplaceAdb) return;
     this.marketplaceAdb = false;
-    if (this.busy || this.devMode || !this.usb || !this.dev || this.link) return;
-    if (await this.tinkerglassDevice()) await this.releaseAdb();
+    if (this.busy || !this.usb || !this.dev || this.link) return;
+    await this.backToLink(false);
   }
 
   async installedSnapshot(): Promise<InstalledMods | null> {
@@ -1033,10 +1028,10 @@ class App {
 
   /** End a temporary install now, as a restart would: the stock UI is back and the version on
    *  /vendor (if any) is current again. */
-  endTry = () => this.guard("Ending the try", () => this.withAdb(async (dev) => {
-    const r = await tgd(dev, "leave-ram");
-    if (!r.ok) throw new Error(r.error);
-    this.status = await this.adbStatus(dev);
+  endTry = () => this.guard("Ending the try", () => this.changing(false, async (g) => {
+    const r = await g.link.leaveRam();
+    this.log(r.message);
+    this.status = await g.status();
   }));
 
   /** Change some settings of a mod. A change that is not live reloads the UI: the goggles start

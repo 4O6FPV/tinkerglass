@@ -178,15 +178,6 @@
       </p>
     </div>
     {#if !app.status?.installed}<ExperimentalWarning />{/if}
-    {#if app.legacy?.running}
-      <p class="note warn" role="alert">
-        natartos is running. Restart the goggles before installing.
-      </p>
-    {:else if app.legacy?.present}
-      <p class="note plain">
-        Installing replaces natartos. A temporary install leaves it alone.
-      </p>
-    {/if}
     <p class="note info">
       Mods run with device privileges. Check each repository or ZIP before
       installing. Settings and data are kept.
@@ -350,8 +341,7 @@
             onclick={() => apply(false)}
             disabled={busy ||
               adding ||
-              !!app.busy ||
-              !!app.legacy?.running}
+              !!app.busy}
           >
             {preview.downgrade
               ? "Downgrade permanently"
@@ -364,7 +354,6 @@
           disabled={busy ||
             adding ||
             !!app.busy ||
-            !!app.legacy?.running ||
             !fitsRamInstall(preview.prepared.plan)}
         >
           Try until restart

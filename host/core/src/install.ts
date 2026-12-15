@@ -15,12 +15,7 @@ import { sleep } from "./device.ts";
 import type { LinkGoggles } from "./goggles.ts";
 import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, type UsbState } from "./link.ts";
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
-<<<<<<< HEAD
-import { detectLegacy } from "./legacy.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
-=======
-import { makePlan, type Plan, type Selection } from "./plan.ts";
->>>>>>> f01175c2 (remove natartos migration compatibility and stale toolya UI text)
 import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -51,14 +46,8 @@ export interface InstallOpts extends SessionOpts {
   progress?: (done: number, total: number) => void;
   /** label for the device journal, e.g. "web 0.1.0" */
   client?: string;
-<<<<<<< HEAD
-  /** the one-time natartos migration: look for natartos and its leftovers, remove them with a
-   *  real install (the web app always; `tg` only with --replace-natartos) */
-  replaceNatartos?: boolean;
   /** Recheck a confirmed installed snapshot before changing device state. */
   preflight?: () => Promise<void>;
-=======
->>>>>>> f01175c2 (remove natartos migration compatibility and stale toolya UI text)
   /** a running session was stopped (the stock UI is back and must settle before the mods
    *  start again); not called when the session switches to the new version in place */
   stopped?: () => void;

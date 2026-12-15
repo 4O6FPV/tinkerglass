@@ -16,7 +16,7 @@ import { launchApp } from "../../core/src/apps.ts";
 import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootMode, startSession, uninstall, type BootMode, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
-import { readInstalledLocalMod, readInstalledMods, readInstalledModsFrom } from "../../core/src/mod/installed.ts";
+import { readInstalledLocalMod, readInstalledMods } from "../../core/src/mod/installed.ts";
 import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../../core/src/mod/plan.ts";
 import { readLocalModRelease } from "../../core/src/mod/compose.ts";
 import { modSource, type ModSource } from "../../core/src/mod/source.ts";
@@ -201,15 +201,17 @@ register(`${MOD}installed`, {
   run: async (a, out) => {
     for (const flag of a.flags.keys())
       if (!["serial", "json"].includes(flag)) throw new Error(`unknown mod installed option --${flag}`);
-    const snapshot = await readInstalledMods(await connectDevice(serial(a)));
-    const lines = snapshot?.mods.map((mod) => mod.release
-      ? `${mod.id} ${mod.version} ${mod.release.identity.source} ${mod.release.identity.tag} sha256:${mod.release.identity.sha256}`
-      : mod.local ? `${mod.id} ${mod.version} local ZIP sha256:${mod.local.sha256}`
-      : `${mod.id} ${mod.version} (legacy: no release source)`) ?? [];
-    out(snapshot ? lines.join("\n") || "no mods installed" : "tinkerglass is not installed", {
-      ok: true, snapshot,
+    return withGoggles(a, async ({ g }) => {
+      const snapshot = await readInstalledMods(g);
+      const lines = snapshot?.mods.map((mod) => mod.release
+        ? `${mod.id} ${mod.version} ${mod.release.identity.source} ${mod.release.identity.tag} sha256:${mod.release.identity.sha256}`
+        : mod.local ? `${mod.id} ${mod.version} local ZIP sha256:${mod.local.sha256}`
+        : `${mod.id} ${mod.version} (legacy: no release source)`) ?? [];
+      out(snapshot ? lines.join("\n") || "no mods installed" : "tinkerglass is not installed", {
+        ok: true, snapshot,
+      });
+      return 0;
     });
-    return 0;
   },
 });
 
@@ -240,7 +242,7 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
     const read = modReader(a);
     const sources = a.pos.filter((arg) => /^https?:\/\//i.test(arg))
       .map((arg) => variant ? { source: modSource(arg), ...variant } : modSource(arg));
-    const local = [];
+    const local: Awaited<ReturnType<typeof readLocalModRelease>>[] = [];
     for (const path of a.pos.filter((arg) => !/^https?:\/\//i.test(arg))) {
       let stat: ReturnType<typeof statSync>;
       try { stat = statSync(path); }
@@ -251,9 +253,10 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
       local.push(await readLocalModRelease(archive));
     }
     const platform = await readBundle(new Uint8Array(readFileSync(file)), "local");
-    const dev = await connectDevice(serial(a));
-    const firmware = await deviceFirmware(dev);
-    const snapshot = await readInstalledMods(dev);
+    return withGoggles(a, async ({ g, firmware: fwOf, o }) => {
+    const cur = await g.status();
+    const firmware = fwOf(cur);
+    const snapshot = await readInstalledMods(g);
     if (snapshot?.ram && !temporary) throw new Error("end the temporary install before previewing a persistent marketplace install");
     const readExact = (source: ModSource, identity: ModReleaseIdentity) =>
       read(source, identity.tag, { sha256: identity.sha256 });
@@ -263,15 +266,15 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
         : selection);
     const readLocal = (mod: NonNullable<typeof snapshot>["mods"][number]) => {
       if (!snapshot) throw new Error("installed snapshot unavailable");
-      return readInstalledLocalMod(snapshot, mod, (path) => dev.pull(path));
+      return readInstalledLocalMod(snapshot, mod, (path, limit) => g.link.readWhole(path, limit + 1));
     };
     const prepared = a.flags.has("updates")
       ? await planMarketplaceUpdates(platform, snapshot, remove, firmware.version, readExact, readLatest, readLocal)
       : await planMarketplace(platform, snapshot, sources, remove, firmware.version, readExact, readLatest, local, readLocal);
     if (temporary && !fitsRamInstall(prepared.plan)) throw new Error("install exceeds RAM size limit");
-    if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+    if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(g)))
       throw new Error("installed set changed while preparing the preview");
-    const bootStart = !!(await status(dev))?.armed;
+    const bootStart = !!(await g.status())?.armed;
     const confirm = await sha256Hex(new TextEncoder().encode(JSON.stringify({
       snapshot, index: prepared.plan.index, changes: prepared.changes, firmware: firmware.version, bootStart, temporary,
     })));
@@ -305,20 +308,23 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
           return 1;
         }
       } else if (!a.json) out(lines.join("\n"));
-      if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+      if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(g)))
         throw new Error("installed set changed before installation");
-      const result = await install(dev, prepared.bundle, {
+      let live = g;
+      const base = o(out);
+      const result = await install(g, prepared.bundle, {
         mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
         bootStart: bootStart && !temporary,
       }, {
-        firmware, target: temporary ? "ram" : "vendor", log: progress(a, out), client: `tg marketplace ${platform.meta.version}`,
+        ...base, firmware, target: temporary ? "ram" : "vendor", client: `tg marketplace ${platform.meta.version}`,
         preflight: async () => {
-          if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+          if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(live)))
             throw new Error("installed set changed before installation");
-          if (!!(await status(dev))?.armed !== bootStart)
+          if (!!(await live.status())?.armed !== bootStart)
             throw new Error("boot start changed before installation");
         },
-        ...(temporary ? {} : { usbSwitch: { reconnect: () => connectDevice(serial(a)) } }),
+        usbSwitch: !temporary,
+        reconnected: (n) => { live = n; base.reconnected?.(n); },
       });
       out(result.ok ? `${result.plan.dir} installed and healthy` : `failed: ${result.error}${result.rolledBack ? " (rolled back)" : ""}`, {
         ok: result.ok, dir: result.plan.dir, rolledBack: result.rolledBack, error: result.error, suspect: result.suspect,
@@ -330,6 +336,7 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
       changes: prepared.changes, warnings: prepared.plan.warnings, bootStart: bootStart && !temporary, temporary, confirm,
     });
     return 0;
+    });
 }
 
 register(`${MOD}plan`, {
@@ -472,20 +479,15 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const cur = await g.status();
   const fw = fwOf(cur);
   if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
-  const readInstalled = () => readInstalledModsFrom(() => g.status(), async (path, limit) => {
-    const bytes = await g.link.readWhole(path, limit + 1);
-    if (!bytes) throw new Error(`installed file missing: ${path}`);
-    if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  });
+  const readInstalled = () => readInstalledMods(g);
   const installedSnapshot = await readInstalled();
   if (target === "vendor" && installedSnapshot?.ram)
     throw new Error("end the temporary install before installing persistently; the underlying install must be previewed");
   if ((a.flags.has("preview") || a.flags.has("confirm")) && !hasLocalMods)
     throw new Error("--preview and --confirm require development mods in ./mods or ./mods-external and a temporary install");
   if (hasLocalMods && (sources.length || installedSnapshot?.mods.length || a.flags.has("preview") || a.flags.has("confirm"))) {
-    if (["boot-start", "no-boot-start", "replace-natartos"].some((flag) => a.flags.has(flag)))
-      throw new Error("boot-start and natartos options cannot be combined with a local temporary install preview");
+    if (["boot-start", "no-boot-start"].some((flag) => a.flags.has(flag)))
+      throw new Error("boot-start options cannot be combined with a local temporary install preview");
     if (a.flags.has("mods")) throw new Error("use positional local IDs instead of --mods for a local preview");
     if (typeof a.flags.get("preview") === "string") throw new Error("--preview takes no value");
     if (a.flags.has("preview") && a.flags.has("confirm")) throw new Error("--preview cannot be combined with --confirm");
