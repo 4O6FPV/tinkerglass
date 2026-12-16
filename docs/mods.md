@@ -443,7 +443,8 @@ device-native mod code runs with device privileges.
   For now, platform matching uses this build's target in `contract/device.json`, not device detection.
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
-  by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
+  by default, with a warning label; Developer mode controls alpha mods only: the web app
+  lists and offers them (marketplace and bundled mods) only with it on, except installed ones. End-of-life
   mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.

@@ -155,6 +155,10 @@ test("installed versions stay selected, can be removed, and untrusted variants s
   assert.equal(catalogChoices([untrusted], installed, false, "zv902", "1.0.1600").length, 0);
   assert.equal(catalogChoices([untrusted], installed, true, "zv902", "1.0.1600").length, 1);
   assert.equal(catalogChoices([{ ...old, yanked: "unsafe" }], installed, false, "zv902", "2.0.0").length, 1);
+  const alphaRelease = { ...newer, manifest: manifest("alpha", "1.1.0", { maturity: "alpha" }), trusted: true };
+  assert.equal(catalogChoices([alphaRelease], [], false, "zv902", "1.0.1600").length, 1);
+  assert.equal(catalogChoices([alphaRelease], [], false, "zv902", "1.0.1600", false, undefined, false).length, 0);
+  assert.equal(catalogChoices([{ ...alphaRelease, ...old, manifest: alphaRelease.manifest }], installed, false, "zv902", "1.0.1600", false, undefined, false).length, 1, "an installed alpha release stays listed");
 });
 
 test("available updates use the newest compatible non-yanked release from the installed source", () => {
