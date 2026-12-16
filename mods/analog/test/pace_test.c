@@ -14,11 +14,13 @@ static double g_miss;                   /* every start is this much off */
 static pace_t g_last;                   /* as the last flight left it */
 static int g_goes_on;                   /* the next one begins with that: the camera was switched to another standard */
 static double g_away = -1;              /* after half the time no picture for 4 s, then the camera's fields begin this much later */
+static int g_win_y0, g_win_rows = PACE_ROWS;
 /* skew: of the panel's clock against the radio's; known: what is thought of it; field: the camera's, true time */
 static result_t fly(double phase, double skew, double known, double field, double jitter, int seconds) {
     pace_t p;
     pace_init(&p, known);
     if (g_goes_on) { p = g_last; pace_new(&p); p.set = 0; p.vsync = 0; }
+    pace_window(&p, g_win_y0, g_win_rows);
     const double slow = 1 / (1 + skew);         /* the panel's us, the radio's being true */
     double vs = 1e6, f = vs + phase;
     result_t r = { 0, 0, 0, 1e9, -1e9, -1e9 };
@@ -40,11 +42,13 @@ static result_t fly(double phase, double skew, double known, double field, doubl
         pace_begin(&p);
         double least = 1e9;
         const double T = pace_period(&p) * slow;
-        for (int row = 0; row < PACE_ROWS; row += 72) {
-            if ((i == 30 || (g_away >= 0 && i == fields / 2 + 180)) && row == 144) p.field = field;         /* known in the middle of one */
-            const double t = f + row * (field > 18000 ? 17.067 : 14.124) + rnd() * jitter;
+        const int step = g_win_rows / 15;
+        const double line_in = (field > 18000 ? 288 * 64.0 : 240 * 63.5556) / g_win_rows;
+        for (int row = 0; row < g_win_rows; row += step) {
+            if ((i == 30 || (g_away >= 0 && i == fields / 2 + 180)) && row == 2 * step) p.field = field;         /* known in the middle of one */
+            const double t = f + row * line_in + rnd() * jitter;
             pace_rows(&p, row, t);
-            double w = fmod(vs + (PACE_BLANK + row) * pace_row(&p) * slow - t, T);
+            double w = fmod(vs + (PACE_BLANK + g_win_y0 + row) * pace_row(&p) * slow - t, T);
             if (w < 0) w += T;
             if (w > T * 0.8) w -= T;
             if (w < least) least = w;
@@ -156,6 +160,14 @@ int main(void) {
     CHECK(fabs(p.vsync - 1e6 - pace_period(&p)) < 20, "%.0f", p.vsync - 1e6 - pace_period(&p));
     pace_vsync(&p, 9e6);
     CHECK(p.vsync == 9e6, "%.0f", p.vsync);
+    /* centred 1280x960 window (Native 2x) on the 1080-row panel: y0 = 60, rows = 960 */
+    g_win_y0 = 60; g_win_rows = 960;
+    for (int pal = 0; pal < 2; pal++) for (int k = 0; k < 12; k++) {
+        const double field = pal ? PAL : NTSC;
+        const result_t r = fly(k * field / 12, 18e-6, 18e-6, field, 500, 300);
+        CHECK(r.sets == 1 && !r.late && r.high < 5000, "window %s phase %d: set %d times, %d late, %.0f..%.0f", pal ? "PAL" : "NTSC", k, r.sets, r.late, r.low, r.high);
+    }
+    g_win_y0 = 0; g_win_rows = PACE_ROWS;
     if (g_fails) printf("%d failed\n", g_fails); else printf("ok\n");
     return g_fails != 0;
 }

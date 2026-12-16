@@ -14,6 +14,7 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 function site(version: string, bundle = zip(`bundle ${version}`)) {
   const files: Record<string, BodyInit> = {
     "": `<html>start ${version}</html>`, "app/": `<html>app ${version}</html>`, "mods/": "<html>mods</html>",
+    "fallback.html": `<html>shell ${version}</html>`,
     "_app/version.json": JSON.stringify({ version }), "favicon.svg": "<svg/>", "bundle/tinkerglass.zip": bundle,
     "manifest.webmanifest": "{}", [`_app/immutable/entry/start.${version}.js`]: "start()",
   };
@@ -65,6 +66,11 @@ test("pages, code and bundle come from the cache only, offline too", async () =>
   assert.equal(await (await w.fetch(`${BASE}app/`, "navigate"))!.text(), "<html>app 4</html>");
   assert.equal(await (await w.fetch(`${BASE}?utm=x`, "navigate"))!.text(), "<html>start 4</html>");
   assert.equal(await (await w.fetch(`${BASE}bundle/tinkerglass.zip`))!.text(), "bundle 4");
+  assert.equal(await (await w.fetch(`${BASE}mod/github.com/example/horizon_guide?x=1`, "navigate"))!.text(), "<html>shell 4</html>");
+  assert.equal(await (await w.fetch(`${BASE}mod/github.com/example/horizon_guide/`, "navigate"))!.text(), "<html>shell 4</html>");
+  assert.equal(await (await w.fetch(`${BASE}mod/github.com/example/horizon_guide/v1.0.0`, "navigate"))!.text(), "<html>shell 4</html>");
+  assert.equal(await (await w.fetch(`${BASE}mod/local/my%20mod`, "navigate"))!.text(), "<html>shell 4</html>");
+  assert.equal(await (await w.fetch(`${BASE}mod/local`, "navigate"))!.text(), "<html>shell 4</html>");
   const r = (await w.fetch(`${BASE}app?x=1`, "navigate"))!;   // as the static host: /app → /app/
   assert.equal(r.status, 301);
   assert.equal(r.headers.get("location"), `${BASE}app/?x=1`);
@@ -72,6 +78,10 @@ test("pages, code and bundle come from the cache only, offline too", async () =>
   assert.equal(await w.fetch("https://other.test/app/", "navigate"), undefined);
   assert.equal(await w.fetch(`${BASE}unknown.txt`), undefined);
   assert.equal(await w.fetch(`${BASE}app/`, "cors", "POST"), undefined);
+  assert.equal(await w.fetch(`${BASE}mod/github.com/example/horizon_guide`, "cors"), undefined);
+  assert.equal(await w.fetch(`${BASE}mod/github.com/example/horizon_guide/extra/path`, "navigate"), undefined);
+  assert.equal(await w.fetch(`${BASE}mod/local/my-mod/extra`, "navigate"), undefined);
+  assert.equal(await w.fetch("https://other.test/tinkerglass/mod/github.com/example/horizon_guide", "navigate"), undefined);
 });
 
 test("activation deletes this site's older caches, not other sites' on the origin, and takes control", async () => {

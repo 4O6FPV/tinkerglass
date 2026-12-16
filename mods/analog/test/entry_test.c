@@ -20,7 +20,7 @@
 static int fake_analog = 1;
 int stock_ui_analog(void) { return fake_analog; }
 int stock_ui_flying(void) { return 0; }
-void stock_ui_set(int analog, int connecting, const char *message) { (void)analog; (void)connecting; (void)message; }
+void stock_ui_set(int analog, int connecting, int hud_battery, const char *message) { (void)analog; (void)connecting; (void)hud_battery; (void)message; }
 void stock_ui_refuse_later(const char *why) { (void)why; }
 
 static int toggled[2];
@@ -270,7 +270,7 @@ int main(void)
     /* ---- what the message box says ---- */
     char msg[STOCK_UI_MESSAGE];
     test_no_signal("state=viewing\nvideo=0\nchannel=R6\nfreq_mhz=5843\n", msg, sizeof msg);
-    CHECK(!strcmp(msg, "No video signal on R6 (5843 MHz). Check the video transmitter or select another channel in More > tinkerglass > Apps > Analog FPV"), "no signal: says where");
+    CHECK(!strcmp(msg, "No video signal on R6 (5843 MHz). Check the video transmitter or select another channel in More > tinkerglass > Mods > Analog FPV"), "no signal: says where");
     test_no_signal("state=viewing\nvideo=1\nchannel=R6\nfreq_mhz=5843\n", msg, sizeof msg);
     CHECK(!msg[0], "a picture: says nothing");
     test_no_signal("state=paused\nvideo=0\n", msg, sizeof msg);

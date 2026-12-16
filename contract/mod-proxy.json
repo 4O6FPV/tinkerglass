@@ -1,6 +1,13 @@
 {
   "$comment": "Mod proxy values: the public proxy the web app uses by default (./tg web), limits consumed by host/proxy.",
   "public_url": "https://api.tinkerglass.org",
+  "trusted_github_owner": "tinkerglass-org",
+  "$comment_maintainers": "Maintainers whose attestations count: a GitHub account name (its repositories' workflows, and what its repositories attest) or an email address (a personal Sigstore sign-in with any of its identity providers).",
+  "trusted_maintainers": [
+    "git@zuim.de",
+    "post@steffenvogel.de",
+    "stv0g@0l.de"
+  ],
   "limits": {
     "release_archives": 32,
     "attestation_bundle_bytes": 1048576

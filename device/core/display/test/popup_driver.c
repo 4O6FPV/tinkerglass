@@ -2,6 +2,7 @@
  * keeps in its bitmap), in one process. stdin, one command per line; each answer ends with "--":
  *   fill X0 Y0 X1 Y1 ARGB   paint a canvas rectangle (x1/y1 exclusive), ARGB in hex; no answer
  *   write                   publish the card: "published SEQ DX0 DY0 DX1 DY1" or "unchanged SEQ"
+ *   premul                  as write, from the card's own pixels taken as premultiplied (tg_popup_write_card)
  *   read                    the reader takes the newest frame: "read SEQ X0 Y0 X1 Y1 ok|torn|none"
  *   tear                    as read, but the writer publishes a frame while the reader copies
  *   same                    "same" when the reader's copy equals the writer's card, else "differs"
@@ -54,6 +55,11 @@ int main(void) {
         } else if (!strncmp(line, "write", 5)) {
             tg_popup_hdr *h = &file.h;
             if (tg_popup_write(h, canvas, CW)) printf("published %u %d %d %d %d\n", h->seq, h->dx0, h->dy0, h->dx1, h->dy1);
+            else printf("unchanged %u\n", h->seq);
+        } else if (!strncmp(line, "premul", 6)) {
+            tg_popup_hdr *h = &file.h;
+            if (tg_popup_write_card(h, canvas + h->y * CW + h->x, CW, 1))
+                printf("published %u %d %d %d %d\n", h->seq, h->dx0, h->dy0, h->dx1, h->dy1);
             else printf("unchanged %u\n", h->seq);
         } else if (!strncmp(line, "read", 4)) {
             reader(0);

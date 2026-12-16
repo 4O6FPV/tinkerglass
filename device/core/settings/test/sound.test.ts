@@ -60,7 +60,7 @@ test("slider and dropdown keys sound at boundaries", () => {
 });
 
 test("every dialog key sounds once", () => {
-  assert.equal(run("DOWN,DOWN,DOWN,DOWN,OK,OK,RIGHT,LEFT,LEFT,RIGHT,RIGHT,BACK,BACK,BACK"), "s".repeat(14));
+  assert.equal(run("DOWN,DOWN,DOWN,OK,OK,RIGHT,LEFT,LEFT,RIGHT,RIGHT,BACK,BACK,BACK"), "s".repeat(13));
 });
 
 test("a short log detail sounds when scrolling cannot move", () => {

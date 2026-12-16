@@ -434,7 +434,7 @@ static void no_signal(const char *status, char *out, size_t n)
     const char *ch = kv_find(status, "channel");
     out[0] = 0;
     if (strncmp(status, "state=viewing\n", 14) || kv_int(status, "video", 1)) return;
-    snprintf(out, n, "No video signal on %.*s (%d MHz). Check the video transmitter or select another channel in More > tinkerglass > Apps > Analog FPV",
+    snprintf(out, n, "No video signal on %.*s (%d MHz). Check the video transmitter or select another channel in More > tinkerglass > Mods > Analog FPV",
              ch ? (int)strcspn(ch, "\n") : 0, ch ? ch : "", kv_int(status, "freq_mhz", 0));
 }
 
@@ -445,15 +445,16 @@ static int g_coming;
 static void stock_ui_step(void)
 {
     char status[512], msg[STOCK_UI_MESSAGE] = "";
-    int on = service_runs(), connecting = !on, have = 0;
+    int on = service_runs(), connecting = !on, have = 0, battery = 0;
     if (on) g_coming = 0;
     if (on && read_file(g_status, status, sizeof status) > 0) {
         no_signal(status, msg, sizeof msg);
         connecting = !strncmp(status, "state=starting\n", 15);
+        battery = kv_int(status, "hud_battery", 0);
         have = 1;
     }
     if (g_coming > 0) g_coming--;
-    stock_ui_set(on || g_coming > 0, connecting, msg);
+    stock_ui_set(on || g_coming > 0, connecting, battery, msg);
     record_step(on, have ? status : NULL);
 }
 

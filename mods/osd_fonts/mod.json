@@ -4,9 +4,10 @@
   "sdk": "^1.0.0",
   "id": "osd_fonts",
   "name": "OSD Fonts",
-  "version": "0.5.0",
+  "version": "0.4.0",
+  "web": { "panel": "web/Panel.svelte" },
   "summary": "Choose the typefaces of the OSD: the flight controller's overlay (Betaflight / INAV) and the goggles' own readouts.",
-  "description": "Two independent parts. The overlay a Betaflight or INAV flight shows is drawn by the goggles from four bitmap font atlases (MxDisplayPortBF/INAV HD/Auto): the mod serves finished atlases in their place, one choice per flight controller: Betaflight's MAX7456 fonts (betaflight, clarity, default, bold, digital, large, vision), INAV's HD character set or a hyperlegible typeface, each with that flight controller's own symbols, or your own font sheet (.png, .mcm) or TTF, converted in the app. Colour is kept. dji serves nothing and leaves DJI's own atlases. The goggles' own OSD text (the voltage, battery, timer and bitrate readouts) is drawn from four font faces: the mod serves their glyphs from an atlas - INAV's 24x36 set, Atkinson Hyperlegible or your own font - with DJI's spacing, and DJI's icons stay. The rest of the UI is not touched, and nothing is written to disk, so switching back to DJI's is exact.",
+  "description": "Two independent parts. The overlay a Betaflight or INAV flight shows is drawn by the goggles from four bitmap font atlases (MxDisplayPortBF/INAV HD/Auto): the mod serves its own sheets in their place, and takes the typeface (the ASCII cells) and the symbols (units, batteries, arrows, artificial horizon) from independent sources: INAV's HD character set, Betaflight's MAX7456 fonts (betaflight, clarity, default, bold, digital, large, vision), a hyperlegible TTF, or your own font converted in the app - and, for the symbols, DJI's own art. 'auto' keeps each canvas in its own set. The goggles' own OSD text (the voltage, battery, timer and bitrate readouts) is drawn from four font faces: the mod serves their glyphs from an atlas - INAV's 24x36 set, Atkinson Hyperlegible or your own font - with DJI's spacing, and DJI's icons stay. The rest of the UI is not touched, and nothing is written to disk, so switching back to DJI's is exact.",
   "license": "AGPL-3.0-or-later",
   "maturity": "stable",
   "default": false,
@@ -19,29 +20,22 @@
       "cflags": [
         "-U_FORTIFY_SOURCE"
       ]
-    },
-    "generate": "presets.ts"
+    }
   },
   "assets": [
+    "assets/*.dpf",
     "assets/*.ofa",
     "FONTS.md",
     "LICENSE-GPL3.txt",
     "OFL.txt"
   ],
   "data": {
-    "bf_pack": {
-      "label": "Your own Betaflight overlay font (.dpf)",
+    "pack": {
+      "label": "Your own typeface (.dpf)",
       "accept": ".dpf,application/octet-stream",
-      "file": "osd_fonts-bf.dpf",
+      "file": "osd_fonts.dpf",
       "max_kb": 512,
-      "help": "Made in the app from a font sheet (.png, .mcm) or a TTF; bf_font=uploaded serves it."
-    },
-    "inav_pack": {
-      "label": "Your own INAV overlay font (.dpf)",
-      "accept": ".dpf,application/octet-stream",
-      "file": "osd_fonts-inav.dpf",
-      "max_kb": 2048,
-      "help": "Made in the app from a font sheet (.png, .mcm) or a TTF; inav_font=uploaded serves it."
+      "help": "Made in the app from a TTF; font=uploaded serves it, the symbols still come from icons."
     },
     "goggles_pack": {
       "label": "Your own goggles OSD typeface (.ofa)",
@@ -52,13 +46,15 @@
     }
   },
   "config": {
-    "bf_font": {
+    "font": {
       "type": "enum",
-      "label": "Betaflight overlay font",
-      "default": "dji",
+      "label": "Overlay typeface",
+      "default": "auto",
       "live": true,
       "options": [
+        "auto",
         "dji",
+        "inav",
         "betaflight",
         "clarity",
         "default",
@@ -66,24 +62,23 @@
         "digital",
         "large",
         "vision",
-        "inav",
         "atkinson",
         "uploaded"
       ],
-      "help": "The overlay when the goggles' FC type is BF. dji = DJI's own atlas, nothing served; the others keep Betaflight's symbols."
+      "help": "auto = the canvas's own set (Betaflight's art on the BF canvas, INAV's on the INAV canvas)."
     },
-    "inav_font": {
+    "icons": {
       "type": "enum",
-      "label": "INAV overlay font",
-      "default": "dji",
+      "label": "Overlay symbols",
+      "default": "auto",
       "live": true,
       "options": [
+        "auto",
         "dji",
         "inav",
-        "atkinson",
-        "uploaded"
+        "betaflight"
       ],
-      "help": "The overlay when the goggles' FC type is INAV. dji = DJI's own atlas, nothing served; the others keep INAV's symbols."
+      "help": "auto = the canvas's own symbols; dji = DJI's own art with your typeface (nothing of it is stored)."
     },
     "goggles_font": {
       "type": "enum",
@@ -99,7 +94,7 @@
     }
   },
   "capabilities": [
-    "changes the font of the flight controller's OSD overlay",
+    "changes the typeface of the flight controller's OSD overlay",
     "changes the typeface of the goggles' own OSD text"
   ]
 }

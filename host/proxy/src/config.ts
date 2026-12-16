@@ -31,6 +31,11 @@ export function readConfigFile(file: string): unknown {
   try { return JSON.parse(text); } catch { throw new Error(`proxy config ${file} is not valid JSON`); }
 }
 
+function readAdminKeyFile(file: string): string {
+  try { return readFileSync(file, "utf8"); }
+  catch { throw new Error(`cannot read TG_PROXY_ADMIN_PUBLIC_KEY_FILE ${file}`); }
+}
+
 export function parseConfig(value: unknown, env: Record<string, string | undefined> = {}): ProxyConfig {
   if (value === undefined) value = {};
   if (!object(value)) throw new Error("proxy config must be a JSON object");
@@ -44,7 +49,12 @@ export function parseConfig(value: unknown, env: Record<string, string | undefin
   if (typeof maxArchiveBytes !== "number" || !Number.isSafeInteger(maxArchiveBytes) || maxArchiveBytes <= 0 ||
       maxArchiveBytes > device.limits.ram_bytes)
     throw new Error(`config maxArchiveBytes must be 1..${device.limits.ram_bytes}`);
-  const adminPublicKey = value.adminPublicKey !== undefined ? value.adminPublicKey : env.TG_PROXY_ADMIN_PUBLIC_KEY;
+  if (env.TG_PROXY_ADMIN_PUBLIC_KEY !== undefined && env.TG_PROXY_ADMIN_PUBLIC_KEY_FILE !== undefined)
+    throw new Error("set only one of TG_PROXY_ADMIN_PUBLIC_KEY and TG_PROXY_ADMIN_PUBLIC_KEY_FILE");
+  const envAdminPublicKey = env.TG_PROXY_ADMIN_PUBLIC_KEY_FILE !== undefined
+    ? readAdminKeyFile(env.TG_PROXY_ADMIN_PUBLIC_KEY_FILE)
+    : env.TG_PROXY_ADMIN_PUBLIC_KEY;
+  const adminPublicKey = value.adminPublicKey !== undefined ? value.adminPublicKey : envAdminPublicKey;
   if (adminPublicKey !== undefined && (typeof adminPublicKey !== "string" || !adminPublicKey.trim()))
     throw new Error("config adminPublicKey must be a nonempty Ed25519 public key PEM");
   const requestsPerMinute = value.requestsPerMinute === undefined ? 5 : value.requestsPerMinute;

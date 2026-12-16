@@ -51,21 +51,17 @@ jobs:
         run: |
           if git clone --quiet --depth 1 https://github.com/tinkerglass-org/eyepiece-pc "$RUNNER_TEMP/eyepiece-pc"; then
             diff -q "$RUNNER_TEMP/eyepiece-pc/contract/eyepiece-rpc.proto" mods/pcdisplay/eyepiece-rpc.proto ||
-              echo "::warning::mods/pcdisplay/eyepiece-rpc.proto differs from eyepiece-pc's: ./tg dev proto --from=<eyepiece-pc checkout>"
+              echo "::warning::mods/pcdisplay/eyepiece-rpc.proto differs from eyepiece-pc's: copy the schema and run ./tg dev proto-mod --dir=mods/pcdisplay"
           else echo "::warning::could not clone eyepiece-pc to compare the schema"; fi
       - name: Typecheck (host)
         run: pnpm typecheck
-      - name: Tests (tgd state machine, install flow, planner, DUML; the bridge's C tests)
+      - name: Tests (tgd state machine, install flow, planner, DUML)
         run: ./tg dev test --native
       - name: Build device code, including experimental mods (compile check)
         run: ./tg dev build --experimental
       # attested on main, so without objects from the experimental build above
-      - name: Build the release bundle
-        if: github.event_name != 'pull_request'
-        run: ./tg dev build --no-cache
-      - name: Build the PR preview bundle with alpha mods
-        if: github.event_name == 'pull_request'
-        run: ./tg dev build --no-cache --experimental
+      - name: Build the core-only bundle
+        run: ./tg dev build --core-only --no-cache
       - name: Committed generated contract headers are current
         run: |
           git diff --exit-code device/sdk/tg_contract.h ':(glob)mods/*/gen/**'
@@ -84,6 +80,7 @@ jobs:
           VITE_TG_PR: ${{ github.event.pull_request.number }}
           VITE_TG_PR_TITLE: ${{ github.event.pull_request.title }}
           VITE_TG_REPO: ${{ github.server_url }}/${{ github.repository }}
+          VITE_TG_MOD_PROXY: ${{ vars.MOD_PROXY_URL }}
       - name: The built site works offline (service worker precaches all of it, manifest and icons)
         run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts
         env:

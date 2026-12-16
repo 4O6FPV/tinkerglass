@@ -14,7 +14,7 @@ export interface MenuEntry {
   priority?: number;
   kind?: "app" | "toggle" | "action" | "hidden";
   state?: string;
-  in_settings?: string;   // a row with this label on the mod's Settings page that starts the app (kind app)
+  page_label?: string;   // the label of its row on the mod's page in the console (default: label)
 }
 
 export interface ConfigField {
@@ -79,6 +79,14 @@ export interface HomeDecl {
   logs?: { label: string; file: string }[];  // log files in run/<id>/ for the Logs screen
 }
 
+/** The status card on the mod's page in the console (docs/mods.md, The console). Opt-in; it reads the
+ *  status file `home` names, and `idle` and `hint` default to `home`'s. */
+export interface PageDecl {
+  status?: boolean;       // show the card
+  idle?: string;          // the reading without a live status
+  hint?: string;          // the line under it
+}
+
 /** SDK libraries a program can use (device/lib/<name>). */
 export const SDK_LIBS = ["ui", "nanopb", "usbvideo"] as const;
 
@@ -97,6 +105,19 @@ export type ModMaturity = "stable" | "alpha" | "beta" | "eol";
 /** DJI internal platform ID → SemVer range of the supported official firmware versions. */
 export type ModPlatforms = Record<string, string>;
 
+const MOD_IMAGE_TYPES: Record<string, string> = {
+  avif: "image/avif", gif: "image/gif", jpeg: "image/jpeg", jpg: "image/jpeg",
+  png: "image/png", svg: "image/svg+xml", webp: "image/webp",
+};
+
+export function modImageType(path: string): string | undefined {
+  const filename = path.slice(path.lastIndexOf("/") + 1);
+  const dot = filename.lastIndexOf(".");
+  if (dot < 0) return undefined;
+  const extension = filename.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(MOD_IMAGE_TYPES, extension) ? MOD_IMAGE_TYPES[extension] : undefined;
+}
+
 interface ManifestFields {
   id: string;
   name: string;
@@ -112,10 +133,12 @@ interface ManifestFields {
     generate?: string;    // a TypeScript module whose default export (mod dir) → { name: bytes } adds files to assets/
   };
   assets?: string[];      // globs relative to the mod directory
+  images?: string[];      // screenshot paths relative to the mod directory, shown in order
   menu?: MenuEntry[];
   config?: Record<string, ConfigField>;
   data?: Record<string, DataSlot>;
   home?: HomeDecl;
+  page?: PageDecl;
   web?: { panel?: string };
 }
 
@@ -131,6 +154,12 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   const fail = (msg: string): never => { throw new Error(`${where}: ${msg}`); };
   validateModSchema(m, where);
   const x = m;
+  const imagePaths = new Set<string>();
+  for (const path of x.images ?? []) {
+    if (imagePaths.has(path)) fail(`images: duplicate path ${JSON.stringify(path)}`);
+    imagePaths.add(path);
+    if (!modImageType(path)) fail(`images: ${path} must use a supported image format`);
+  }
   if (x.schema === 3) {
     if ("firmware" in x) fail("firmware is not supported in schema 3; use platforms");
     if ("experimental" in x) fail("experimental is not supported in schema 3; use maturity");
@@ -180,9 +209,16 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   for (const e of x.menu ?? []) {
     if (!bins.includes(e.run)) fail(`menu entry runs unknown binary ${e.run}`);
     if ((e.kind === "toggle") !== (e.state !== undefined)) fail(`menu entry ${e.label}: a toggle needs state, and only a toggle has one`);
-    if (e.in_settings !== undefined && e.kind !== undefined && e.kind !== "app") fail(`menu entry ${e.label}: in_settings starts an app`);
+    if (e.page_label !== undefined && e.kind === "hidden") fail(`menu entry ${e.label}: a hidden entry has no row for page_label`);
   }
-  if ((x.menu ?? []).filter((e) => e.in_settings !== undefined).length > 1) fail("only one menu entry can have in_settings");
+  // the console's page holds settings_fields settings; its strings sit pinned at the foot, where
+  // settings_strings rows always fit (device/lib/ui/draw.c, the pinned block: at most half the pane)
+  const fields = Object.values(x.config ?? {});
+  if (fields.length > device.limits.settings_fields)
+    fail(`config: ${fields.length} settings; a mod's page on the goggles holds ${device.limits.settings_fields}`);
+  const strings = fields.filter((f) => f.type === "string").length;
+  if (strings > device.limits.settings_strings)
+    fail(`config: ${strings} string settings; a mod's page on the goggles shows ${device.limits.settings_strings}`);
   for (const [k, f] of Object.entries(x.config ?? {})) {
     // labels and values travel in the device's tab-separated settings file, which C reads as a string
     const text = /^[^\t\r\n|\0]{1,60}$/;
@@ -210,6 +246,7 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     }
   }
   if (x.home !== undefined) validateHome(x.home, fail);
+  if (x.page?.status && !x.home) fail("page: status needs a home block: the card shows home's status file");
   return x;
 }
 

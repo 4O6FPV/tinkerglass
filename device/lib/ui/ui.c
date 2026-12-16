@@ -45,6 +45,62 @@ void ui_log(tg_ui *ui, char level, const char *fmt, ...) {
 
 uint32_t *tg_ui_pixels(tg_ui *ui) { return ui->px; }
 
+int tg_ui_load_palette(tg_ui *ui) {
+    char p[TGC_PATH_MAX];
+    tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_PALETTE);
+    struct stat st;
+    if (stat(p, &st) < 0) {
+        ui->pal_warned = 0;
+        if (!ui->pal_loaded) return 0;
+        ui->pal_loaded = 0;
+        ui->pal_stamp = 0;
+        ui->palette = NULL;
+        return 1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        if (!ui->pal_warned) {
+            ui_log(ui, 'E', "palette path %s is not a regular file", p);
+            ui->pal_warned = 1;
+        }
+        return 0;
+    }
+    long long stamp = (long long)st.st_ino * 1000003LL + (long long)st.st_size * 7919LL +
+                      (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+    if (!stamp) stamp = 1;
+    if (stamp == ui->pal_stamp) return 0;
+    tg_palette_file f;
+    int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct stat fst;
+    if (fstat(fd, &fst) < 0 || !S_ISREG(fst.st_mode)) {
+        close(fd);
+        if (!ui->pal_warned) {
+            ui_log(ui, 'E', "palette path %s is not a regular file", p);
+            ui->pal_warned = 1;
+        }
+        return 0;
+    }
+    ssize_t n = read(fd, &f, sizeof f);
+    char extra;
+    ssize_t more_r = n == (ssize_t)sizeof f ? read(fd, &extra, 1) : 0;
+    close(fd);
+    if (n < 0 || more_r < 0) return 0;
+    ui->pal_stamp = stamp;
+    if (n != (ssize_t)sizeof f || more_r > 0 || f.magic != TG_PALETTE_MAGIC || f.version != TG_PALETTE_VERSION) {
+        if (!ui->pal_warned) {
+            ui_log(ui, 'E', "invalid palette file %s", p);
+            ui->pal_warned = 1;
+        }
+        return 0;
+    }
+    ui->pal_warned = 0;
+    if (ui->pal_loaded && memcmp(&ui->pal_buf, &f.palette, sizeof f.palette) == 0) return 0;
+    ui->pal_buf = f.palette;
+    ui->pal_loaded = 1;
+    ui->palette = &ui->pal_buf;
+    return 1;
+}
+
 /* ---- NV12 (BT.709, limited range), 2048-byte stride ---------------------- */
 
 #define STRIDE 2048                     /* the video plane wants 256-aligned NV12 strides */

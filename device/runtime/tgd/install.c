@@ -286,6 +286,17 @@ static int remove_rc(void) {
     return 0;
 }
 
+/* The second half of prepare_rc, once current points at the version (go): its rc is published,
+ * or removed when it has none. The prepared copy never stays behind. */
+static int finish_rc(int go, int ready, int has_rc) {
+    char rc[TGC_PATH_MAX], tmp[TGC_PATH_MAX];
+    tgc_path(rc, sizeof rc, TG_PATH_BOOT_RC);
+    snprintf(tmp, sizeof tmp, "%s.new", rc);
+    int r = !go ? 0 : ready > 0 ? rename(tmp, rc) : !has_rc ? remove_rc() : 0;
+    if (ready > 0) unlink(tmp);
+    return r;
+}
+
 /* -1 not swapped; 1 swapped, but the directory could not be synced. */
 static int swap_current(const char *dirname) {
     char root[TGC_PATH_MAX], tmp[TGC_PATH_MAX], cur[TGC_PATH_MAX];
@@ -502,14 +513,10 @@ int cmd_commit(const char *stage_arg, int ram) {
     int receipt = fail ? -1 : new_install_id(id, dirname, prev);
     if (!fail && receipt != 0) { fail = 1; what = receipt > 0 ? "receipt directory not synced" : "record install ID"; }
     int sw = fail ? -1 : identical ? 0 : swap_current(dirname);
-    char rc[TGC_PATH_MAX], rc_tmp[TGC_PATH_MAX];
-    P(rc, TG_PATH_BOOT_RC);
-    snprintf(rc_tmp, sizeof rc_tmp, "%s.new", rc);
-    if (sw >= 0 && !ram && (rc_ready ? rename(rc_tmp, rc) : !has_rc ? remove_rc() : 0) < 0) {
+    if (finish_rc(sw >= 0 && !ram, rc_ready, has_rc) < 0) {
         fail = 1;
         what = identical || swap_current(old) == 0 ? "publish boot rc; current unchanged" : "publish boot rc; could not restore current";
     }
-    if (rc_ready > 0) unlink(rc_tmp);
     if (!fail && sw) { fail = 1; what = sw > 0 ? "sync current (it is swapped)" : "swap current"; }
     /* the new version is current: a cleanup error is logged, it does not fail the commit */
     if (!fail) prune_versions(dirname, prev, known ? PRUNE_VERSIONS : 0, NULL);
@@ -607,7 +614,7 @@ int cmd_rollback(const char *from, const char *id, const char *to) {
     }
     closedir(d);
     if (n != 1) return tgd_fail(n ? "more than one other version" : "no previous version to roll back to");
-    char path[TGC_PATH_MAX], indexed[96], why[200];
+    char path[TGC_PATH_MAX], indexed[96], why[200], rcsrc[TGC_PATH_MAX] = "";
     struct stat st;
     snprintf(path, sizeof path, "%s/%s", root, other);
     if (lstat(path, &st) < 0 || !S_ISDIR(st.st_mode)) return tgd_fail("rollback target is not a directory");
@@ -616,18 +623,38 @@ int cmd_rollback(const char *from, const char *id, const char *to) {
     if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || idx_load(&x, path, why, sizeof why) < 0)
         return tgd_fail("invalid index for rollback target %s", other);
     idx_dirname(&x, indexed, sizeof indexed);
+    if (x.rc[0]) snprintf(rcsrc, sizeof rcsrc, "%s/%s/%s", root, other, x.rc);
     idx_free(&x);
     if (strcmp(indexed, other)) return tgd_fail("index does not match rollback target %s", other);
     if (from && tgd_stop_to_stock() < 0) return tgd_fail("session did not stop");
     if (vendor_rw() < 0) { vendor_ro(); return rollback_result(0, cur, "cannot remount /vendor read-write"); }
-    int sw = swap_current(other);
-    if (sw == 0) {
+    /* the target's own boot rc, as its commit published it: the replaced version's may not fit it */
+    int rc_ready = g_ram ? 0 : prepare_rc(rcsrc[0] ? rcsrc : NULL);
+    int sw = rc_ready < 0 ? -1 : swap_current(other), rc_fail = rc_ready < 0;
+    if (finish_rc(sw >= 0 && !g_ram, rc_ready, rcsrc[0] != 0) < 0) {
+        rc_fail = 1;
+        if (swap_current(cur) >= 0) sw = -1;
+    }
+    if (sw == 0 && !rc_fail) {
         if (discard_receipt() < 0) tgc_log('W', "tgd", "could not remove the reverted install's receipt");
         prune_versions(other, NULL, PRUNE_VERSIONS, NULL);
     }
     int ro_fail = vendor_ro() < 0;
-    if (sw < 0) return rollback_result(0, cur, ro_fail ? "rollback failed; /vendor is NOT read-only" : "rollback failed");
+    /* as a commit of a version without an rc: no trigger stays armed for a boot rc that is gone */
+    char aerr[200] = "";
+    int arm_fail = sw >= 0 && !rc_fail && !g_ram && !rcsrc[0] && tgd_arm(0, aerr, sizeof aerr) < 0;
+    if (sw < 0)
+        return rollback_result(0, cur, rc_fail ? (ro_fail ? "rollback failed: boot rc; /vendor is NOT read-only" : "rollback failed: boot rc")
+                                               : (ro_fail ? "rollback failed; /vendor is NOT read-only" : "rollback failed"));
     tgc_log('I', "tgd", "rolled back from %s to %s", cur, other);
+    if (rc_fail)
+        return rollback_result(1, other, ro_fail ? "rolled back, but the boot rc is not published and /vendor is NOT read-only"
+                                                 : "rolled back, but the boot rc is not published");
+    if (arm_fail) {
+        char msg[300];
+        snprintf(msg, sizeof msg, "rolled back, but %s%s", aerr, ro_fail ? "; /vendor is NOT read-only" : "");
+        return rollback_result(1, other, msg);
+    }
     if (sw > 0 || ro_fail)
         return rollback_result(1, other, sw > 0 && ro_fail ? "rolled back, but not synced and /vendor is NOT read-only"
                                          : sw > 0 ? "rolled back, but current is not synced"

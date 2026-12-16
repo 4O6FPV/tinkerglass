@@ -1,7 +1,7 @@
 {
   "name": "tinkerglass",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.5.0",
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "engines": {
@@ -9,6 +9,7 @@
   },
   "imports": {
     "#core/*": "./host/core/src/*",
+    "#tg/panel": "./device/sdk/panel.ts",
     "#mods/*": "./mods/*",
     "#web/*": "./host/web/src/lib/*"
   },

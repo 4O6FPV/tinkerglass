@@ -1,10 +1,13 @@
-/* Host driver for osd_fonts' atlas code (dpf.h, the overlay) and .ofa code (ofa.h, the goggles'
+/* Host driver for osd_fonts' pack code (dpf.h, the overlay) and atlas code (ofa.h, the goggles'
  * own text). stdin, one tab-separated command per line; every answer ends with "--":
  *   parse <file>                          "ok <sheets>" or "bad"
- *   atlas <file> <bf|inav>                atlas_check on the file as pack_load reads it: "ok" or
- *                                         "bad" (with TG_ASAN=1, a read past the file aborts)
- *   stream <file> <offset> <len> <want>   ew_check on <len> bytes of the file at <offset>, copied
- *                                         to a buffer of exactly <len>: "ok" or "bad"
+ *   compose <text> <icons> <atlas>        the atlas as the mod builds it from a text pack and an
+ *                                         icons pack: "ok <w> <h> <text cells that differ from
+ *                                         the icons layer's>", "nofit" or "bad"; every cell is
+ *                                         checked against the layer it must come from
+ *   unpack <file> <sheet> <bytes>         decode a sheet into a buffer of exactly <bytes>:
+ *                                         "ok" or "bad" (with TG_ASAN=1, a write past it aborts)
+ *   repack <file> <sheet>                 decode, encode with ew_pack, decode: "same" or "differ"
  *   check <file>                          an .ofa: "ok <glyphs of face 0..3>" or "bad"
  *   glyph <file> <face> <code>            "<ox> <oy> <w> <h> <advance> <sum of coverage>" or "none"
  *                                         (with TG_ASAN=1, a read past the file aborts)
@@ -47,22 +50,69 @@ static void drop(dpack *p) {
     free(p);
 }
 
-/* the file at exactly its size (no slack), so ASan sees any read past it */
-static void atlas_cmd(const char *path, const char *fc) {
+static void compose_cmd(const char *tpath, const char *ipath, const char *name) {
+    dpack *tp = load(tpath), *ip = load(ipath);
+    dsheet *ts = NULL, *s = NULL;
+    unsigned char *text = tp ? sheet_pixels(tp, name, &ts, 1) : NULL;
+    unsigned char *icons = ip ? sheet_pixels(ip, name, &s, 0) : NULL;
+    if (!text || !icons) {
+        printf("bad\n");
+    } else if (!text_fits(ts, s)) {
+        printf("nofit\n");
+    } else {
+        size_t row = (size_t)s->frame_w * 4, cell = (size_t)s->cell_w * 4;
+        size_t trow = (size_t)ts->frame_w * 4;
+        unsigned char *out = malloc(row * s->frame_h);
+        compose(out, text, ts, icons, s);
+        int differ = 0, wrong = -1;
+        for (int code = 0; code < s->cols * s->rows && wrong < 0; code++) {
+            int t = ts->rows == 4 ? code - TEXT_LO : code;
+            for (int y = 0; y < s->cell_h; y++) {
+                const unsigned char *o = out + ((size_t)(code / 16) * s->cell_h + y) * row + (size_t)(code % 16) * cell;
+                const unsigned char *ic = icons + ((size_t)(code / 16) * s->cell_h + y) * row + (size_t)(code % 16) * cell;
+                const unsigned char *want = ic;
+                if (is_text(code)) {
+                    want = text + ((size_t)(t / 16) * s->cell_h + y) * trow + (size_t)(t % 16) * cell;
+                    if (memcmp(want, ic, cell)) differ++;
+                }
+                if (memcmp(o, want, cell)) { wrong = code; break; }
+            }
+        }
+        if (wrong >= 0) printf("wrong cell 0x%02x\n", wrong);
+        else printf("ok %u %u %d\n", s->frame_w, s->frame_h, differ);
+        free(out);
+    }
+    free(text);
+    free(icons);
+    drop(tp);
+    drop(ip);
+}
+
+static void unpack_cmd(const char *path, const char *name, size_t bytes) {
     dpack *p = load(path);
-    int k = !strcmp(fc, "inav") ? FC_INAV : FC_BF;
-    printf("%s\n", p && atlas_check(p, k) == 0 ? "ok" : "bad");
+    dsheet *s = p ? pack_sheet(p, name) : NULL;
+    unsigned char *dst = malloc(bytes ? bytes : 1);
+    printf("%s\n", s && ew_unpack(p->file + s->off, s->end - s->off, dst, bytes) == 0 ? "ok" : "bad");
+    free(dst);
     drop(p);
 }
 
-static void stream_cmd(const char *path, size_t off, size_t len, size_t want) {
-    size_t n = 0;
-    unsigned char *buf = slurp(path, &n);
-    unsigned char *s = buf && off + len <= n ? malloc(len ? len : 1) : NULL;
-    if (s) memcpy(s, buf + off, len);
-    printf("%s\n", s && ew_check(s, len, want) == 0 ? "ok" : "bad");
-    free(s);
-    free(buf);
+static void repack_cmd(const char *path, const char *name) {
+    dpack *p = load(path);
+    dsheet *s = NULL;
+    unsigned char *px = p ? sheet_pixels(p, name, &s, 0) : NULL;
+    int same = 0;
+    if (px) {
+        size_t bytes = (size_t)s->frame_w * s->frame_h * 4, len = 0;
+        unsigned char *stream = ew_pack(px, bytes, &len);
+        unsigned char *back = malloc(bytes);
+        same = stream && back && ew_unpack(stream, len, back, bytes) == 0 && !memcmp(px, back, bytes);
+        free(stream);
+        free(back);
+    }
+    printf("%s\n", same ? "same" : "differ");
+    free(px);
+    drop(p);
 }
 
 static void ofa_cmd(const char *path, const char *face_s, const char *code_s) {
@@ -118,8 +168,8 @@ int main(void) {
     char line[4096];
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\n")] = 0;
-        char *f[6] = { line };
-        for (int i = 1; i < 6 && f[i - 1]; i++) {
+        char *f[5] = { line };
+        for (int i = 1; i < 5 && f[i - 1]; i++) {
             char *t = strchr(f[i - 1], '\t');
             if (t) { *t = 0; f[i] = t + 1; }
         }
@@ -127,10 +177,20 @@ int main(void) {
             dpack *p = load(f[1]);
             if (p) printf("ok %d\n", p->count); else printf("bad\n");
             drop(p);
-        } else if (!strcmp(f[0], "atlas") && f[2]) {
-            atlas_cmd(f[1], f[2]);
-        } else if (!strcmp(f[0], "stream") && f[4]) {
-            stream_cmd(f[1], strtoul(f[2], NULL, 10), strtoul(f[3], NULL, 10), strtoul(f[4], NULL, 10));
+        } else if (!strcmp(f[0], "padding")) {
+            dsheet sheet = { .cols = 16, .rows = 6, .frame_w = 17, .frame_h = 6, .cell_w = 1, .cell_h = 1 };
+            unsigned char icons[17 * 6 * 4], text[sizeof icons], out[sizeof icons];
+            memset(icons, 1, sizeof icons);
+            memset(text, 2, sizeof text);
+            memset(out, 0, sizeof out);
+            compose(out, text, &sheet, icons, &sheet);
+            printf("%u %u %u\n", out[0], out[17 * 2 * 4], out[sizeof out - 1]);
+        } else if (!strcmp(f[0], "compose") && f[3]) {
+            compose_cmd(f[1], f[2], f[3]);
+        } else if (!strcmp(f[0], "unpack") && f[3]) {
+            unpack_cmd(f[1], f[2], (size_t)strtoul(f[3], NULL, 10));
+        } else if (!strcmp(f[0], "repack") && f[2]) {
+            repack_cmd(f[1], f[2]);
         } else if (!strcmp(f[0], "check") && f[1]) {
             ofa_cmd(f[1], NULL, NULL);
         } else if (!strcmp(f[0], "glyph") && f[3]) {

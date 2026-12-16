@@ -252,4 +252,17 @@ describe("start", () => {
     assert.match(log, /a before\nb after\n$/);
     assert.ok(!log.includes("\0"));
   });
+
+  test("commit creates run/ui and session start clears a stale palette file", async () => {
+    const r = makeRoot();
+    tgd(r, "commit", stage(r));
+    const pal = join(r.dir, "data/tinkerglass/run/ui/palette");
+    assert.equal(existsSync(dirname(pal)), true, "commit creates run/ui");
+    writeFileSync(pal, "stale-palette");
+    const c = session(r, "start");
+    await until(() => read(r, "ui.log").includes("start"));
+    assert.equal(existsSync(pal), false, "clear_run unlinks stale palette on session start");
+    assert.equal(tgd(r, "stop").ok, true);
+    await exited(c);
+  });
 });

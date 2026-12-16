@@ -91,6 +91,12 @@ export interface Plan {
   bootStart: boolean;       // arm boot start after the install
 }
 
+// tgd reserves the remaining tmpfs space for staging and rollback.
+export function fitsRamInstall(plan: Pick<Plan, "files">): boolean {
+  return plan.files.reduce((sum, file) => sum + file.data.length, 0) <= Math.floor(device.limits.ram_bytes / 3);
+}
+
+/** One line per menu entry: id, priority, label, subtitle, icon, run, args. */
 export function menuText(mods: BundleMod[]): string {
   const clean = (s: string) => s.replace(/[\t\r\n]/g, " ").trim();
   const rows: { prio: number; line: string }[] = [];
@@ -108,7 +114,7 @@ export function menuText(mods: BundleMod[]): string {
     });
   }
   // core.menu holds this many entries, core ones included, and drops the rest (the console's own
-  // among them, or one of Apps' rows); the menu service's C entries take what is left
+  // among them, or a row of a mod's page); the menu service's C entries take what is left
   if (rows.length > device.limits.menu_entries)
     throw new Error(`${rows.length} menu entries in this selection; the goggles' menu holds ${device.limits.menu_entries}`);
   rows.sort((a, b) => a.prio - b.prio);
@@ -116,8 +122,8 @@ export function menuText(mods: BundleMod[]): string {
 }
 
 /**
- * What the goggles' settings app and core.display's pills show, from each mod's config schema
- * and its `home` (the device parses no JSON). Tab-separated:
+ * What the goggles' console and core.display's pills show, from each mod's config schema, its
+ * menu entries and its `home` (the device parses no JSON). Tab-separated:
  *   tinkerglass-settings 1
  *   mod   <id> <name>
  *   home  <id> <order> <glyph> <status file> <label> <idle> <hint>   (docs/mods.md, Home)
@@ -125,14 +131,17 @@ export function menuText(mods: BundleMod[]): string {
  *   footer <id> <label>
  *   pills <id> <glyph|glyph…>
  *   log   <id> <label> <file in run/<id>/>
+ *   page  <id> <idle> <hint>   after home: the mod's page shows its status card (empty: home's wording)
  *   bool  <id> <key> <default 1|0> <label>
+ *   open  <id> <menu entry id> <label>   before the fields, one per entry that is not hidden, by priority:
+ *                           the first rows of the mod's page (its switch, or what starts its app)
  *   enum  <id> <key> <default> <label> <option|option|…>
  *   int   <id> <key> <default> <label> <min|max|step[|unit]>   (a slider on the goggles)
- *   open  <id> <menu entry id> <label>   after the fields: a first row on the Settings page that starts that app
  *   live  <id> <key>        after its field: the mod applies it by itself, no reload
  *   when  <id> <key> <other key> <value|value…>   after its field, one per key it names: shown only
  *                           while that setting holds one of the values (bool as 1|0)
- *   string <id> <key> <default> <label>   (not shown on the goggles: no keyboard there)
+ *   string <id> <key> <default> <label>   read-only on the goggles (no keyboard there): set in the web app
+ *   secret <id> <key>      after its string: a password, shown only as set or not
  * Readers skip
  * lines they don't know, so a new line kind needs no new version.
  */
@@ -142,8 +151,11 @@ export function settingsText(mods: BundleMod[]): string {
   for (const m of mods) {
     const fields = Object.entries(m.manifest.config ?? {});
     const h = m.manifest.home;
-    if (!fields.length && !h) continue;
     const id = m.manifest.id;
+    // core entries are in the More menu, not on a page
+    const entries = isCore(id) ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.kind !== "hidden")
+      .sort((a, b) => (a.e.priority ?? 500) - (b.e.priority ?? 500));
+    if (!fields.length && !h && !entries.length) continue;
     lines.push(["mod", id, clean(m.manifest.name)].join("\t"));
     if (h) {
       const entry = (m.manifest.menu ?? []).find((e) => e.kind !== "hidden");
@@ -153,7 +165,9 @@ export function settingsText(mods: BundleMod[]): string {
       if (h.footer) lines.push(["footer", id, h.footer].join("\t"));
       if (h.pills) lines.push(["pills", id, h.pills.join("|")].join("\t"));
       for (const l of h.logs ?? []) lines.push(["log", id, l.label, l.file].join("\t"));
+      if (m.manifest.page?.status) lines.push(["page", id, clean(m.manifest.page.idle ?? ""), clean(m.manifest.page.hint ?? "")].join("\t"));
     }
+    for (const { e, i } of entries) lines.push(["open", id, `${id}.${i}`, clean(e.page_label ?? e.label)].join("\t"));
     for (const [k, f] of fields) {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
       else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
@@ -161,11 +175,10 @@ export function settingsText(mods: BundleMod[]): string {
       else lines.push(["int", id, k, String(f.default), f.label,
         [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
       if (f.live) lines.push(["live", id, k].join("\t"));
+      if (f.secret) lines.push(["secret", id, k].join("\t"));
       for (const [ref, want] of Object.entries(f.when ?? {}))
         lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
     }
-    const at = (m.manifest.menu ?? []).findIndex((e) => e.in_settings !== undefined);
-    if (fields.length && at >= 0) lines.push(["open", id, `${id}.${at}`, clean(m.manifest.menu![at].in_settings!)].join("\t"));
   }
   return lines.join("\n") + "\n";
 }
@@ -194,6 +207,8 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
     path: device.files.settings, data: settings,
     entry: { path: device.files.settings, sha256: await sha256Hex(settings), size: settings.length, mode: "0644", label: "file" },
   });
+  if (files.length > device.limits.max_files) throw new Error("install exceeds device file limit");
+  if (files.some((f) => f.path.length > device.limits.max_path)) throw new Error("install path exceeds device limit");
   files.sort((a, b) => a.path.localeCompare(b.path));
 
   const idHash = await sha256Hex(new TextEncoder().encode(files.map((f) => `${f.path} ${f.entry.sha256}\n`).join("")));
@@ -260,6 +275,14 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/** Find platform updates without treating independently installed mods as removals. */
+export function platformUpdateFor(
+  installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] },
+  bundle: Bundle,
+): Update | null {
+  return updateFor({ ...installed, mods: installed.mods?.filter((mod) => mod.kind === "core") }, bundle);
+}
+
 /** What installing `bundle` over the installed version changes, and whether that goes back to an
  * older tinkerglass version, an older mod or an older core module. Null when nothing differs. */
 function diffInstalled(
@@ -314,4 +337,12 @@ export function downgradeFor(
 ): Update | null {
   const d = diffInstalled(installed, bundle);
   return d?.older ? d.change : null;
+}
+
+/** Find platform downgrades without treating independently installed mods as removals. */
+export function platformDowngradeFor(
+  installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] },
+  bundle: Bundle,
+): Update | null {
+  return downgradeFor({ ...installed, mods: installed.mods?.filter((mod) => mod.kind === "core") }, bundle);
 }

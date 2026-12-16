@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bootStartNote, bootStartPause, bootStartState, bootStartText, lastBoot, stateUnreadable } from "../src/bootstart.ts";
 import { device } from "../src/contract.ts";
+import { usbSwitchWanted } from "../src/install.ts";
 import type { TgdStatus } from "../src/tgd.ts";
 import { isRunning, kv, sessionPhase, sessionView, settleLeft } from "../src/session.ts";
 
@@ -90,4 +91,12 @@ test("last boot, readable", () => {
   assert.equal(lastBoot(st({ last_boot: "failed: boot start paused" }))!.text, "Failed, boot start paused");
   assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z paused: earlier starts never became healthy" }))!.tone, "bad");
   assert.equal(lastBoot(st({})), null);
+});
+
+test("USB switch: wanted in DJI's mode, not while an older boot.rc waits for a restart", () => {
+  assert.equal(usbSwitchWanted(st({ usb: { enabled: true, active: false } })), true);
+  assert.equal(usbSwitchWanted(st({ usb: { enabled: true, active: false, restart: false } })), true);
+  assert.equal(usbSwitchWanted(st({ usb: { enabled: true, active: false, restart: true } })), false);
+  assert.equal(usbSwitchWanted(st({ usb: { enabled: true, active: true, restart: false } })), false);
+  assert.equal(usbSwitchWanted(st({ usb: { enabled: false, active: false } })), false);
 });

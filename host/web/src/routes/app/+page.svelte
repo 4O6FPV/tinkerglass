@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { afterNavigate } from "$app/navigation";
   import { app } from "#web/app.svelte.ts";
+  import ErrorNote from "#web/components/ErrorNote.svelte";
   import Connect from "#web/components/Connect.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
   import Install from "#web/components/Install.svelte";
-  import Message from "#web/components/Message.svelte";
+  import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
   import Overview from "#web/components/Overview.svelte";
   import Working from "#web/components/Working.svelte";
 
@@ -19,9 +21,16 @@
     if (app.busy && e.target instanceof Element && e.target.closest("button:disabled, input:disabled")) app.nudges++;
   };
 
-  // dev server only (stripped from builds): ?demo=<screen> shows a screen with made-up state
-  if (import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo="))
+  const demo = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo=");
+  if (demo)
     void import("#web/demo.ts").then((m) => m.demo(new URLSearchParams(location.search).get("demo") ?? ""));
+
+  afterNavigate((nav) => {
+    if (!demo && nav.to?.route.id === "/app" && app.status?.installed &&
+        (app.screen === "install" || app.screen === "marketplace")) {
+      app.screen = "overview";
+    }
+  });
 </script>
 
 <svelte:head><title>tinkerglass — app</title></svelte:head>
@@ -29,13 +38,9 @@
 <svelte:document onpointerdowncapture={blockedPress} />
 
 <section class="wrap stack page">
-  {#if app.error && app.screen !== "working"}
-    <div class="note bad" role="alert">
-      <Icon name="alert" />
-      <strong>Something went wrong</strong>
-      <Message text={app.error} />
-      <div><button class="link" onclick={() => (app.error = null)}>Dismiss</button></div>
-    </div>
+  <!-- the marketplace page shows it beside its buttons -->
+  {#if app.error && app.screen !== "working" && app.screen !== "marketplace"}
+    <ErrorNote text={app.error} ondismiss={() => { app.error = null; }} />
   {/if}
 
   {#if !webusb && !app.dev}
@@ -79,6 +84,8 @@ pnpm install
     <Working />
   {:else if app.screen === "install"}
     <Install />
+  {:else if app.screen === "marketplace"}
+    <MarketplaceInstall />
   {:else}
     <Overview />
   {/if}

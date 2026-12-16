@@ -8,14 +8,14 @@ VTX ))) the goggles' O4 radio ─ receive hook ─USB─► analog_view ─ FM, 
 ```
 
 Status: **beta**, Goggles 3 with firmware 01.00.1600 (build 38460) only. On anything else the mod changes
-nothing. Tested with one NTSC transmitter, on the bench and in one short flight close by. What was validated and what was not is in
+nothing. Tested with one NTSC transmitter, on the bench and in flight. What was validated and what was not is in
 [docs/safety.md](../../docs/safety.md).
 
 ## Using it
 
 1. Middle button > **Status** > **Switch** > **ANALOG**. The first time it searches all channels (about 13 s with the
    radio's start) and shows the list, strongest first; later it goes straight to the remembered channel.
-2. Another channel, or a new search: **More > tinkerglass > Apps > Analog FPV**, or **Settings > Analog FPV > Channels**.
+2. Another channel, or a new search: **More > tinkerglass > Mods > Analog FPV > Band and channel** (the page's first row).
    The page opens on **Search again**. Below it are the channels that had video in the last search, strongest first, and
    the remembered one; **All channels** at the end adds the rest. OK on a channel tunes it, remembers it and closes the
    page. The console's Home shows whether analog is on, the channel and the picture's state.
@@ -56,12 +56,13 @@ O4's link, battery and connection displays are hidden while analog is on.
 
 ### Settings
 
-In More > tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
+In More > tinkerglass > Mods > Analog FPV (or `tg config analog key=value`):
 
 | Setting | Default | What it does |
 |---|---|---|
 | `bandwidth` | 20 MHz | 20 MHz has less grain and stronger colour on a weak link; 10 MHz leaves the radio more spare time. The picture starts again within a second when it changes. |
 | `antennas` | All four | All four antennas combined on the goggles, the best two, or the best one alone. The picture starts again within a second when it changes. |
+| `picture_shape` | 4:3 | `16:9` fills the whole panel (1920x1080), for a camera that sends 16:9: in an analog signal it looks squeezed in 4:3 (1440x1080). `Native 2x` centres 1280x960 with doubled pixels across and exact 2x NTSC height (4:3 on PAL), keeping the OSD crisp. The signal does not say which it is. The picture starts again a second or two after it changes. |
 | `click_filter` | Phase impulses | White and black dots of a weak signal. `Single samples`: a sample of frequency far outside both neighbours is replaced by their mean. `Phase impulses`: a sample of phase thrown off and back goes midway (about 2.5 dB better on recordings, see [FM-CLICKS.md](FM-CLICKS.md)). `Off`. A `1` or `0` saved before these choices counts as the default. Applies at once. |
 | `channel_filter` | on | All four antennas: a 6 MHz low-pass on the combined signal before its phase is taken. Applies at once. |
 | `steady_black` | on | Each line takes the smoothed black level instead of its own back porch's: fewer bright and dark stripes on a weak link. Applies at once. |
@@ -69,17 +70,48 @@ In More > tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `hold_lost_lines` | on | Lines with nothing of the picture left (the signal gone for a moment) show the frame before's, up to two frames in a row; a weak picture is still shown as it is. Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
 | `search_on_open` | on | Opening the channel page in analog mode searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. In O4 mode, and with the setting off, only the very first entry searches: the page cannot see an O4 link, and a search drops it. |
+| `cp_offload` | on | All four antennas: the radio's idle second core (CP, `hook/cp_hook.c`) combines them instead of the goggles, and sends the combined I/Q (31 MB/s instead of 123 MB/s). The goggles still run `channel_filter` and take the phase. Without that core the goggles combine as before. The picture starts again within a second when it changes. |
 
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
 the samples lost to the ring and to pauses, and each break of the stream with how long it was silent.
 
+### Gain
+
+The hook looks at each frame (0.26 ms with all four antennas, else 0.53) and writes the gain register of the radio chips itself
+([view/fastgain.h](view/fastgain.h)): 6 or 12 dB down as soon as samples come within 2.5 dB of full scale, 2 to 4 dB up
+every 2 ms once the signal has been low for 16 ms, which is longer than most fades. It does so whatever `antennas` is. The
+external amplifiers stay on, as switching them takes a new receive window. The hook reports the gain in each frame's header.
+
+If it finds a window it cannot work in, or a chip does not answer, it leaves the gain alone, and within half a second the
+goggles choose it ([view/gain.h](view/gain.h)), as they always did before: from the levels of the last second, with a new
+window for each change. Samples that clip were then cut after 30 to 200 ms, a change cost a few lines, and at 20 MHz one in
+500 to 1000 stalled the radio.
+
+With one or two antennas received, one that clips counts too, although it is not the one chosen: it would otherwise stay shut
+out at the gain a weaker one needs.
+
+Measured on the goggles on 2026-12-12, on the desk:
+
+- A transmitter switched on next to them, all four antennas at 20 MHz, twice each: the samples clipped for 2 ms, with the
+  goggles choosing the gain for 51 and 202 ms.
+- The gain thrown up by about 25 dB behind the hook's back, four times a second, in each `antennas` setting at 10 and 20 MHz: the
+  samples were loud for 0.8 to 1.7 ms on average, 2.1 at most. No restart of the radio; no sample lost, except 0.03 % with
+  all four at 20 MHz.
+- A chip made to seem dead: the goggles took over within half a second, at 10 and 20 MHz.
+- In flight, all four antennas at 20 MHz, about 9 minutes with a signal from -22 to -90 dB: some 5800 changes, no restart of
+  the radio, at most 0.04 % of the samples lost in 10 s; the goggles never had to take over.
+- O4 after it, without a restart of the goggles: the aircraft linked, and analog came back (tried once).
+
+Not tried: several transmitters on the air (with the amplifiers always on, a strong one nearby may disturb more).
+
 ## Limits
 
 - At 10 MHz the sharpest edges, those of the OSD, get a faint echo.
-- A change of gain costs no picture. It is made rarely: when the transmitter comes much closer or goes far away. At 20 MHz
-  about one change in 500 to 1000 stalls the radio, which restarts: a few seconds without a picture (in flights so far
-  gain changed about once a minute, so about once in 8 to 16 hours).
-- The picture starts about a second after a channel change, up to about 10 s when the radio has to start first.
+- A change of gain costs no picture. Only while the goggles choose the gain (the fallback) and at 20 MHz, about one change in
+  500 to 1000 stalls the radio, which restarts: a few seconds without a picture.
+- The picture starts about a second after a channel change, up to about 10 s when the radio has to start first. The first
+  picture after that takes some 0.3 s more: changes of bandwidth, receivers and antenna modes count from the second receive
+  window on, and the hook waits for it. Before 2026-12-12 it did not, and a first picture could run on two antennas only.
 - PAL is tested with synthetic signals only.
 - From the camera to the eye it takes about 27 ms, about 6 ms more than a Skyzone 04X Pro with the same camera (NTSC; filmed
   at 240 fps).
@@ -107,10 +139,27 @@ the radio's start-up calibration sets per antenna (the whole part of a delay of 
 antenna to the same mode, with its filter shifted to keep the delay, before it combines.
 
 With all four (the default) the radio's dump engine itself writes 8-bit I/Q of all four antennas into the bytes a pair
-of 16-bit ones takes (it does so for a mask of three or four antennas). The hook passes them on, averaging two at 20 MHz,
-and the goggles combine them ([view/mrc4.c](view/mrc4.c)): each antenna is turned onto the strongest by their
-correlation and weighed by its amplitude (maximal ratio combining). The 8-bit rounding is about 16 times coarser than the
-16-bit samples', so the gain goes up to +35 dB instead of +20 in this mode.
+of 16-bit ones takes (it does so for a mask of three or four antennas). When `cp_offload` is on (default), `view/load.c`
+also loads a volatile companion image ([hook/cp_hook.c](hook/cp_hook.c)) into free ITCM of the radio's idle 624 MHz CP
+Cortex-M7 core (after verifying the stock FreeRTOS Idle instruction word). CP computes the 4-antenna MRC weights and DC
+bias and combines in a Thumb-2 DSP loop ([hook/cp_mrc4.h](hook/cp_mrc4.h)). It sends the combined I/Q, 8 bits each, and not
+its phase: `channel_filter` only helps before the phase is taken, and its 7 taps fit on the goggles but not in the CP's
+budget. A weak signal is a step or two of those 8 bits, so the sum is sent up to 8 times finer, by the last frame's peak
+(`cp_up`): whole steps would cost it 1 to 2 dB (simulated). The frames (`IQP_FMT_IQ8_MRC4`: the four antennas' powers,
+then 2 bytes a sample) go out as soon as the CP is done with them. They are double-buffered: when the AP is behind, it
+sends one while the CP works on the next. Measured on a G3 at 20 MHz, all four antennas (budget 40.6 cycles a sample):
+
+| | `cp_offload` off | on |
+|---|---|---|
+| radio, cycles a sample | 30.9, then 5.8 for USB | 30.1, then 6.1 for USB |
+| from a frame's last sample to its last byte on USB | 0.28 ms | 0.46 ms |
+| samples lost | 0.02 to 0.09 % | 0 % |
+| goggles idle, with a picture | 15 % | 33 % |
+| USB | 123 MB/s | 31 MB/s |
+
+With `cp_offload` off, or when the CP hook is unavailable or times out, the AP hook passes `IQ8X4` on and the goggles
+combine all four antennas on Linux NEON ([view/mrc4.c](view/mrc4.c)).
+The 8-bit rounding is about 16 times coarser than the 16-bit samples', so the gain goes up to +35 dB instead of +20 in this mode.
 
 **The picture.** `analog_view` ([view/view.c](view/view.c) has the map of its threads) takes out the receiver's DC offset,
 demodulates, decodes line by line and scales every line as it comes in. It is shown on the video plane below the stock UI.
@@ -129,6 +178,11 @@ radio. After four failures, and on every way out, the radio is restarted with th
 **The stock UI.** The preload adds the ANALOG row (below), hides what belongs to O4, and passes the Record button to
 DJI's recorder.
 
+**A question of DJI's, asked once.** While O4's background recorder is idle, DJI's UI keeps asking the media service for
+the last background clip, and the service decodes part of every stored clip each time. In analog that went on for the whole
+flight. The preload keeps the first answer while analog runs ([clip_poll.c](clip_poll.c)); measured on the bench with eight
+clips stored: the four cores' idle 15.5 % -> 23 %.
+
 A weak burst can still carry reliable colour: the decoder checks whether its phase agrees across lines (PAL: every second line).
 
 ## Files
@@ -139,7 +193,7 @@ In the mod's data folder (`analog_dir` in [contract/device.json](../../contract/
 |---|---|---|
 | `analog.cmd` | UI, channel list | appended commands: `set-mode analog band R ch 5 freq 5806`, `set-mode digital`, `search all\|common` |
 | `analog.conf` | UI, channel list, service | `key=value`, atomic: `mode`, the remembered channel, `scan_bands` (1: a first search only of the common bands) |
-| `analog.status` | service, picture | `state`, `link`, `video`, `noise`, `sync`, `signal_db`, `channel`, `freq_mhz`, `standard` |
+| `analog.status` | service, picture | `state`, `link`, `video`, `noise`, `sync`, `lines` (% of lines whose sync came on time; from 50 there is a `link`, and after two seconds `video`, also where the transmitter measures as noisy), `signal_db`, `channel`, `freq_mhz`, `standard` |
 | `scan-results.txt` | search | `band ch freq nf level est_dbm hit` |
 | `radio-clock` | picture | how far the radio's clock is off the goggles', in ppm |
 | `radio` | service | the boot in which the radio is ours; without a running service the UI starts one to clean up |
@@ -174,6 +228,12 @@ ANALOG row stays after DJI's rows, with a copy of the first aircraft tile that i
 
 - **The mod only receives.** The hook has no command to transmit and refuses writes to the transmitter's registers.
   Whether DJI's firmware sends anything by itself while it searches for an aircraft was not measured.
+- **The 2.4 GHz link to DJI's remotes is off while analog is on** ([view/gfsk.c](view/gfsk.c)). It is a module of its own that
+  hops over its channels without a remote too. Its DJI service is stopped and the chip held in reset; leaving analog starts
+  the service, which sets the module up again. After a killed service the next one does; if the modded UI is gone as well,
+  a power cycle does. In the first minute after the goggles' start it stays on, as DJI's updater asks it for its version
+  then. During analog a remote has no link over it and cannot be paired. Goggles in ham mode have the country's 2.4 GHz channels
+  after analog until an O4 aircraft links.
 - **O4 gets its own radio back.** The channel table is changed only while analog is on: every way out of analog restarts
   the radio with DJI's firmware and tables. If the service and the modded UI are both killed at once, a power cycle does.
 - **DJI's radio firmware stays as it is.** The hook is only ever in the radio's RAM and is loaded anew each time analog
@@ -197,12 +257,55 @@ npx tsx --test mods/analog/test/*.test.ts      # rows, list, entry, service, pic
 On the goggles `bin/analog_view -f 5843` shows a channel and prints its statistics every 2 s (leave analog first);
 `analog_view load <hook>` and `analog_view stock` restart the radio with the hook or without.
 
+## Reception HUD
+
+Antennas with their bars, channel, signal level and goggles battery (`view/hud.c`, drawn by `view/g3_analog_hud.h`).
+core.display shows it as its overlay card, so it takes no button and hides under DJI's menus, dialogs and the quick bar;
+DJI's recorder records the UI, so it is in recordings. A thread of the viewer at normal priority looks five times a second,
+redraws only when something shown changed and publishes only the changed pixels. It takes no lock of the picture's threads.
+Settings > Analog FPV: Reception HUD (`Center`, `Right`, `Left`, `Off`), HUD position (`Top`, `Middle`, `Bottom`) and HUD
+size; a change shows within a second.
+
+- Place: `Center` (default) draws a slim single-row pill at the top, or at the bottom with `Bottom`; `Right` and `Left` sit in
+  the black bar beside a 4:3 picture at Top, Middle, or Bottom, clear of the flight controller's OSD (over a 16:9 picture they
+  draw a compact strip). In the right bar they keep clear of DJI's recording time and of "No video signal"; at the bottom a
+  message of DJI's during a picture still covers the same place.
+- Battery: the goggles' battery percentage and charging indicator are read from `dji_sys`'s blackbox log every 2 s (`--%`
+  after about 14 s without a new report). DJI's own icon is hidden only while the HUD is on the screen and has a value
+  (`hud_battery` in analog.status, core.display's `overlay_shown`).
+- Antennas: those in use are lit. With all four combined each has the bars of its own power; with two, both have the
+  stronger one's, the only level known. 4/3/2/1 bars from -55/-65/-75/-85 dB.
+- Colour: how well the picture holds, from the lines whose sync came on time in the last second: green (cyan with one
+  antenna) from about 80 %, amber from about 60 %, red below and on NO SIG (`video` in analog.status, where the bars are
+  hidden). Amber too when the strongest antenna has been down to one bar for about two seconds, before the picture fails.
+  Not the measured noise: a transmitter that deviates far or is off the channel looks noisy with a clean picture.
+- Level: `signal_db`, the frames' peak less the gain: dB, not an RSSI.
+- The dump engine's mask bits 0..3 are R0 R1 A2 A3 (AnalG3N's names): R0 and R1 are the crossed pair in the middle of
+  the headset, A2 the left and A3 the right of the antennas that fold out (covered by hand, 2026-12-13).
+
 ## Credits
+
+The order does not mean roles; everyone here made the mod better.
+
+- [MacieGx](https://github.com/MacieGx): the first version of the mod, combining the four antennas, gain control, picture sync, recording
+- [yi5](https://github.com/0x796935) (0x796935): antenna combining on the radio's CP core, the reception HUD, the Native 2x picture, the click filter's threshold
+- [LAP87](https://github.com/LAP87): [OpenDJI](https://github.com/LAP87/OpenDJI), where the receive hook, its loader, the sample format and the video decoder come from
+- [dmitrii-galantsev](https://github.com/dmitrii-galantsev): weak NTSC colour, a faster scaler, the channel page in the console, leaving analog without DJI's dialog
+- [IIIEBA](https://github.com/IIIEBA): the quick bar
+- [FLORIANSV35](https://github.com/FLORIANSV35): button sounds on the quick bar, the smoothed antenna power behind the HUD's bars
+- [Zuim](https://github.com/zuim): the display code, from PC Display; working together with Aircraft list; the channel list from the Status menu
+- [stv0g](https://github.com/stv0g): key hints drawn as keycaps, safer file writing
+- [FelipeCris](https://github.com/FelipeCris): proposed automatic colour control, PAL line averaging and the strided input in OpenDJI PR 6; written anew here
+
+Thank you also to everyone who tested the mod, reported problems and shared ideas.
 
 The receive hook, the sample format and the video decoder (`hook/`, `view/iq_pack.h`, `view/fm_cvbs_demod.*`) and the
 way to load the hook into the radio (`view/load.c`) come from [OpenDJI](https://github.com/LAP87/OpenDJI) by LAP87 and
 contributors, under the MIT licence ([view/LICENSE.OpenDJI](view/LICENSE.OpenDJI)). Thank you!
 
 The click filter's threshold comes from [OpenDJI PR 15](https://github.com/LAP87/OpenDJI/pull/15) by 0x796935.
+
+The reception HUD's renderer (`view/g3_analog_hud.h`) is from [AnalG3N](https://codeberg.org/yi5/AnalG3N) by yi5, here
+under this repository's AGPL-3.0-or-later with the author's permission; its changes are listed in its header.
 
 The display code (`view/screen.c`) is a reduced version of [PC Display](../pcdisplay)'s.

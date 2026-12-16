@@ -46,6 +46,7 @@ static struct {
     radio_frame_t *ring; unsigned wr, rd;
     int gain_want, gain_now, gain_ok;
     uint32_t epoch, epoch_wait;         /* radio_frame_t.gain_epoch; frames until it counts the last change */
+    int gain_in;                        /* radio_frame_t.gain */
     int hasty;                          /* only looking: the stock firmware never answers */
     unsigned urb;                       /* bytes an IN transfer: the stream's frame size */
     uint32_t carry;                     /* samples dropped here, owed to the next frame's `lost` */
@@ -305,8 +306,13 @@ static int take_frame(unsigned bytes) {
     radio_frame_t *f = full ? &spare : &R.ring[R.wr % RING];
     if (read_exact(f->u.bytes, bytes) < 0) return -1;
     if (f->u.h.magic != IQP_MAGIC || f->u.h.n + sizeof f->u.h > bytes) return -1;
-    if (R.epoch_wait && --R.epoch_wait == 0) R.epoch++;
-    f->gain_epoch = R.epoch;
+    if (R.epoch_wait && --R.epoch_wait == 0) { R.epoch++; R.gain_in = R.gain_now; }
+    f->led = (R.first.a[3] & IQP_F_FAST_GAIN) && f->u.h.shift >= IQP_GAIN_LEAST;
+    if (f->led) {
+        const int db = (int)f->u.h.shift - IQP_GAIN_ZERO;
+        if (db != R.gain_in) { R.gain_in = db; R.epoch++; pthread_mutex_lock(&R.mu); R.st.gains++; pthread_mutex_unlock(&R.mu); }
+    }
+    f->gain_epoch = R.epoch; f->gain = R.gain_in;
     if (full) R.carry += f->u.h.n + f->u.h.lost;
     else { f->u.h.lost += R.carry; R.carry = 0; f->t_us = now_us(); }
     pthread_mutex_lock(&R.mu);
@@ -324,7 +330,8 @@ static int chunk(const req_t *q, const req_t *next) {
     struct iqp_stats st;
     if (read_exact(&r, sizeof r) < 0 || r.magic != MAGIC || r.cmd != CMD_IQ_STREAM_PACKED) return -1;
     const unsigned f = IQP_STATUS_FMT(r.status), n = IQP_STATUS_N(r.status);
-    const unsigned bytes = (f == IQP_FMT_IQ8X4 ? n * 8u : f == IQP_FMT_PH8X2 ? n * 2u + IQP_PH8X2_PRELUDE : n) + (unsigned)sizeof(struct iqp_frame_hdr);
+    const unsigned bytes = (f == IQP_FMT_IQ8X4 ? n * 8u : f == IQP_FMT_PH8X2 ? n * 2u + IQP_PH8X2_PRELUDE :
+                            f == IQP_FMT_IQ8_MRC4 ? n * 2u + IQP_IQ8_MRC4_PRELUDE : n) + (unsigned)sizeof(struct iqp_frame_hdr);
     if (bytes > RADIO_FRAME_MAX || (next && ask(next) < 0)) return -1;
     for (uint32_t i = 0; i < q->a[0]; i++) if (take_frame(bytes) < 0) return -1;
     if (read_exact(&st, sizeof st) < 0 || st.magic != IQP_STATS_MAGIC) return -1;
@@ -430,6 +437,13 @@ void radio_gain(int db) {
     if (R.gain_ok) __atomic_store_n(&R.gain_want, db, __ATOMIC_RELAXED);
 }
 
+static int g_again;                     /* atomic; stays until it is done, also over a break of the stream */
+void radio_gain_again(int db) {
+    if (!R.gain_ok) return;             /* unknown firmware: nothing is written there */
+    radio_gain(db);
+    __atomic_store_n(&g_again, 1, __ATOMIC_RELEASE);
+}
+
 static int stream(void) {
     R.head = R.pos = R.len = 0; R.have = R.queued = R.out_busy = 0;
     for (unsigned i = 0; i < URBS; i++) if (submit_in(i) < 0) return -1;
@@ -439,7 +453,8 @@ static int stream(void) {
     if (ask(&q) < 0) return -1;
     while (!__atomic_load_n(&R.stop, __ATOMIC_ACQUIRE)) {
         const int want = __atomic_load_n(&R.gain_want, __ATOMIC_RELAXED);
-        if (want == R.gain_now) {
+        const int again = __atomic_load_n(&g_again, __ATOMIC_ACQUIRE);
+        if (want == R.gain_now && !again) {
             if (chunk(&q, &more) < 0) return -1;
             q = more;
             continue;
@@ -447,6 +462,7 @@ static int stream(void) {
         if (chunk(&q, NULL) < 0 || gain_set_gapless(want) < 0 || ask(&more) < 0) return -1;
         R.epoch_wait = APPLIED;
         R.gain_now = want;
+        if (again) __atomic_store_n(&g_again, 0, __ATOMIC_RELEASE);
         pthread_mutex_lock(&R.mu);
         R.st.gains++;
         pthread_mutex_unlock(&R.mu);
@@ -484,14 +500,17 @@ static void *reader(void *arg) {
 }
 
 int radio_start(int antennas, uint32_t flags) {
-    /* IQP_FMT_PH8X2: 2 bytes a sample in frames (and transfers) twice as long: as many samples a frame, so the hook's cost
+    /* IQP_FMT_PH8X2, IQP_FMT_IQ8_MRC4: 2 bytes a sample in frames (and transfers) twice as long: as many samples a frame, so the hook's cost
      * per frame stays spread as thin (raw frames of a quarter of the samples took it to 50 core cycles a sample) */
-    const int four = (flags & IQP_F_FOUR) && antennas == RADIO_ALL, raw = four || ((flags & IQP_F_COMBINE) && antennas == RADIO_ALL);
+    const int cp = !(flags & IQP_F_IQ44) && (flags & IQP_F_CP_OFFLOAD) && (flags & IQP_F_FOUR) && antennas == RADIO_ALL;
+    const int four = !cp && (flags & IQP_F_FOUR) && antennas == RADIO_ALL, raw = four || ((flags & IQP_F_COMBINE) && antennas == RADIO_ALL);
     const unsigned hdr = (unsigned)sizeof(struct iqp_frame_hdr);
-    R.urb = four ? RADIO_FRAME_MAX : raw ? RADIO_FRAME_2 : RADIO_FRAME;
+    R.urb = four ? RADIO_FRAME_MAX : raw || cp ? RADIO_FRAME_2 : RADIO_FRAME;
     R.first = (req_t){ MAGIC, CMD_IQ_STREAM_PACKED, { CHUNK, (uint32_t)antennas,
-        four ? (RADIO_FRAME_MAX - 1024u - hdr) / 8u : raw ? (RADIO_FRAME_2 - hdr - IQP_PH8X2_PRELUDE) / 2u : RADIO_FRAME - hdr, flags | IQP_F_KEEP } };
+        four ? (RADIO_FRAME_MAX - 1024u - hdr) / 8u : cp ? (RADIO_FRAME_2 - hdr - IQP_IQ8_MRC4_PRELUDE) / 2u :
+        raw ? (RADIO_FRAME_2 - hdr - IQP_PH8X2_PRELUDE) / 2u : RADIO_FRAME - hdr, flags | IQP_F_KEEP } };
     __atomic_store_n(&R.stop, 0, __ATOMIC_RELEASE); R.wr = R.rd = 0; R.carry = 0;
+    R.gain_in = R.gain_now;
     memset(&R.st, 0, sizeof R.st);
     R.good_us = now_us();
     if (pthread_create(&R.th, NULL, reader, NULL) != 0) return -1;

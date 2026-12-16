@@ -15,7 +15,7 @@ function fakeDevice() {
   });
   const dev = {
     opened: true,
-    configuration: { interfaces: [iface(0, USB_PROTOCOL.control0), iface(9, USB_PROTOCOL.video)] },
+    configuration: { interfaces: [iface(9, USB_PROTOCOL.control0), iface(11, USB_PROTOCOL.video)] },
     claimInterface: async () => {},
     releaseInterface: async (n: number) => { released.push(n); },
   } as unknown as USBDevice;
@@ -28,7 +28,7 @@ test("a second video pipe in the page is refused and leaves the first one's clai
   await assert.rejects(openInterface(dev, USB_PROTOCOL.video, "video interface"), /in use in this page/);
   assert.deepEqual(released, []);
   await first.close();
-  assert.deepEqual(released, [9]);
+  assert.deepEqual(released, [11]);
   const again = await openInterface(dev, USB_PROTOCOL.video, "video interface");
   await again.close();
 });

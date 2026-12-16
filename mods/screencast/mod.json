@@ -40,5 +40,5 @@
     "footer": "Cast", "pills": ["cast"],
     "logs": [{ "label": "Screen Cast", "file": "bridge.log" }]
   },
-  "web": { "panel": "web/Panel.svelte" }
+  "page": { "status": true }
 }

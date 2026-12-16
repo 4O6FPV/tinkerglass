@@ -87,6 +87,7 @@ int cmd_leave_ram(void);
 void usb_mode_start(void);   /* boot sessions: enter the mode if enabled; never blocks */
 int usb_mode_enabled(void);  /* the setting (on unless state/usb_mode says off) */
 int usb_mode_active(void);   /* the gadget is bound in the mode now */
+int usb_old_rc_loaded(void); /* init still runs a boot.rc from before this USB layout */
 int cmd_usb(const char *arg);  /* tgd usb [on|off] */
 
 #endif

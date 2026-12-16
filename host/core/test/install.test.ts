@@ -15,6 +15,10 @@ import { validateManifest } from "../src/mod/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { connected } from "../src/selinux.ts";
+import { planLocalMods, planMarketplace } from "../src/mod/plan.ts";
+import { readInstalledLocalMod, readInstalledMods } from "../src/mod/installed.ts";
+import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
+import { githubModSource } from "../src/mod/source.ts";
 
 const { after, before } = linuxC;
 // Each test has goggles of its own and mostly waits on tgd's timers: run them side by side.
@@ -87,6 +91,157 @@ async function goggles() {
   await connected(dev);
   return dev;
 }
+
+test("marketplace install, local RAM composition and removal preserve provenance and configuration", async () => {
+  const dev = await goggles();
+  const base = await bundle("0.1.1");
+  const usbd = new TextEncoder().encode("usbd");
+  const entry: FileEntry = { path: "bin/tg-usbd", sha256: await sha256Hex(usbd), size: usbd.length, mode: "0755", label: "exec" };
+  const platform = { ...base, files: new Map([...base.files, [entry.path, usbd]]),
+    meta: { ...base.meta, runtime: { files: [...base.meta.runtime.files, entry] },
+      mods: base.meta.mods.filter((mod) => mod.manifest.id.startsWith("core.")) } };
+  const manifest = validateManifest({
+    schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test",
+    platforms: { zv902: "1.0.1600" },
+    sdk: "^1.0.0", build: { preload: { src: ["main.c"] } },
+  });
+  const bytes = new TextEncoder().encode("alpha");
+  const file: FileEntry = { path: "mods/alpha/alpha.so", sha256: await sha256Hex(bytes), size: bytes.length, mode: "0644", label: "lib" };
+  const meta: ModReleaseMeta = { schema: 1, sdk: device.sdk, manifest, files: [file] };
+  const archive = writeModRelease(meta, new Map([[file.path, bytes]]));
+  const source = githubModSource("https://github.com/owner/tinkerglass-mod-alpha");
+  const release = { source, archive, tag: "v1.0.0", releaseId: 1, assetId: 2,
+    digest: await sha256Hex(archive), mod: await readModRelease(archive, "v1.0.0") };
+  const initial = await planMarketplace(platform, null, [source], [], fw.version, async () => release, async () => release);
+  const first = await install(dev, initial.bundle, { mods: ["alpha"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(first.ok, true, first.error);
+  const snapshot = await readInstalledMods(dev);
+  assert.equal(snapshot?.mods[0].release?.identity.sha256, release.digest);
+  const localDev = await goggles();
+  const localBase = await install(localDev, initial.bundle, { mods: ["alpha"], bootStart: false },
+    { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(localBase.ok, true, localBase.error);
+  const localManifest = validateManifest({
+    schema: 3, id: "beta", name: "Beta", version: "1.0.0", summary: "test",
+    platforms: { zv902: "1.0.1600" },
+    sdk: "^1.0.0", build: { preload: { src: ["main.c"] } },
+  });
+  const localBytes = new TextEncoder().encode("local beta");
+  const localFile: FileEntry = { path: "mods/beta/beta.so", sha256: await sha256Hex(localBytes),
+    size: localBytes.length, mode: "0644", label: "lib" };
+  const localBundle = { ...platform, source: "local" as const,
+    files: new Map([...platform.files, [localFile.path, localBytes]]),
+    meta: { ...platform.meta, mods: [...platform.meta.mods, { manifest: localManifest, files: [localFile] }] } };
+  const gammaManifest = validateManifest({
+    schema: 3, id: "gamma", name: "Gamma", version: "1.0.0", summary: "test",
+    platforms: { zv902: "1.0.1600" },
+    sdk: "^1.0.0", requires: { beta: "^1.0.0" }, build: { preload: { src: ["main.c"] } },
+  });
+  const gammaBytes = new TextEncoder().encode("gamma");
+  const gammaFile: FileEntry = { path: "mods/gamma/gamma.so", sha256: await sha256Hex(gammaBytes),
+    size: gammaBytes.length, mode: "0644", label: "lib" };
+  const gammaMeta: ModReleaseMeta = { schema: 1, sdk: device.sdk, manifest: gammaManifest, files: [gammaFile] };
+  const gammaArchive = writeModRelease(gammaMeta, new Map([[gammaFile.path, gammaBytes]]));
+  const gammaSource = githubModSource("https://github.com/owner/tinkerglass-mod-gamma");
+  const gamma = { source: gammaSource, archive: gammaArchive, tag: "v1.0.0", releaseId: 3, assetId: 4,
+    digest: await sha256Hex(gammaArchive), mod: await readModRelease(gammaArchive, "v1.0.0") };
+  const localPlan = await planLocalMods(localBundle, await readInstalledMods(localDev), ["beta"], fw.version,
+    async () => release, undefined, { sources: [gammaSource], readLatest: async () => gamma });
+  assert.deepEqual(localPlan.changes.map((change) => [change.id, change.action]),
+    [["alpha", "keep"], ["gamma", "add"], ["beta", "add-local"]]);
+  const localTry = await install(localDev, localPlan.bundle, { mods: ["alpha", "gamma", "beta"], bootStart: false },
+    { firmware: fw, target: "ram", log: quiet });
+  assert.equal(localTry.ok, true, localTry.error);
+  const localSnapshot = await readInstalledMods(localDev);
+  assert.equal(localSnapshot?.ram, true);
+  assert.equal(localSnapshot?.mods.find((mod) => mod.id === "alpha")?.release?.identity.sha256, release.digest);
+  assert.equal(localSnapshot?.mods.find((mod) => mod.id === "gamma")?.release?.identity.sha256, gamma.digest);
+  assert.equal(localSnapshot?.mods.find((mod) => mod.id === "beta")?.release, null);
+  const repeated = await planLocalMods(localBundle, localSnapshot, ["beta"], fw.version,
+    async (source) => source.url === gammaSource.url ? gamma : release);
+  assert.deepEqual(repeated.changes.map((change) => [change.id, change.action]),
+    [["alpha", "keep"], ["gamma", "keep"], ["beta", "replace-with-local"]]);
+  assert.ok(localSnapshot);
+  const temporary = await planMarketplace(platform, localSnapshot, [], ["gamma"], fw.version,
+    async () => release, async () => release,
+    [], (mod) => readInstalledLocalMod(localSnapshot, mod, (path) => localDev.pull(path)));
+  const priorCommands = localDev.commands.length;
+  const temporaryResult = await install(localDev, temporary.bundle, { mods: ["alpha", "beta"], bootStart: false },
+    { firmware: fw, target: "ram", log: quiet });
+  assert.equal(temporaryResult.ok, true, temporaryResult.error);
+  assert.equal((await readInstalledMods(localDev))?.ram, true);
+  assert.deepEqual((await readInstalledMods(localDev))?.mods.map((mod) => mod.id).sort(), ["alpha", "beta"]);
+  assert.ok(!localDev.commands.slice(priorCommands).some((cmd) => cmd.includes("mount -o remount,rw /vendor")));
+  writeFileSync(join(dev.root, "data/tinkerglass/config/alpha.conf"), "value=kept\n");
+  const removal = await planMarketplace(platform, snapshot, [], ["alpha"], fw.version, async () => release, async () => release);
+  const second = await install(dev, removal.bundle, { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(second.ok, true, second.error);
+  assert.equal(readFileSync(join(dev.root, "data/tinkerglass/config/alpha.conf"), "utf8"), "value=kept\n");
+  assert.deepEqual((await readInstalledMods(dev))?.mods, []);
+});
+
+test("ZIP mod installs unpacked panel and retains it through another install", async () => {
+  const dev = await goggles();
+  const base = await bundle("0.1.1");
+  const usbd = new TextEncoder().encode("usbd");
+  const entry: FileEntry = { path: "bin/tg-usbd", sha256: await sha256Hex(usbd), size: usbd.length, mode: "0755", label: "exec" };
+  const platform = { ...base, files: new Map([...base.files, [entry.path, usbd]]),
+    meta: { ...base.meta, runtime: { files: [...base.meta.runtime.files, entry] },
+      mods: base.meta.mods.filter((mod) => mod.manifest.id.startsWith("core.")) } };
+  const manifest = validateManifest({ schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test",
+    platforms: { zv902: "1.0.1600" },
+    sdk: "^1.0.0", build: { preload: { src: ["main.c"] } }, web: { panel: "web/Panel.svelte" } });
+  const lib = new TextEncoder().encode("alpha"), html = new TextEncoder().encode("<p>panel</p>");
+  const file: FileEntry = { path: "mods/alpha/alpha.so", sha256: await sha256Hex(lib), size: lib.length, mode: "0644", label: "lib" };
+  const meta: ModReleaseMeta = { schema: 1, sdk: device.sdk, manifest, files: [file],
+    panel: { entry: "index.html", files: [{ path: "index.html", sha256: await sha256Hex(html), size: html.length }] } };
+  const archive = writeModRelease(meta, new Map([[file.path, lib]]), new Map([["index.html", html]]));
+  const local = { sha256: await sha256Hex(archive), mod: await readModRelease(archive) };
+  const unexpected = async () => { throw new Error("unexpected network"); };
+  const firstPlan = await planMarketplace(platform, null, [], [], fw.version, unexpected, unexpected, [local]);
+  const first = await install(dev, firstPlan.bundle, { mods: ["alpha"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(first.ok, true, first.error);
+  const snapshot = await readInstalledMods(dev);
+  assert.ok(snapshot?.mods[0].local);
+  const retain = () => readInstalledLocalMod(snapshot, snapshot.mods[0], (path) => dev.pull(path));
+  assert.deepEqual((await retain()).mod.panel.get("index.html"), html);
+  const secondPlan = await planMarketplace(platform, snapshot, [], [], fw.version, unexpected, unexpected, [], retain);
+  const second = await install(dev, secondPlan.bundle, { mods: ["alpha"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(second.ok, true, second.error);
+  const installed = await readInstalledMods(dev);
+  assert.equal(installed?.mods[0].local?.sha256, local.sha256);
+  assert.ok(installed);
+  const beta = validateManifest({ schema: 3, id: "beta", name: "Beta", version: "1.0.0", summary: "test",
+    sdk: "^1.0.0", platforms: { zv902: "*" }, build: { preload: { src: ["main.c"] } } });
+  const betaBytes = new TextEncoder().encode("local beta");
+  const betaFile: FileEntry = { path: "mods/beta/beta.so", sha256: await sha256Hex(betaBytes),
+    size: betaBytes.length, mode: "0644", label: "lib" };
+  const localBundle = { ...platform, source: "local" as const,
+    files: new Map([...platform.files, [betaFile.path, betaBytes]]),
+    meta: { ...platform.meta, mods: [...platform.meta.mods, { manifest: beta, files: [betaFile] }] } };
+  const readLocal = (mod: typeof installed.mods[number]) =>
+    readInstalledLocalMod(installed, mod, (path) => dev.pull(path));
+  const ramPlan = await planLocalMods(localBundle, installed, ["beta"], fw.version, unexpected, readLocal);
+  assert.equal(ramPlan.changes[0].to.localSha256, local.sha256);
+  const ramTry = await install(dev, ramPlan.bundle, { mods: ["alpha", "beta"], bootStart: false },
+    { firmware: fw, target: "ram", log: quiet });
+  assert.equal(ramTry.ok, true, ramTry.error);
+  const ramSnapshot = await readInstalledMods(dev);
+  assert.ok(ramSnapshot?.ram);
+  const retained = ramSnapshot.mods.find((mod) => mod.id === "alpha");
+  assert.ok(retained?.local);
+  assert.equal(retained.local.sha256, local.sha256);
+  assert.deepEqual((await readInstalledLocalMod(ramSnapshot, retained, (path) => dev.pull(path))).mod.panel.get("index.html"), html);
+});
+
+test("install preflight rejects before changing device state", async () => {
+  const dev = await goggles();
+  const prior = dev.commands.length;
+  await assert.rejects(install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, {
+    firmware: fw, target: "vendor", log: quiet, preflight: async () => { throw new Error("snapshot changed"); },
+  }), /snapshot changed/);
+  assert.deepEqual(dev.commands.slice(prior), []);
+});
 
 test("fresh install: staged, committed, started, healthy; no config written (the schema has the defaults)", async () => {
   const dev = await goggles();
@@ -511,10 +666,11 @@ test("the mods count as running at the loader's early report; finalize still wai
 test("a start that looks fine early but never gets healthy is still rolled back", async () => {
   const dev = await goggles();
   const first = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
-  writeFileSync(join(dev.root, "ui.mode"), "late-crash");
+  writeFileSync(join(dev.root, "ui.mode"), "report-then-crash");
   let early = false;
   const res = await install(dev, await bundle("0.2.0"), { mods: [], bootStart: false }, {
-    firmware: fw, target: "vendor", log: quiet, healthTimeoutMs: 15000, running: () => { early = true; },
+    firmware: fw, target: "vendor", log: quiet, healthTimeoutMs: 15000,
+    running: () => { early = true; writeFileSync(join(dev.root, "ui.crash"), "crash"); },
   });
   assert.equal(early, true, "the early report was seen");
   assert.equal(res.ok, false);

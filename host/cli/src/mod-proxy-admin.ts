@@ -4,6 +4,7 @@ import {
   type AdminTokenScope,
 } from "../../proxy/src/admin-auth.ts";
 import { GITHUB_HOST } from "../../proxy/src/forge.ts";
+import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { MOD, register, type Args, type Command, type Out } from "./registry.ts";
 
 const KEY_TTL_SECONDS = 60;
@@ -37,18 +38,20 @@ function variantPath(a: Args): string {
   return `${releasePath(a)}/mods/${encodeURIComponent(mod)}/variants/${digest}`;
 }
 
-function proxyUrl(base: string, path: string): string {
+export function proxyUrl(base: string, path: string): string {
   let url: URL;
   try { url = new URL(base); }
   catch (error) { throw new Error("--url must be an absolute HTTP(S) URL", { cause: error }); }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
     throw new Error("--url must be an absolute HTTP(S) URL without credentials, query or fragment");
   const prefix = url.pathname.replace(/\/+$/, "");
-  url.pathname = `${prefix}${path}`;
+  const [pathname, query] = path.split("?");
+  url.pathname = `${prefix}${pathname}`;
+  if (query) url.search = query;
   return url.toString();
 }
 
-function authorization(a: Args, scope: AdminTokenScope): string {
+export function authorization(a: Args, scope: AdminTokenScope): string {
   const keyPath = a.flags.get("key");
   const supplied = a.flags.get("token");
   if (keyPath !== undefined && supplied !== undefined)
@@ -73,13 +76,13 @@ function parseBundle(path: string): string {
   return text;
 }
 
-async function requestProxy(url: string, method: "POST" | "DELETE", token: string,
+export async function requestProxy(url: string, method: "POST" | "DELETE", token: string | undefined,
   body: string | undefined, out: Out): Promise<number> {
   const response = await fetch(url, {
     method,
     redirect: "error",
     headers: {
-      authorization: `Bearer ${token}`,
+      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     signal: AbortSignal.timeout(ADMIN_REQUEST_TIMEOUT_MS),
@@ -131,7 +134,7 @@ function registerAdmin(name: string, command: AdminCommand) {
         if (value === true || (value === "" && key !== "reason"))
           throw new Error(`--${key} needs a value`);
       }
-      const url = proxyUrl(required(a, "url"), command.path(a));
+      const url = proxyUrl(a.flags.has("url") ? required(a, "url") : proxyContract.public_url, command.path(a));
       const token = authorization(a, command.scope);
       return requestProxy(url, command.method, token, command.body?.(a), out);
     },
@@ -141,7 +144,7 @@ function registerAdmin(name: string, command: AdminCommand) {
 const authFlags = ["url", "key", "token"];
 const repoFlags = [...authFlags, "repo"];
 const variantFlags = [...repoFlags, "tag", "mod", "sha256"];
-const authUsage = "[--key=<private-key.pem>|--token=<JWT>] --url=<proxy-url>";
+const authUsage = "[--key=<private-key.pem>|--token=<JWT>] [--url=<proxy-url>]";
 
 registerAdmin(`${MOD}proxy yank add`, {
   summary: "yank a cached variant with an optional reason",
@@ -166,11 +169,19 @@ registerAdmin(`${MOD}proxy attestation add`, {
   body: (a) => parseBundle(required(a, "bundle")),
 });
 
+const LOG_INDEX = /^(0|[1-9]\d{0,15})$/;
+
 registerAdmin(`${MOD}proxy attestation remove`, {
-  summary: "remove all attestations for a cached variant digest",
-  usage: `tg mod proxy attestation remove ${authUsage} --repo=<owner/repo> --tag=<tag> --mod=<id> --sha256=<digest>`,
-  method: "DELETE", scope: CACHE_DELETE_SCOPE, allowed: variantFlags,
-  path: (a) => `${variantPath(a)}/attestations`,
+  summary: "remove attestations: a variant's all or one by Rekor log index, or one by log index alone",
+  usage: `tg mod proxy attestation remove ${authUsage} (--log-index=<n> | --repo=<owner/repo> --tag=<tag> --mod=<id> --sha256=<digest> [--log-index=<n>])`,
+  method: "DELETE", scope: CACHE_DELETE_SCOPE, allowed: [...variantFlags, "log-index"],
+  path: (a) => {
+    const index = a.flags.get("log-index");
+    if (index !== undefined && !LOG_INDEX.test(String(index))) throw new Error("--log-index must be a non-negative integer");
+    if (index !== undefined && !["repo", "tag", "mod", "sha256"].some((flag) => a.flags.has(flag)))
+      return `/attestations/log/${index}`;
+    return `${variantPath(a)}/attestations${index !== undefined ? `?log-index=${index}` : ""}`;
+  },
 });
 
 registerAdmin(`${MOD}proxy drop repo`, {

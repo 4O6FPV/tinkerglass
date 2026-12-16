@@ -13,11 +13,11 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/tinkerglass-org/tinkerglass/ci.yml?branch=main&label=CI)](https://github.com/tinkerglass-org/tinkerglass/actions/workflows/ci.yml)
 [![Firmware](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftinkerglass-org%2Ftinkerglass%2Fmain%2Fcontract%2Ffirmware.json&query=%24.latest&color=0b64a0&label=Goggles%203%20firmware)](contract/firmware.json)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-informational)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/AVrSBjYd9y)
+[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/VDQUHDF6An)
 
 **[Website](https://tinkerglass.org)** &nbsp;·&nbsp;
 **[Open the app](https://tinkerglass.org/app/)** &nbsp;·&nbsp;
-**[Discord](https://discord.gg/AVrSBjYd9y)** &nbsp;·&nbsp;
+**[Discord](https://discord.gg/VDQUHDF6An)** &nbsp;·&nbsp;
 **[Write a mod](docs/mods.md)**
 
 </div>
@@ -44,7 +44,11 @@ are never modified, and one click puts the goggles back the way they were.
 - **Zero-install web app:** Connect via WebUSB, install in one click, and manage mods from an overview. Advanced tools (terminal, remote screen, raw status) live behind Developer mode. Works offline as an installable PWA.
 - **Scriptable CLI (`./tg`):** Build, push RAM-only tries, stream unified logs, inspect status, and test pull requests from the terminal. Every command supports `--json`.
 
-## Included mods
+## Mods
+
+Mods can also be installed from separate forge repositories. Use a repository URL to download,
+preview and install its latest release; suggested repositories may not yet be published.
+See [Writing a mod](docs/mods.md).
 
 | Mod | Description |
 |---|---|
@@ -61,14 +65,14 @@ are never modified, and one click puts the goggles back the way they were.
 
 1. Power on the goggles (firmware `01.00.1600`) and connect them over USB.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `./tg web` locally).
-3. Click **Connect**, then **Install** (or **Try** for a RAM-only session that resets on reboot).
+3. Click **Connect**, preview desired releases, then **Install** (or **Try** for a RAM-only session). The web app uses a configured mod proxy.
 
 On Windows, the goggles' *BULK Interface (Interface 4)* needs the WinUSB driver once ([Zadig](https://zadig.akeo.ie)).
 iPhone and iPad can't connect: iOS has no WebUSB.
 
 ## Community and support
 
-- **[Discord](https://discord.gg/AVrSBjYd9y):** questions, ideas for mods, and showing what you built.
+- **[Discord](https://discord.gg/VDQUHDF6An):** questions, ideas for mods, and showing what you built.
 - **[Issues](https://github.com/tinkerglass-org/tinkerglass/issues):** bugs and feature requests. `./tg logs` output and your firmware version help a lot.
 - **[Discussions](https://github.com/tinkerglass-org/tinkerglass/discussions):** longer-form questions and proposals.
 
@@ -77,7 +81,7 @@ iPhone and iPad can't connect: iOS has no WebUSB.
 ```sh
 pnpm install          # Requires Node.js >= 24
 ./tg doctor           # Check local tools (adb, Android NDK, gh); Windows: .\tg or pnpm tg
-./tg web              # Build mods and start the dev app at http://localhost:5173/app/
+./tg web              # Build platform and start the dev app at http://localhost:5173/app/
 ./tg dev push         # Build and push the working tree to RAM on the goggles
 ./tg logs -f          # Follow unified device, bridge, and kernel logs
 ./tg dev test         # Run host test suite (tgd safety, install flow, planner, DUML)
@@ -96,7 +100,6 @@ contract/        Single source of truth for device paths, labels, limits, and fi
 device/sdk/      Mod SDK (tg.h) and shared hardware hub interface (tg_hub.h)
 device/runtime/  tgd (launcher, supervisor, installer), preload loader, init .rc
 device/core/     core.display, core.menu, core.settings, core.hub
-mods/<id>/       Mod manifest (mod.json), C sources, assets, and optional web/Panel.svelte
 host/core/       Shared TypeScript core used by both the web app and CLI
 host/cli/        ./tg CLI
 host/web/        SvelteKit static web app

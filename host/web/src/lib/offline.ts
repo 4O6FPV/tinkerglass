@@ -42,7 +42,7 @@ export const SKIP_WAITING = "skip-waiting";
 const VERSION_FILE = "_app/version.json";
 
 /** Everything precached, as paths relative to the base path. */
-export const precachePaths = (b: Build) => [...new Set([...b.prerendered, VERSION_FILE, ...b.assets, ...b.immutable])];
+export const precachePaths = (b: Build) => [...new Set([...b.prerendered, VERSION_FILE, ...b.assets, ...b.immutable, "fallback.html"])];
 
 /** Cache names carry the base path: other sites under the same origin (GitHub project pages) keep theirs. */
 export const cacheName = (base: URL, version: string) => `tinkerglass ${base.pathname} ${version}`;
@@ -103,6 +103,10 @@ export function serviceWorker(scope: WorkerScope, build: Build) {
     url.search = "";
     url.hash = "";
     if (precached.has(url.href)) e.respondWith(answer(url.href, req));
+    else if (req.mode === "navigate" && url.origin === base.origin &&
+      url.pathname.startsWith(`${base.pathname}mod/`) &&
+      /^mod\/(?:local(?:\/[^/]+)?|[^/]*\.[^/]+\/[^/]+\/[^/]+(?:\/[^/]+)?)\/?$/.test(url.pathname.slice(base.pathname.length)))
+      e.respondWith(answer(new URL("fallback.html", base).href, req));
     // /app → /app/, as the static host would redirect (pages are folders: trailingSlash "always")
     else if (req.mode === "navigate" && precached.has(`${url.href}/`)) e.respondWith(Response.redirect(`${url.href}/${search}`, 301));
     // anything else (other origins, files outside the build) goes to the network untouched

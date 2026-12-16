@@ -66,6 +66,11 @@ typedef struct tg_host {
      * get() returns NULL when the service is missing or its version is older. */
     int (*service_register)(const char *name, int version, const void *api);
     const void *(*service_get)(const char *name, int version);
+
+    /* Read several effective values from one config-file revision. Each output
+     * points to an outlen-byte buffer. Returns 0, or -1 if a key is unavailable. */
+    int (*cfg_get_many)(const char *mod, int count, const char *const *keys,
+                        char *const *out, int outlen);
 } tg_host;
 
 /* Every mod exports this. Return 0 on success, negative on failure (logged;
@@ -106,7 +111,7 @@ typedef struct tg_menu_api {
 /* ---- core.display ---------------------------------------------------- */
 
 #define TG_SERVICE_DISPLAY "display"
-#define TG_DISPLAY_VERSION 2
+#define TG_DISPLAY_VERSION 3
 
 typedef struct tg_display_api {
     unsigned long (*frames)(void);   /* frames the GUI pushed since start */
@@ -116,6 +121,8 @@ typedef struct tg_display_api {
      * DJI's widget objects may only be touched there), soon: between two batches of the UI's
      * signals. From any thread; fn must not block. 0 = queued, -1 = queue full. */
     int (*ui_post)(void (*fn)(void *arg), void *arg);
+    /* Version 3. UI thread only: 1 while the overlay card is on the screen (not under a menu, the quick bar or a popup). */
+    int (*overlay_shown)(void);
 } tg_display_api;
 
 #ifdef __cplusplus

@@ -83,7 +83,7 @@
             pname = "tinkerglass-bundle";
             buildPhase = ''
               runHook preBuild
-              ./tg dev build
+              ./tg dev build --core-only
               runHook postBuild
             '';
             installPhase = ''

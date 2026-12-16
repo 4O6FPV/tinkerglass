@@ -55,3 +55,8 @@ test("pixels are premultiplied; transparent stays transparent", () => {
   const r = run(["fill 2 1 3 2 80ff8040", "fill 3 1 4 2 00ffffff", "write", "pixel 0 0", "pixel 1 0", "pixel 2 0"]);
   assert.deepEqual(r.slice(1), ["80804020", "00000000", "ff000000"]);
 });
+
+test("a card already premultiplied (the overlay's) is taken as it is, and publishes only what changed", () => {
+  const r = run(["fill 2 1 3 2 80804020", "premul", "pixel 0 0", "fill 3 1 4 2 40202020", "premul", "pixel 1 0", "premul"]);
+  assert.deepEqual(r, ["published 2 0 0 10 5", "80804020", "published 4 1 0 2 1", "40202020", "unchanged 4"]);
+});

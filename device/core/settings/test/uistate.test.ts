@@ -38,7 +38,7 @@ function openConsole(r: string, keys: string) {
   assert.equal(p.status, 0, p.stderr);
 }
 
-const KEYS = "DOWN,DOWN,DOWN,DOWN,RIGHT,OK,RIGHT,BACK,BACK,BACK";   // System, a dialog, out, closed
+const KEYS = "DOWN,DOWN,DOWN,RIGHT,OK,RIGHT,BACK,BACK,BACK";   // System, a dialog, out, closed
 
 test("without a request the console writes no state at all", () => {
   const r = root();
@@ -61,6 +61,6 @@ test("with a request: the state carries its token, follows the screen and ends c
   writeFileSync(join(run(r), device.files.ui_state_req), "tok-1\n");
   openConsole(r, KEYS);
   const s = readFileSync(join(run(r), device.files.ui_state), "utf8");
-  assert.match(s, /^tgui\t1\nseq\t\d+\nreq\ttok-1\npid\t\d+\napp\tsettings\nopen\t0\nkeys\t10\ndropped\t0\n$/);
+  assert.match(s, /^tgui\t1\nseq\t\d+\nreq\ttok-1\npid\t\d+\napp\tsettings\nopen\t0\nkeys\t9\ndropped\t0\n$/);
   assert.deepEqual(readdirSync(run(r)).filter((f) => f.startsWith(`${device.files.ui_state}.`) && f !== device.files.ui_state_req), [], "no temp files left");
 });

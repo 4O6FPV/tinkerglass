@@ -1,6 +1,6 @@
 // An .ofa atlas for the goggles' own OSD text, built in the browser from any font: the four stock
 // OSD faces rasterised at DJI's cap heights, as gen_ofa.py --ttf does (the format is described in
-// ../ofa.h). The font file is loaded with canvas.ts' loadFontFace.
+// ../ofa.h). The font file is loaded with dpf.ts' loadFontFace.
 
 /** The four faces, in file order: DuFontOSDFontSize22/26/32/38, their ascent and the ink height
  *  of 'T' in DJI's own face, which ours is sized to match. */

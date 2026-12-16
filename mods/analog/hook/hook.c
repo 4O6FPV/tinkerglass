@@ -16,6 +16,8 @@
 
 #include "../view/iq_pack.h"
 #include "../view/antenna.h"
+#include "../view/fastgain.h"
+#include "cp_offload.h"
 #include "iq_pack_lut.h"
 
 typedef int      (*omc_init_fn)(void);
@@ -38,6 +40,8 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define DEV_WRITE        ((dev_write_fn)0x0000e425u)
 
 #define REG32(addr) (*(volatile uint32_t *)(uintptr_t)(addr))
+/* What runs once a request or less: small instead of fast, the image has 24 KiB */
+#define COLD __attribute__((noinline, minsize))
 
 /* Cortex-M7 MPU registers */
 #define MPU_RNR   0xe000ed98u
@@ -63,7 +67,8 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define G3_SCAN_SLOT1_BW     0x71286abcu
 #define G3_SCAN_SLOT0_B      0x71286ac4u
 #define G3_SCAN_SLOT1_B      0x71286ac8u
-/* The four receivers: a counter of milliseconds while it is on, the mean of I^2 + Q^2 over the last one */
+/* The four receivers: a counter of milliseconds while a window is open (of all four, also those whose radio chip is off),
+ * the mean of I^2 + Q^2 over the last one */
 #define RXDFE_TICKS(i)       (0x520410b8u + 0x1000u * (i))
 #define RXDFE_POWER(i)       (0x52041038u + 0x1000u * (i))
 #define L1C_RF_CUR_NF        0x71248f7cu  /* the same for what is tuned */
@@ -175,21 +180,39 @@ static int code_swap(uint32_t addr, uint32_t from, uint32_t to)
 static uint32_t g_rx_on;        /* the receivers that were on in the last millisecond, a bit each */
 static uint32_t g_rx_asked;     /* requests since the search was let go */
 
-static void search_hold(uint32_t wait_ms)
+/* The number of receivers, the bandwidth and the antennas' path modes are taken when the radio prepares a window, and the
+ * next one is already prepared while one is open. Held too early, a window from before a change stays for the whole stream:
+ * two antennas silent (their radio chip off, while the counters of all four went on), or every sample in the ring twice and
+ * half of them lost. So two windows have to close first, each seen by its counter standing still (for some 8 ms). Measured
+ * 2026-12-12 on fresh starts at 20 MHz: after none 0 of 3 right, after one 2 of 4, after two 8 of 8. */
+#define WIN_PREPARED 2u
+static uint32_t g_win_old;      /* windows that have to close before one can be held */
+/* ms the counter has run, or stood still. Kept from one wait to the next: a pause across both counts once */
+static struct { uint32_t was, on, still; } g_win;
+COLD static void win_watch(void)
+{
+    const uint32_t t = REG32(RXDFE_TICKS(0u));
+    if (t != g_win.was) { g_win.on++; g_win.still = 0u; }
+    else { g_win.on = 0u; if (++g_win.still == 3u && g_win_old) g_win_old--; }
+    g_win.was = t;
+}
+
+COLD static void search_hold(uint32_t wait_ms)
 {
     if (REG32(L1C_SEARCH_BR) != L1C_SEARCH_STOCK) return;
     /* with four receivers at 20 MHz: in a window that has all of them on. While streaming there is no time to wait: the
      * stream looks at them every millisecond, and asks again with its next request. But not for ever: held with
-     * two is better than the search's pauses. */
+     * two is better than the search's pauses. With old windows left, later: some 0.6 s, they have closed by then. */
     const uint32_t all = REG32(L1C_RX_COUNT) == L1C_RX_COUNT_ALL;
-    uint32_t ms = 0u, was = REG32(RXDFE_TICKS(0u)), on = 0u;
-    if (all && wait_ms == 0u && (g_rx_on == 0x0fu || ++g_rx_asked > 8u)) on = 3u;
-    while (((REG32(L1C_RF_CUR_NF) ^ REG32(G3_SCAN_SLOT0_A)) & 0x00ffffffu) != 0u || (all && on < 3u)) {
+    uint32_t ms = 0u;
+    if (wait_ms == 0u) {
+        if (++g_rx_asked > (g_win_old ? 40u : 8u)) { g_win_old = 0u; g_win.on = 3u; }
+        else g_win.on = g_rx_on == 0x0fu ? 3u : 0u;
+    }
+    while (((REG32(L1C_RF_CUR_NF) ^ REG32(G3_SCAN_SLOT0_A)) & 0x00ffffffu) != 0u || g_win_old || (all && g_win.on < 3u)) {
         if (ms++ >= wait_ms) return;
         VTASK_DELAY(1);
-        const uint32_t t = REG32(RXDFE_TICKS(0u));
-        on = t != was ? on + 1u : 0u;
-        was = t;
+        win_watch();
     }
     if (ms > 3u) VTASK_DELAY(35);   /* as in tune_5g_sync */
     REG32(L1C_SEARCH_BR) = L1C_SEARCH_HOLD;
@@ -197,7 +220,7 @@ static void search_hold(uint32_t wait_ms)
     __asm__ volatile("dsb sy\n\t" ::: "memory");
 }
 
-static uint32_t set_bw_code(uint32_t bw)
+COLD static uint32_t set_bw_code(uint32_t bw)
 {
     search_release();
     uint32_t w_ab0 = (REG32(G3_SCAN_SLOT0_A) & 0x0000ffffu) | (bw << 16);
@@ -211,7 +234,7 @@ static uint32_t set_bw_code(uint32_t bw)
     return REG32(G3_SCAN_SLOT0_A);
 }
 
-static void restore_digital_stock(void)
+COLD static void restore_digital_stock(void)
 {
     search_release();
     REG32(G3_SCAN_SLOT0_A)  = 0x00040a00u;
@@ -222,7 +245,7 @@ static void restore_digital_stock(void)
     __asm__ volatile("dsb sy\n\t" ::: "memory");
 }
 
-static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
+COLD static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
 {
     search_release();
     uint32_t bw0 = REG32(G3_SCAN_SLOT0_A) & 0xffff0000u;
@@ -392,7 +415,7 @@ static void pk_antenna_scale(uint32_t peak)
  * copies into the table again; a radio start brings the calibration back. Forced mode 2 on antenna 1 gave clean pairs
  * at once (2026-12-09). */
 #define L1C_CAL_RESULT(a) (0x73194b30u + (a) * 0x24u)  /* group 2, + 0x90 receive mode, + 0x94.. taps, + 0xb0 valid */
-static void pk_cal_align(void)
+COLD static void pk_cal_align(void)
 {
     for (uint32_t i = 0; i < ANTENNAS; i++) {
         const uint32_t e = REG32(L1C_CAL_MODE(i));
@@ -412,6 +435,7 @@ static void pk_cal_align(void)
         REG32(L1C_CAL_MODE(i) + 4u) = (uint32_t)c0 << 16;
         REG32(L1C_CAL_MODE(i) + 8u) = ((uint32_t)c1 & 0xffffu) | (uint32_t)t3 << 16;
         REG32(L1C_CAL_MODE(i)) = (e & ~0xff0000u) | 2u << 16;
+        g_win_old = WIN_PREPARED;
     }
 }
 
@@ -542,7 +566,7 @@ static uint32_t pk_cycles_per_tick(void)
 }
 
 /* Samples after the receive filter, into a ring of PK_RING_LEN */
-static void pk_ring_arm(uint32_t base, uint32_t ant_mask)
+COLD static void pk_ring_arm(uint32_t base, uint32_t ant_mask)
 {
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
     REG32(base + 0x38u) = 1u;
@@ -576,7 +600,7 @@ static void pk_ring_arm(uint32_t base, uint32_t ant_mask)
     }
 }
 
-static void pk_ring_stop(uint32_t base)
+COLD static void pk_ring_stop(uint32_t base)
 {
     search_release();
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
@@ -707,6 +731,7 @@ static void pk_span8x4_4(const uint32_t *src, uint32_t *d, uint32_t *const dend)
     }
 }
 /* the largest |byte| of a record, on the 16-bit scale (the engine's bytes are about the 16-bit values >> 4) */
+static uint32_t g_pk_full, g_pk_looked;         /* since the frame began: components at FG_TOP or more, of how many looked at */
 static uint32_t pk_peak8(uint32_t w0, uint32_t w1)
 {
     uint32_t m = 0u;
@@ -714,7 +739,9 @@ static uint32_t pk_peak8(uint32_t w0, uint32_t w1)
         const int32_t x = (int8_t)(w0 >> (8u * j)), y = (int8_t)(w1 >> (8u * j));
         const uint32_t ax = (uint32_t)(x < 0 ? -x : x), ay = (uint32_t)(y < 0 ? -y : y);
         m = ax > m ? ax : m; m = ay > m ? ay : m;
+        g_pk_full += (ax >= FG_TOP >> 4) + (ay >= FG_TOP >> 4);
     }
+    g_pk_looked += 8u;
     return m << 4;
 }
 
@@ -822,16 +849,135 @@ static uint32_t pk_level(uint32_t rd, uint32_t n, uint32_t stride)
     return pk;
 }
 
+/* ---- Sparrow2 CP (624 MHz Cortex-M7) offload helpers ---- */
+static uint32_t g_cp_fine;              /* the next frame's cp_up(), from the last one's peak; kept over the requests of one stream */
+static uint32_t g_cp_pending_seq;       /* non-zero after an AP timeout while CP may still be running that seq */
+
+COLD static int cp_is_ready(void)
+{
+    cp_ctrl_t *const cp = (cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR;
+    if (cp->cp_ready != CP_READY_MAGIC) return 0;
+    if (g_cp_pending_seq != 0u) {
+        if (cp->done_seq != g_cp_pending_seq) return 0;
+        g_cp_pending_seq = 0u;
+    }
+    return 1;
+}
+
+COLD static uint32_t cp_start_job(uint32_t op, uint32_t flg, uint32_t src, uint32_t dst, uint32_t ns, uint32_t dc, uint32_t active)
+{
+    cp_ctrl_t *const cp = (cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR;
+    if (!cp_is_ready()) return 0u;
+    uint32_t seq = cp->req_seq + 1u;
+    if (seq == 0u) seq = 1u;
+    cp->op          = op;
+    cp->flags       = flg;
+    cp->src_addr    = src;
+    cp->dst_addr    = dst;
+    cp->n_samps     = ns;
+    cp->dc          = dc;
+    cp->active_hint = active;
+    cp->magic       = CP_CTRL_MAGIC;
+    __asm__ volatile("dsb sy" ::: "memory");
+    cp->req_seq     = seq;
+    return seq;
+}
+
+COLD static uint32_t cp_wait_job(uint32_t seq)
+{
+    cp_ctrl_t *const cp = (cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR;
+    const uint32_t t0 = XTASK_GET_TICK();
+    while (cp->done_seq != seq) {
+        const uint32_t dt = XTASK_GET_TICK() - t0;
+        if (dt > 40u) { g_cp_pending_seq = seq; return 0u; }
+        if (dt >= 10u) VTASK_DELAY(1);
+    }
+    __asm__ volatile("dmb sy" ::: "memory");
+    return 1u;
+}
+
+COLD static uint32_t cp_run_job(uint32_t op, uint32_t flg, uint32_t src, uint32_t dst, uint32_t ns, uint32_t dc, uint32_t active)
+{
+    const uint32_t seq = cp_start_job(op, flg, src, dst, ns, dc, active);
+    return seq ? cp_wait_job(seq) : 0u;
+}
+
+COLD static int32_t pk_pack_cp_pipe(void *dev, uint8_t *prev_buf, uint32_t frame_bytes, uint64_t *usb_cycles,
+                                    uint32_t base, uint32_t avail, uint32_t t_wr, uint32_t c4k, uint32_t *lost_bytes,
+                                    uint32_t *rd, uint32_t n, uint32_t stride, uint32_t up, uint8_t *dst)
+{
+    cp_ctrl_t *const cp = (cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR;
+    const uint32_t step = 4u * stride;
+    const uint32_t dc = stride == 4u ? 3u : 2u;
+    const uint32_t cflg = (stride == 4u ? CP_FLG_STRIDE4 : 0u) | CP_FLG_UP(up);
+    uint32_t pk = 0u, off = *rd;
+    while (n > 0u) {
+        uint32_t span = (PK_RING_LEN - off) / step;
+        if (span > n) span = n;
+        const uint32_t seq = cp_start_job(CP_OP_MRC4_IQ8, cflg, PK_RING_BASE + off, (uint32_t)(uintptr_t)dst, span, dc, 1u);
+        if (!seq) return -1;
+        int sent = 0;
+        if (prev_buf) {
+            const uint32_t u0 = REG32(DWT_CYCCNT);
+            sent = usb_send_all(dev, prev_buf, frame_bytes);
+            *usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - u0);
+            prev_buf = (uint8_t *)0;
+        }
+        if (!cp_wait_job(seq)) return -1;
+        if (sent < 0) return -2;
+        if (cp->out_peak > pk) pk = cp->out_peak;
+        g_pk_full += cp->out_full;
+        g_pk_looked += cp->out_looked;
+        dst += 2u * span;
+        n   -= span;
+        off += span * step;
+        if (off >= PK_RING_LEN) off = 0u;
+        if (n > 0u) {
+            /* Re-check ring headroom after the USB wait before submitting span 2: a USB stall can let DMA lap off. */
+            const uint32_t wr2 = REG32(base + 0x5cu);
+            const uint32_t dt  = REG32(DWT_CYCCNT) - t_wr;
+            if (wr2 < PK_RING_BASE || wr2 >= PK_RING_BASE + PK_RING_LEN) return -1;
+            const uint32_t wr2_off    = (wr2 - PK_RING_BASE) & ~15u;
+            const uint32_t avail2     = (wr2_off >= off) ? (wr2_off - off) : (PK_RING_LEN - off + wr2_off);
+            const uint32_t avail_prev = avail - span * step;
+            const uint32_t lap        = ((PK_RING_LEN >> 6) * c4k) >> 6;
+            const uint32_t wrapped    = (lap && dt >= (lap * 3u) / 4u) || avail2 < avail_prev;
+            if (wrapped || avail2 > (PK_RING_LEN * 3u) / 4u) {
+                const uint32_t keep = PK_RING_LEN / 4u;
+                uint32_t skipped = span * step;
+                if (wrapped) {
+                    const uint32_t est = c4k ? (dt / c4k) << 12 : PK_RING_LEN;
+                    const uint32_t tot = avail_prev + est;
+                    if (tot > keep) skipped += tot - keep;
+                } else {
+                    skipped += avail2 - keep;
+                }
+                *lost_bytes = skipped;
+                *rd = (wr2_off + PK_RING_LEN - keep) % PK_RING_LEN;
+                return -3;
+            }
+        }
+    }
+    *rd = off;
+    return (int32_t)pk;
+}
+
 /* Decode the common arguments of the two packed commands */
-static void pk_args(uint32_t *ant_mask, uint32_t *n, uint32_t flags, uint32_t *fmt, uint32_t *stride)
+COLD static void pk_args(uint32_t *ant_mask, uint32_t *n, uint32_t flags, uint32_t *fmt, uint32_t *stride, uint32_t *cp_on)
 {
     if (*ant_mask == 0u) *ant_mask = 0x04u;
     if (*n == 0u) *n = 32752u;
     if (*n > IQP_FRAME_MAX) *n = IQP_FRAME_MAX;
+    *cp_on = (!(flags & IQP_F_IQ44) && (flags & IQP_F_CP_OFFLOAD) && (flags & IQP_F_FOUR) && *ant_mask == 0x0fu && cp_is_ready()) ? 1u : 0u;
     {
-        *fmt = (flags & IQP_F_IQ44) ? IQP_FMT_IQ44 : ((flags & IQP_F_FOUR) && *ant_mask == 0x0fu) ? IQP_FMT_IQ8X4 :
+        *fmt = (flags & IQP_F_IQ44) ? IQP_FMT_IQ44 : (*cp_on) ? IQP_FMT_IQ8_MRC4 :
+               ((flags & IQP_F_FOUR) && *ant_mask == 0x0fu) ? IQP_FMT_IQ8X4 :
                ((flags & IQP_F_COMBINE) && *ant_mask == 0x0fu) ? IQP_FMT_PH8X2 : IQP_FMT_PHASE8;
-        const uint32_t bpp = (*fmt == IQP_FMT_IQ8X4) ? 8u : (*fmt == IQP_FMT_PH8X2) ? 2u : 1u, pre = (*fmt == IQP_FMT_PH8X2) ? IQP_PH8X2_PRELUDE : 0u;
+        if (*fmt == IQP_FMT_IQ8X4 && *n > 3966u) *n = 3966u;
+        if (*cp_on && *n > (CP_OUT_SLOT_MAX - (uint32_t)sizeof(struct iqp_frame_hdr) - IQP_IQ8_MRC4_PRELUDE) / 2u)
+            *n = (CP_OUT_SLOT_MAX - (uint32_t)sizeof(struct iqp_frame_hdr) - IQP_IQ8_MRC4_PRELUDE) / 2u;
+        const uint32_t bpp = (*fmt == IQP_FMT_IQ8X4) ? 8u : (*fmt == IQP_FMT_PH8X2 || *fmt == IQP_FMT_IQ8_MRC4) ? 2u : 1u;
+        const uint32_t pre = (*fmt == IQP_FMT_PH8X2) ? IQP_PH8X2_PRELUDE : (*fmt == IQP_FMT_IQ8_MRC4) ? IQP_IQ8_MRC4_PRELUDE : 0u;
         uint32_t total = (*n * bpp + pre + (uint32_t)sizeof(struct iqp_frame_hdr)) & ~1023u;
         if (total < 1024u) total = 1024u;
         *n = (total - pre - (uint32_t)sizeof(struct iqp_frame_hdr)) / bpp;
@@ -840,7 +986,7 @@ static void pk_args(uint32_t *ant_mask, uint32_t *n, uint32_t flags, uint32_t *f
     if (*stride != 1u && *stride != 4u) *stride = 2u;
 }
 
-static uint32_t pk_ring_len(uint32_t flags)
+COLD static uint32_t pk_ring_len(uint32_t flags)
 {
     const uint32_t ms = (flags >> 16) & 15u;
     return (ms >= 1u && ms <= PK_RING_MS) ? ms * PK_SUBFRAME : PK_RING_MAX;
@@ -849,21 +995,23 @@ static uint32_t pk_ring_len(uint32_t flags)
 /* A fresh start: the ring stopped, then the bw code if one was asked for, then armed.
  * Only 4 (10 MHz) and 5 (20 MHz) are the radio's modes: bw=3 halted L1C on 2026-12-07 (the
  * first version changed bw at every chunk of a running stream), and the others are unknown. */
-static void pk_start(uint32_t base, uint32_t ant_mask, uint32_t flags)
+COLD static void pk_start(uint32_t base, uint32_t ant_mask, uint32_t flags)
 {
     const uint32_t bw = (flags >> 8) & 15u;
     pk_ring_stop(base);
     if (bw == 4u || bw == 5u) {
+        if (REG32(G3_SCAN_SLOT0_A) >> 16 != bw) g_win_old = WIN_PREPARED;
         (void)set_bw_code(bw);
-        if (bw == 5u) (void)code_swap(L1C_RX_COUNT, L1C_RX_COUNT_STOCK, L1C_RX_COUNT_ALL);
-        else          (void)code_swap(L1C_RX_COUNT, L1C_RX_COUNT_ALL, L1C_RX_COUNT_STOCK);
-        VTASK_DELAY(bw == 5u ? 60 : 20);
+        if (bw == 5u ? code_swap(L1C_RX_COUNT, L1C_RX_COUNT_STOCK, L1C_RX_COUNT_ALL)
+                     : code_swap(L1C_RX_COUNT, L1C_RX_COUNT_ALL, L1C_RX_COUNT_STOCK)) g_win_old = WIN_PREPARED;
+        g_win.on = g_win.still = 0u;
+        for (uint32_t i = 0; i < (bw == 5u ? 60u : 20u); i++) { VTASK_DELAY(1); win_watch(); }
     }
-    if (flags & IQP_F_HOLD) search_hold(400u);
+    if (flags & IQP_F_HOLD) search_hold(600u);
     pk_ring_arm(base, ant_mask);
 }
 
-static void pk_stats_init(struct iqp_stats *st)
+COLD static void pk_stats_init(struct iqp_stats *st)
 {
     volatile uint32_t *w = (volatile uint32_t *)st;     /* no memset in this image */
     for (uint32_t i = 0; i < sizeof(*st) / 4u; i++) w[i] = 0u;
@@ -871,11 +1019,126 @@ static void pk_stats_init(struct iqp_stats *st)
 }
 
 /* The frame buffer of this command and whether the cache is in play */
-static uint8_t *pk_buffers(uint32_t flags, uint32_t *cached)
+COLD static uint8_t *pk_buffers(uint32_t flags, uint32_t *cached)
 {
     *cached = (flags & IQP_F_CACHED) ? 1u : 0u;
     if (*cached && !(flags & IQP_F_SLOWBUF)) return (uint8_t *)(uintptr_t)PK_OUT_CACHED;
     return g_stream_buf;
+}
+
+/* ---- Fast gain (fastgain.h) ----
+ * The two radio chips hang on serial buses the radio's L1 core programs when it opens a receive window, the gain of each
+ * input in a register of its own: the gain table's byte. While the search is held no window opens, so nothing else
+ * writes there, and a byte sent from here changes the gain within two samples. Without a gap, and without the new window
+ * that once in some 800 changes stalled the L1 core (12600 changes, no restart, 2026-12-12).
+ * The external amplifiers (about 18 dB) are switched by a timed unit only: a window opened with them on
+ * keeps them on, and the table alone covers 86 dB. */
+#define RF_BUS(i)        (0x52008800u + 0x800u * ((uint32_t)(i) >> 1))
+#define RF_BUS_WORD      0x14u          /* register << 8 | value */
+#define RF_BUS_GO        0x1cu
+#define RF_BUS_DONE      0x44u          /* bit 1: written */
+#define RF_BUS_ACK       0x50u
+#define RF_GAIN_REG(i)   (((i) & 1u) ? 0x2d00u : 0x2500u)
+/* What the L1 core last set: an antenna's gain byte in bits 17-24, the step asked for in 7-12, external amplifier in 6 */
+#define L1C_GAIN_WORD(i) (0x7126c028u + 4u * (i))
+#define L1C_GAIN_TABLE   0x7126c0e0u    /* points to the band's table in shared memory, a word a step */
+#define FG_DB0           45             /* the highest step's gain in dB, with the external amplifier */
+#define FG_DB_MAX        36             /* more only amplifies noise (gain.h) */
+
+static struct {
+    fastgain_t g;
+    uint32_t on;
+    uint32_t failed;            /* a bus did not answer: hands off until the next stream, the goggles follow the level then */
+    uint32_t word[4];           /* L1C_GAIN_WORD at the start: another value means another window */
+    uint8_t  table[FG_STEPS], at[4];
+    int32_t  db;                /* the window's gain */
+    int32_t  in;                /* the gain of the samples being read */
+    int32_t  left;              /* ring bytes to read until the last change */
+} g_fg;
+
+static int rf_write(uint32_t i, uint32_t word)
+{
+    const uint32_t bus = RF_BUS(i);
+    REG32(bus + RF_BUS_ACK) = 2u;       /* one left over would pass for this one, and the next word would overrun it */
+    REG32(bus + RF_BUS_WORD) = word;
+    REG32(bus + RF_BUS_GO) = (((0x52100000u + 0x1000u * (i >> 1)) >> 8) << 1) | 1u;
+    for (uint32_t k = 0; k < 2000u; k++)
+        if (REG32(bus + RF_BUS_DONE) & 2u) { REG32(bus + RF_BUS_ACK) = 2u; return 1; }
+    return 0;
+}
+
+/* All four to g_fg.g.d steps down. The chip's page 0 first, as in the L1 core's own lists */
+COLD static void rf_gain_set(void)
+{
+    uint32_t ok = 1u;
+    for (uint32_t i = 0; i < 4u; i++) {
+        if (!(i & 1u)) ok &= (uint32_t)rf_write(i, 0x7c00u);
+        ok &= (uint32_t)rf_write(i, RF_GAIN_REG(i) | g_fg.table[(int32_t)g_fg.at[i] + g_fg.g.d]);
+    }
+    if (!ok) { g_fg.failed = 1u; g_fg.on = 0u; }
+}
+
+/* At each request: is the window one this can work in, and still the one it began with? */
+COLD static void fg_look(void)
+{
+    uint32_t w[4], same = 1u, ok = REG32(L1C_SEARCH_BR) == L1C_SEARCH_HOLD;
+    for (uint32_t i = 0; i < 4u; i++) {
+        w[i] = REG32(L1C_GAIN_WORD(i));
+        same &= w[i] == g_fg.word[i];
+        ok &= (w[i] >> 6) & 1u & (((w[i] ^ w[0]) & 0x1f80u) == 0u);
+    }
+    if (g_fg.failed || (g_fg.on && same && ok)) return;
+    g_fg.on = 0u;
+    const uint32_t t = REG32(L1C_GAIN_TABLE);
+    if (!ok || t < 0x73002b54u || t > 0x73003000u || (t & 3u)) return;
+    int32_t lo = 0, hi = (int32_t)FG_STEPS;
+    for (uint32_t k = 0; k < FG_STEPS; k++) g_fg.table[k] = (uint8_t)REG32(t + 4u * k);
+    for (uint32_t i = 0; i < 4u; i++) {
+        uint32_t k = 0u;
+        while (k < FG_STEPS && g_fg.table[k] != ((w[i] >> 17) & 0xffu)) k++;
+        if (k == FG_STEPS) return;
+        g_fg.at[i] = (uint8_t)k;
+        g_fg.word[i] = w[i];
+        if ((int32_t)k > lo) lo = (int32_t)k;
+        if ((int32_t)k < hi) hi = (int32_t)k;
+    }
+    g_fg.db = FG_DB0 - FG_STEP_DB * (int32_t)((w[0] >> 7) & 63u);
+    const int32_t up = (FG_DB_MAX - g_fg.db) / FG_STEP_DB;
+    fastgain_init(&g_fg.g, -(up < hi ? up : hi), (int32_t)FG_STEPS - 1 - lo);
+    g_fg.in = g_fg.db;
+    g_fg.left = (int32_t)PK_RING_LEN;   /* whatever is in the ring already */
+    g_fg.on = 1u;
+    rf_gain_set();      /* a stream before this one may have left the window at another gain than the words say */
+}
+
+/* 16-bit samples: what pk_peak8 counts on its way. Only for a frame that is too loud */
+COLD static void pk_count_full(uint32_t rd, uint32_t n, uint32_t stride)
+{
+    for (uint32_t k = 0; k < n; k += 32u) {
+        const uint32_t off = rd + k * 4u * stride;
+        const uint32_t w = *(const volatile uint32_t *)(uintptr_t)(PK_RING_BASE + (off >= PK_RING_LEN ? off - PK_RING_LEN : off));
+        g_pk_full += ((uint32_t)((int16_t)w + (int32_t)FG_TOP - 1) >= 2u * FG_TOP - 1u) +
+                     ((uint32_t)(((int32_t)w >> 16) + (int32_t)FG_TOP - 1) >= 2u * FG_TOP - 1u);
+        g_pk_looked += 2u;
+    }
+}
+
+/* A frame of n samples was read, up to rd. Returns its gain for the frame's header */
+__attribute__((noinline))
+static uint32_t fg_frame(uint32_t base, uint32_t rd, uint32_t stride, uint32_t peak, uint32_t n)
+{
+    const uint32_t bytes = n * 4u * stride;
+    if (!g_fg.on) return 0u;
+    if (g_fg.left > 0) { g_fg.left -= (int32_t)bytes; return (uint32_t)(g_fg.in + IQP_GAIN_ZERO); }
+    g_fg.in = g_fg.db - FG_STEP_DB * g_fg.g.d;
+    if (peak >= FG_TOP && !g_pk_looked) pk_count_full(rd >= bytes ? rd - bytes : rd + PK_RING_LEN - bytes, n, stride);
+    if (g_pk_ant.on) peak = fastgain_peak(peak, g_pk_ant.a.over[0] | g_pk_ant.a.over[1] | g_pk_ant.a.over[2] | g_pk_ant.a.over[3]);
+    if (n >= 1024u && fastgain_frame(&g_fg.g, n, peak, g_pk_full, g_pk_looked) != 0) {
+        rf_gain_set();
+        const uint32_t wr = REG32(base + 0x5cu) - PK_RING_BASE;
+        g_fg.left = (wr >= PK_RING_LEN ? (int32_t)PK_RING_LEN : (int32_t)(wr >= rd ? wr - rd : wr + PK_RING_LEN - rd)) + 1024;
+    }
+    return (uint32_t)(g_fg.in + IQP_GAIN_ZERO);
 }
 
 /* ---- Receiver pauses ----
@@ -954,20 +1217,22 @@ static void pk_spin(uint32_t from, uint32_t cycles)
 static uint32_t g_pk_tick;      /* core cycles at a tick */
 #define PK_SPINS 4u             /* short waits for one frame, then a tick: the writer may have stopped */
 
-static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, uint32_t n,
-                                 uint32_t flags)
+COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, uint32_t n,
+                                      uint32_t flags)
 {
     const uint32_t base = get_live_dump_base();
-    uint32_t fmt, stride;
-    pk_args(&ant_mask, &n, flags, &fmt, &stride);
+    uint32_t fmt, stride, cp_on;
+    pk_args(&ant_mask, &n, flags, &fmt, &stride, &cp_on);
     if (frames == 0u) frames = 256u;
     uint32_t cached;
     uint8_t *const buf0 = pk_buffers(flags, &cached);
     const uint32_t need = n * 4u * stride;                          /* ring bytes per frame */
-    const uint32_t frame_bytes = (fmt == IQP_FMT_IQ8X4 ? n * 8u : fmt == IQP_FMT_PH8X2 ? n * 2u + IQP_PH8X2_PRELUDE : n) +
+    const uint32_t frame_bytes = (fmt == IQP_FMT_IQ8X4 ? n * 8u : fmt == IQP_FMT_PH8X2 ? n * 2u + IQP_PH8X2_PRELUDE :
+                                  fmt == IQP_FMT_IQ8_MRC4 ? n * 2u + IQP_IQ8_MRC4_PRELUDE : n) +
                                  (uint32_t)sizeof(struct iqp_frame_hdr);
-    uint8_t *const buf = (g_pk_fast && (flags & (IQP_F_COMBINE | IQP_F_FOUR)) && frame_bytes <= PK_FAST_LEN) ? g_pk_fast : buf0;
-    const uint32_t buf_cached = (cached && buf == (uint8_t *)(uintptr_t)PK_OUT_CACHED) ? 1u : 0u;
+    uint8_t *const buf_base = cp_on ? (uint8_t *)(uintptr_t)CP_OUT_SLOT0
+                            : (g_pk_fast && (flags & (IQP_F_COMBINE | IQP_F_FOUR)) && frame_bytes <= PK_FAST_LEN) ? g_pk_fast : buf0;
+    const uint32_t buf_cached = (!cp_on && cached && buf_base == (uint8_t *)(uintptr_t)PK_OUT_CACHED) ? 1u : 0u;
 
     const uint32_t resumed = ((flags & IQP_F_CONTINUE) && g_pk_len == pk_ring_len(flags) &&
                               pk_ring_is_ours(base) && g_pk_stride == stride) ? 1u : 0u;
@@ -985,8 +1250,9 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         if (bw == 4u || bw == 5u || g_pk_sub == 0u) g_pk_sub = (bw == 5u) ? 2u * PK_SUBFRAME : PK_SUBFRAME;
         g_pk_gw.c4k = g_pk_gw.cpt / (g_pk_sub / 4096u);
         g_pk_len = pk_ring_len(flags);
-        g_pk_ant.on = ant_mask == 0x0fu && fmt != IQP_FMT_IQ8X4;
-        if (fmt == IQP_FMT_IQ8X4) pk_cal_align();      /* all four in one mode: the records clean */
+        g_pk_ant.on = ant_mask == 0x0fu && fmt != IQP_FMT_IQ8X4 && !cp_on;
+        if (fmt == IQP_FMT_IQ8X4 || cp_on) pk_cal_align();      /* all four in one mode: the records clean */
+        if (cp_on) cp_run_job(CP_OP_RESET, 0u, 0u, 0u, 0u, 0u, 1u);
         pk_start(base, g_pk_ant.on ? pk_antenna_start() : ant_mask, flags);
         g_pk_rd = 0u;
         g_pk_shift = 99u;
@@ -1010,11 +1276,17 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         return;
     }
 
+    const uint32_t fast = flags & IQP_F_FAST_GAIN;
+    if (fast) { if (!resumed) g_fg.on = g_fg.failed = 0u; fg_look(); }
+
     if (cached) pk_cache_on();
     st.ccr = REG32(SCB_CCR);
 
     uint32_t rd = g_pk_rd, shift = g_pk_shift, shiftb = g_pk_shift_b, lost = 0u, gap = 0u, stalls = 0u, spins = 0u, other = 0u, busy = 0u;
     uint64_t cycles = 0u, usb_cycles = 0u;
+    uint8_t *cp_prev = (uint8_t *)0;
+    uint32_t cp_slot = 0u;
+    if (!resumed) g_cp_fine = 0u;
     int ok = 1;
     while (st.frames < frames) {
         const uint32_t wr = REG32(base + 0x5cu);
@@ -1040,6 +1312,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
                 other = 1u;
             }
             lost += (avail - keep) / (4u * stride);
+            if (g_fg.left > 0) g_fg.left -= (int32_t)(avail - keep);
             rd = (wr_off + PK_RING_LEN - keep) % PK_RING_LEN;
             avail = keep;
         }
@@ -1070,6 +1343,16 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
             const uint32_t d = (g_pk_ant.at >= rd) ? g_pk_ant.at - rd : g_pk_ant.at + PK_RING_LEN - rd;
             if (d == 0u) { g_pk_ant.sent = g_pk_ant.a.now; g_pk_ant.smate = g_pk_ant.next; g_pk_ant.pending = 0u; other = 1u; }
             else if (d / (4u * stride) < take) take = d / (4u * stride);
+        }
+        /* The next frame is not all there yet, or the task is about to sleep: the finished one goes now instead of when the
+         * next one starts (0.17 ms sooner, measured). When the ring is behind, sending and combining still overlap. */
+        if (cp_prev && (busy > 16u || hold || avail < take * 4u * stride)) {
+            const uint32_t u0 = REG32(DWT_CYCCNT);
+            const int sent = usb_send_all(dev, cp_prev, frame_bytes);
+            usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - u0);
+            cp_prev = (uint8_t *)0;
+            if (sent < 0) { ok = 0; break; }
+            continue;
         }
         /* When the ring never runs dry (at bw=5 when the packer is behind) the task would never sleep, and about 5.4 s
          * later the radio resets and leaves USB (measured 6 of 6 times 2026-12-08; with a sleep every 16 frames, none in
@@ -1102,6 +1385,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         stalls = 0u;
         busy++;
 
+        uint8_t *const buf = cp_on ? (uint8_t *)(uintptr_t)(cp_slot ? CP_OUT_SLOT1 : CP_OUT_SLOT0) : buf_base;
         struct iqp_frame_hdr *fh = (struct iqp_frame_hdr *)buf;
         if (shift > IQP_SHIFT_MAX_IQ44) {
             /* first frame after arming: no previous frame to take the level from */
@@ -1120,10 +1404,34 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         const uint32_t c0 = REG32(DWT_CYCCNT);
         const uint32_t ph2 = fmt == IQP_FMT_PH8X2;
         if (ph2) { g_pk_peak2[0] = g_pk_peak2[1] = 0u; if (shiftb > IQP_SHIFT_MAX_IQ44) shiftb = shift; }
-        uint32_t peak = pk_pack(&rd, take, stride, fmt, ph2 ? shift | shiftb << 8 : shift, cached, buf + sizeof(*fh) + (ph2 ? IQP_PH8X2_PRELUDE : 0u));
+        g_pk_full = g_pk_looked = 0u;
+        uint32_t peak;
+        if (cp_on) {
+            uint32_t cp_lost = 0u;
+            const int32_t cp_pk = pk_pack_cp_pipe(dev, cp_prev, frame_bytes, &usb_cycles,
+                                                  base, avail, now, g_pk_gw.c4k, &cp_lost,
+                                                  &rd, take, stride, g_cp_fine, buf + sizeof(*fh) + IQP_IQ8_MRC4_PRELUDE);
+            if (cp_pk == -3) {
+                /* Span-2 DMA overrun after prev_buf was sent: drop partial frame, credit lost, retry fresh */
+                cp_prev = (uint8_t *)0;
+                lost += cp_lost / (4u * stride);
+                if (g_fg.left > 0) g_fg.left -= (int32_t)cp_lost;
+                other = 1u;
+                continue;
+            }
+            if (cp_pk < 0) { ok = 0; break; }
+            peak = (uint32_t)cp_pk;
+            cp_ctrl_t *const cp = (cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR;
+            uint32_t *const ant_dst = (uint32_t *)(void *)(buf + sizeof(*fh));
+            for (int a = 0; a < 4; a++) ant_dst[a] = IQP_IQ8_MRC4_POWER(cp->ant_p[a]) | (a == 0 ? g_cp_fine << 24 : 0u);
+            g_cp_fine = cp_up(peak >> 4);
+        } else {
+            peak = pk_pack(&rd, take, stride, fmt, ph2 ? shift | shiftb << 8 : shift, cached, buf + sizeof(*fh) + (ph2 ? IQP_PH8X2_PRELUDE : 0u));
+        }
         if (take < 1024u) peak = g_pk_peak;     /* too few samples to judge the level by */
         g_pk_peak = peak;
-        if (g_pk_ant.on && whole && !g_pk_ant.pending) pk_antenna_scale(peak);
+        /* not while the meters are at a new gain and the samples still at the old one */
+        if (g_pk_ant.on && whole && !g_pk_ant.pending && !(g_fg.on && g_fg.left > 0)) pk_antenna_scale(peak);
         fh->magic = IQP_MAGIC;
         fh->seq   = g_pk_seq++;
         if (ph2) {
@@ -1136,6 +1444,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
             fh->fmt   = (uint8_t)(fmt | (gap ? IQP_FMT_PAUSE : 0u) | (g_pk_ant.on ? g_pk_ant.sent << 4 : 0u));
             fh->shift = (uint8_t)shift;
         }
+        if (fast) fh->shift = (uint8_t)fg_frame(base, rd, stride, peak, take);
         fh->n     = (uint16_t)take;
         fh->peak  = (uint16_t)(peak > 0xffffu ? 0xffffu : peak);
         fh->lost  = lost + gap;
@@ -1150,14 +1459,25 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         if (buf_cached && !ph2) pk_dcache_clean((uint32_t)(uintptr_t)buf, frame_bytes);
         const uint32_t c1 = REG32(DWT_CYCCNT);
         cycles += (uint32_t)(c1 - c0);
-        const int sent = usb_send_all(dev, buf, frame_bytes);
-        /* The driver copies a frame into its own buffers with the core, through the cache (the USB session, 2026-12-09):
-         * a two-antenna frame's 16 KiB need no write-back, so its lines are dropped instead of cleaned */
-        if (buf_cached && ph2) pk_dcache_invalidate((uint32_t)(uintptr_t)buf, frame_bytes);
-        usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - c1);
-        if (sent < 0) { ok = 0; break; }
+        if (cp_on) {
+            cp_prev = buf;
+            cp_slot ^= 1u;
+        } else {
+            const int sent = usb_send_all(dev, buf, frame_bytes);
+            /* The driver copies a frame into its own buffers with the core, through the cache (the USB session, 2026-12-09):
+             * a two-antenna frame's 16 KiB need no write-back, so its lines are dropped instead of cleaned */
+            if (buf_cached && ph2) pk_dcache_invalidate((uint32_t)(uintptr_t)buf, frame_bytes);
+            usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - c1);
+            if (sent < 0) { ok = 0; break; }
+        }
         st.frames++;
         st.samples += take;
+    }
+
+    if (ok && cp_prev) {
+        const uint32_t u0 = REG32(DWT_CYCCNT);
+        if (usb_send_all(dev, cp_prev, frame_bytes) < 0) ok = 0;
+        usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - u0);
     }
 
     if (cached) pk_cache_off();
@@ -1169,7 +1489,10 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
     g_pk_rd = rd;
     g_pk_shift = shift;
     g_pk_shift_b = shiftb;
-    if (!ok || !(flags & IQP_F_KEEP)) pk_ring_stop(base);
+    if (!ok || !(flags & IQP_F_KEEP)) {
+        if (cp_on && !g_cp_pending_seq) ((cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR)->active_hint = 0u;
+        pk_ring_stop(base);
+    }
 
     st.ticks = XTASK_GET_TICK() - t0;
     st.pack_cycles_lo = (uint32_t)cycles;
@@ -1183,7 +1506,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
     }
 }
 
-static int usb_send_all(void *dev, const uint8_t *src, uint32_t len)
+COLD static int usb_send_all(void *dev, const uint8_t *src, uint32_t len)
 {
     uint32_t sent = 0;
     uint32_t retries = 0;
@@ -1215,7 +1538,7 @@ static int usb_send_all(void *dev, const uint8_t *src, uint32_t len)
 #define USB_BIG_BASE    0x61100000u     /* 0x61100000..0x6117ffff: zero and untouched under load */
 #define USB_BIG_CAP     0x8000u
 
-static uint32_t usb_pool_widen(void)
+COLD static uint32_t usb_pool_widen(void)
 {
     if (REG32(USB_POOL + 4u * USB_POOL_NODES) != USB_NODE_SIZE) return 0u;
     for (uint32_t i = 0; i < USB_POOL_NODES; i++) {
@@ -1339,7 +1662,7 @@ static void raw_test(void *dev, uint32_t windows, uint32_t ant_mask, uint32_t fl
 }
 #endif
 
-static void send_rsp(void *dev, uint32_t cmd, uint32_t status,
+COLD static void send_rsp(void *dev, uint32_t cmd, uint32_t status,
                      const void *payload, uint32_t len)
 {
     struct odji_rsp hdr;
@@ -1362,7 +1685,7 @@ static void odji_sdr_task_big(void *arg)
     odji_sdr_task(arg);
 }
 
-static void odji_sdr_task(void *arg)
+COLD static void odji_sdr_task(void *arg)
 {
     (void)arg;
     VTASK_DELAY(300);

@@ -47,6 +47,11 @@
  *    console (core.settings) through a launch request; with a popup, a lease that
  *    takes LEFT (a hidden GUI, or LEFT among the claimed keys) or anything else of
  *    the UI open, LEFT is the UI's as before.
+ *  - The overlay card: one mod's always-on picture (e.g. analog's reception HUD), in
+ *    run/display/overlay (tg_popup.h) while it holds flock(LOCK_EX) on
+ *    run/display/overlay.lock. A disabled group in the UI's root, as the status
+ *    pills: never focused, takes no keys; gone while the GUI is hidden, the UI is
+ *    busy or a popup shows. Only the changed part of a frame is copied and redrawn.
  *  - DJI's double tap (doubletap.h): with the double_tap setting off, a tap
  *    no longer opens Real View; one that closes it still does.
  *
@@ -312,15 +317,19 @@ typedef struct __attribute__((packed)) {
 } gui_blend_t;
 typedef int (*blending_set_fn)(void *disp, signed char plane, void *cfg);
 
-/* 1 while an app holds LOCK_EX on `path`; a stale file is removed */
+/* 1 while an app holds LOCK_EX on `path`; with `what`, a stale file is removed. The overlay's lock
+ * is only looked at (NULL): its writer may have opened the file between the look and an unlink,
+ * and would then hold a lock on a file no one sees */
 static int lock_held(const char *path, const char *what) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     int held = flock(fd, LOCK_SH | LOCK_NB) != 0;   /* the owner holds LOCK_EX */
     if (!held) {
         flock(fd, LOCK_UN);
-        unlink(path);                                /* stale: owner is gone */
-        TG_LOG(H, TG_INFO, "%s: owner gone, request removed", what);
+        if (what) {
+            unlink(path);                            /* stale: owner is gone */
+            TG_LOG(H, TG_INFO, "%s: owner gone, request removed", what);
+        }
     }
     close(fd);
     return held;
@@ -421,6 +430,16 @@ static int ew_load(void) {
     return g_ew_ok;
 }
 
+/* a ResourcesBitmap around a raw bitmap, as core.menu does for its icons */
+static void res_wrap(unsigned char *res, void *raw) {
+    unsigned char *rb = raw;
+    *(void **)(res + 40) = raw;
+    *(int *)(res + 48) = *(int *)(rb + 12);
+    *(int *)(res + 52) = *(int *)(rb + 20);
+    memcpy(res + 56, rb + 4, 8);
+    res[65] = 1;
+}
+
 static void popup_ack(int on) {
     char p[300];
     snprintf(p, sizeof p, "%s.shown", g_pop);
@@ -433,7 +452,10 @@ static void popup_remove(void *arg) {
     popmap *pm = arg;
     if (pm == g_pop_pm) {
         popup_ack(0);
-        if (g_pop_group && g_pop_parent) E.remove(g_pop_parent, g_pop_group);
+        if (g_pop_group && g_pop_parent) {
+            E.remove(g_pop_parent, g_pop_group);
+            E.invalidate(g_pop_parent, g_pop_at);
+        }
         g_slide_t0 = -1;
         /* the group, the view, its ResourcesBitmap and the bitmap are the UI's garbage now */
         g_pop_group = g_pop_view = g_pop_raw = NULL;
@@ -488,13 +510,7 @@ static void popup_apply(void *arg) {
             if (raw) { g_pop_spare = raw; g_pop_spare_sz = sz; }   /* no call to free one: the next reuses it */
             goto failed;
         }
-        /* a ResourcesBitmap around the raw bitmap, as core.menu does for its icons */
-        unsigned char *rb = raw;
-        *(void **)(res + 40) = raw;
-        *(int *)(res + 48) = *(int *)(rb + 12);
-        *(int *)(res + 52) = *(int *)(rb + 20);
-        memcpy(res + 56, rb + 4, 8);
-        res[65] = 1;
+        res_wrap(res, raw);
         /* off the right edge first; slide_step brings it to hd->x */
         XRect r = { TG_SCREEN_W, hd->y, TG_SCREEN_W + hd->w, hd->y + hd->h }, local = { 0, 0, hd->w, hd->h };
         E.set_bounds(group, r);
@@ -545,9 +561,9 @@ static int slide_step(void) {
     return 1;
 }
 
-/* worker: open the frame file of a new popup (NULL: none, or not a valid one yet) */
-static popmap *popup_map(void) {
-    int fd = open(g_pop, O_RDONLY | O_CLOEXEC);
+/* worker: open the frame file of a new popup or overlay (NULL: none, or not a valid one yet) */
+static popmap *popup_map(const char *path) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
     struct stat st;
     if (fd < 0) return NULL;
     if (fstat(fd, &st) < 0 || (size_t)st.st_size < sizeof(tg_popup_hdr)) { close(fd); return NULL; }
@@ -584,12 +600,128 @@ static void popup_poll(void) {
         }
     }
     if (!held) return;
-    if (!g_pm && !(g_pm = popup_map())) return;
+    if (!g_pm && !(g_pm = popup_map(g_pop))) return;
     uint32_t seq = tg_popup_begin(g_pm->map);
     if (!seq || seq == __atomic_load_n(&g_pop_have, __ATOMIC_RELAXED) ||
         __atomic_load_n(&g_pop_pending, __ATOMIC_ACQUIRE)) return;
     __atomic_store_n(&g_pop_pending, 1, __ATOMIC_RELAXED);
     if (api_ui_post(popup_apply, g_pm) < 0) __atomic_store_n(&g_pop_pending, 0, __ATOMIC_RELAXED);
+}
+
+/* ---- the overlay card: a mod's always-on picture, no keys ------------------- */
+
+static char g_ovl[256], g_ovl_lock[256];
+static popmap *g_om;                         /* worker only */
+static volatile int g_ovl_pending;           /* an apply is queued */
+static volatile uint32_t g_ovl_have;         /* the frame the bitmap holds (0: none usable) */
+/* UI thread only */
+static void *g_ovl_group, *g_ovl_parent, *g_ovl_raw, *g_ovl_spare;
+static XPoint g_ovl_spare_sz;
+static XRect g_ovl_at;
+
+/* where the pills go, it goes: under a hidden GUI, a busy UI or a popup it would cover what takes
+ * the keys (analog's lease shows the GUI, so its picture keeps the card) */
+static int overlay_blocked(void) {
+    return (__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && !__atomic_load_n(&g_alpha_now, __ATOMIC_RELAXED)) ||
+           __atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED) || __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED);
+}
+
+static void overlay_remove(void *arg) {
+    popmap *pm = arg;
+    if (g_ovl_group && g_ovl_parent) {
+        E.remove(g_ovl_parent, g_ovl_group);   /* the UI's garbage now */
+        E.invalidate(g_ovl_parent, g_ovl_at);
+    }
+    g_ovl_group = g_ovl_parent = g_ovl_raw = NULL;
+    __atomic_store_n(&g_ovl_have, 0, __ATOMIC_RELAXED);
+    munmap(pm->map, pm->len);
+    close(pm->fd);
+    free(pm);
+}
+
+/* UI thread: show the overlay's newest frame, copying only what changed since the one the bitmap
+ * holds. A disabled group, as the pills: never focused, no keys; an open popup restacks above. */
+static void overlay_apply(void *arg) {
+    popmap *pm = arg;
+    const tg_popup_hdr *hd = pm->map;
+    void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
+    uint32_t seq = tg_popup_begin(hd);
+    if (!root || ew_load() <= 0 || !E.set_enabled || !seq) goto out;
+    /* the worker queued it while the screen was clear; a menu or popup may have come since */
+    if (g_ovl_group && (g_ovl_parent != root || overlay_blocked())) {
+        E.remove(g_ovl_parent, g_ovl_group);
+        E.invalidate(g_ovl_parent, g_ovl_at);
+        g_ovl_group = g_ovl_parent = g_ovl_raw = NULL;
+        __atomic_store_n(&g_ovl_have, 0, __ATOMIC_RELAXED);
+    }
+    if (overlay_blocked()) goto out;
+    tg_popup_rect a = { 0, 0, hd->w, hd->h };
+    void *raw = g_ovl_raw;
+    unsigned char *res = NULL;
+    void *view = NULL, *group = NULL;
+    XPoint sz = { hd->w, hd->h };
+    if (!g_ovl_group) {
+        XPoint dl = { 0, 0 };
+        raw = g_ovl_spare && g_ovl_spare_sz.x == sz.x && g_ovl_spare_sz.y == sz.y ? g_ovl_spare
+                                                                                 : E.create_bmp(EW_FMT_RGBA, sz, dl, 1);
+        if (raw == g_ovl_spare) g_ovl_spare = NULL;
+        res = raw ? E.new_obj(E.vmt_res_bmp, 0) : NULL;
+        view = res ? E.new_obj(E.vmt_image, 0) : NULL;
+        group = view ? E.new_obj(E.vmt_group, 0) : NULL;
+        if (!group || popup_copy(raw, hd, a) < 0) {
+            TG_LOG(H, TG_WARN, "overlay: %s", group ? "bitmap not writable" : "no bitmap, view or group");
+            if (raw) { g_ovl_spare = raw; g_ovl_spare_sz = sz; }
+            __atomic_store_n(&g_ovl_have, seq, __ATOMIC_RELAXED);   /* not again for this frame */
+            goto out;
+        }
+    } else {
+        a = tg_popup_area(hd, seq, __atomic_load_n(&g_ovl_have, __ATOMIC_RELAXED));
+        if (popup_copy(raw, hd, a) < 0) goto out;
+    }
+    /* torn (the mod wrote meanwhile): the whole of its newest frame, a few times, before anything is drawn; a card
+     * that stays torn is not drawn, and the next frame is copied whole */
+    for (int again = 0; !tg_popup_end(hd, seq); again++) {
+        a = (tg_popup_rect){ 0, 0, hd->w, hd->h };
+        if (again == 3 || !(seq = tg_popup_begin(hd)) || popup_copy(raw, hd, a) < 0) {
+            if (!g_ovl_group) { g_ovl_spare = raw; g_ovl_spare_sz = sz; }
+            __atomic_store_n(&g_ovl_have, 0, __ATOMIC_RELAXED);
+            goto out;
+        }
+    }
+    if (!g_ovl_group) {
+        XRect r = { hd->x, hd->y, hd->x + hd->w, hd->y + hd->h };
+        res_wrap(res, raw);
+        E.set_bounds(group, r);
+        E.set_bounds(view, (XRect){ 0, 0, hd->w, hd->h });
+        E.set_bitmap(view, res);
+        E.add(group, view, 0);
+        E.set_enabled(group, 0);
+        E.add(root, group, 0);
+        g_ovl_group = group; g_ovl_raw = raw; g_ovl_parent = root; g_ovl_at = r;
+        TG_LOG(H, TG_INFO, "overlay shown (%dx%d at %d,%d)", hd->w, hd->h, hd->x, hd->y);
+    }
+    __atomic_store_n(&g_ovl_have, seq, __ATOMIC_RELAXED);
+    E.invalidate(g_ovl_parent, (XRect){ hd->x + a.x0, hd->y + a.y0, hd->x + a.x1, hd->y + a.y1 });
+out:
+    __atomic_store_n(&g_ovl_pending, 0, __ATOMIC_RELEASE);
+}
+
+/* worker: the overlay's lock and new frames. Hidden, the card and its mapping go; shown again,
+ * the file is mapped anew and copied whole. */
+static void overlay_poll(void) {
+    struct stat st;
+    int show = lock_held(g_ovl_lock, NULL) && !overlay_blocked();
+    if (g_om && (!show || stat(g_ovl, &st) < 0 || st.st_ino != g_om->ino)) {
+        if (api_ui_post(overlay_remove, g_om) < 0) return;   /* queue full: next round */
+        g_om = NULL;
+    }
+    if (!show) return;
+    if (!g_om && !(g_om = popup_map(g_ovl))) return;
+    uint32_t seq = tg_popup_begin(g_om->map);
+    if (!seq || seq == __atomic_load_n(&g_ovl_have, __ATOMIC_RELAXED) ||
+        __atomic_load_n(&g_ovl_pending, __ATOMIC_ACQUIRE)) return;
+    __atomic_store_n(&g_ovl_pending, 1, __ATOMIC_RELAXED);
+    if (api_ui_post(overlay_apply, g_om) < 0) __atomic_store_n(&g_ovl_pending, 0, __ATOMIC_RELAXED);
 }
 
 typedef struct {
@@ -708,12 +840,7 @@ static void *badge_card(void *root) {
     void *view = res ? E.new_obj(E.vmt_image, 0) : NULL;
     void *group = view ? E.new_obj(E.vmt_group, 0) : NULL;
     if (!group || badge_copy(raw) < 0) { g_badge_spare = raw; return NULL; }
-    unsigned char *rb = raw;
-    *(void **)(res + 40) = raw;
-    *(int *)(res + 48) = *(int *)(rb + 12);
-    *(int *)(res + 52) = *(int *)(rb + 20);
-    memcpy(res + 56, rb + 4, 8);
-    res[65] = 1;
+    res_wrap(res, raw);
     XRect r = { TG_STATUS_BADGE_X, TG_STATUS_BADGE_Y, TG_STATUS_BADGE_X + TG_STATUS_BADGE_W,
                 TG_STATUS_BADGE_Y + TG_STATUS_BADGE_H };
     E.set_bounds(group, r);
@@ -728,21 +855,27 @@ static void *badge_card(void *root) {
 
 static void badge_apply(void *arg) {
     (void)arg;
+    const XRect br = { TG_STATUS_BADGE_X, TG_STATUS_BADGE_Y,
+                       TG_STATUS_BADGE_X + TG_STATUS_BADGE_W, TG_STATUS_BADGE_Y + TG_STATUS_BADGE_H };
     void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
     int show = g_badge_job.state.n && !badge_blocked() && __atomic_load_n(&g_badge_mode, __ATOMIC_RELAXED) != BADGE_SHOW_OFF;
     if (g_badge_group && (!show || g_badge_parent != root)) {
         E.remove(g_badge_parent, g_badge_group);
+        E.invalidate(g_badge_parent, br);
         g_badge_group = g_badge_raw = g_badge_parent = NULL;
         g_badge_drawn.n = 0;
     }
     int ok = !show;
     if (show && g_badge_group) {
         ok = badge_copy(g_badge_raw) == 0;
-        if (ok) E.invalidate(g_badge_group, (XRect){0, 0, TG_STATUS_BADGE_W, TG_STATUS_BADGE_H});
+        if (ok) E.invalidate(g_badge_parent, br);
     } else if (show && root && ew_load() > 0 && E.set_enabled) {
         g_badge_group = badge_card(root);
         ok = g_badge_group != NULL;
-        if (ok) g_badge_parent = root;
+        if (ok) {
+            g_badge_parent = root;
+            E.invalidate(g_badge_parent, br);
+        }
     }
     if (show && ok) g_badge_drawn = g_badge_job.state;
     __atomic_store_n(&g_badge_pending, 0, __ATOMIC_RELEASE);
@@ -1074,6 +1207,7 @@ static void *worker(void *arg) {
             }
         }
         popup_poll();
+        overlay_poll();
         int sample = ++badge_ticks * 20 >= TG_STATUS_BADGE_POLL_MS;
         if (sample) badge_ticks = 0;
         badge_sync(sample);
@@ -1179,7 +1313,9 @@ __attribute__((visibility("default"))) int EwProcessSignals(void) {
     return r;
 }
 
-static const tg_display_api g_api = { api_frames, api_gui_plane, api_gui_hidden, api_ui_post };
+static int api_overlay_shown(void) { return g_ovl_group && !overlay_blocked(); }     /* blocked: its removal may still be queued */
+
+static const tg_display_api g_api = { api_frames, api_gui_plane, api_gui_hidden, api_ui_post, api_overlay_shown };
 
 __attribute__((visibility("default")))
 int tg_mod_init(const tg_host *host) {
@@ -1194,6 +1330,8 @@ int tg_mod_init(const tg_host *host) {
     snprintf(g_cap, sizeof g_cap, "%s/%s", run, strchr(TG_FILE_SCREENCAP, '/') + 1);
     snprintf(g_pop, sizeof g_pop, "%s/%s", run, strchr(TG_FILE_POPUP, '/') + 1);
     snprintf(g_pop_lock, sizeof g_pop_lock, "%s/%s", run, strchr(TG_FILE_POPUP_LOCK, '/') + 1);
+    snprintf(g_ovl, sizeof g_ovl, "%s/%s", run, strchr(TG_FILE_OVERLAY, '/') + 1);
+    snprintf(g_ovl_lock, sizeof g_ovl_lock, "%s/%s", run, strchr(TG_FILE_OVERLAY_LOCK, '/') + 1);
     badge_load();
     tg_mod_changed(TG_CHANGED_CONFIG);
     tap_hook();

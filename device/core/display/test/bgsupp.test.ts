@@ -39,3 +39,11 @@ test("an opacity the UI sets while suppressed is restored afterwards, and stays 
 test("nothing wanted: the layer is never touched", () => {
   assert.deepEqual(run(["tick 0", "ui 90", "tick 0", "show"]), ["opacity=90 visible=1 sets=0"]);
 });
+
+test("a view taken out and put back while hidden gets its own opacity back, not 0", () => {
+  assert.deepEqual(run(["view 1 1", "view 1 0", "view 1 1", "show", "view 0 1", "show"]), [
+    "opacity=0 visible=1 sets=1",
+    "opacity=255 visible=1 sets=2",
+  ]);
+  assert.deepEqual(run(["view 1 1", "view 0 0", "view 0 1", "show"]), ["opacity=255 visible=1 sets=2"]);
+});

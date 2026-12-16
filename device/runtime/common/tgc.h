@@ -98,6 +98,8 @@ int tgc_cfg_normalize(const tgc_cfg_field *f, const char *v, char *out, size_t n
 /* The effective value: the stored one (checked) or the default; a key that is not in the schema
  * but stored comes back as stored. Its length, or -1 if neither. */
 int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n);
+/* Read up to 32 keys from one config-file revision. Each out[i] holds n bytes. 0, or -1. */
+int tgc_cfg_get_many(const char *mod, int count, const char *const *keys, char *const *out, size_t n);
 /* Store some keys of one mod: checked, other lines kept, atomic, under a lock. A key that is not
  * in the schema is refused (bad names it, errno ENOENT). *reload: a changed key is not live.
  * 0, or -1 with errno. */

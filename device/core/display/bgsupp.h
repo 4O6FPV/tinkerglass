@@ -43,4 +43,12 @@ static inline void bgsupp_tick(bg_supp *s, int want, void *layer, bgsupp_get_fn 
     }
 }
 
+/* The same for a view the UI may take out and put back: gone (NULL) it keeps what is to be restored, only another view
+ * starts anew. */
+typedef struct { void *view; bg_supp s; } bg_view;
+static inline void bgview_tick(bg_view *v, int want, void *view, bgsupp_get_fn get, bgsupp_set_fn set) {
+    if (view && view != v->view) *v = (bg_view){ view, { 0, 0 } };
+    bgsupp_tick(&v->s, want, view, get, set);
+}
+
 #endif

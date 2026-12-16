@@ -2,8 +2,8 @@
 
 Choose the typefaces of the OSD. Two parts, each with its own settings, that work independently:
 
-- **The flight controller's overlay** (`bf_font`, `inav_font`): what a Betaflight or INAV flight
-  shows (`410 MA/h/KM`, `fly mn`, `ALT 32 M`, `LQ`, `km/h`, the battery and the signal bars).
+- **The flight controller's overlay** (`font`, `icons`): what a Betaflight or INAV flight shows
+  (`410 MA/h/KM`, `fly mn`, `ALT 32 M`, `LQ`, `km/h`, the battery and the signal bars).
 - **The goggles' own readouts** (`goggles_font`): the voltage, battery, timer and bitrate the
   goggles draw themselves.
 
@@ -15,82 +15,115 @@ Both are drawn by different paths of the UI, so the mod has one hook for each (`
 That overlay is not text the goggles rasterise: it is a character grid drawn from four bitmap font
 atlases, `MxDisplayPort{BF,INAV}{HD,Auto}Font`. Each is a 16-column sheet of cells whose index is
 `code = row*16 + col`; which one is used depends on the goggles' *Canvas layout* (30×16 default,
-53×20 HD) and *FC type* (BF / INAV) settings:
+53×20 HD) and *FC type* (BF / INAV) settings. This mod serves its own sheets in their place.
 
-| Atlas | Size | Cells | Codes |
-|---|---|---|---|
-| `MxDisplayPortBFHDFont` | 576×540 | 16×10 of 36×54 | 0x00–0x9F |
-| `MxDisplayPortBFAutoFont` | 704×660 | 16×10 of 44×66 | 0x00–0x9F |
-| `MxDisplayPortINAVHDFont` | 576×1728 | 16×32 of 36×54 | 0x000–0x1FF |
-| `MxDisplayPortINAVAutoFont` | 704×2112 | 16×32 of 44×66 | 0x000–0x1FF |
+**The typeface and the symbols are two settings.** A sheet holds the ASCII cells (0x20–0x5F) and
+the symbol cells (units, batteries, arrows, artificial horizon); the mod takes the first from the
+text layer and everything else from the icons layer, and composes them when the goggles ask for an
+atlas. That is why the two choices do not multiply into files.
 
-**One setting per flight controller, one finished file each.** A `.dpf` holds that controller's
-two atlases at exactly these sizes, already in the engine's compressed format. The host builds
-it ([web/atlas.ts](web/atlas.ts)); the mod checks it once when a setting or the file changes and
-then hands the engine the stream in place. Nothing is decoded, composed or encoded on the goggles.
-
-| `bf_font=` | Text | Symbols |
+| `font=` | Text from | Licence |
 |---|---|---|
-| `dji` (default) | DJI's own atlases, nothing served | |
-| `betaflight`, `clarity`, `default`, `bold`, `digital`, `large`, `vision` | Betaflight's MAX7456 fonts, 12×18 at an integer 3×, black outline | Betaflight's (`betaflight.mcm`) |
-| `inav` | INAV's 36×54 set (1:1 on HD, resampled on Auto) | Betaflight's |
-| `atkinson` | Atkinson Hyperlegible, rasterised at DJI's cap | Betaflight's |
-| `uploaded` | `data/osd_fonts/osd_fonts-bf.dpf`, made in the app | |
+| `auto` (default) | the canvas's own set: Betaflight's art on the BF canvas, INAV's on the INAV canvas | GPL-3.0 |
+| `inav` | INAV's digital OSD set, 36×54 native (1:1 on HD, 1.222× on Auto) | GPL-3.0 |
+| `betaflight`, `clarity`, `default`, `bold`, `digital`, `large`, `vision` | Betaflight's MAX7456 fonts, 12×18 at an integer 3× | GPL-3.0 |
+| `atkinson` | Atkinson Hyperlegible, rasterised at DJI's cap | SIL OFL 1.1 |
+| `uploaded` | your own font, converted in the app | user's |
+| `dji` | DJI's own typeface, read from the running UI (nothing of it is stored) | — |
 
-| `inav_font=` | Text | Symbols |
-|---|---|---|
-| `dji` (default) | DJI's own atlases, nothing served | |
-| `inav` | INAV's 36×54 set, all 419 codes | INAV's |
-| `atkinson` | Atkinson Hyperlegible | INAV's |
-| `uploaded` | `data/osd_fonts/osd_fonts-inav.dpf`, made in the app | |
+| `icons=` | Symbols from |
+|---|---|
+| `auto` (default) | the canvas's own set |
+| `betaflight` / `inav` | that set's symbols, on both canvases (mapped by meaning) |
+| `dji` | DJI's own art, read from the running UI — nothing of it is redistributed |
+| `dji` + `font=dji` | nothing served: the OSD stays exactly stock |
 
-The text is the ASCII cells 0x20–0x5F; in INAV's code map 0x22, 0x24 and 0x27 are symbols, so
-they never take a typeface's text. Colour and partial alpha are kept as the source draws them.
-There is no mix with DJI's own symbols: DJI's art is not redistributed, and the goggles no longer
-compose.
+`font=auto icons=auto` is what a flight wants and the default. Betaflight's 12×18 art is one bit
+per pixel, so it can only be scaled by an integer factor: its cap comes out at 24 px against
+DJI's 28 (HD), crisp and a little smaller. INAV's art is antialiased and shipped at exactly the HD
+cell size, so it is placed 1:1 — the first packs upscaled the 24×36 art and looked soft.
+
+The goggles' own UI and its icons are not touched; its four `DuFontOSD*` text faces are the
+second part, below.
+
+On the goggles, with an aircraft sending a Betaflight OSD (`tg dev snap`, the air unit idle so
+the video is black):
+
+| | |
+|---|---|
+| ![DJI's own atlas](screenshots/stock.png) | ![font=auto icons=auto](screenshots/auto.png) |
+| DJI's (`font=dji icons=dji`) | `auto` (default): Betaflight's own art on the BF canvas |
+| ![font=inav](screenshots/inav.png) | ![font=atkinson icons=inav](screenshots/atkinson-inav-symbols.png) |
+| `font=inav`: INAV's text, Betaflight's symbols | `font=atkinson icons=inav` |
 
 ### Changing it
 
-Both settings are **live**: a new choice costs no UI restart and shows on the next frame. The mod
-asks the DisplayPort view to re-read its atlas and hands it a new one, so the engine decodes it
-afresh instead of reusing the surfaces it made from the old. Only while there is no view (no
-flight controller has sent an OSD since the UI started, or its OSD session has ended) does the
-change land with the next OSD session instead. A new upload is picked up the same way; a removed
-one is not served.
+`font` and `icons` are **live**: a new choice costs no UI restart and shows on the next frame. The
+mod asks the DisplayPort view to re-read its atlas and hands it a new one, so the engine decodes it
+afresh instead of reusing the surfaces it made from the old. Only while there is no view — no
+flight controller has sent an OSD since the UI started, or its OSD session has ended — does the
+change land with the next OSD session instead.
 
-In the app, each flight controller has a font list and an upload: a font sheet (msp-osd /
-Walksnail `.png`, MAX7456 `.mcm`; 256 glyphs for Betaflight, 512 for INAV) becomes the whole file,
-symbols and colour included; a `.ttf`/`.otf` gives only the text, over the symbols of the preset
-chosen at the time (the controller's own set while that is `dji` or `uploaded`). Uploads are
-limited to the slot's `max_kb`.
+In the app, the card's first section has the two dropdowns and a converter: pick any `.ttf`/`.otf`, it is
+rasterised into a text layer here (the goggles cannot rasterise a font) and uploaded as
+`uploaded`.
 
-### The presets
+### Building an atlas
 
-The bundle build makes them from the sources in `fonts/` ([presets.ts](presets.ts), run by
-`tg dev build` through `build.generate`); nothing generated is committed. The sources and their
-licences: [FONTS.md](FONTS.md).
+The art comes from the two configurators (both GPL-3.0). Fetch them once, at the commits the
+files in `assets/` are built from:
 
-### The file and its check
-
-```
-"DPF1", u16 version 1, u16 sheets
-sheets × { char name[32]; u16 cell_w, cell_h, frame_w, frame_h, cols, rows; u32 data_off; 16 B pad }
-the streams: GIF-style LZW, 9–12-bit codes LSB first over 32-bit words, CLEAR 0x100, END 0x101;
-pixels straight-alpha RGBA
+```sh
+for r in iNavFlight/inav-configurator:95504dcea167685e2f9adb08f5f17d6ff1a7462f \
+         betaflight/betaflight-configurator:6217355e08dec272de5c2fae43bae7427ca78377; do
+  dir=$(basename ${r%:*})
+  git clone --filter=blob:none --sparse https://github.com/${r%:*}
+  git -C $dir sparse-checkout set resources/osd
+  git -C $dir checkout ${r#*:}
+done
 ```
 
-The engine gets no stream length and decodes until it has the frame, so the mod serves a file only
-when it holds exactly the two sheets of its flight controller at the sizes above, each stream on a
-word boundary, and each stream walks (lengths only, [dpf.h](dpf.h) `ew_check`) to exactly the
-frame and then END. Anything else leaves DJI's atlases. Host-tested in `test/pack.test.ts`
-(every preset, damaged files and fuzzed streams, under ASan with `TG_ASAN=1`).
+```sh
+INAV=inav-configurator/resources/osd/digital/default
+BF=betaflight-configurator/resources/osd/1
 
-Verified on the goggles before this rework, with an aircraft sending a Betaflight OSD: the stock
-sizes above, the live switch and back to DJI's; a local test build also showed a pack's RGB
-colour on the goggles. The
-files served as they are, the presets with outlines and colour, and the INAV canvas are **not yet
-validated** on hardware. Without an aircraft the goggles never ask for an atlas; when they do,
-they load both canvases (BFAuto and BFHD) even with a single canvas selected.
+python3 mods/osd_fonts/gen_dpf.py --inav $INAV --layer text  --out mods/osd_fonts/assets/text-inav.dpf
+python3 mods/osd_fonts/gen_dpf.py --inav $INAV --layer icons --out mods/osd_fonts/assets/icons-inav.dpf
+python3 mods/osd_fonts/gen_dpf.py --bf $BF/betaflight.mcm --layer icons --out mods/osd_fonts/assets/icons-betaflight.dpf
+for f in betaflight clarity default bold digital large vision; do
+  python3 mods/osd_fonts/gen_dpf.py --bf $BF/$f.mcm --layer text --out mods/osd_fonts/assets/text-$f.dpf
+done
+python3 mods/osd_fonts/gen_dpf.py --inav $INAV --layer text \
+    --ttf device/lib/ui/font/AtkinsonHyperlegible-Regular.ttf \
+    --out mods/osd_fonts/assets/text-atkinson.dpf
+
+python3 mods/osd_fonts/test_dpf.py mods/osd_fonts/assets/*.dpf    # parses like the mod, decodes every sheet
+```
+
+`--layer text` writes a **sparse** layer: only the four rows that hold codes 0x20–0x5F, and only
+the two BF sheets (the ASCII cells are the same on both canvases, the loader falls back by cell
+size). That is 10–30× less pixel data than a full sheet — the whole `.dpf` set is ~520 KB.
+`--layer icons` writes the symbol cells of all four sheets. Without `--layer` you get a complete
+pack (what the app's converter does not produce; it makes a text layer).
+
+`gen_dpf.py --preview out.png` also writes the BF HD sheet as PNG, which is the quickest way
+to see what a pack will look like.
+
+```sh
+./tg dev build --only=osd_fonts
+./tg dev push osd_fonts                    # reload the UI (no reboot)
+```
+
+Verified on the goggles with an aircraft sending a Betaflight OSD: the text and symbol layers
+compose into full atlases (576×540 HD, 704×660 Auto), `font` and `icons` switch live, back to DJI's
+included, and DJI's own UI stays as it is. The INAV canvas has not been tried on hardware yet.
+Without an aircraft the goggles never ask for an atlas — the mod then logs `ready: …` and nothing
+else — and when they do ask, they load **both** canvases (BFAuto and BFHD) even with a single
+canvas selected.
+
+The composition is also host-tested (`test/pack.test.ts` runs `dpf.h`, the code the mod uses,
+against every bundled layer and against damaged files); a text layer whose cells do not match the
+atlas, or any pack that does not parse, leaves DJI's atlas in place.
 
 ## The goggles' own readouts
 
@@ -151,12 +184,9 @@ The mod uses a file only if every record and every glyph lies inside it and the 
 output and damaged files); anything else leaves DJI's faces in place.
 
 The bundled atlases are built offline (needs Pillow) from a TrueType file or INAV's PNG set, with
-a checkout of inav-configurator at the commit [FONTS.md](FONTS.md) links:
+the inav-configurator checkout from above:
 
 ```sh
-git clone --filter=blob:none --sparse https://github.com/iNavFlight/inav-configurator
-git -C inav-configurator sparse-checkout set resources/osd
-git -C inav-configurator checkout 95504dcea167685e2f9adb08f5f17d6ff1a7462f
 python3 mods/osd_fonts/gen_ofa.py --inav inav-configurator/resources/osd/digital/default/24x36
 python3 mods/osd_fonts/gen_ofa.py --ttf device/lib/ui/font/AtkinsonHyperlegible-Regular.ttf \
     --out mods/osd_fonts/assets/goggles-atkinson.ofa

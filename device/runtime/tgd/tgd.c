@@ -218,7 +218,8 @@ static int cmd_status(void) {
     printf(",\"disabled\":%s", tgc_exists(p) ? "true" : "false");
     PJ(p, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     printf(",\"attempts\":%ld,\"attempts_max\":%d", tgc_read_long(p, 0), TG_LIMIT_BOOT_ATTEMPTS_MAX);
-    printf(",\"usb\":{\"enabled\":%s,\"active\":%s}", usb_mode_enabled() ? "true" : "false", usb_mode_active() ? "true" : "false");
+    printf(",\"usb\":{\"enabled\":%s,\"active\":%s,\"restart\":%s}", usb_mode_enabled() ? "true" : "false",
+           usb_mode_active() ? "true" : "false", usb_old_rc_loaded() ? "true" : "false");
 
     char b_now[300], b_inst[300];
     tgd_build_id(b_now, sizeof b_now);

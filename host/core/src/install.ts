@@ -6,7 +6,7 @@ import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
-import { makePlan, type Plan, type Selection } from "./plan.ts";
+import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
 import { requirePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
@@ -25,6 +25,8 @@ export interface InstallOpts {
   /** the one-time natartos migration: look for natartos and its leftovers, remove them with a
    *  real install (the web app always; `tg` only with --replace-natartos) */
   replaceNatartos?: boolean;
+  /** Recheck a confirmed installed snapshot before changing device state. */
+  preflight?: () => Promise<void>;
   /** a running session was stopped (the stock UI is back and must settle before the mods
    *  start again); not called when the session switches to the new version in place */
   stopped?: () => void;
@@ -153,8 +155,12 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
   return d;
 }
 
-/** Real install, goggles reachable, the mode enabled and not active: the USB switch applies. */
-export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active;
+/** An install's note when init still runs the previous USB rules (tgd's usb.restart). */
+const USB_RESTART = "the goggles still run the previous USB rules: restart them once to use the tinkerglass USB mode";
+
+/** Real install, goggles reachable, the mode enabled and not active, no restart pending: the USB
+ * switch applies. */
+export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active && !s.usb.restart;
 
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
@@ -175,8 +181,11 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
+  if (ram && !fitsRamInstall(plan))
+    throw new Error("install exceeds RAM size limit");
   for (const w of plan.warnings) log(`warning: ${w}`);
   requirePermissive(dev);
+  await opts.preflight?.();
   const legacy = opts.replaceNatartos ? await detectLegacy(dev) : null;
   // natartos never starts by itself (no init script); a running one was started from a shell
   if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
@@ -191,7 +200,8 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   // when tgd itself changes: the running tgd stays until the next start.
   // The USB switch (below) ends sessions started from the shell, so with it the session is
   // stopped here, as for any install that cannot switch in place.
-  const wantUsb = !ram && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active : true);
+  const wantUsb = !ram && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active && !before.usb.restart : true);
+  if (opts.usbSwitch && before?.usb?.restart) log(USB_RESTART);
   const switching = before?.session.running && !wantUsb ? await canSwitch(dev, before, plan, ram, log) : false;
   // otherwise stop it now, not after the upload: the stock UI this brings back settles meanwhile
   if (before?.session.running && !switching) {
@@ -216,7 +226,8 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   // enters it here: the new files are in place (boot.rc, tg-usbd) and no session runs yet
   if (wantUsb) {
     const u = (await status(dev).catch(() => null))?.usb;
-    if (u && u.enabled && !u.active) {
+    if (u?.restart) log(USB_RESTART);
+    else if (u && u.enabled && !u.active) {
       dev = await enterUsbMode(dev, {
         log, healthTimeoutMs: opts.healthTimeoutMs,
         reconnect: opts.usbSwitch!.reconnect, release: opts.usbSwitch!.release,
@@ -429,7 +440,7 @@ export async function setBootMode(dev: Device, mode: BootMode) {
   requirePermissive(dev);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
-  if (mode === "on" && s?.ram) throw new Error("a RAM try is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
+  if (mode === "on" && s?.ram) throw new Error("a temporary install is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
   const never = s?.disabled !== false;   // unknown: lift it anyway (a no-op when it is off)
   if (mode === "off") {
     const r = await tgdOk(dev, "disarm");

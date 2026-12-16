@@ -6,7 +6,7 @@ share one contract ([`contract/`](../contract)):
 | Part | Where it runs | Language | Directory |
 |---|---|---|---|
 | runtime: `tgd`, loader, core services | goggles | C (Android NDK, bionic, API 28) | [`device/`](../device) |
-| mods | goggles (+ optional first-party web panel) | C | [`mods/`](../mods) |
+| mods | goggles (+ optional sandboxed web panel) | C | separate Git repositories |
 | host core + `tg` dev CLI | browser and Node | TypeScript | [`host/core`](../host/core), [`host/cli`](../host/cli) |
 | web app | browser (static site) | SvelteKit | [`host/web`](../host/web) |
 
@@ -44,6 +44,7 @@ manifests, plans an install and transfers an extracted staging tree with a line-
   run/                                  cleared on every start: health, breadcrumb, session, leases
   run/hub/                              the hub's socket and lock; imu_on (kept until a stop
                                        of the MCU attitude stream is confirmed)
+  run/ui/palette                        shared tg_palette_file for dynamic tg_ui theming
   uploads/<uuid>/                       one install's upload, separate from older hosts' stage/
 /cache/upgrade_test/                    derived state, re-planted by every boot start:
   upgrade_info                          upgrade_tag:client_saved_cmd_size + its value
@@ -87,7 +88,7 @@ started it. Which domain a part runs in depends on who started `tgd`:
 | Part | Process | Started by | Domain at boot start | Domain in a host session |
 |---|---|---|---|---|
 | boot trigger (the fixed command line) | `sh -c` under DJI's `upgrade_test` | `start_dji_system.sh` → `product_config.sh` → `start_upgrade_test.sh -r` → `upgrade_test load_cmd` → `system()` | `start_dji_system` | — |
-| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, RAM try, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
+| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, temporary install, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
 | `tgd status`, `commit`, `arm`, … | short-lived `tgd` | the ADB shell | — | `su` |
 | modded UI | `dji_glasses` (DJI's binary), child of `tgd` | `tgd` (fork, exec with `LD_PRELOAD`) | `dji_services` | `dji_services` |
 | loader, `core.display`, `core.menu`, mod libraries (`background`, `sounds`) | inside that `dji_glasses` | `LD_PRELOAD` (loader first) | same as the UI | same as the UI |
@@ -171,6 +172,13 @@ Result:
   status files once per `poll_ms`; only a change posts a new card to the UI thread, which replaces
   a disabled group (never focused, takes no keys) in the UI's root and restacks an open popup
   above it. It is hidden while an app holds the GUI lease or the UI is busy.
+  The overlay card is one mod's always-on picture in the same way, analog's reception HUD: the
+  mod holds `LOCK_EX` on `run/display/overlay.lock` and publishes `tg_popup.h` frames in
+  `run/display/overlay` (`tg_popup_write_card` takes pixels already premultiplied). The worker
+  posts each new frame to the UI thread, which keeps a disabled group in the root and copies only
+  the changed part. It goes while the GUI is hidden (a lease at alpha 0), the UI is busy or a
+  popup shows, and with the lock; a lease that shows the GUI, as analog's, keeps it. A new
+  placement is a new file renamed over the old one.
   Its `double_tap` setting (`doubletap.h`) turns off DJI's double tap that opens Real View. The
   tap is no button event: the MCU sends it on the bus (UI command set `0x53`, id `0x02`, key code
   10), and `UserInputManager::handleUserInput` in `libapp_util.so` calls
@@ -347,34 +355,63 @@ everything in adbd's cgroup, setsid children of an ADB shell and a session start
 included (the first try, from a detached child, left USB unbound and the goggles dark). The
 service switches about 3 s after tgd answered, which ends the host's ADB connection. The goggles come back as the same USB device (same VID/PID; only bcdDevice and the
 interfaces differ), so the browser's access carries over and the page reconnects over the
-control link by itself. The mode then lasts until the goggles restart. A RAM try has no
+control link by itself. The mode then lasts until the goggles restart. A temporary install has no
 `boot.rc`, so it cannot switch. The interfaces:
 
 | Interface | Function | Use |
 |---|---|---|
-| 0 | `ffs.tgc0`, control 0 | the web app or `tg`, by convention |
-| 1 | `ffs.tgc1`, control 1 | the PC app, by convention |
-| 2 | DJI's mass storage | SD card |
-| 3–7 | DJI's five bulk channels, unchanged | 4 is DUML (`/bulk/pc`) |
+| 0–1 | DJI's RNDIS | the goggles' USB network (192.168.60.2, set up by DJI's own services), as in stock |
+| 2 | DJI's mass storage | SD card, as in stock |
+| 3 | DJI's bulk channel, unchanged | unused on Goggles 3 |
+| 4 | DJI's bulk channel, unchanged | DUML (`/bulk/pc`) |
+| 5–7 | `ffs.tgp5`–`ffs.tgp7`, placeholders | none: no endpoints, they only hold the numbers |
 | 8 | ADB | maintenance; up without a DUML enable |
-| 9 | `ffs.tgv`, video | one streaming program at a time (PC Display or Screen Cast; `run/video.lock`, `device/lib/usbvideo`) |
+| 9 | `ffs.tgc0`, control 0 | the web app or `tg`, by convention |
+| 10 | `ffs.tgc1`, control 1 | the PC app, by convention |
+| 11 | `ffs.tgv`, video | one streaming program at a time (PC Display or Screen Cast; `run/video.lock`, `device/lib/usbvideo`) |
 
-Control 0 and control 1 are identical: same protocol, same data. The two exist so a browser and
-a PC app can be connected at the same time; each USB interface is held by one program. Video is
-the only interface with its own purpose. DJI's RNDIS is left out: the controller has 11 IN and
-11 OUT endpoints, and this layout uses 10. Values: `contract/device.json` `usb.*`.
+Interfaces 0–4 are those of DJI's stock mode, endpoint addresses included (DUML stays OUT 0x04 /
+IN 0x85). Control 0 and control 1 are identical: same protocol, same data. The two exist so a
+browser and a PC app can be connected at the same time; each USB interface is held by one
+program. Video is the only interface with its own purpose. Values: `contract/device.json`
+`usb.*`.
 
+- **The endpoint budget.** The controller has 11 IN and 11 OUT endpoints (a hardware limit), and
+  DJI's stock mode already uses most of them. DJI's bulk functions on 3, 5, 6 and 7 are never
+  opened on Goggles 3 (only 4, DUML, is; DJI Assistant uses only 4 too), but the numbers must
+  stay: DUML must remain interface 4, and DJI Assistant's Windows driver claims 3–7 by number.
+  So DJI's function stays on 3 and our placeholders, which cost no endpoints, take 5–7. They
+  look like DJI's bulk interfaces (`ff/43/01`, "BULK Interface") and carry no MS OS descriptor,
+  so Windows never binds WinUSB there. The layout uses 9 IN and 8 OUT endpoints.
+- **RNDIS is part of the mode.** USB-host streamers (Cosmostreamer, Openstreamer) use the
+  goggles' RNDIS network and receive the live view over UDP from port 9003, as in stock. DJI's
+  own services configure `rndis0`; the host takes 192.168.60.1.
+- **The SD card behaves as in stock.** The mode name (`sys.usb.config`) contains
+  `mass_storage` because DJI's `vold` puts the card into the mass storage function only then
+  (it searches the name for that word). When a host configures USB, `vold` unmounts the card
+  from the goggles and exports it; when the host goes away, the goggles take it back. While a
+  PC is connected the goggles therefore have no card (no recording, no album), exactly as in
+  DJI's own mode.
 - **Windows binds WinUSB without a driver step.** Each of our interfaces is its own one-interface
   FunctionFS function (Windows' composite driver fails with code 10 on a function with several)
   carrying an MS OS descriptor (`WINUSB` + `DeviceInterfaceGUID`); the mode has its own
-  bcdDevice so Windows asks for it. Our interfaces never sit on 3–7: DJI Assistant's driver
-  claims those numbers. On this kernel the FunctionFS MS OS flag is bit 4 (bit 3 is
-  SuperSpeedPlus).
+  bcdDevice so Windows asks for it (a new one whenever the interface set changes: Windows caches
+  descriptors per VID, PID and bcdDevice). Our interfaces with endpoints never sit on 3–7: DJI
+  Assistant's driver claims those numbers. On this kernel the FunctionFS MS OS flag is bit 4
+  (bit 3 is SuperSpeedPlus).
 - **Who does what.** `tgd boot`, after every boot gate, sets `dji.tinkerglass.usb`; init
   (`boot.rc`) creates and mounts the functions and starts `tg-usbd`, which only holds their
-  `ep0`. Once the endpoints exist `tgd` sets `sys.usb.config=tinkerglass` the way DJI switches its
-  own modes, checks that it bound and otherwise restores the previous mode. `boot.rc`'s extra
-  `none` action removes our links, so DJI's modes (the DUML enable) come back clean.
+  `ep0`. It writes the placeholders' descriptors first: they have no endpoint files, so `tgd`'s
+  check that the control and video endpoints exist covers them too. Once the endpoints exist
+  `tgd` sets `sys.usb.config=tinkerglass,rndis,mass_storage` the way DJI switches its own modes,
+  checks that it bound and otherwise restores the previous mode. `boot.rc`'s extra `none` action
+  removes our links (DJI's removes f1–f8, ours f9–f11), so DJI's modes (the DUML enable) come
+  back clean.
+- **A new layout needs a restart.** init keeps the `boot.rc` it parsed until the next boot. Its
+  setup action first sets `dji.tinkerglass.usb_layout` to its mode name; when the functions exist
+  but that value is not this version's mode (an update without a restart), `tgd` refuses the
+  switch and its status reports `usb.restart`, which the web app shows as "Restart the goggles
+  once". After a revert across a layout change the older `tgd` cannot tell: power-cycle once.
 - **`tg-usbd` outlives sessions.** `tgd stop` leaves it alone. If it dies the functions pause
   (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `tg-usbd`
   binds the mode again (about 2 s without USB).
@@ -461,21 +498,24 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
 settings app `core.settings` (More → tinkerglass, the only entry tinkerglass adds there, or LEFT
 on the home screen: core.display's console key). It is a
-console with a rail of five categories: Home (read-only status: cards, a row per mod that
-declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Apps (the mods' menu
-entries by their `kind`), Settings (a page per mod), Logs (tinkerglass.log and the logs mods
+console with a rail of four categories: Home (read-only status: cards, a row per mod that
+declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Mods (one row per mod;
+its page holds everything of it: first its menu entries by their `kind`, a switch or what starts its
+app, then its status card if its `page` block asks for one, its settings, and read-only the strings only the web app sets),
+Logs (tinkerglass.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
 shows it in full) and System (reboot, stop until reboot, off permanently: buttons that ask first).
 It opens on the rail at the last category. Up/Down stop at the ends. Right or OK enters a category
 that has a row to select (Home without errors has none); Left or Back returns to the rail; Back
-on the rail closes. In a mod's editor Left/Right adjust a field and Back returns to Settings.
+on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
+adjust a field or flip the switch, and Back returns to the list.
 The rail's LIVE footer shows the mods that declare a `footer`. The host writes the
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
 (a sound, a background, an OSD font) is heard or seen at once. The others are staged until Back or
 Apply; only pages with such settings have an Apply bar. On closing, the console requests a UI
-reload (`run/reload.req`, a flag any writer may set) if a staged write required one. What Apps
+reload (`run/reload.req`, a flag any writer may set) if a staged write required one. What a page
 starts after such a change would die with that reload, so it goes to the next UI instead: the
 console leaves tgd a request of its own (`run/launch.after-*`, one id per line) before the flag,
 tgd takes those requests with the reload and, once the new UI's loader reports every module
