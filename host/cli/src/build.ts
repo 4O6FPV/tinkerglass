@@ -2,7 +2,7 @@
 // and write the bundle (out/tinkerglass-<version>.zip). Every ELF is checked for
 // allowed dependencies; the total code size is checked against the budget.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
@@ -276,6 +276,15 @@ export async function build(
   compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")], { libs: ["dl"] });
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
+  if (targetPlatform() === "zv300") {
+    // Enforcing N3 flat boot assets (docs/t1-enforcing.md): /vendor/b.so starter + /vendor/tg_boot.sh
+    compile("lib", "lib/b.so", [join(root, "device/runtime/n3boot/tg_boot.c")],
+      { cflags: ["-nostdlib", "-ffreestanding", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"] });
+    const bootSh = join(stage, "boot.sh");
+    copyFileSync(join(root, "device/runtime/n3boot/tg_boot.sh"), bootSh);
+    chmodSync(bootSh, 0o755);
+    files.set("boot.sh", { local: bootSh, mode: "0755", label: "exec" });
+  }
   const rcRel = device.files.boot_rc;
   checkBootRc(readFileSync(join(root, "device/runtime/boot/boot.rc"), "utf8"));
   copyFileSync(join(root, "device/runtime/boot/boot.rc"), join(stage, rcRel));

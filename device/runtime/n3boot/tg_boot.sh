@@ -1,0 +1,50 @@
+#!/system/bin/sh
+# tinkerglass N3 boot launcher (flat /vendor file). Started once per boot by /vendor/b.so inside
+# dji_sys (u:r:dji_services:s0); see docs/t1-enforcing.md. Reads the preload list from
+# /data/tinkerglass/current/flat.index, stops the stock UI and starts dji_glasses with the flat
+# /vendor preloads. Kill switch: touch /data/local/tmp/tg/DISABLED (b.so then does nothing).
+# If the modded UI dies and nothing replaced it, the stock UI is started again.
+S=/data/local/tmp/tg
+LOG=$S/boot.log
+log() { echo "[boot $(date +%T)] $1" >> $LOG 2>/dev/null; }
+mkdir -p $S 2>/dev/null
+log "start ctx=$(cat /proc/self/attr/current 2>/dev/null)"
+[ "$(cat /sys/devices/platform/soc/soc:bootmode/bootmode 2>/dev/null)" = "1" ] && { log "charger mode, skip"; exit 0; }
+[ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
+
+INDEX=/data/tinkerglass/current/flat.index
+[ -f "$INDEX" ] || { log "no flat.index, stay stock"; exit 0; }
+
+# Wait for the stock UI so DJI finishes its own start-up first.
+n=0
+while [ $n -lt 60 ] && ! pidof dji_glasses >/dev/null; do sleep 1; n=$((n + 1)); done
+pidof dji_glasses >/dev/null || { log "no stock dji_glasses after 60s, abort"; exit 0; }
+sleep 3
+[ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
+
+P=""
+while read -r tag dest src; do
+    case "$tag" in
+        preload) [ -f "$dest" ] && P="${P:+$P:}$dest" ;;
+    esac
+done < "$INDEX"
+[ -n "$P" ] || { log "no preloads in flat.index, stay stock"; exit 0; }
+log "preloads: $P"
+
+export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_STORAGE=/storage ANDROID_ASSETS=/system/app
+export EXTERNAL_STORAGE=/sdcard ASEC_MOUNTPOINT=/mnt/asec DOWNLOAD_CACHE=/data/cache ANDROID_BOOTLOGO=1
+setprop dji.glasses_service 0
+for i in 1 2 3 4 5 6 7 8 9 10; do pidof dji_glasses >/dev/null || break; pkill -x dji_glasses; sleep 0.5; done
+for i in 1 2 3 4; do pidof dji_glasses >/dev/null || break; pkill -9 -x dji_glasses; sleep 0.5; done
+LD_PRELOAD="$P" TG_DATA_DIR=/data/tinkerglass/current \
+    /system/bin/dji_glasses -g -f > $S/ui.log 2>&1 < /dev/null &
+UI=$!
+log "modded UI pid=$UI"
+wait $UI
+log "modded UI exited rc=$?"
+sleep 3
+if ! pidof dji_glasses >/dev/null; then
+    log "no UI running, restoring stock"
+    setprop dji.glasses_service 1
+fi
+exit 0

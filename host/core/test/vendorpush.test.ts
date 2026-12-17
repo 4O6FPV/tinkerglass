@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
-import { flatVendorPath, pushVendorFiles, serviceInstallCommand, stagePaths, vendorIsRo, vendorIsRw } from "../src/vendorpush.ts";
+import { flatVendorPath, pushVendorFiles, serviceCommandBytes, serviceCommandFits, serviceInstallCommand, stagePaths, vendorIsRo, vendorIsRw } from "../src/vendorpush.ts";
+import { blackboxCommandPayload, blackboxServiceFrame, blackboxServicePayload } from "../src/duml.ts";
+import { firmware as firmwareContract } from "../src/contract.ts";
 
 interface Entry { data: Uint8Array; mode: string }
 
@@ -62,9 +64,9 @@ test("flat /vendor path rules and mount checks", () => {
   assert.throws(() => flatVendorPath("/vendor/sub/x.so"), /flat files directly/);
   assert.throws(() => flatVendorPath("/vendor/.hidden"), /flat files directly/);
   assert.throws(() => flatVendorPath("/system/x.so"), /not a \/vendor file/);
-  assert.deepEqual(stagePaths("/data/dji", "/vendor/tg_loader.so"), { stage: "/data/dji/.tg_push_tg_loader.so", tmp: "/vendor/.tg_loader.so.tg_tmp" });
-  assert.equal(serviceInstallCommand("/data/dji/.tg_push_tg_a.so", "/vendor/tg_a.so", "0755"),
-    "cp '/data/dji/.tg_push_tg_a.so' '/vendor/.tg_a.so.tg_tmp' && sync && mv '/vendor/.tg_a.so.tg_tmp' '/vendor/tg_a.so' && chmod 0755 '/vendor/tg_a.so' && sync && rm -f '/data/dji/.tg_push_tg_a.so'");
+  assert.deepEqual(stagePaths("/data/dji", "/vendor/tg_loader.so"), { stage: "/data/dji/.tg_p", tmp: "/vendor/.tg_tmp" });
+  assert.equal(serviceInstallCommand("/data/dji/.tg_p", "/vendor/tg_a.so", "0755"),
+    "cp '/data/dji/.tg_p' '/vendor/.tg_tmp' && sync && mv '/vendor/.tg_tmp' '/vendor/tg_a.so' && chmod 0755 '/vendor/tg_a.so' && sync && rm -f '/data/dji/.tg_p'");
   assert.equal(vendorIsRw("/dev/x /vendor ext4 rw,seclabel 0 0\n"), true);
   assert.equal(vendorIsRw("/dev/x /vendor ext4 ro,seclabel 0 0\n"), false);
   assert.equal(vendorIsRo("/dev/x /vendor ext4 ro,seclabel 0 0\n"), true);
@@ -85,7 +87,7 @@ test("pushVendorFiles pushes, verifies and remounts ro", async () => {
   assert.equal(dev.isRw(), false);
   assert.deepEqual(dev.files.get("/vendor/tg_loader.so"), { data: a, mode: "0755" });
   assert.deepEqual(dev.files.get("/vendor/tg_analog.so"), { data: b, mode: "0644" });
-  assert.equal([...dev.files.keys()].filter((k) => k.includes(".tg_push_") || k.includes(".tg_tmp")).length, 0);
+  assert.equal([...dev.files.keys()].filter((k) => k.endsWith(".tg_p") || k.includes(".tg_tmp")).length, 0);
   assert.equal(svc.cmds.length, 2);
   const rwIdx = dev.commands.indexOf("mount -o remount,rw /vendor");
   const roIdx = dev.commands.lastIndexOf("mount -o remount,ro /vendor");
@@ -113,4 +115,23 @@ test("pushVendorFiles refuses non-flat destinations before touching the device",
   ], svc.run), /flat files directly/);
   assert.equal(dev.commands.length, 0);
   assert.equal(dev.isRw(), false);
+});
+
+test("dji_services blackbox service frames accept arbitrary short commands; ADB command keeps its allowlist", () => {
+  const n3 = firmwareContract.platforms.zv300.n3_adb;
+  const cmd = "cp '/data/dji/.tg_push_tg_a.so' '/vendor/.tg_a.so.tg_tmp' && sync";
+  const payload = blackboxServicePayload(cmd, n3);
+  const client = new TextDecoder().decode(payload.subarray(4, payload.length - 1));
+  assert.equal(client, `foo;${cmd}`);
+  assert.equal(payload[3], client.length);
+  const frame = blackboxServiceFrame(cmd, n3.seq, n3);
+  assert.equal(frame[0], 0x55);
+  assert.equal(frame[4], n3.sender);
+  assert.equal(frame[5], n3.target);
+  assert.throws(() => blackboxCommandPayload("cp a b", n3), /blackbox command not allowed/);
+  assert.doesNotThrow(() => blackboxCommandPayload("sh /data/dji/boot-adb.sh", n3));
+  assert.throws(() => blackboxServicePayload("x".repeat(251), n3), /exceeds 254 bytes/);
+  assert.equal(serviceCommandFits("echo hi", n3), true);
+  assert.equal(serviceCommandFits("x".repeat(251), n3), false);
+  assert.equal(serviceCommandBytes("abc", n3), 7);
 });

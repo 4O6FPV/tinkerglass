@@ -11,7 +11,7 @@ import { installsEnforcing, requireInstallable } from "../src/selinux.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
-async function fixture() {
+async function fixture(extra: { path: string; data: string; label: FileEntry["label"]; mode?: FileEntry["mode"] }[] = []) {
   const files = new Map<string, Uint8Array>();
   const entry = async (path: string, data: string, label: FileEntry["label"], mode: FileEntry["mode"] = "0644") => {
     files.set(path, enc(data));
@@ -27,6 +27,7 @@ async function fixture() {
         await entry("bin/tgd", "tgd", "exec", "0755"),
         await entry("lib/loader.so", "loader", "lib"),
         await entry("boot.rc", "boot rc", "file"),
+        ...(await Promise.all(extra.map((e) => entry(e.path, e.data, e.label, e.mode)))),
       ],
     },
     mods: [
@@ -88,4 +89,17 @@ test("requireInstallable accepts only permissive or flat-layout firmware", () =>
   assert.doesNotThrow(() => requireInstallable(dev(n3, false)));
   assert.doesNotThrow(() => requireInstallable(dev(g3, true)));
   assert.throws(() => requireInstallable(dev(g3, false)), /SELinux stays enforcing/);
+});
+
+test("flat plan maps the boot starter and launcher to /vendor", async () => {
+  const bundle = await fixture([
+    { path: "lib/b.so", data: "b-so", label: "lib" },
+    { path: "boot.sh", data: "#!/system/bin/sh\n", label: "exec", mode: "0755" },
+  ]);
+  const plan = await makePlan(bundle, { mods: [], bootStart: false }, "01.00.0900", "zv300");
+  const flat = await makeFlatPlan(plan, firmwareInfo("01.00.0900", "zv300"));
+  const vendorDest = flat.vendor.map((f) => f.dest).sort();
+  assert.deepEqual(vendorDest, ["/vendor/b.so", "/vendor/tg_boot.sh", "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so"]);
+  assert.equal(flat.vendor.find((f) => f.dest === "/vendor/tg_boot.sh")!.mode, "0755");
+  assert.ok(flat.index.includes("file vendor /vendor/tg_boot.sh 0755"));
 });

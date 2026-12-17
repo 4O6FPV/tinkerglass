@@ -66,13 +66,13 @@ export function isN3Device(device?: string): boolean {
 }
 
 /** Encode the N3 dji_blackbox 19/31 payload: 01 02 00 <len> "foo;<cmd>" 00.
- *  Rejects NUL, UTF-8 byte lengths over the 1-byte cap (254), and commands outside the allowlist. */
-export function blackboxCommandPayload(cmd: string, n3: N3Adb = N3_ADB): Uint8Array {
+ *  Rejects NUL and UTF-8 byte lengths over the 1-byte cap (254). */
+function blackboxPayload(cmd: string, n3: N3Adb, allowAny: boolean): Uint8Array {
   if (cmd.includes("\0")) throw new RangeError("blackbox command must not contain NUL");
   const client = new TextEncoder().encode(n3.command_prefix + cmd);
   if (client.length > n3.max_client_bytes)
     throw new RangeError(`blackbox client string exceeds ${n3.max_client_bytes} bytes (${client.length})`);
-  if (!n3.allowed_commands.includes(cmd))
+  if (!allowAny && !n3.allowed_commands.includes(cmd))
     throw new Error(`blackbox command not allowed: ${cmd}`);
   const out = new Uint8Array(n3.payload_prefix.length + 1 + client.length + 1);
   out.set(n3.payload_prefix, 0);
@@ -82,14 +82,34 @@ export function blackboxCommandPayload(cmd: string, n3: N3Adb = N3_ADB): Uint8Ar
   return out;
 }
 
+/** Encode the ADB-enable command payload; commands outside n3.allowed_commands are refused. */
+export function blackboxCommandPayload(cmd: string, n3: N3Adb = N3_ADB): Uint8Array {
+  return blackboxPayload(cmd, n3, false);
+}
+
+/** dji_services shell payload for the two-domain /vendor push (arbitrary short shell command, same
+ *  254-byte client limit; callers build the command in vendorpush.ts). */
+export function blackboxServicePayload(cmd: string, n3: N3Adb = N3_ADB): Uint8Array {
+  return blackboxPayload(cmd, n3, true);
+}
+
+function blackboxFrame(cmd: string, seq: number, n3: N3Adb, allowAny: boolean): Uint8Array {
+  const payload = blackboxPayload(cmd, n3, allowAny);
+  return frame([n3.sender, n3.target, seq & 0xff, (seq >> 8) & 0xff, n3.cmd_type, n3.cmd_set, n3.cmd_id, ...payload]);
+}
+
 /** Build the N3 dji_blackbox 19/31 DUML frame (sender 0x0a -> 0x5d, type 0x40; 0x2a times out). */
 export function blackboxCommandFrame(
   cmd: string = N3_ADB.adb_command,
   seq: number = N3_ADB.seq,
   n3: N3Adb = N3_ADB,
 ): Uint8Array {
-  const payload = blackboxCommandPayload(cmd, n3);
-  return frame([n3.sender, n3.target, seq & 0xff, (seq >> 8) & 0xff, n3.cmd_type, n3.cmd_set, n3.cmd_id, ...payload]);
+  return blackboxFrame(cmd, seq, n3, false);
+}
+
+/** N3 dji_blackbox DUML frame for a dji_services service command (vendor push/remove). */
+export function blackboxServiceFrame(cmd: string, seq: number = N3_ADB.seq, n3: N3Adb = N3_ADB): Uint8Array {
+  return blackboxFrame(cmd, seq, n3, true);
 }
 
 export interface DumlPort { iface: number; epOut: number; epIn: number }

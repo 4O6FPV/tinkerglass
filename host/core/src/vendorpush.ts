@@ -19,7 +19,7 @@ export interface VendorFile {
 export type ServiceRunner = (cmd: string) => Promise<void>;
 
 const VENDOR = "/vendor/";
-const STAGE_TAG = ".tg_push_";
+
 
 export function flatVendorPath(dest: string): string {
   if (!dest.startsWith(VENDOR) || dest.length <= VENDOR.length) throw new Error(`not a /vendor file: ${dest}`);
@@ -41,19 +41,21 @@ export function vendorExistingPath(dest: string): string {
   return rel;
 }
 
+/** Fixed short paths for the staged copy on /data and the temporary name in /vendor (files are
+ *  pushed one at a time; short names keep the dji_services shell line under the 254-byte cap). */
+export const STAGE_NAME = ".tg_p";
+export const VENDOR_TMP = "/vendor/.tg_tmp";
+
 /** Path of the staged copy on /data and the temporary name in /vendor used for the rename. */
 export function stagePaths(stageDir: string, dest: string, existing = false): { stage: string; tmp: string } {
-  const rel = existing ? vendorExistingPath(dest) : flatVendorPath(dest);
-  const name = rel.slice(rel.lastIndexOf("/") + 1);
-  return { stage: `${stageDir}/${STAGE_TAG}${name}`, tmp: `${VENDOR}.${name}.tg_tmp` };
+  if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
+  return { stage: `${stageDir}/${STAGE_NAME}`, tmp: VENDOR_TMP };
 }
 
 /** The dji_services shell line that installs the staged bytes as `dest` (cp -> sync -> mv -> chmod -> sync -> rm stage). */
 export function serviceInstallCommand(stage: string, dest: string, mode: string, existing = false): string {
   if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
-  const name = dest.slice(dest.lastIndexOf("/") + 1);
-  const tmp = `${VENDOR}.${name}.tg_tmp`;
-  return `cp ${shq(stage)} ${shq(tmp)} && sync && mv ${shq(tmp)} ${shq(dest)} && chmod ${mode} ${shq(dest)} && sync && rm -f ${shq(stage)}`;
+  return `cp ${shq(stage)} ${shq(VENDOR_TMP)} && sync && mv ${shq(VENDOR_TMP)} ${shq(dest)} && chmod ${mode} ${shq(dest)} && sync && rm -f ${shq(stage)}`;
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -69,6 +71,15 @@ function vendorOptions(mountOut: string): string | null {
   const rest = line.slice(line.indexOf(" /vendor ") + " /vendor ".length);
   const sp = rest.indexOf(" ");
   return (sp < 0 ? rest : rest.slice(sp + 1)).replace(/^\(/, "").replace(/\)$/, "");
+}
+
+/** Length in bytes of the dji_blackbox client string for a service command (the channel's 1-byte cap). */
+export function serviceCommandBytes(cmd: string, n3: { command_prefix: string; max_client_bytes: number }): number {
+  return new TextEncoder().encode(n3.command_prefix + cmd).length;
+}
+
+export function serviceCommandFits(cmd: string, n3: { command_prefix: string; max_client_bytes: number }): boolean {
+  return serviceCommandBytes(cmd, n3) <= n3.max_client_bytes;
 }
 
 /** True when `mount` output shows /vendor mounted read-write. */
@@ -122,8 +133,11 @@ export async function pushVendorFiles(
       log(`staging ${f.dest} (${f.data.length} B) at ${stage}`);
       await dev.push(stage, f.data, 0o644);
       log(`dji_services: installing ${f.dest}`);
+      const scmd = serviceInstallCommand(stage, f.dest, mode, existing);
+      if (!serviceCommandFits(scmd, fw.n3Adb))
+        throw new Error(`service command for ${f.dest} exceeds the ${fw.n3Adb.max_client_bytes}-byte blackbox limit (${serviceCommandBytes(scmd, fw.n3Adb)} B)`);
       try {
-        await runService(serviceInstallCommand(stage, f.dest, mode, existing));
+        await runService(scmd);
       } finally {
         await dev.sh(`rm -f ${shq(stage)}`).catch(() => undefined);
       }
@@ -163,7 +177,10 @@ export async function removeVendorFiles(
   try {
     for (const dest of dests) {
       log(`dji_services: removing ${dest}`);
-      await runService(`rm -f ${shq(dest)} && sync`);
+      const rcmd = `rm -f ${shq(dest)} && sync`;
+      if (!serviceCommandFits(rcmd, fw.n3Adb))
+        throw new Error(`service command for ${dest} exceeds the ${fw.n3Adb.max_client_bytes}-byte blackbox limit`);
+      await runService(rcmd);
       const t = await dev.sh(`test ! -e ${shq(dest)}`);
       if (t.code !== 0) throw new Error(`verification failed: ${dest} still exists`);
     }

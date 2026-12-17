@@ -5,6 +5,8 @@ import { sha256Hex } from "./bundle.ts";
 import type { FlatInstallConfig, FirmwareInfo } from "./contract.ts";
 import type { Plan } from "./plan.ts";
 
+const VENDOR_ROOT = "/vendor/";
+
 export interface FlatStageFile {
   /** path inside the bundle/version (as in Plan.files) */
   path: string;
@@ -57,6 +59,13 @@ export function flatLibName(path: string, cfg: Pick<FlatInstallConfig, "vendor_p
 }
 
 /** Build the flat plan from a normal (versioned) Plan. Requires a firmware with `install_flat`. */
+/** Flat /vendor device path for a non-preload bundle asset: boot starter and boot script. */
+export function flatAssetDest(path: string, cfg: Pick<FlatInstallConfig, "boot_so" | "boot_script">): string | null {
+  if (path === "lib/b.so") return cfg.boot_so;
+  if (path === "boot.sh") return cfg.boot_script;
+  return null;
+}
+
 export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPlan> {
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg)
@@ -75,6 +84,16 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
     seen.set(p.dest, p.src);
   }
   const vendorBySrc = new Map(preload.map((p) => [p.src, p.dest]));
+  for (const f of plan.files) {
+    const adest = flatAssetDest(f.path, cfg);
+    if (!adest) continue;
+    if (!adest.startsWith(VENDOR_ROOT) || adest.slice(VENDOR_ROOT.length).includes("/") || adest.slice(VENDOR_ROOT.length).startsWith("."))
+      throw new Error(`flat boot asset is not a flat /vendor file: ${adest}`);
+    const other = seen.get(adest);
+    if (other) throw new Error(`flat /vendor name collision: ${adest} (${other} and ${f.path})`);
+    seen.set(adest, f.path);
+    vendorBySrc.set(f.path, adest);
+  }
   const files: FlatStageFile[] = [];
   for (const f of plan.files) {
     const vdest = vendorBySrc.get(f.path);
