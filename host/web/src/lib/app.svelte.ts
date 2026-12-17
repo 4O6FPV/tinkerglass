@@ -853,9 +853,19 @@ class App {
   /** Over the link: a UI reload of the running session (the goggles do it), then the health
    *  check, watched through the status. */
   private async reloadOverLink(): Promise<SessionResult> {
+    if (this.fw?.installLayout === "vendor_flat") return this.withFlatReload();
     const before = this.status?.session.info ?? "";
     await this.link!.reload();
     return this.reloaded(before);
+  }
+
+  /** Flat /vendor backend: no control-link reload; restart the modded UI through the launcher. */
+  private async withFlatReload(): Promise<SessionResult> {
+    return this.withAdb(async (dev) => {
+      const flat = await this.flatRunner();
+      try { return await reloadSession(dev, { ...this.session(), runService: flat.runService }); }
+      finally { await flat.close(); }
+    });
   }
 
   /** After a UI reload over the link: tgd writes a new session line (a new UI pid); wait until
@@ -872,7 +882,9 @@ class App {
   }
 
   restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting the mods",
-    () => this.link && this.status?.session.running ? this.reloadOverLink() : this.withAdb((dev) => reloadSession(dev, this.session()))));
+    () => this.fw?.installLayout === "vendor_flat"
+      ? this.withFlatReload()
+      : this.link && this.status?.session.running ? this.reloadOverLink() : this.withAdb((dev) => reloadSession(dev, this.session()))));
 
   stop = () => this.guard("Stopping", () => this.withAdb(async (dev) => {
     if (this.fw?.installLayout === "vendor_flat") {
@@ -899,7 +911,9 @@ class App {
     const r = await this.g!.setConfig(mod, values);
     if (!r.reload || !this.status?.session.running) return;
     await this.watched("save", "Applying the settings",
-      () => this.link ? this.reloaded(before) : reloadSession(this.dev!, this.session()));
+      () => this.fw?.installLayout === "vendor_flat"
+        ? this.withFlatReload()
+        : this.link ? this.reloaded(before) : reloadSession(this.dev!, this.session()));
   }).then(() => { if (!this.error) this.flashSaved(mod); });
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */

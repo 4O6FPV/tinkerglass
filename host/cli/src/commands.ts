@@ -674,7 +674,10 @@ async function config(a: Args, out: Out, mod: string, values: Record<string, str
   if (!Object.keys(values).length) return { config: await getConfig(dev, mod), reload: false };
   const r = await setConfig(dev, mod, values);
   if (r.reload) {
-    const s = await reloadSession(dev, { log: progress(a, out) });
+    const flat = await openFlatRunner(deviceFirmware(dev), progress(a, out), serial(a));
+    let s;
+    try { s = await reloadSession(dev, { log: progress(a, out), runService: flat.runService }); }
+    finally { await flat.close(); }
     if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
   }
   return r;

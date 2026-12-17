@@ -6,7 +6,7 @@ import type { Device, ShellResult } from "../src/device.ts";
 import { blackboxServiceFrame, frame } from "../src/duml.ts";
 import { flatSessionStatus, setFlatBootDisabled, startFlatSession, stopFlatSession } from "../src/flatsession.ts";
 import { blackboxReplyPayload, makeBlackboxServiceRunner, makeUsbBlackboxLink, parseDumlFrames } from "../src/n3service.ts";
-import { install, setBootMode, setBootStart, startSession, setSafeMode } from "../src/install.ts";
+import { install, maybeEnterUsbMode, enterUsbMode, reloadSession, setBootMode, setBootStart, startSession, setSafeMode } from "../src/install.ts";
 
 function fakeDevice() {
   const files = new Map<string, string>();
@@ -157,4 +157,23 @@ test("flat boot/session control functions use the flat backend", async () => {
   assert.equal(safe.ok, true);
   assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), true);
   await assert.rejects(() => setBootMode(dev, "on"), /x/).catch(() => undefined);
+});
+
+test("enterUsbMode/maybeEnterUsbMode keep ADB on flat firmware and reloadSession restarts the flat UI", async () => {
+  const fw = firmwareInfo("01.00.0900", "zv300");
+  const { dev, runService } = fakeDevice();
+  dev.firmware = fw;
+  dev.permissive = false;
+  const logs: string[] = [];
+  let reconnects = 0;
+  const o = { log: (s: string) => logs.push(s), reconnect: async () => { reconnects++; return dev; }, release: async () => {} };
+  assert.equal(await enterUsbMode(dev, o), dev);
+  assert.equal(await maybeEnterUsbMode(dev, o), dev);
+  assert.equal(reconnects, 0);
+  assert.ok(logs.some((l) => l.includes("not available on the flat /vendor backend")));
+  assert.equal(dev.commands.filter((c) => c.includes("tgd")).length, 0);
+
+  const r = await reloadSession(dev, { log: () => {}, runService, healthTimeoutMs: 500 });
+  assert.equal(r.ok, true);
+  assert.ok(dev.commands.some((c) => c.startsWith("SVC ") && c.includes("tg_boot.sh")));
 });

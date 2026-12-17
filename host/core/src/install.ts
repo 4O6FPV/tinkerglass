@@ -151,6 +151,10 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
  * a running one is started again here. Returns the new connection; when tgd refuses (mode off,
  * rc not loadable) the old one comes back unchanged. */
 export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+  if (dev.firmware?.installLayout === "vendor_flat") {
+    o.log("tinkerglass USB mode is not available on the flat /vendor backend; keeping ADB");
+    return dev;
+  }
   requirePermissive(dev);
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
@@ -200,6 +204,7 @@ export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
 export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+  if (dev.firmware?.installLayout === "vendor_flat") return dev;
   return usbSwitchWanted(await status(dev).catch(() => null)) ? enterUsbMode(dev, o) : dev;
 }
 
