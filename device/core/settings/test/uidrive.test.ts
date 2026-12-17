@@ -39,7 +39,7 @@ test("the console reports what it shows: rail, rows, selection, a dialog, closed
     assert.equal(sys.items.find((i) => i.label === "TINKERGLASS")?.selectable, false);
     await d.tab("Info");
     const info = d.state!;
-    assert.deepEqual(info.items.filter((i) => i.kind === "meter").map((i) => i.label), ["Version", "Uptime", "CPU", "RAM", "Data", "Vendor"]);
+    assert.deepEqual(info.items.filter((i) => i.kind === "meter").map((i) => i.label), ["Version", "Uptime", "CPU", "RAM", "CPU", "Battery", "Data", "Vendor"]);
     assert.ok(info.items.every((i) => !i.selectable), "read-only");
     assert.equal(info.status, "", "no header status");
     await d.close();

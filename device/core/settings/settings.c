@@ -346,25 +346,61 @@ static void read_disk(reading_t *r, const char *mount) {
     snprintf(r->detail, sizeof r->detail, "%d%% used  ·  %s of %s", r->pct, used, total);
 }
 
+static int compare_int(const void *a, const void *b) { return (*(const int *)a > *(const int *)b) - (*(const int *)a < *(const int *)b); }
+
+/* The SoC's on-chip monitor, millidegrees per channel. DJI starts it; we only read it: a stopped
+ * monitor (start 0) keeps its last values, so they are not shown. */
+static void read_cpu_temp(reading_t *r) {
+    char rel[TGC_PATH_MAX], p[TGC_PATH_MAX], b[32];
+    int t[8], n = 0;
+    tgc_join(rel, sizeof rel, TG_PATH_SOC_MONITOR, "start");
+    if (tgc_read(tgc_path(p, sizeof p, rel), b, sizeof b) < 0 || atoi(b) == 0) { strcpy(r->value, "Unknown"); return; }
+    for (; n < 8; n++) {
+        char f[8];
+        snprintf(f, sizeof f, "temp%d", n);
+        tgc_join(rel, sizeof rel, TG_PATH_SOC_MONITOR, f);
+        if (tgc_read(tgc_path(p, sizeof p, rel), b, sizeof b) <= 0) break;
+        t[n] = atoi(b);
+    }
+    if (!n) { strcpy(r->value, "Unknown"); return; }
+    qsort(t, (size_t)n, sizeof t[0], compare_int);
+    int median = n % 2 ? t[n / 2] : (t[n / 2 - 1] + t[n / 2]) / 2;
+    snprintf(r->value, sizeof r->value, "%d °C", (median + 500) / 1000);
+    snprintf(r->detail, sizeof r->detail, "Median of %d sensor%s  ·  %d–%d °C", n, n == 1 ? "" : "s",
+             (t[0] + 500) / 1000, (t[n - 1] + 500) / 1000);
+}
+
+static void read_battery_temp(reading_t *r) {
+    int soc = 0, charging = 0, t = 0;
+    if (!tgc_battery(&soc, &charging, &t)) { strcpy(r->value, "Unknown"); return; }
+    snprintf(r->value, sizeof r->value, "%d °C", (t + (t < 0 ? -5 : 5)) / 10);
+    snprintf(r->detail, sizeof r->detail, "%d%% charged%s", soc, charging ? "  ·  charging" : "");
+}
+
 static void read_data(reading_t *r) { read_disk(r, TG_PATH_DATA_ROOT); }
 static void read_vendor(reading_t *r) { read_disk(r, TG_PATH_VENDOR_MOUNT); }
 
-/* A new reading is a function and a line here; a new section starts where the name changes. warn: its bar's
- * colour also marks the Info tab (a lasting state, not a busy moment) */
-static const struct { const char *section, *label; int icon, warn; void (*read)(reading_t *); } INFO[] = {
+/* A new reading is a function and a line here; a new section starts where the name changes.
+ * INFO_WARN: its bar's colour also marks the Info tab (a lasting state, not a busy moment).
+ * INFO_LAZY: read only while Info shows (it costs more than a small file). */
+enum { INFO_WARN = 1, INFO_LAZY = 2 };
+static const struct { const char *section, *label; int icon, flags; void (*read)(reading_t *); } INFO[] = {
     { "TINKERGLASS", "Version", TG_ICON_TAG, 0, read_version },
     { "GOGGLES", "Uptime", TG_ICON_CLOCK, 0, read_uptime },
     { "GOGGLES", "CPU", TG_ICON_CPU, 0, read_cpu },
     { "GOGGLES", "RAM", TG_ICON_MEMORY, 0, read_ram },
-    { "STORAGE", "Data", TG_ICON_STORAGE, 1, read_data },
-    { "STORAGE", "Vendor", TG_ICON_STORAGE, 1, read_vendor },
+    { "TEMPERATURE", "CPU", TG_ICON_THERMOMETER, 0, read_cpu_temp },
+    { "TEMPERATURE", "Battery", TG_ICON_BATTERY, INFO_LAZY, read_battery_temp },   /* a 64 KiB log tail */
+    { "STORAGE", "Data", TG_ICON_STORAGE, INFO_WARN, read_data },
+    { "STORAGE", "Vendor", TG_ICON_STORAGE, INFO_WARN, read_vendor },
 };
 #define NINFO (sizeof INFO / sizeof INFO[0])
 static reading_t g_info[NINFO];
 
-static int refresh_info(void) {
+static int refresh_info(int shown) {
     int changed = 0;
     for (size_t i = 0; i < NINFO; i++) {
+        if ((INFO[i].flags & INFO_LAZY) && !shown) continue;
         reading_t r = { .pct = -1 };
         INFO[i].read(&r);
         changed |= memcmp(&r, &g_info[i], sizeof r) != 0;
@@ -378,7 +414,7 @@ static uint32_t usage_tone(int pct) { return pct >= 95 ? TG_UI_DOT_RED : pct >= 
 /* the tab's dot: the fullest warning bar's colour, if any */
 static uint32_t info_tone(void) {
     int worst = -1;
-    for (size_t i = 0; i < NINFO; i++) if (INFO[i].warn && g_info[i].pct > worst) worst = g_info[i].pct;
+    for (size_t i = 0; i < NINFO; i++) if ((INFO[i].flags & INFO_WARN) && g_info[i].pct > worst) worst = g_info[i].pct;
     return usage_tone(worst);
 }
 
@@ -1101,7 +1137,7 @@ static int refresh(tg_ui *ui, console_t *c) {
         if (a->want < 0) continue;
         if (on == a->want || tgc_mono_ms() >= a->until) { a->want = -1; changed = 1; }
     }
-    changed |= refresh_info();
+    changed |= refresh_info(c->tab == TAB_INFO && c->page < 0);
     return changed;
 }
 
@@ -1337,6 +1373,7 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         if (key == TG_UI_UP) c->tab = (c->tab - 1 + NTABS) % NTABS;
         if (key == TG_UI_DOWN) c->tab = (c->tab + 1) % NTABS;
         if (c->tab != was && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
+        if (c->tab != was && scrolls(c)) refresh_info(1);   /* its lazy readings, before it draws */
         int enter = scrolls(c) ? tg_ui_pane_more(ui) > 0 : tg_ui_move(f->it, f->n, 0, 0) >= 0;
         if ((key == TG_UI_RIGHT || key == TG_UI_OK) && enter) {
             c->content = 1;

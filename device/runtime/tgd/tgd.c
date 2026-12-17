@@ -96,48 +96,9 @@ int tgd_session_stop(int timeout_ms) {
 
 /* ---- battery -------------------------------------------------------------- */
 
-/* The goggles' own battery is the pack's MCU report: dji_sys logs it about every two seconds
- * ("DUSS7F  : 1,10,real_soc:97,bat_on_charge:1,...,temperature:250,..."). Nothing else exposes
- * it: there is no /sys/class/power_supply and no battery service. The log's tail is enough,
- * and both the session and the ADB shell may read it. 1 = found. */
-#define BATTERY_TAIL 65536
-
-static int battery_read(int *soc, int *charging, int *temp_c10) {
-    char path[TGC_PATH_MAX];
-    P(path, TG_PATH_BLACKBOX_LOG);          /* tgc_path: the host tests' root */
-    FILE *f = fopen(path, "re");
-    if (!f) return 0;
-    char *buf = NULL;
-    int found = 0;
-    if (fseek(f, 0, SEEK_END) == 0) {
-        long n = ftell(f), take = n > BATTERY_TAIL ? BATTERY_TAIL : n;
-        buf = take > 0 ? malloc((size_t)take + 1) : NULL;
-        if (buf && fseek(f, n - take, SEEK_SET) == 0) {
-            size_t got = fread(buf, 1, (size_t)take, f);
-            buf[got] = 0;
-            char *last = NULL;
-            for (char *q = strstr(buf, "real_soc:"); q; q = strstr(q + 1, "real_soc:")) last = q;
-            if (last) {
-                int v = 0, ch = 0, t = 0;
-                if (sscanf(last, "real_soc:%d", &v) == 1) {
-                    *soc = v;
-                    char *c = strstr(last, "bat_on_charge:");
-                    *charging = c && sscanf(c, "bat_on_charge:%d", &ch) == 1 && ch != 0;
-                    char *tt = strstr(last, "temperature:");
-                    *temp_c10 = tt && sscanf(tt, "temperature:%d", &t) == 1 ? t : 0;
-                    found = 1;
-                }
-            }
-        }
-    }
-    free(buf);
-    fclose(f);
-    return found;
-}
-
 static void print_battery(void) {
     int soc = 0, charging = 0, t = 0;
-    if (!battery_read(&soc, &charging, &t)) { fputs(",\"battery\":null", stdout); return; }
+    if (!tgc_battery(&soc, &charging, &t)) { fputs(",\"battery\":null", stdout); return; }
     printf(",\"battery\":{\"soc\":%d,\"charging\":%s,\"temp_c10\":%d}", soc, charging ? "true" : "false", t);
 }
 

@@ -1346,11 +1346,12 @@ const uptime = (r: string, s: number) => {
 test("Info: a row per reading under its section, read-only; Home no longer shows them", () => {
   const r = withMenu();
   uptime(r, 3725);
-  const s = last(r, `${INFO},RIGHT,OK`);
-  assert.deepEqual([s.title, s.content], ["Info", false], "nothing to select: the rail keeps the keys");
+  const s = last(r, INFO);
+  assert.deepEqual([s.title, s.content], ["Info", false]);
   assert.deepEqual(s.items.map((i) => [i.kind, i.label]), [
     [K.HEADER, "TINKERGLASS"], [K.METER, "Version"], [K.HEADER, "GOGGLES"], [K.METER, "Uptime"], [K.METER, "CPU"],
-    [K.METER, "RAM"], [K.HEADER, "STORAGE"], [K.METER, "Data"], [K.METER, "Vendor"],
+    [K.METER, "RAM"], [K.HEADER, "TEMPERATURE"], [K.METER, "CPU"], [K.METER, "Battery"],
+    [K.HEADER, "STORAGE"], [K.METER, "Data"], [K.METER, "Vendor"],
   ]);
   const row = (label: string) => s.items.find((i) => i.label === label)!;
   assert.deepEqual([row("Version").value, row("Version").detail], ["v0.5.0", `Pull request #12  ·  abc1234  ·  SDK ${device.sdk}`]);
@@ -1360,6 +1361,56 @@ test("Info: a row per reading under its section, read-only; Home no longer shows
     assert.match(disk.detail, /^\d+% used  ·  \S+ [KMGT]?B of \S+ [KMGT]?B$/);
   }
   assert.ok(!s.items.some((i) => i.sel), "no row is selected");
+});
+
+test("Info scrolls when its rows do not fit: OK enters, Up and Down move the first row shown, Left leaves", () => {
+  const r = withMenu();
+  const first = (s: Screen) => s.items.findIndex((i) => i.sel);
+  const s = screens(r, `${INFO},OK,DOWN,DOWN,UP,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,LEFT`);
+  const inside = s.slice(5, -1);
+  assert.ok(inside.every((x) => x.content && x.title === "Info"), "OK entered: the content has the keys");
+  assert.deepEqual(inside.slice(0, 4).map(first), [0, 1, 2, 1], "Down and Up move one row");
+  const end = first(inside.at(-1)!);
+  assert.ok(end > 2 && end < inside[0].items.length - 1, "Down stops once the last row shows");
+  assert.equal(first(inside.at(-2)!), end);
+  assert.deepEqual([s.at(-1)!.content, first(s.at(-1)!)], [false, -1], "Left returns to the rail");
+  assert.ok(!s.at(-1)!.items.some((i) => i.sel), "nothing highlighted");
+});
+
+const OMC = "sys/devices/platform/soc/f8100000.apb/f8046000.omc";
+function soc(r: string, start: number, temps: number[]) {
+  const d = join(r, OMC);
+  rmSync(d, { recursive: true, force: true });
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "start"), `${start}\n`);
+  temps.forEach((t, i) => writeFileSync(join(d, `temp${i}`), `${t}\n`));
+}
+
+test("Info: the CPU temperature is the median of the SoC monitor's channels, only while DJI runs it", () => {
+  const r = withMenu();
+  const cpu = () => last(r, INFO).items.filter((i) => i.label === "CPU").at(-1)!;
+  soc(r, 12, [53000, 51333, 51333, 51333, 50250]);
+  assert.deepEqual([cpu().value, cpu().detail], ["51 °C", "Median of 5 sensors  ·  50–53 °C"]);
+  soc(r, 12, [40000, 60000]);
+  assert.deepEqual([cpu().value, cpu().detail], ["50 °C", "Median of 2 sensors  ·  40–60 °C"], "an even count: the mean of the middle two");
+  soc(r, 0, [53000, 51333]);
+  assert.equal(cpu().value, "Unknown", "a stopped monitor's values are old: not shown (and never started by us)");
+  assert.equal(readFileSync(join(r, OMC, "start"), "utf8"), "0\n", "start is left alone");
+  rmSync(join(r, "sys"), { recursive: true });
+  assert.equal(cpu().value, "Unknown");
+});
+
+test("Info: the battery temperature and charge come from the pack's last report in DJI's log", () => {
+  const r = withMenu();
+  const battery = () => last(r, INFO).items.find((i) => i.label === "Battery")!;
+  assert.equal(battery().value, "Unknown", "no log");
+  mkdirSync(join(r, "blackbox/system"), { recursive: true });
+  writeFileSync(join(r, "blackbox/system/system.log"),
+    "12-17 19:41:49.947  1197  1197 I DUSS7F  : 1,10,real_soc:100,bat_on_charge:0,temperature:250,len:43\n" +
+    "12-17 19:41:51.947  1197  1197 I DUSS7F  : 1,10,real_soc:84,bat_on_charge:1,current:71,temperature:255,len:43\n");
+  assert.deepEqual([battery().value, battery().detail], ["26 °C", "84% charged  ·  charging"], "the last report, rounded");
+  appendFileSync(join(r, "blackbox/system/system.log"), "x I DUSS7F  : 1,10,real_soc:83,bat_on_charge:0,temperature:-15\n");
+  assert.deepEqual([battery().value, battery().detail], ["-2 °C", "83% charged"]);
 });
 
 test("Info: uptime in minutes, hours and days; a missing reading says so", () => {
@@ -1403,8 +1454,8 @@ test("Info: CPU is the busy share between two refreshes; until the second it is 
   async function step(cmd: string) {
     p.stdin.write(`${cmd}\n`);
     await lines.next();
-    const items = readFileSync(text, "utf8").split("\n").filter((l) => l.startsWith("item\t"));
-    const cpu = items.filter((l) => l.split("\t")[2] === "CPU").at(-1)?.split("\t");
+    const frame = readFileSync(text, "utf8").split("screen\t").at(-1)!.split("\n");
+    const cpu = frame.find((l) => l.startsWith("item\t") && l.split("\t")[2] === "CPU")?.split("\t");   // the load, not the temperature
     return cpu ? [cpu[3], cpu[4]] : null;
   }
   try {

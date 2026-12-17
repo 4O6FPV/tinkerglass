@@ -9,7 +9,7 @@ enum tg_ui_icon {
     TG_ICON_CAST, TG_ICON_SIGNAL, TG_ICON_ROUTER, TG_ICON_DEVICES, TG_ICON_LOGS, TG_ICON_FAULT,
     TG_ICON_PERSON, TG_ICON_DISPLAY, TG_ICON_PICTURE, TG_ICON_REBOOT, TG_ICON_DISABLE,
     TG_ICON_UNINSTALL, TG_ICON_INFO, TG_ICON_CLOCK, TG_ICON_STORAGE, TG_ICON_TAG, TG_ICON_CPU,
-    TG_ICON_MEMORY,
+    TG_ICON_MEMORY, TG_ICON_THERMOMETER, TG_ICON_BATTERY,
 };
 
 static inline int tg_ui_icon_named(const char *name) {
@@ -136,6 +136,14 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
     case TG_ICON_MEMORY:
         on = FRAME(2, 6, 22, 16) || BOX(5, 9, 8, 13) || BOX(10.5f, 9, 13.5f, 13) || BOX(16, 9, 19, 13) ||
              LINE(5, 16, 5, 19) || LINE(9.5f, 16, 9.5f, 19) || LINE(14.5f, 16, 14.5f, 19) || LINE(19, 16, 19, 19);
+        break;
+    case TG_ICON_THERMOMETER:
+        on = (RING(12, 18, 3.5f) && !(y < 16 && x > 10 && x < 14)) || LINE(10, 5, 10, 15.5f) || LINE(14, 5, 14, 15.5f) ||
+             (RING(12, 5, 2) && y < 5) || DISC(12, 18, 2) || LINE(12, 10, 12, 18) ||
+             LINE(16.5f, 7, 19, 7) || LINE(16.5f, 10, 19, 10);
+        break;
+    case TG_ICON_BATTERY:
+        on = FRAME(2, 7, 19, 17) || BOX(19, 10, 22, 14) || BOX(5, 10, 13, 14);
         break;
     default: break;
     }

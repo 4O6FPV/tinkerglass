@@ -508,7 +508,11 @@ three dropdowns pick the log, the level and the mod, Left/Right move between the
 shows it in full), System (reboot, stop until reboot, off permanently: buttons that ask first) and
 Info (read-only: the tinkerglass version; the goggles' uptime, CPU load (the share of time all cores
 were busy, neither idle nor waiting for I/O, between two refreshes, with the load average) and RAM
-(`MemAvailable`); the free space of the data and vendor partitions. Usage bars turn amber at 80 % and
+(`MemAvailable`); temperatures: the CPU's, the median of the SoC monitor's channels
+(`paths.soc_monitor`, `temp0`…, millidegrees; DJI starts the monitor and keeps it running, the
+console only reads it and shows nothing while its `start` reads 0), and the battery's, from the pack's
+report in DJI's log (as `tgd` reads it, `tgc_battery`, only while Info shows); the free space of the
+data and vendor partitions. Usage bars turn amber at 80 % and
 red at 95 %; only the partitions' also mark the Info tab, as CPU and RAM peak briefly. One
 `TG_ITEM_METER` row per reading, each a function and a line in `settings.c`'s `INFO` table, so a new
 reading is one more line). It opens on the rail at the last category.

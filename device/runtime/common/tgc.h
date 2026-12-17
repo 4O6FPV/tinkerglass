@@ -43,6 +43,10 @@ int tgc_session_running(void);
  * app. 0 when asked; -1 with ESRCH when no session runs (only it may set sys.powerctl). */
 int tgc_power_request(int off);
 
+/* The goggles' own battery, from the pack MCU's report that dji_sys logs about every two seconds
+ * (paths.blackbox_log): charge in %, charging, temperature in tenths of a degree C. 1 when found. */
+int tgc_battery(int *soc, int *charging, int *temp_c10);
+
 int64_t tgc_now_ms(void);        /* wall clock */
 int64_t tgc_mono_ms(void);       /* monotonic, includes suspend */
 void tgc_sleep_ms(int ms);
