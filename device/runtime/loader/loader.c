@@ -53,6 +53,17 @@ static const char *dir_name(const char *mod) {
     return strncmp(mod, "core.", 5) == 0 ? mod + 5 : mod;
 }
 
+/* Flat /vendor backend (Goggles N3): the install directory is under /data instead of the versioned
+ * /vendor/tinkerglass/current; the N3 boot launcher passes it in TG_DATA_DIR. */
+static const char *current_dir(void) {
+    static const char *dir;
+    if (!dir) {
+        const char *env = getenv("TG_DATA_DIR");
+        dir = env && *env ? env : TG_PATH_CURRENT;
+    }
+    return dir;
+}
+
 static int host_path_for(const char *mod_id, int kind, const char *mod, char *out, int outlen) {
     const char *m = mod ? mod : mod_id;
     char abs[TGC_PATH_MAX];
@@ -61,8 +72,8 @@ static int host_path_for(const char *mod_id, int kind, const char *mod, char *ou
     case TG_PATH_KIND_DATA: snprintf(abs, sizeof abs, "%s/%s", TG_PATH_DATA, dir_name(m)); break;
     case TG_PATH_KIND_CONFIG: snprintf(abs, sizeof abs, "%s/%s.conf", TG_PATH_CONFIG, m); break;
     case TG_PATH_KIND_FILES:
-        if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", TG_PATH_CURRENT);
-        else snprintf(abs, sizeof abs, "%s/mods/%s", TG_PATH_CURRENT, m);
+        if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", current_dir());
+        else snprintf(abs, sizeof abs, "%s/mods/%s", current_dir(), m);
         break;
     default: return -1;
     }

@@ -3,7 +3,7 @@
 // of the user's own stock file, original kept under backup_dir). Start/stop via the vendor launcher
 // and uninstall/restore are not wired yet (docs/t1-enforcing.md).
 import type { Bundle } from "./bundle.ts";
-import type { FirmwareInfo } from "./contract.ts";
+import { device, type FirmwareInfo } from "./contract.ts";
 import { shOk, shq, type Device } from "./device.ts";
 import { makeFlatPlan, type FlatPlan } from "./flat.ts";
 import { md5Hex, patchGpsHook } from "./gpshook.ts";
@@ -45,6 +45,7 @@ export async function installFlat(
 
   // 1. data files under data_current as su (adb push into /data)
   const dirs = new Set<string>();
+  for (const k of device.tree.data_dirs) dirs.add(device.paths[k as keyof typeof device.paths]);
   for (const f of flat.data) dirs.add(f.dest.replace(/\/[^/]+$/, ""));
   log(`creating data directories under ${cfg.data_current}…`);
   await shOk(dev, `umask 022; mkdir -p ${[...dirs].map(shq).join(" ")}`);

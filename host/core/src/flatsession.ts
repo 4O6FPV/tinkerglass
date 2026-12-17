@@ -10,7 +10,14 @@ export const FLAT_STATE_DIR = "/data/local/tmp/tg";
 export interface FlatSessionStatus {
   running: boolean;
   pid: number | null;
+  loaded: number | null;
+  expected: number | null;
+  frames: number | null;
+  /** launcher pid alive and the loader's health report says all modules loaded and the UI drew */
+  healthy: boolean;
 }
+
+const HEALTH_PATH = "/data/tinkerglass/run/health";
 
 export interface FlatSessionOpts {
   timeoutMs?: number;
@@ -20,12 +27,29 @@ export interface FlatSessionOpts {
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+function numField(line: string, key: string): number | null {
+  const m = new RegExp(`(?:^|\\s)${key}=(-?\\d+)`).exec(line);
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+
 export async function flatSessionStatus(dev: Device): Promise<FlatSessionStatus> {
+  const empty: FlatSessionStatus = { running: false, pid: null, loaded: null, expected: null, frames: null, healthy: false };
   const r = await dev.sh(`cat ${shq(`${FLAT_STATE_DIR}/ui.pid`)} 2>/dev/null`);
   const pid = Number.parseInt(r.out.trim(), 10);
-  if (!Number.isInteger(pid) || pid <= 0) return { running: false, pid: null };
+  if (!Number.isInteger(pid) || pid <= 0) return empty;
   const alive = await dev.sh(`test -d /proc/${pid}`);
-  return alive.code === 0 ? { running: true, pid } : { running: false, pid: null };
+  if (alive.code !== 0) return empty;
+  let loaded: number | null = null, expected: number | null = null, frames: number | null = null;
+  const h = await dev.sh(`cat ${shq(HEALTH_PATH)} 2>/dev/null`);
+  if (h.code === 0 && h.out.trim()) {
+    const line = h.out.trim().split("\n").pop() ?? "";
+    const hpid = numField(line, "pid");
+    if (hpid === null || hpid === pid) {
+      loaded = numField(line, "loaded"); expected = numField(line, "expected"); frames = numField(line, "frames");
+    }
+  }
+  const healthy = loaded !== null && expected !== null && expected > 0 && loaded === expected && (frames ?? 0) > 0;
+  return { running: true, pid, loaded, expected, frames, healthy };
 }
 
 /** Ask dji_services to run /vendor/tg_boot.sh detached (it waits for the stock UI itself) and wait
@@ -47,12 +71,12 @@ export async function startFlatSession(
   while (Date.now() <= deadline) {
     await defaultSleep(pollMs);
     st = await flatSessionStatus(dev);
-    if (st.running) {
-      log(`modded UI running (pid ${st.pid})`);
+    if (st.running && st.healthy) {
+      log(`modded UI running (pid ${st.pid}, ${st.loaded}/${st.expected} modules, ${st.frames} frames)`);
       return st;
     }
   }
-  throw new Error(`the flat session did not start within ${timeoutMs} ms (see ${FLAT_STATE_DIR}/boot.log and ui.log)`);
+  throw new Error(`the flat session did not become healthy within ${timeoutMs} ms (see ${FLAT_STATE_DIR}/boot.log, ui.log and ${HEALTH_PATH})`);
 }
 
 /** Stop the modded UI through the launcher's stop file and wait for its pid to disappear. */

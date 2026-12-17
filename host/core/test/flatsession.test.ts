@@ -35,6 +35,7 @@ function fakeDevice() {
     if (cmd.includes("tg_boot.sh")) {
       procPids.add(42);
       files.set("/data/local/tmp/tg/ui.pid", "42\n");
+      files.set("/data/tinkerglass/run/health", "pid=42 loaded=3 expected=3 frames=12 t=2\n");
     }
   };
   return { dev, runService };
@@ -43,9 +44,9 @@ function fakeDevice() {
 test("startFlatSession launches through dji_services, polls pid and stops via stop file", async () => {
   const fw = firmwareInfo("01.00.0900", "zv300");
   const { dev, runService } = fakeDevice();
-  assert.deepEqual(await flatSessionStatus(dev), { running: false, pid: null });
+  assert.equal((await flatSessionStatus(dev)).running, false);
   const st = await startFlatSession(dev, fw, runService, { pollMs: 1, timeoutMs: 200 });
-  assert.deepEqual(st, { running: true, pid: 42 });
+  assert.deepEqual(st, { running: true, pid: 42, loaded: 3, expected: 3, frames: 12, healthy: true });
   assert.ok(dev.commands.some((c) => c.includes("SVC /system/bin/sh /vendor/tg_boot.sh")));
   // already running: does not launch twice
   const before = dev.commands.filter((c) => c.startsWith("SVC ")).length;
@@ -53,7 +54,7 @@ test("startFlatSession launches through dji_services, polls pid and stops via st
   assert.equal(dev.commands.filter((c) => c.startsWith("SVC ")).length, before);
   // stop through the stop file
   assert.equal(await stopFlatSession(dev, { pollMs: 1, timeoutMs: 200 }), true);
-  assert.deepEqual(await flatSessionStatus(dev), { running: false, pid: null });
+  assert.equal((await flatSessionStatus(dev)).running, false);
   assert.ok(dev.commands.some((c) => c.startsWith("touch '/data/local/tmp/tg/stop'")));
   assert.equal(await stopFlatSession(dev, { pollMs: 1, timeoutMs: 50 }), false);
   await setFlatBootDisabled(dev, true);

@@ -28,20 +28,26 @@ sleep 3
 [ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
 
 P=""
+N=0
 while read -r tag dest src; do
     case "$tag" in
-        preload) [ -f "$dest" ] && P="${P:+$P:}$dest" ;;
+        preload)
+            if [ -f "$dest" ]; then
+                P="${P:+$P:}$dest"
+                [ "$dest" = "/vendor/tg_loader.so" ] || N=$((N + 1))
+            fi
+            ;;
     esac
 done < "$INDEX"
 [ -n "$P" ] || { log "no preloads in flat.index, stay stock"; exit 0; }
-log "preloads: $P"
+log "preloads ($N modules): $P"
 
 export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_STORAGE=/storage ANDROID_ASSETS=/system/app
 export EXTERNAL_STORAGE=/sdcard ASEC_MOUNTPOINT=/mnt/asec DOWNLOAD_CACHE=/data/cache ANDROID_BOOTLOGO=1
 setprop dji.glasses_service 0
 for i in 1 2 3 4 5 6 7 8 9 10; do pidof dji_glasses >/dev/null || break; pkill -x dji_glasses; sleep 0.5; done
 for i in 1 2 3 4; do pidof dji_glasses >/dev/null || break; pkill -9 -x dji_glasses; sleep 0.5; done
-LD_PRELOAD="$P" TG_DATA_DIR=/data/tinkerglass/current \
+LD_PRELOAD="$P" TG_EXPECT=$N TG_DATA_DIR=/data/tinkerglass/current \
     /system/bin/dji_glasses -g -f > $S/ui.log 2>&1 < /dev/null &
 UI=$!
 echo $UI > $S/ui.pid

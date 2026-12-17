@@ -238,19 +238,24 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
       } else if (!a.json) out(lines.join("\n"));
       if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
         throw new Error("installed set changed before installation");
-      const result = await install(dev, prepared.bundle, {
-        mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
-        bootStart: bootStart && !temporary,
-      }, {
-        firmware, target: temporary ? "ram" : "vendor", log: progress(a, out), client: `tg marketplace ${platform.meta.version}`,
-        preflight: async () => {
-          if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
-            throw new Error("installed set changed before installation");
-          if (!!(await status(dev))?.armed !== bootStart)
-            throw new Error("boot start changed before installation");
-        },
-        ...(temporary ? {} : { usbSwitch: { reconnect: () => connectDevice(serial(a)) } }),
-      });
+      const flat = await openFlatRunner(firmware, progress(a, out), serial(a));
+      let result;
+      try {
+        result = await install(dev, prepared.bundle, {
+          mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
+          bootStart: bootStart && !temporary,
+        }, {
+          firmware, target: temporary ? "ram" : "vendor", log: progress(a, out), client: `tg marketplace ${platform.meta.version}`,
+          runService: flat.runService,
+          preflight: async () => {
+            if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+              throw new Error("installed set changed before installation");
+            if (!!(await status(dev))?.armed !== bootStart)
+              throw new Error("boot start changed before installation");
+          },
+          ...(temporary || firmware.installLayout === "vendor_flat" ? {} : { usbSwitch: { reconnect: () => connectDevice(serial(a)) } }),
+        });
+      } finally { await flat.close(); }
       out(result.ok ? `${result.plan.dir} installed and healthy` : `failed: ${result.error}${result.rolledBack ? " (rolled back)" : ""}`, {
         ok: result.ok, dir: result.plan.dir, rolledBack: result.rolledBack, error: result.error, suspect: result.suspect,
       });

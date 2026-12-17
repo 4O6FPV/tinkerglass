@@ -11,12 +11,14 @@ export interface FirmwareWarning {
 export function firmwareWarning(fw: FirmwareInfo | null, connected: boolean, enforcing: string | null = null): FirmwareWarning | null {
   if (connected && enforcing) return { title: "SELinux stays enforcing", body: `${enforcing}.` };
   if (!connected || !fw || fw.status === "supported") return null;
+  const flat = fw.installLayout === "vendor_flat"
+    ? " This firmware installs through the flat /vendor backend under SELinux enforcing (boot launcher, dji_services); it is experimental and needs the USB data channel." : "";
   return {
     title: fw.version ? `Untested firmware ${fw.version}` : "Unknown firmware",
-    body: fw.latest
+    body: (fw.latest
       ? `tinkerglass is tested on firmware ${fw.latest} only. Mods may crash the goggles' menu (it comes back by itself) ` +
         `or not work at all. Updating the goggles to ${fw.latest} with DJI Fly is the safe choice.`
       : `tinkerglass has no tested firmware on ${fw.platform} yet. Mods may crash the goggles' menu (it comes back by itself) ` +
-        `or not work at all.`,
+        `or not work at all.`) + flat,
   };
 }

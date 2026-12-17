@@ -119,6 +119,7 @@ test("installFlat writes data files, pushes flat /vendor libs and installs the g
   assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, patched);
   assert.deepEqual(dev.files.get("/data/tinkerglass/orig/gps.default.so")!.data, stock);
   assert.ok(dev.commands.some((c) => c.startsWith("umask 022; mkdir -p ") && c.includes("/data/tinkerglass/current")));
+  assert.ok(dev.commands.some((c) => c.includes("/data/tinkerglass/run") && c.includes("/data/tinkerglass/config")));
   assert.ok(dev.commands.includes("mount -o remount,ro /vendor"));
   assert.equal(logs.some((l) => l.includes("verified")), true);
 });
