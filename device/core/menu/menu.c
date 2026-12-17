@@ -154,7 +154,8 @@ static int add_menu_line(char *line) {
     int nf = 0;
     /* strsep keeps empty fields (subtitle/icon may be empty) */
     while (nf < 7 && (field[nf] = strsep(&p, "\t"))) nf++;
-    if (nf < 7 || !field[0][0] || !field[2][0] || !field[5][0] || strstr(field[5], "..")) {
+    if (nf < 7 || !field[0][0] || !field[2][0] || !field[5][0] || strstr(field[5], "..") ||
+        (field[5][0] == '/' && strncmp(field[5], "/vendor/tg_", 11))) {
         if (line[0]) TG_LOG(H, TG_WARN, "menu: bad line skipped");
         return 0;
     }
@@ -164,7 +165,8 @@ static int add_menu_line(char *line) {
     snprintf(s->label, sizeof s->label, "%s", field[2]);
     snprintf(s->subtitle, sizeof s->subtitle, "%s", field[3]);
     if (field[4][0]) snprintf(s->icon, sizeof s->icon, "%s/%s", tgc_current_dir(), field[4]);
-    snprintf(s->run, sizeof s->run, "%s/%s", tgc_current_dir(), field[5]);
+    if (field[5][0] == '/') snprintf(s->run, sizeof s->run, "%s", field[5]);   /* flat /vendor exec (N3) */
+    else snprintf(s->run, sizeof s->run, "%s/%s", tgc_current_dir(), field[5]);
     /* mod id: the part of the entry id before the last '.' */
     snprintf(s->mod, sizeof s->mod, "%s", field[0]);
     char *dot = strrchr(s->mod, '.');
@@ -212,7 +214,8 @@ static void build_app_env(void) {
     if (!g_app_env) return;
     int k = 0;
     for (int i = 0; i < n; i++)
-        if (strncmp(environ[i], "LD_PRELOAD=", 11) && strncmp(environ[i], "TG_", 3)) g_app_env[k++] = environ[i];
+        if (strncmp(environ[i], "LD_PRELOAD=", 11) &&
+            (strncmp(environ[i], "TG_", 3) || !strncmp(environ[i], "TG_CURRENT_DIR=", 15))) g_app_env[k++] = environ[i];
 }
 
 /* by: "menu" for a tap, "request" for a launch request; the app reads it as TG_LAUNCHED_BY */
@@ -374,18 +377,20 @@ static void *make_icon(int w, int h, const unsigned char *src) {
 
 /* A copy of the menu data's vtable whose item count is 0, used while the stock Reload runs
  * (see MxBindableAbstractMenu_Reload): it clears the list and adds nothing. */
+static void *g_main_vmt;   /* N3 stock sidebar (DuThemedControlsMainMenu) */
 static void *g_fake_vmt[64];
 static int zero_count(void *o) { (void)o; return 0; }
 
 /* add_stock: DJI's own entries go in after ours (the stock Reload was run without them). */
-static void inject(void *self, void *menudata, int add_stock) {
+static void inject(void *self, void *menudata, int add_stock, int main_menu) {
     if (!g_nslots || !g_add_item || !g_new_str) return;
     void **md_vmt = *(void ***)menudata;
     int (*get_count)(void *) = (int (*)(void *))md_vmt[11];
     void *(*get_item)(void *, int) = (void *(*)(void *, int))md_vmt[12];
     int cnt = get_count(menudata);
     if (cnt < 1) return;
-    unsigned long *tmpl = get_item(menudata, cnt - 1);
+    /* Main menu (N3 sidebar): clone the first stock row; More menu: the last one (Wireless Streaming). */
+    unsigned long *tmpl = get_item(menudata, main_menu ? 0 : cnt - 1);
     if (!tmpl) return;
     void *item0 = get_item(menudata, 0);
     void *stock_bmp = item0 ? (void *)((unsigned long *)item0)[5] : NULL;
@@ -424,6 +429,12 @@ static void inject(void *self, void *menudata, int add_stock) {
         }
     if (g_set_noi) g_set_noi(self, 0);
     if (g_postreload) g_postreload(self);
+    static int logged_main, logged_more;
+    if (main_menu ? !logged_main : !logged_more) {
+        if (main_menu) logged_main = 1; else logged_more = 1;
+        TG_LOG(H, TG_INFO, "menu: injected %d core entr%s into %s (%d stock item%s)", g_nslots,
+               g_nslots == 1 ? "y" : "ies", main_menu ? "the main sidebar" : "the More menu", cnt, cnt == 1 ? "" : "s");
+    }
 }
 
 __attribute__((visibility("default")))
@@ -434,6 +445,7 @@ void MxBindableAbstractMenu_Reload(void *self);
 static void resolve_ew(void) {
     if (!g_orig_reload) g_orig_reload = (reload_fn)tg_sym_next("MxBindableAbstractMenu_Reload", (const void *)MxBindableAbstractMenu_Reload);
     if (!g_more_menu_vmt) g_more_menu_vmt = tg_sym("__vmt_DuThemedControlsMoreMenu");
+    if (!g_main_vmt) g_main_vmt = tg_sym("__vmt_DuThemedControlsMainMenu");
     if (!g_add_item) g_add_item = (add_item_fn)tg_sym("MxBindableAbstractMenu_AddItemFromData");
     if (!g_postreload) g_postreload = (postreload_fn)tg_sym("MxBindableAbstractMenu_Postreload");
     if (!g_set_noi) g_set_noi = (set_noi_fn)tg_sym("CoreVerticalList_OnSetNoOfItems");
@@ -447,9 +459,14 @@ static void resolve_ew(void) {
 
 __attribute__((visibility("default")))
 void MxBindableAbstractMenu_Reload(void *self) {
-    if (!g_orig_reload || !g_more_menu_vmt) resolve_ew();
+    if (!g_orig_reload || !g_more_menu_vmt || !g_main_vmt) resolve_ew();
     if (!g_orig_reload) return;
-    if (!g_more_menu_vmt || *(void **)self != g_more_menu_vmt) { g_orig_reload(self); return; }
+    /* On N3 the visible goggles menu is the main sidebar (DuThemedControlsMainMenu); the More
+     * menu is only reachable in some contexts. Inject into both on zv300. */
+    void *vmt = *(void **)self;
+    int is_more = vmt == g_more_menu_vmt, is_main = g_main_vmt && vmt == g_main_vmt &&
+        !strcmp(TG_PLATFORM, "zv300");
+    if (!is_more && !is_main) { g_orig_reload(self); return; }
     void *menudata = (void *)((unsigned long *)self)[73];
     if (menudata && g_nslots && g_add_item && g_new_str) {
         /* Our entries go above DJI's (Wireless Streaming comes last). The stock Reload clears
@@ -462,11 +479,11 @@ void MxBindableAbstractMenu_Reload(void *self) {
         g_orig_reload(self);
         *(void ***)menudata = real;
         void *now = (void *)((unsigned long *)self)[73];
-        if (now) inject(self, now, now == menudata);
+        if (now) inject(self, now, now == menudata, is_main);
         return;
     }
     g_orig_reload(self);
-    if (menudata) inject(self, menudata, 0);
+    if (menudata) inject(self, menudata, 0, is_main);
 }
 
 __attribute__((visibility("default")))

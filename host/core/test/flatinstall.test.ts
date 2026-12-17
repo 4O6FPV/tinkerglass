@@ -36,7 +36,8 @@ async function fixture() {
   const core = (id: string): Manifest => validateManifest({ schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } } });
   const meta: BundleMeta = {
     schema: 2, name: "tinkerglass", version: "0.1.0", sdk: device.sdk,
-    runtime: { files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib")] },
+    runtime: { files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
+      await entry("lib/b.so", "bso", "lib"), await entry("boot.sh", "#!/system/bin/sh\n", "exec", "0755")] },
     mods: [
       { manifest: core("core.menu"), files: [await entry("core/menu.so", "menu", "lib")] },
       { manifest: core("core.display"), files: [await entry("core/display.so", "display", "lib")] },
@@ -112,9 +113,11 @@ test("installFlat writes data files, pushes flat /vendor libs and installs the g
   const res = await installFlat(dev, bundle, { mods: ["analog"], bootStart: false }, fw, svc, { log: (s) => logs.push(s) });
   assert.equal(res.gpsPatched, true);
   assert.deepEqual([...dev.files.keys()].filter((k) => k.startsWith("/vendor/")).sort(),
-    ["/vendor/lib64/gps.default.so", "/vendor/tg_analog.so", "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so"]);
+    ["/vendor/b.so", "/vendor/lib64/gps.default.so", "/vendor/tg_analog.so", "/vendor/tg_boot.sh",
+     "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
   assert.equal(dev.files.get("/vendor/tg_loader.so")!.mode, "0644");
-  assert.ok(dev.files.has("/data/tinkerglass/current/bin/tgd"));
+  assert.equal(dev.files.get("/vendor/tg_tgd")!.mode, "0755");
+  assert.ok(dev.files.has("/data/tinkerglass/current/flat.index"));
   assert.ok(dev.files.has("/data/tinkerglass/current/flat.index"));
   assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, patched);
   assert.deepEqual(dev.files.get("/data/tinkerglass/orig/gps.default.so")!.data, stock);
@@ -156,7 +159,8 @@ test("uninstallFlat removes the flat vendor files and restores stock gps.default
   await installFlat(dev, bundle, { mods: ["analog"], bootStart: false }, fw, svc, { bootHook: true });
   const res = await uninstallFlat(dev, fw, svc);
   assert.equal(res.gpsRestored, true);
-  assert.deepEqual(res.removed.sort(), ["/vendor/tg_analog.so", "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so"]);
+  assert.deepEqual(res.removed.sort(), ["/vendor/b.so", "/vendor/tg_analog.so", "/vendor/tg_boot.sh", "/vendor/tg_core_display.so",
+    "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
   assert.deepEqual([...dev.files.keys()].filter((k) => k.startsWith("/vendor/")), ["/vendor/lib64/gps.default.so"]);
   assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);
   assert.ok(dev.commands.includes("mount -o remount,ro /vendor"));

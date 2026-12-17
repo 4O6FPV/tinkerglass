@@ -29,7 +29,7 @@ char *tgc_path(char *out, size_t n, const char *abs) {
 const char *tgc_current_dir(void) {
     static const char *dir;
     if (!dir) {
-        const char *env = getenv("TG_DATA_DIR");
+        const char *env = getenv("TG_CURRENT_DIR");
         dir = env && *env ? env : TG_PATH_CURRENT;
     }
     return dir;

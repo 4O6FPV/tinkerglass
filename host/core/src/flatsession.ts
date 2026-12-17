@@ -39,8 +39,15 @@ export async function flatSessionStatus(dev: Device): Promise<FlatSessionStatus>
   const r = await dev.sh(`cat ${shq(`${FLAT_STATE_DIR}/ui.pid`)} 2>/dev/null`);
   const pid = Number.parseInt(r.out.trim(), 10);
   if (!Number.isInteger(pid) || pid <= 0) return empty;
-  const alive = await dev.sh(`test -d /proc/${pid}`);
-  if (alive.code !== 0) return empty;
+  let alive = (await dev.sh(`test -d /proc/${pid}`)).code === 0;
+  if (!alive) {
+    // Enforcing N3: the su shell cannot read /proc of dji_services processes, but the
+    // launcher (same domain as the UI) writes ui.pid when it starts it and removes it
+    // when it exits, so the matching file is the liveness signal there.
+    const again = await dev.sh(`cat ${shq(`${FLAT_STATE_DIR}/ui.pid`)} 2>/dev/null`);
+    alive = Number.parseInt(again.out.trim(), 10) === pid;
+  }
+  if (!alive) return empty;
   let loaded: number | null = null, expected: number | null = null, frames: number | null = null;
   const h = await dev.sh(`cat ${shq(HEALTH_PATH)} 2>/dev/null`);
   if (h.code === 0 && h.out.trim()) {
@@ -65,7 +72,7 @@ export async function startFlatSession(
   const timeoutMs = opts.timeoutMs ?? 20000;
   const pollMs = opts.pollMs ?? 250;
   let st = await flatSessionStatus(dev);
-  if (st.running) return st;
+  if (st.running && st.healthy) return st;
   log("starting the mods through /vendor/tg_boot.sh…");
   const cmd = `/system/bin/sh ${cfg.boot_script} </dev/null >/dev/null 2>&1 &`;
   await runService(cmd);
@@ -168,7 +175,7 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
     last_crash: lastCrash,
     session: {
       running: session.running,
-      info: session.running ? `pid=${session.pid} loaded=${session.loaded}/${session.expected} frames=${session.frames}` : null,
+      info: session.running ? `pid=${session.pid} loaded=${session.loaded}/${session.expected} frames=${session.frames} healthy=${session.healthy ? 1 : 0}` : null,
       health: session.healthy ? "ok" : null,
     },
     stock_ui: "",

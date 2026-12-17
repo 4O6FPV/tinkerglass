@@ -24,7 +24,7 @@ function fakeDevice() {
       if (touch) { files.set(touch[2], ""); return { out: "", code: 0 }; }
       const rm = /^rm -f '([^']+)'$/.exec(cmd);
       if (rm) { files.delete(rm[1]); return { out: "", code: 0 }; }
-      if (/^touch '([^']+)'$/.test(cmd)) { files.set("/data/local/tmp/tg/stop", ""); if (procPids.has(42)) procPids.delete(42); return { out: "", code: 0 }; }
+      if (/^touch '([^']+)'$/.test(cmd)) { files.set("/data/local/tmp/tg/stop", ""); if (procPids.has(42)) procPids.delete(42); files.delete("/data/local/tmp/tg/ui.pid"); return { out: "", code: 0 }; }
       return { out: "", code: 0 };
     },
     async push() {},
@@ -130,7 +130,8 @@ test("makeUsbBlackboxLink sends the frame and returns reply bytes", async () => 
     },
     async transferIn(ep: number) {
       assert.equal(ep, 5);
-      return { data: { buffer: frame([n3.target, n3.sender, seqSeen & 0xff, seqSeen >> 8, 0x40, n3.cmd_set, n3.cmd_id, 0x00]).buffer as ArrayBuffer, byteOffset: 0, byteLength: 13 } };
+      const f = frame([n3.target, n3.sender, seqSeen & 0xff, seqSeen >> 8, 0x40, n3.cmd_set, n3.cmd_id, 0x00]);
+      return { data: { buffer: f.buffer as ArrayBuffer, byteOffset: 0, byteLength: f.byteLength } };
     },
   };
   const link = makeUsbBlackboxLink(usb, 4, 5, 5);
@@ -138,6 +139,22 @@ test("makeUsbBlackboxLink sends the frame and returns reply bytes", async () => 
   await run("echo hi");
   assert.equal(sent.length, 1);
   assert.equal(parseDumlFrames(sent[0])[0].cmdSet, n3.cmd_set);
+});
+
+test("makeUsbBlackboxLink keeps a slow reply (later than readMs) and does not lose it", async () => {
+  const n3 = firmwareInfo("01.00.0900", "zv300").n3Adb!;
+  let seqSeen = 0;
+  const usb = {
+    async transferOut(_ep: number, data: Uint8Array) { seqSeen = parseDumlFrames(data)[0].seq; return {}; },
+    async transferIn(_ep: number) {
+      await new Promise((r) => setTimeout(r, 60));    // slower than readMs (5): the old race dropped it
+      const f = frame([n3.target, n3.sender, seqSeen & 0xff, seqSeen >> 8, 0x40, n3.cmd_set, n3.cmd_id, 0x00]);
+      return { data: { buffer: f.buffer as ArrayBuffer, byteOffset: 0, byteLength: f.byteLength } };
+    },
+  };
+  const link = makeUsbBlackboxLink(usb, 4, 5, 5);
+  const run = makeBlackboxServiceRunner(n3, link, { sleep: async () => {} , timeoutMs: 1000 });
+  await run("cp a b");
 });
 
 test("flat boot/session control functions use the flat backend", async () => {

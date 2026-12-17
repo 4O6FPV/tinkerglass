@@ -507,7 +507,7 @@ device-native mod code runs with device privileges.
   `action` is a button that starts the program; `hidden` is not listed (for launch requests from
   `tg` or the app).
 - Menu entries start `mods/<id>/bin/<run>` with fork/exec (no shell), in their own session,
-  without `LD_PRELOAD`, with `TG_MOD_ID`, `TG_RUN_DIR`, `TG_DATA_DIR`, `TG_CONFIG_FILE` and
+  without `LD_PRELOAD`, with `TG_MOD_ID`, `TG_RUN_DIR`, `TG_DATA_DIR`, `TG_CURRENT_DIR`, `TG_CONFIG_FILE` and
   `TG_RUN_ROOT` set, and `TG_LAUNCHED_BY`: `menu` for a press on the goggles (a tap in the More
   menu, or a row on a mod's page in the console), `request` for any other launch request (`tg dev open`, the
   control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.

@@ -46,16 +46,31 @@ export function vendorExistingPath(dest: string): string {
 export const STAGE_NAME = ".tg_p";
 export const VENDOR_TMP = "/vendor/.tg_tmp";
 
+/** 32-bit FNV-1a, 8 hex chars (keeps the blackbox command well under 254 bytes). */
+function shortHash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+
 /** Path of the staged copy on /data and the temporary name in /vendor used for the rename. */
 export function stagePaths(stageDir: string, dest: string, existing = false): { stage: string; tmp: string } {
   if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
   return { stage: `${stageDir}/${STAGE_NAME}`, tmp: VENDOR_TMP };
 }
 
-/** The dji_services shell line that installs the staged bytes as `dest` (cp -> sync -> mv -> chmod -> sync -> rm stage). */
-export function serviceInstallCommand(stage: string, dest: string, mode: string, existing = false): string {
+/** Per-destination stage/tmp paths: safe when a command is retransmitted (N3 executes each
+ *  blackbox command twice) or retried, because no two files share a stage or tmp name. */
+export function uniqueStagePaths(stageDir: string, dest: string, existing = false): { stage: string; tmp: string } {
   if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
-  return `cp ${shq(stage)} ${shq(VENDOR_TMP)} && sync && mv ${shq(VENDOR_TMP)} ${shq(dest)} && chmod ${mode} ${shq(dest)} && sync && rm -f ${shq(stage)}`;
+  const h = shortHash(dest);
+  return { stage: `${stageDir}/.tg_${h}`, tmp: `/vendor/.tg_${h}` };
+}
+
+/** The dji_services shell line that installs the staged bytes as `dest` (cp -> sync -> mv -> chmod -> sync -> rm stage). */
+export function serviceInstallCommand(stage: string, dest: string, mode: string, existing = false, tmp = VENDOR_TMP): string {
+  if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
+  return `cp ${shq(stage)} ${shq(tmp)} && sync && mv ${shq(tmp)} ${shq(dest)} && chmod ${mode} ${shq(dest)} && sync && rm -f ${shq(stage)}`;
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -64,13 +79,15 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
-/** Mount options of /vendor from `mount` / /proc/mounts output (toybox "(rw,seclabel)" or mounts "rw,seclabel"). */
+/** Mount options of /vendor from `mount` ("dev on /vendor type ext4 (rw,seclabel)") or /proc/mounts ("dev /vendor ext4 rw,..."). */
 function vendorOptions(mountOut: string): string | null {
   const line = mountOut.split("\n").find((l) => / \/vendor /.test(l));
   if (!line) return null;
-  const rest = line.slice(line.indexOf(" /vendor ") + " /vendor ".length);
-  const sp = rest.indexOf(" ");
-  return (sp < 0 ? rest : rest.slice(sp + 1)).replace(/^\(/, "").replace(/\)$/, "");
+  const lp = line.lastIndexOf("(");
+  const rp = line.lastIndexOf(")");
+  if (lp > 0 && rp > lp) return line.slice(lp + 1, rp);
+  const fields = line.trim().split(/\s+/);
+  return fields[3] ?? null;
 }
 
 /** Length in bytes of the dji_blackbox client string for a service command (the channel's 1-byte cap). */
@@ -128,12 +145,12 @@ export async function pushVendorFiles(
   let failed: unknown;
   try {
     for (const f of files) {
-      const { stage } = stagePaths(cfg.stage_dir, f.dest, existing);
+      const { stage, tmp } = uniqueStagePaths(cfg.stage_dir, f.dest, existing);
       const mode = f.mode ?? "0644";
       log(`staging ${f.dest} (${f.data.length} B) at ${stage}`);
       await dev.push(stage, f.data, 0o644);
       log(`dji_services: installing ${f.dest}`);
-      const scmd = serviceInstallCommand(stage, f.dest, mode, existing);
+      const scmd = serviceInstallCommand(stage, f.dest, mode, existing, tmp);
       if (!serviceCommandFits(scmd, fw.n3Adb))
         throw new Error(`service command for ${f.dest} exceeds the ${fw.n3Adb.max_client_bytes}-byte blackbox limit (${serviceCommandBytes(scmd, fw.n3Adb)} B)`);
       try {

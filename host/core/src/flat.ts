@@ -2,8 +2,10 @@
 // preload libraries and the boot launcher live as flat files in /vendor (existing files only, no new
 // dirs), everything else under /data/tinkerglass/current. Pure (no device access). See docs/t1-enforcing.md.
 import { sha256Hex } from "./bundle.ts";
-import type { FlatInstallConfig, FirmwareInfo } from "./contract.ts";
+import { device, type FlatInstallConfig, type FirmwareInfo } from "./contract.ts";
 import type { Plan } from "./plan.ts";
+import { dirName } from "./mod/manifest.ts";
+import { flatVendorPath } from "./vendorpush.ts";
 
 const VENDOR_ROOT = "/vendor/";
 
@@ -29,6 +31,8 @@ export interface FlatPlan {
   /** manifest written to <data_current>/flat.index */
   index: string;
   mods: Plan["mods"];
+  /** per-mod dir names under <run>/ and <data>/ (tgd creates these on versioned installs) */
+  modDirs: string[];
   warnings: string[];
   bootStart: boolean;
   /** files written by the two-domain push (kind === "vendor") */
@@ -58,6 +62,34 @@ export function flatLibName(path: string, cfg: Pick<FlatInstallConfig, "vendor_p
   return `${cfg.vendor_prefix}${stem}.so`;
 }
 
+/** Flat name in /vendor for an executable under core/bin or mods/<id>/bin. Enforcing N3:
+ *  dji_services may only execute vendor_file files, not binaries under /data (system_data_file). */
+export function flatBinName(path: string, cfg: Pick<FlatInstallConfig, "vendor_prefix">): string | null {
+  const safe = (s: string) => s.replace(/[^A-Za-z0-9_]/g, "_");
+  const core = /^core\/bin\/([A-Za-z0-9_.-]+)$/.exec(path);
+  if (core) return `${cfg.vendor_prefix}${safe(core[1])}`;
+  const rt = /^bin\/([A-Za-z0-9_.-]+)$/.exec(path);
+  if (rt) return `${cfg.vendor_prefix}${safe(rt[1])}`;
+  const mod = /^mods\/([A-Za-z0-9_.-]+)\/bin\/([A-Za-z0-9_.-]+)$/.exec(path);
+  if (mod) return `${cfg.vendor_prefix}${safe(mod[1])}_${safe(mod[2])}`;
+  return null;
+}
+
+/** menu file runs whose program moved to flat /vendor become absolute /vendor/... paths. */
+function rewriteMenuRuns(data: Uint8Array, vendorBySrc: Map<string, string>): Uint8Array {
+  const text = new TextDecoder().decode(data);
+  const out = text.split("\n").map((line) => {
+    if (!line) return line;
+    const f = line.split("\t");
+    if (f.length >= 7) {
+      const v = vendorBySrc.get(f[5]);
+      if (v) f[5] = v;
+    }
+    return f.join("\t");
+  }).join("\n");
+  return new TextEncoder().encode(out);
+}
+
 /** Build the flat plan from a normal (versioned) Plan. Requires a firmware with `install_flat`. */
 /** Flat /vendor device path for a non-preload bundle asset: boot starter and boot script. */
 export function flatAssetDest(path: string, cfg: Pick<FlatInstallConfig, "boot_so" | "boot_script">): string | null {
@@ -72,6 +104,10 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
     throw new Error(`${fw.platform} firmware ${fw.version ?? "unknown"} does not use the flat /vendor layout`);
   if (!cfg.vendor_prefix.startsWith("/vendor/") || cfg.vendor_prefix.slice("/vendor/".length).includes("/"))
     throw new Error(`flat vendor_prefix must name files directly in /vendor: ${cfg.vendor_prefix}`);
+  for (const need of ["lib/b.so", "boot.sh"]) {
+    if (!plan.files.some((f) => f.path === need))
+      throw new Error(`flat /vendor plan needs ${need} in the bundle; build with --platform=${fw.platform} (a zv902 bundle has no N3 boot assets)`);
+  }
   const preloadSrc = preloadPaths(plan.index);
   if (preloadSrc[0] !== "lib/loader.so") throw new Error("plan index does not start its preload list with lib/loader.so");
   const preload = preloadSrc.map((src) => ({ src, dest: flatLibName(src, cfg) }));
@@ -94,11 +130,28 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
     seen.set(adest, f.path);
     vendorBySrc.set(f.path, adest);
   }
+  // Executables too: dji_services (the UI's domain) cannot execute system_data_file under
+  // /data, only vendor_file flat in /vendor.
+  for (const f of plan.files) {
+    if (f.entry.label !== "exec" || vendorBySrc.has(f.path)) continue;
+    const bdest = flatBinName(f.path, cfg);
+    if (!bdest) throw new Error(`flat /vendor plan has no flat name for executable ${f.path}`);
+    flatVendorPath(bdest);
+    const other = seen.get(bdest);
+    if (other) throw new Error(`flat /vendor name collision: ${bdest} (${other} and ${f.path})`);
+    seen.set(bdest, f.path);
+    vendorBySrc.set(f.path, bdest);
+  }
   const files: FlatStageFile[] = [];
   for (const f of plan.files) {
     const vdest = vendorBySrc.get(f.path);
     const dest = vdest ?? `${cfg.data_current}/${f.path}`;
-    files.push({ path: f.path, dest, data: f.data, mode: f.entry.mode, sha256: f.entry.sha256, kind: vdest ? "vendor" : "data" });
+    let data = f.data, sha256 = f.entry.sha256;
+    if (!vdest && f.path === device.files.menu) {
+      data = rewriteMenuRuns(f.data, vendorBySrc);
+      sha256 = await sha256Hex(data);
+    }
+    files.push({ path: f.path, dest, data, mode: f.entry.mode, sha256, kind: vdest ? "vendor" : "data" });
   }
   for (const p of preload) {
     if (!plan.files.some((f) => f.path === p.src)) throw new Error(`plan has no file for preload ${p.src}`);
@@ -113,7 +166,8 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
   const text = new TextDecoder().decode(index);
   return {
     version: plan.version, id: plan.id, dir: cfg.data_current, files, preload,
-    index: text, mods: plan.mods, warnings: plan.warnings, bootStart: plan.bootStart,
+    index: text, mods: plan.mods, modDirs: plan.mods.map((m) => dirName(m.manifest.id)),
+    warnings: plan.warnings, bootStart: plan.bootStart,
     vendor: files.filter((f) => f.kind === "vendor"),
     data: files.filter((f) => f.kind === "data"),
   };
@@ -124,6 +178,7 @@ function flatIndex(plan: Plan, cfg: FlatInstallConfig, files: FlatStageFile[], p
     `data ${cfg.data_current}`, `boot_so ${cfg.boot_so}`, `boot_script ${cfg.boot_script}`, `gps_lib ${cfg.gps_lib}`];
   for (const f of files) lines.push(`file ${f.kind} ${f.dest} ${f.mode} ${f.sha256} ${f.data.length}`);
   for (const p of preload) lines.push(`preload ${p.dest} ${p.src}`);
-  for (const m of plan.mods) lines.push(`mod ${m.manifest.id} ${m.manifest.version}`);
+  for (const m of plan.mods) lines.push(`mod ${m.manifest.id} ${m.manifest.version} ${m.manifest.id.startsWith("core.") ? "core" : "mod"}`);
+  for (const m of plan.mods) lines.push(`dir ${dirName(m.manifest.id)}`);
   return lines.join("\n") + "\n";
 }

@@ -46,6 +46,10 @@ export async function installFlat(
   // 1. data files under data_current as su (adb push into /data)
   const dirs = new Set<string>();
   for (const k of device.tree.data_dirs) dirs.add(device.paths[k as keyof typeof device.paths]);
+  for (const k of device.tree.mod_dirs) {
+    const base = device.paths[k as keyof typeof device.paths];
+    for (const d of flat.modDirs) dirs.add(`${base}/${d}`);
+  }
   for (const f of flat.data) dirs.add(f.dest.replace(/\/[^/]+$/, ""));
   log(`creating data directories under ${cfg.data_current}…`);
   await shOk(dev, `umask 022; mkdir -p ${[...dirs].map(shq).join(" ")}`);

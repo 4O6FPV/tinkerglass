@@ -106,22 +106,25 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
  *  collect reply bytes until timeout or a short quiet gap after the first data. */
 export function makeUsbBlackboxLink(dev: UsbLike, epOut: number, epIn: number, readMs = 150): BlackboxLink {
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+  const TIMER = Symbol("timer");
   return {
     async exchange(frame: Uint8Array, timeoutMs: number): Promise<Uint8Array | null> {
       await dev.transferOut(epOut, frame);
       const deadline = Date.now() + timeoutMs;
       const chunks: Uint8Array[] = [];
+      // Keep one read pending across the poll slices: racing a fresh transfer per slice and
+      // dropping it loses a reply that arrives after the slice (N3 commands with `sync` take
+      // longer than readMs; the data is consumed by the abandoned transfer and never seen).
+      let pending: Promise<{ data?: { buffer: ArrayBufferLike; byteOffset: number; byteLength: number } | null } | null> | null = null;
       while (Date.now() < deadline) {
+        if (!pending) pending = dev.transferIn(epIn, 1024).catch(() => null);
         const wait = Math.min(readMs, Math.max(1, deadline - Date.now()));
-        const pending = dev.transferIn(epIn, 1024).catch(() => null);
-        const r = await Promise.race([pending, sleep(wait).then(() => null)]);
+        const r = await Promise.race([pending, sleep(wait).then(() => TIMER)]);
+        if (typeof r === "symbol") continue;
+        pending = null;
         if (r?.data?.byteLength) {
           chunks.push(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
-          if (chunks.length >= 8) break;
-          // give a possible second packet a short window
-          const more = await Promise.race([dev.transferIn(epIn, 1024).catch(() => null), sleep(10).then(() => null)]);
-          if (!more?.data?.byteLength) break;
-          chunks.push(new Uint8Array(more.data.buffer.slice(more.data.byteOffset, more.data.byteOffset + more.data.byteLength)));
+          // one reply frame per exchange; do not start an extra read that could eat the next reply
           break;
         }
       }

@@ -12,6 +12,23 @@ log "start ctx=$(cat /proc/self/attr/current 2>/dev/null)"
 [ "$(cat /sys/devices/platform/soc/soc:bootmode/bootmode 2>/dev/null)" = "1" ] && { log "charger mode, skip"; exit 0; }
 [ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
 
+# One launcher at a time. The blackbox RCE executes each command twice (DUML retransmit)
+# and service retries can resend it; without this lock two launchers wait for the stock
+# UI together and both start dji_glasses.
+LOCK=$S/launch.lock
+take_lock() {
+    mkdir -p $S 2>/dev/null
+    if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; return 0; fi
+    lp=$(cat "$LOCK/pid" 2>/dev/null)
+    if [ -z "$lp" ]; then sleep 1; lp=$(cat "$LOCK/pid" 2>/dev/null); fi
+    if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then return 1; fi
+    rm -rf "$LOCK" 2>/dev/null
+    if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; return 0; fi
+    return 1
+}
+take_lock || { log "another launcher holds $LOCK, exit"; exit 0; }
+trap 'rm -rf "$LOCK" 2>/dev/null' 0
+
 INDEX=/data/tinkerglass/current/flat.index
 [ -f "$INDEX" ] || { log "no flat.index, stay stock"; exit 0; }
 if [ -f $S/ui.pid ] && kill -0 "$(cat $S/ui.pid 2>/dev/null)" 2>/dev/null; then
@@ -47,7 +64,7 @@ export EXTERNAL_STORAGE=/sdcard ASEC_MOUNTPOINT=/mnt/asec DOWNLOAD_CACHE=/data/c
 setprop dji.glasses_service 0
 for i in 1 2 3 4 5 6 7 8 9 10; do pidof dji_glasses >/dev/null || break; pkill -x dji_glasses; sleep 0.5; done
 for i in 1 2 3 4; do pidof dji_glasses >/dev/null || break; pkill -9 -x dji_glasses; sleep 0.5; done
-LD_PRELOAD="$P" TG_EXPECT=$N TG_DATA_DIR=/data/tinkerglass/current \
+LD_PRELOAD="$P" TG_EXPECT=$N TG_CURRENT_DIR=/data/tinkerglass/current \
     /system/bin/dji_glasses -g -f > $S/ui.log 2>&1 < /dev/null &
 UI=$!
 echo $UI > $S/ui.pid
