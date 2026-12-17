@@ -26,9 +26,11 @@ import {
 import { readLocalModRelease } from "#core/mod/compose.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
-import { stayedEnforcing } from "#core/selinux.ts";
+import { installsEnforcing, stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
-import { enableAdb, UsbClaimError } from "#core/usb.ts";
+import { blackboxLinkOn, enableAdb, UsbClaimError } from "#core/usb.ts";
+import { makeBlackboxServiceRunner } from "#core/n3service.ts";
+import type { ServiceRunner } from "#core/vendorpush.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
@@ -791,9 +793,13 @@ class App {
       this.bootOffRequested = false;
       this.screen = "working";
       const s = this.session();
+      const flat = await this.flatRunner();
       try {
-        const res = await install(this.dev!, bundle, { mods, bootStart: (confirmed?.bootStart ?? !!this.status?.armed) && !opts.ram }, {
+        let res;
+        try {
+        res = await install(this.dev!, bundle, { mods, bootStart: (confirmed?.bootStart ?? !!this.status?.armed) && !opts.ram }, {
           firmware: fw, target: opts.ram ? "ram" : "vendor", log: this.log, replaceNatartos: true,
+          runService: flat.runService,
           preflight: async () => {
             if (confirmed?.localBuild) await this.checkLocalRevision(confirmed);
             if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(this.dev!)))
@@ -821,6 +827,7 @@ class App {
           // the mods run: show the overview while tgd's check finishes in the background
           running: (st) => { this.status = this.bootOffRequested ? { ...st, armed: false } : st; this.finalCheck = true; this.screen = "overview"; },
         });
+        } finally { await flat.close(); }
         this.status = res.status;
         const u = this.progress!.upload;
         if (u.firstAt !== null && u.done > u.firstDone) {
@@ -941,10 +948,21 @@ class App {
     this.noteSelinux(d);
   }
 
-  /** Goggles that stayed enforcing: said once per connection, and in the firmware warning. */
+  /** Goggles that stayed enforcing: said once per connection, and in the firmware warning. Firmware
+   *  with the flat /vendor backend (N3) installs under enforcing, so it is not called uninstallable. */
   private noteSelinux(d: WebAdbDevice) {
-    connection.enforcing = d.permissive ? null : stayedEnforcing(d.firmware);
+    connection.enforcing = d.permissive || installsEnforcing(d.firmware) ? null : stayedEnforcing(d.firmware);
     if (connection.enforcing) this.log(connection.enforcing);
+  }
+
+  /** dji_services blackbox link for the flat /vendor backend: opened for the duration of one operation. */
+  private async flatRunner(): Promise<{ runService?: ServiceRunner; close: () => Promise<void> }> {
+    if (!this.fw || this.fw.installLayout !== "vendor_flat") return { close: async () => {} };
+    if (!this.fw.n3Adb) throw new Error(`${this.fw.platform} has no n3_adb service channel configured`);
+    const usb = this.dev?.usb ?? this.usb;
+    if (!usb) throw new Error("flat /vendor operation needs the goggles' USB device for the dji_services service channel");
+    const h = await blackboxLinkOn(usb, this.log);
+    return { runService: makeBlackboxServiceRunner(this.fw.n3Adb, h.link), close: h.close };
   }
 
   switchUsb = () => this.guard("Switching USB", async () => {
@@ -1006,7 +1024,9 @@ class App {
         d = await maybeEnterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
         if (d !== dev) this.adopt(d as WebAdbDevice);
       }
-      return startSession(d, this.session());
+      const flat = await this.flatRunner();
+      try { return await startSession(d, { ...this.session(), runService: flat.runService }); }
+      finally { await flat.close(); }
     })));
 
   safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.withAdb(async (dev) => {
@@ -1016,7 +1036,9 @@ class App {
   }));
 
   remove = (purge: boolean) => this.guard("Uninstalling", () => this.withAdb(async (dev) => {
-    await uninstall(dev, purge, this.log);
+    const flat = await this.flatRunner();
+    try { await uninstall(dev, purge, this.log, flat.runService); }
+    finally { await flat.close(); }
     this.status = await new AdbGoggles(dev).status();
     this.screen = "install";
   }));

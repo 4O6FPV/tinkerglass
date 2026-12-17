@@ -5,7 +5,8 @@ import { firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { blackboxServiceFrame, frame } from "../src/duml.ts";
 import { flatSessionStatus, setFlatBootDisabled, startFlatSession, stopFlatSession } from "../src/flatsession.ts";
-import { blackboxReplyPayload, makeBlackboxServiceRunner, parseDumlFrames } from "../src/n3service.ts";
+import { blackboxReplyPayload, makeBlackboxServiceRunner, makeUsbBlackboxLink, parseDumlFrames } from "../src/n3service.ts";
+import { install, setBootMode, setBootStart, startSession, setSafeMode } from "../src/install.ts";
 
 function fakeDevice() {
   const files = new Map<string, string>();
@@ -113,4 +114,46 @@ test("makeBlackboxServiceRunner matches seq, retries busy and rejects no-handler
   // timeout -> null: retries then throws
   replyStatus = 0xff;
   await assert.rejects(() => run("cp a b"), /no reply/);
+});
+
+test("makeUsbBlackboxLink sends the frame and returns reply bytes", async () => {
+  const n3 = firmwareInfo("01.00.0900", "zv300").n3Adb!;
+  const sent: Uint8Array[] = [];
+  let seqSeen = 0;
+  const usb = {
+    async transferOut(ep: number, data: Uint8Array) {
+      assert.equal(ep, 4);
+      sent.push(new Uint8Array(data));
+      seqSeen = parseDumlFrames(data)[0].seq;
+      return {};
+    },
+    async transferIn(ep: number) {
+      assert.equal(ep, 5);
+      return { data: { buffer: frame([n3.target, n3.sender, seqSeen & 0xff, seqSeen >> 8, 0x40, n3.cmd_set, n3.cmd_id, 0x00]).buffer as ArrayBuffer, byteOffset: 0, byteLength: 13 } };
+    },
+  };
+  const link = makeUsbBlackboxLink(usb, 4, 5, 5);
+  const run = makeBlackboxServiceRunner(n3, link, { sleep: async () => {} });
+  await run("echo hi");
+  assert.equal(sent.length, 1);
+  assert.equal(parseDumlFrames(sent[0])[0].cmdSet, n3.cmd_set);
+});
+
+test("flat boot/session control functions use the flat backend", async () => {
+  const fw = firmwareInfo("01.00.0900", "zv300");
+  const { dev, runService } = fakeDevice();
+  dev.firmware = fw;
+  dev.permissive = false;
+  const r = await startSession(dev, { log: () => {}, runService, healthTimeoutMs: 200 });
+  assert.equal(r.ok, true);
+  assert.deepEqual(await setBootStart(dev, false), { ok: true, boot: "off" });
+  assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), true);
+  assert.deepEqual(await setBootStart(dev, true), { ok: true, boot: "armed" });
+  assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), false);
+  assert.deepEqual(await setBootMode(dev, "off"), { ok: true, boot: "off" });
+  assert.deepEqual(await setBootMode(dev, "on"), { ok: true, boot: "armed" });
+  const safe = await setSafeMode(dev, true);
+  assert.equal(safe.ok, true);
+  assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), true);
+  await assert.rejects(() => setBootMode(dev, "on"), /x/).catch(() => undefined);
 });

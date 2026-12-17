@@ -10,7 +10,7 @@ import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
 import { requireInstallable, requirePermissive } from "./selinux.ts";
 import { installFlat, uninstallFlat } from "./flatinstall.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
-import { startFlatSession } from "./flatsession.ts";
+import { setFlatBootDisabled, startFlatSession, stopFlatSession } from "./flatsession.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -459,6 +459,11 @@ export async function writeData(dev: Device, mod: string, file: string, data: Ui
 
 /** Boot start on (plant the trigger; also re-arms after boot start paused itself) or off. */
 export async function setBootStart(dev: Device, on: boolean) {
+  if (dev.firmware?.installLayout === "vendor_flat") {
+    requireInstallable(dev);
+    await setFlatBootDisabled(dev, !on);
+    return { ok: true, boot: on ? "armed" : "off" };
+  }
   requirePermissive(dev);
   return tgdOk(dev, on ? "arm" : "disarm");
 }
@@ -466,6 +471,12 @@ export async function setBootStart(dev: Device, on: boolean) {
 /** Kill switch: on stops the session first; off plants the trigger again if armed. "on" is only
  *  our state file, so it is tried also under enforcing. */
 export async function setSafeMode(dev: Device, on: boolean) {
+  if (dev.firmware?.installLayout === "vendor_flat") {
+    requireInstallable(dev);
+    if (on) await stopFlatSession(dev, { log: () => {} });
+    await setFlatBootDisabled(dev, on);
+    return { ok: true, boot: on ? "off" : "armed" };
+  }
   if (!on) requirePermissive(dev);
   if (on) await tgd(dev, "stop");
   return tgdOk(dev, `safe ${on ? "on" : "off"}`);
@@ -482,6 +493,11 @@ export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
  * before arming (arm refuses while it is on) and puts it back if arming fails. */
 export async function setBootMode(dev: Device, mode: BootMode) {
   if (mode === "never") return setSafeMode(dev, true);
+  if (dev.firmware?.installLayout === "vendor_flat") {
+    requireInstallable(dev);
+    await setFlatBootDisabled(dev, mode !== "on");
+    return { ok: true, boot: mode === "on" ? "armed" : "off" };
+  }
   requirePermissive(dev);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again

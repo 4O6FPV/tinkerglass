@@ -37,6 +37,7 @@ import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
 import { DUML_PORTS } from "../../core/src/duml.ts";
+import type { ServiceRunner } from "../../core/src/vendorpush.ts";
 
 /** `--serial S` (with a space) parses as a bare flag and a positional: refused, or the command would act on
  *  whichever goggles are connected */
@@ -381,6 +382,26 @@ async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
   return maybeEnterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
 }
 
+/** Open the dji_services blackbox link for the flat /vendor backend (N3 enforcing). Returns empty
+ *  for versioned firmware (zv902) so callers pass undefined runService. */
+async function openFlatRunner(fw: FirmwareInfo, log: (s: string) => void, ser?: string): Promise<{ runService?: ServiceRunner; close: () => Promise<void> }> {
+  if (fw.installLayout !== "vendor_flat") return { close: async () => {} };
+  if (!fw.n3Adb) throw new Error(`${fw.platform} has no n3_adb service channel configured`);
+  let usbMod: UsbModule;
+  try { usbMod = (await import("usb")) as unknown as UsbModule; }
+  catch { throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)"); }
+  const { openBlackboxLink } = await import("../../core/src/usb.ts");
+  const { makeBlackboxServiceRunner } = await import("../../core/src/n3service.ts");
+  const usb = new usbMod.WebUSB({ allowAllDevices: true });
+  const devs = (await usb.getDevices()).filter((x) => x.vendorId === device.usb.vid);
+  const matches = ser ? devs.filter((x) => x.serialNumber === ser) : devs;
+  const pool = matches.length ? matches : devs;
+  const d = pool.find((x) => /goggle/i.test(x.productName ?? "")) ?? pool[0];
+  if (!d) throw new Error("flat /vendor install needs the goggles' USB device for the dji_services service channel");
+  const h = await openBlackboxLink(usb, { pick: async () => d, log });
+  return { runService: makeBlackboxServiceRunner(fw.n3Adb, h.link), close: h.close };
+}
+
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
   const localMods = target === "ram" && !a.flags.has("bundle") && !a.flags.has("pr")
     ? [...trackedBuildModDirs(ROOT), ...localBuildModDirs(ROOT)] : [];
@@ -470,16 +491,23 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const keep = !!cur?.armed && target === "vendor" && !a.flags.has("no-boot-start");
   if (a.flags.has("no-boot-start") && cur?.armed) out("boot start will be off after this install");
   let live: Device = dev;   // the USB switch replaces the ADB connection
-  const res = await install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
-    firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
-    replaceNatartos: a.flags.has("replace-natartos"),
-    preflight: async () => {
-      if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
-        throw new Error("installed set changed before installation");
-    },
-    usbSwitch: target === "vendor"
-      ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
-  });
+  const flat = await openFlatRunner(fw, progress(a, out), serial(a));
+  let res;
+  try {
+    res = await install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
+      firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
+      replaceNatartos: a.flags.has("replace-natartos"),
+      runService: flat.runService,
+      preflight: async () => {
+        if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
+          throw new Error("installed set changed before installation");
+      },
+      usbSwitch: target === "vendor" && fw.installLayout !== "vendor_flat"
+        ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
+    });
+  } finally {
+    await flat.close();
+  }
   out(res.ok
     ? `${res.plan.dir} ${target === "ram" ? "running from RAM (a reboot restores the previous state)" : "installed"} and healthy`
     : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}`,
@@ -515,7 +543,11 @@ register("uninstall", {
   usage: "tg uninstall [--purge]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    const { left } = await uninstall(dev, a.flags.has("purge"), progress(a, out));
+    const fw = deviceFirmware(dev);
+    const flat = await openFlatRunner(fw, progress(a, out), serial(a));
+    let left: number | null;
+    try { ({ left } = await uninstall(dev, a.flags.has("purge"), progress(a, out), flat.runService)); }
+    finally { await flat.close(); }
     out(left ? `removed; ${left} old version(s) were still in use and stay on /vendor. To delete now: restart the goggles, then run tg uninstall again.` : "removed", { ok: true, left });
     return 0;
   },
@@ -609,8 +641,12 @@ register("start", {
   usage: "tg start [--full]",
   run: async (a, out) => {
     const dev = await usbIfWanted(await connectDevice(serial(a)), a, out);
-    const o = { log: progress(a, out) };
-    const r = a.flags.has("full") ? await startSession(dev, o) : await reloadSession(dev, o);
+    const fw = deviceFirmware(dev);
+    const flat = await openFlatRunner(fw, progress(a, out), serial(a));
+    const o = { log: progress(a, out), runService: flat.runService };
+    let r;
+    try { r = a.flags.has("full") ? await startSession(dev, o) : await reloadSession(dev, o); }
+    finally { await flat.close(); }
     out(r.ok ? "running and healthy"
       : r.status?.session.running ? "not healthy after 90 s; see ./tg logs" : `stopped: ${r.status?.last_crash ?? "see ./tg logs"}`,
     { ok: r.ok, status: r.status });

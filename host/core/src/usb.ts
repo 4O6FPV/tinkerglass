@@ -4,7 +4,8 @@
 // package's WebUSB implementation in Node. Sends the firmware's known cmd_id
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
 import { detectPlatform, device as contract, firmwareInfo, n3AdbConfig, targetPlatform, type FirmwareInfo } from "./contract.ts";
-import { blackboxCommandFrame, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
+import { DUML_PORTS, blackboxCommandFrame, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
+import { makeUsbBlackboxLink, type BlackboxLink } from "./n3service.ts";
 import { sleep } from "./device.ts";
 
 export interface EnableResult {
@@ -189,4 +190,43 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   if (cmdId === null) throw new Error("the goggles did not switch to ADB");
   log(`ADB enabled (cmd_id 0x${cmdId.toString(16)}); the goggles reconnect in about 5 s`);
   return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, cmdId };
+}
+
+export interface DumlLinkHandle {
+  link: BlackboxLink;
+  /** release the DUML interface; close the device only when this handle opened it */
+  close(): Promise<void>;
+}
+
+/** Claim a DUML interface on an already opened/configured USBDevice and return a blackbox-service link.
+ *  The device stays open (the caller owns it, e.g. WebUSB while ADB is also connected). */
+export async function blackboxLinkOn(d: USBDevice, log: (s: string) => void = () => {}): Promise<DumlLinkHandle> {
+  let claimErr: string | undefined;
+  for (const pipe of resolvePipes(d, DUML_PORTS)) {
+    try { await d.claimInterface(pipe.iface); } catch (e) {
+      claimErr ??= e instanceof Error ? e.message : String(e);
+      continue;
+    }
+    log(`DUML service interface ${pipe.iface} (${pipe.epOut.toString(16)}/${pipe.epIn.toString(16)})`);
+    return {
+      link: makeUsbBlackboxLink(d as unknown as Parameters<typeof makeUsbBlackboxLink>[0], pipe.epOut, pipe.epIn),
+      close: async () => { try { await d.releaseInterface(pipe.iface); } catch { /* ignore */ } },
+    };
+  }
+  throw new UsbClaimError(claimErr);
+}
+
+/** Open the goggles' USB device (WebUSB: navigator.usb or the Node `usb` package), configure it,
+ *  claim a DUML interface and return a blackbox-service link; close() releases and closes. */
+export async function openBlackboxLink(usb: USB, opts: { pick?: () => Promise<USBDevice>; log?: (s: string) => void } = {}): Promise<DumlLinkHandle> {
+  const d = opts.pick ? await opts.pick() : await usb.requestDevice({ filters: [{ vendorId: contract.usb.vid }] });
+  await d.open();
+  if (d.configuration === null) await d.selectConfiguration(1);
+  try {
+    const h = await blackboxLinkOn(d, opts.log);
+    return { link: h.link, close: async () => { await h.close(); try { await d.close(); } catch { /* ignore */ } } };
+  } catch (e) {
+    try { await d.close(); } catch { /* ignore */ }
+    throw e;
+  }
 }

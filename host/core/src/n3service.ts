@@ -88,3 +88,44 @@ export function makeBlackboxServiceRunner(n3: N3Adb, link: BlackboxLink, opts: B
     throw new Error(`dji_blackbox service command failed (${last})`);
   };
 }
+
+/** Minimal WebUSB-like device (browser navigator.usb and the Node `usb` package). */
+export interface UsbLike {
+  transferOut(endpointNumber: number, data: Uint8Array): Promise<unknown>;
+  transferIn(endpointNumber: number, length: number): Promise<{ data?: { buffer: ArrayBufferLike; byteOffset: number; byteLength: number } | null } | null>;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+/** BlackboxLink over USB bulk endpoints of an already-claimed DUML interface: send the frame and
+ *  collect reply bytes until timeout or a short quiet gap after the first data. */
+export function makeUsbBlackboxLink(dev: UsbLike, epOut: number, epIn: number, readMs = 150): BlackboxLink {
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+  return {
+    async exchange(frame: Uint8Array, timeoutMs: number): Promise<Uint8Array | null> {
+      await dev.transferOut(epOut, frame);
+      const deadline = Date.now() + timeoutMs;
+      const chunks: Uint8Array[] = [];
+      while (Date.now() < deadline) {
+        const wait = Math.min(readMs, Math.max(1, deadline - Date.now()));
+        const pending = dev.transferIn(epIn, 1024).catch(() => null);
+        const r = await Promise.race([pending, sleep(wait).then(() => null)]);
+        if (r?.data?.byteLength) {
+          chunks.push(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
+          if (chunks.length >= 8) break;
+          // give a possible second packet a short window
+          const more = await Promise.race([dev.transferIn(epIn, 1024).catch(() => null), sleep(10).then(() => null)]);
+          if (!more?.data?.byteLength) break;
+          chunks.push(new Uint8Array(more.data.buffer.slice(more.data.byteOffset, more.data.byteOffset + more.data.byteLength)));
+          break;
+        }
+      }
+      return chunks.length ? concatBytes(chunks) : null;
+    },
+  };
+}
