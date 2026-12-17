@@ -1411,6 +1411,13 @@ test("Info: the battery temperature and charge come from the pack's last report 
   assert.deepEqual([battery().value, battery().detail], ["26 °C", "84% charged  ·  charging"], "the last report, rounded");
   appendFileSync(join(r, "blackbox/system/system.log"), "x I DUSS7F  : 1,10,real_soc:83,bat_on_charge:0,temperature:-15\n");
   assert.deepEqual([battery().value, battery().detail], ["-2 °C", "83% charged"]);
+  appendFileSync(join(r, "blackbox/system/system.log"), "x I DUSS7F  : 1,10,real_soc:82,bat_on_charge:0,len:43\n" +
+    "x I DUSS7F  : cur_vol:8290,temperature:300,capacity:82\n");
+  assert.deepEqual([battery().value, battery().detail], ["Unknown", "82% charged"],
+    "a report without a temperature: none, not 0 °C and not the next line's");
+  appendFileSync(join(r, "blackbox/system/system.log"), "x I DUSS7F  : 1,10,real_soc:81,bat_on_charge:0,temperature:310,len:43\n" +
+    "x I DUSS7F  : 1,10,real_soc:80,bat_on_charge:0");
+  assert.deepEqual([battery().value, battery().detail], ["31 °C", "81% charged"], "a line still being written waits for its end");
 });
 
 test("Info: uptime in minutes, hours and days; a missing reading says so", () => {

@@ -371,9 +371,10 @@ static void read_cpu_temp(reading_t *r) {
 }
 
 static void read_battery_temp(reading_t *r) {
-    int soc = 0, charging = 0, t = 0;
-    if (!tgc_battery(&soc, &charging, &t)) { strcpy(r->value, "Unknown"); return; }
-    snprintf(r->value, sizeof r->value, "%d °C", (t + (t < 0 ? -5 : 5)) / 10);
+    int soc = 0, charging = 0, t = 0, found = tgc_battery(&soc, &charging, &t);
+    if (found == 2) snprintf(r->value, sizeof r->value, "%d °C", (t + (t < 0 ? -5 : 5)) / 10);
+    else strcpy(r->value, "Unknown");
+    if (!found) return;
     snprintf(r->detail, sizeof r->detail, "%d%% charged%s", soc, charging ? "  ·  charging" : "");
 }
 
