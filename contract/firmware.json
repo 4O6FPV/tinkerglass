@@ -44,7 +44,11 @@
         "gps_lib": "/vendor/lib64/gps.default.so",
         "stage_dir": "/data/dji",
         "data_current": "/data/tinkerglass/current",
-        "backup_dir": "/data/tinkerglass/orig"
+        "backup_dir": "/data/tinkerglass/orig",
+        "gps_md5_stock": "3d16501de7a4ed0d7232eb4611dccd03",
+        "gps_md5_patched": "18512db0aee96d3ad6d94292423e35f3",
+        "gps_soname": "gps.default.so",
+        "gps_needed": "/vendor/b.so"
       },
       "$comment_selinux": "No physical selinux_state address is known for zv300 yet, so SELinux stays enforcing and requirePermissive refuses installs and starts.",
       "selinux_state": [],

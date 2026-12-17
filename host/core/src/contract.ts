@@ -23,6 +23,10 @@ export interface FlatInstallConfig {
   stage_dir: string;
   data_current: string;
   backup_dir: string;
+  gps_md5_stock: string;
+  gps_md5_patched: string;
+  gps_soname: string;
+  gps_needed: string;
 }
 
 interface PlatformFirmware {
