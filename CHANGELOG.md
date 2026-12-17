@@ -18,6 +18,9 @@ Newest first.
   `dlsym(RTLD_NEXT)` return NULL. It tries dlsym first (unchanged on Goggles 3), then
   `dlopen(RTLD_NOLOAD)` on each loaded object, then a raw `DT_GNU_HASH`/`DT_HASH` symbol-table
   search. Header-only; core.menu and core.display use it.
+- `tg_ui_color`, `tg_ui_corner` and `tg_ui_style` in [tg_ui.h](device/lib/ui/tg_ui.h): read the
+  palette role colors and shapes in effect, so an app that draws its own screens (the text, cards
+  and rows of a `tg_ui_pane` page) follows the theme like the toolkit does.
 
 ### SDK 1.4.0
 
