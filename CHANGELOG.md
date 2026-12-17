@@ -14,6 +14,9 @@ Newest first.
   lists (for a translucent card). A palette file of version 2 carries the style after the palette;
   `tg_ui_load_palette` reads both versions. A style of zeros is the toolkit's own look. A file without a
   style, or its removal, takes back only a style that came from a file, not one from `tg_ui_set_style`.
+- `TG_ITEM_METER` in [tg_ui.h](device/lib/ui/tg_ui.h): a read-only reading tile (icon, label, value,
+  detail) with an optional usage bar (`pos` within `min..max`, filled in `dot`). Icons
+  `TG_ICON_INFO`, `TG_ICON_CLOCK`, `TG_ICON_STORAGE` and `TG_ICON_TAG`.
 
 ### SDK 1.3.0
 
@@ -29,6 +32,13 @@ Newest first.
 - Restyled warning/error log rows, Home alerts, and diagnostic detail modals onto a protected dark
   surface (`#0c1416`) with a colored left stripe and high-contrast text so diagnostics stay
   legible under any theme.
+
+### core.settings 1.7.0
+
+- A fifth category, Info, at the foot of the rail: the version (release, development or pull request
+  build, and the SDK), the uptime, and the free space of the data and vendor partitions, each in a
+  row of its own with a usage bar for the partitions. Home's header no longer shows them.
+- The remembered category and rows use layout 2 (five tabs); layout 1 is still read.
 
 ### core.settings 1.6.0
 

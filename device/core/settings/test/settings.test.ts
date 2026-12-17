@@ -18,10 +18,11 @@ const { after, before, test } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const TMP = tmpDir("settings-");
 const BIN = join(TMP, "tinkerglass_settings");
+const VERSION = "0.5.0-pr-12-abc1234";
 
 before(() => {
   const common = [
-    "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
+    "-DTG_HOST", `-DTG_BUILD_VERSION="${VERSION}"`, "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
   ];
   for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
@@ -533,7 +534,7 @@ const runDir = (r: string, id: string) => {
 const status = (r: string, id: string, ...lines: string[]) => writeFileSync(join(runDir(r, id), "status"), lines.join("\n") + "\n");
 
 // what each frame said (TG_UI_TEXT, device/lib/ui/draw.c)
-const K = { SUBMENU: 0, TOGGLE: 1, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14 } as const;
+const K = { SUBMENU: 0, TOGGLE: 1, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14, METER: 15 } as const;
 interface Item { kind: number; label: string; value: string; detail: string; tag: string; dot: string; icon: number; level: number; sel: boolean }
 interface Screen { title: string; note: string; content: boolean; live: { label: string; value: string; dot: string }[]; items: Item[] }
 function screens(r: string, keys: string, remember = false): Screen[] {
@@ -888,7 +889,7 @@ test("a reload that cannot be requested at closing withdraws the apps handed on 
 test("keys: the rail and the content wrap at their ends; Right or OK enters, Left or Back leaves, Back on the rail closes", () => {
   const r = withMenu();
   assert.deepEqual(screens(r, "UP,DOWN,DOWN,DOWN,DOWN,DOWN,BACK").map((s) => s.title),
-    ["Home", "System", "Home", "Mods", "Logs", "System", "Home"], "wraps at both ends of the rail");
+    ["Home", "Info", "Home", "Mods", "Logs", "System", "Info"], "wraps at both ends of the rail");
   assert.equal(last(r, `${MODS_LIST},LEFT,DOWN,BACK`).title, "Logs", "Left returns to the rail");
   assert.equal(last(r, `${MODS_LIST},BACK,DOWN,BACK`).title, "Logs", "Back in the content returns to the rail");
   const s = last(r, `${MODS_LIST},UP`);
@@ -1322,7 +1323,7 @@ test("a refresh draws only when the screen changes: an info line on Home is not 
 test("the last category and its row come back on the next open", () => {
   const r = withMenu();
   run(r, `${RAIL},DOWN,DOWN,BACK,BACK`);
-  assert.match(readFileSync(remember(r), "utf8"), /^1 1 /, "Mods, on the rail, in this layout");
+  assert.match(readFileSync(remember(r), "utf8"), /^1 2 /, "Mods, on the rail, in this layout");
   const again = screens(r, "OK", true);
   assert.deepEqual([again[0].title, again[0].content], ["Mods", false]);
   assert.equal(again[1].items.find((i) => i.sel)?.label, "Stream");
@@ -1332,6 +1333,46 @@ test("the last category and its row come back on the next open", () => {
   assert.equal(far[1].items.find((i) => i.sel)?.label, "Stream", "an out-of-range cursor clamps to the last row");
   writeFileSync(remember(r), "2 0 0 0 1 0 0\n");
   assert.equal(screens(r, "", true)[0].title, "Home", "the layout with Apps and Settings is not restored: its tabs moved");
+  writeFileSync(remember(r), "4 2 0 0 0 0 0\n");
+  assert.equal(screens(r, "", true)[0].title, "Info", "Info, the fifth tab, comes back");
+});
+
+const INFO = "DOWN,DOWN,DOWN,DOWN";   // Home -> Info, on the rail
+const uptime = (r: string, s: number) => {
+  mkdirSync(join(r, "proc"), { recursive: true });
+  writeFileSync(join(r, "proc/uptime"), `${s}.42 100.00\n`);
+};
+
+test("Info: a row per reading under its section, read-only; Home no longer shows them", () => {
+  const r = withMenu();
+  uptime(r, 3725);
+  const s = last(r, `${INFO},RIGHT,OK`);
+  assert.deepEqual([s.title, s.content], ["Info", false], "nothing to select: the rail keeps the keys");
+  assert.deepEqual(s.items.map((i) => [i.kind, i.label]), [
+    [K.HEADER, "TINKERGLASS"], [K.METER, "Version"], [K.HEADER, "GOGGLES"], [K.METER, "Uptime"],
+    [K.HEADER, "STORAGE"], [K.METER, "Data"], [K.METER, "Vendor"],
+  ]);
+  const row = (label: string) => s.items.find((i) => i.label === label)!;
+  assert.deepEqual([row("Version").value, row("Version").detail], ["v0.5.0", `Pull request #12  ·  abc1234  ·  SDK ${device.sdk}`]);
+  assert.deepEqual([row("Uptime").value, row("Uptime").detail], ["1h 2m", "Since the goggles started"]);
+  for (const disk of [row("Data"), row("Vendor")]) {
+    assert.match(disk.value, /^\d+(\.\d)? [KMGT]?B free$/);
+    assert.match(disk.detail, /^\d+% used  ·  \S+ [KMGT]?B of \S+ [KMGT]?B$/);
+  }
+  assert.ok(!s.items.some((i) => i.sel), "no row is selected");
+});
+
+test("Info: uptime in minutes, hours and days; a missing reading says so", () => {
+  const r = withMenu();
+  const shown = () => last(r, INFO).items.find((i) => i.label === "Uptime")!.value;
+  uptime(r, 30);
+  assert.equal(shown(), "Under a minute");
+  uptime(r, 59 * 60 + 59);
+  assert.equal(shown(), "59m");
+  uptime(r, 2 * 86400 + 5 * 60);
+  assert.equal(shown(), "2d 0h 5m");
+  rmSync(join(r, "proc"), { recursive: true });
+  assert.equal(shown(), "Unknown");
 });
 
 test("only pages with staged fields have an Apply bar", () => {

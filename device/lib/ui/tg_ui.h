@@ -107,13 +107,15 @@ enum tg_ui_item_kind {
     TG_ITEM_FILTER,       /* a pill in the pane's filter strip; label is the current choice */
     TG_ITEM_BAR,          /* the apply bar, pinned under the pane's content */
     TG_ITEM_LOG,          /* label is the text, value the time, level the severity */
+    TG_ITEM_METER,        /* a read-only reading tile: icon, label, value, detail; a usage bar of pos within
+                           * min..max when max > min, filled in `dot` (0: the accent); not selectable */
 };
 typedef struct {
     const char *label;
     const char *detail;   /* second line or NULL */
     const char *value;
     int kind;
-    int pos, min, max;    /* slider only: the bar shows pos within min..max */
+    int pos, min, max;    /* slider and meter: the bar shows pos within min..max */
     int icon, level;      /* status glyph and signal strength; log severity on a log row */
     uint32_t dot;
     int danger;
@@ -147,7 +149,7 @@ typedef struct {
     const char *title;
     const char *note;     /* transient result, e.g. "Applied" */
     int note_failed;      /* draws the note red (e.g. "Not applied") */
-    const char *status;   /* Home uptime and storage */
+    const char *status;   /* small text right of the title, or NULL */
 } tg_ui_head;
 
 typedef struct {

@@ -224,25 +224,90 @@ static void home_conns(void) {
 #define TG_BUILD_VERSION "dev"
 #endif
 
-static void version_text(char *out, size_t n) { snprintf(out, n, "v%s", TG_BUILD_VERSION); }
+/* ---- Info: one reading per row, under its section ---- */
 
-static void uptime_text(char *out, size_t n) {
-    char p[TGC_PATH_MAX], b[64];
-    out[0] = 0;
-    if (tgc_read(tgc_path(p, sizeof p, "/proc/uptime"), b, sizeof b) < 0) return;
-    long t = (long)atof(b), d = t / 86400, h = (t % 86400) / 3600, m = (t % 3600) / 60;
-    if (d) snprintf(out, n, "Up %ldd %ldh", d, h);
-    else if (h) snprintf(out, n, "Up %ldh %ldm", h, m);
-    else snprintf(out, n, "Up %ldm", m);
+typedef struct {
+    char value[48], detail[96];
+    int pct;   /* 0..100: a usage bar; -1: none */
+} reading_t;
+
+/* 0.5.0-dev-f4b441e: a development build of commit f4b441e; 0.5.0-pr-12-f4b441e: pull request 12's */
+static void read_version(reading_t *r) {
+    const char *v = TG_BUILD_VERSION, *dash = strchr(v, '-'), *kind = "Release";
+    char build[64] = "";
+    int n = dash ? (int)(dash - v) : (int)strlen(v), pr = 0, used = 0;
+    snprintf(r->value, sizeof r->value, "v%.*s", n, v);
+    if (dash && !strncmp(dash, "-dev-", 5)) { kind = "Development build"; snprintf(build, sizeof build, "%s", dash + 5); }
+    else if (dash && sscanf(dash, "-pr-%d-%n", &pr, &used) == 1 && used) { kind = "Pull request"; snprintf(build, sizeof build, "#%d  ·  %s", pr, dash + used); }
+    else if (dash) { kind = "Build"; snprintf(build, sizeof build, "%s", dash + 1); }
+    snprintf(r->detail, sizeof r->detail, "%s%s%s  ·  SDK %s", kind, *build ? " " : "", build, TG_SDK_VERSION);
 }
 
-static void storage_text(char *out, size_t n) {
-    char p[TGC_PATH_MAX];
+/* minutes: the row changes once a minute, not at every refresh */
+static void read_uptime(reading_t *r) {
+    char p[TGC_PATH_MAX], b[64];
+    if (tgc_read(tgc_path(p, sizeof p, "/proc/uptime"), b, sizeof b) < 0) { strcpy(r->value, "Unknown"); return; }
+    long t = (long)atof(b), d = t / 86400, h = (t % 86400) / 3600, m = (t % 3600) / 60;
+    if (d) snprintf(r->value, sizeof r->value, "%ldd %ldh %ldm", d, h, m);
+    else if (h) snprintf(r->value, sizeof r->value, "%ldh %ldm", h, m);
+    else if (m) snprintf(r->value, sizeof r->value, "%ldm", m);
+    else strcpy(r->value, "Under a minute");
+    strcpy(r->detail, "Since the goggles started");
+}
+
+static void size_text(char *out, size_t n, unsigned long long bytes) {
+    static const char *const unit[] = { "B", "KB", "MB", "GB", "TB" };
+    double v = (double)bytes;
+    int u = 0;
+    while (v >= 1024 && u < 4) { v /= 1024; u++; }
+    snprintf(out, n, u && v < 10 ? "%.1f %s" : "%.0f %s", v, unit[u]);
+}
+
+static void read_disk(reading_t *r, const char *mount) {
+    char p[TGC_PATH_MAX], used[16], total[16];
     struct statvfs v;
-    out[0] = 0;
-    if (statvfs(tgc_path(p, sizeof p, TG_PATH_DATA_ROOT), &v) < 0 || !v.f_blocks) return;
-    unsigned long long used = v.f_blocks - v.f_bfree;
-    snprintf(out, n, "Data %llu%% used", used * 100 / v.f_blocks);
+    if (statvfs(tgc_path(p, sizeof p, mount), &v) < 0 || !v.f_blocks) { strcpy(r->value, "Unknown"); return; }
+    unsigned long long bs = v.f_frsize ? v.f_frsize : v.f_bsize, all = (unsigned long long)v.f_blocks * bs;
+    unsigned long long u = (unsigned long long)(v.f_blocks - v.f_bfree) * bs;
+    r->pct = (int)(u * 100 / all);
+    size_text(r->value, sizeof r->value, (unsigned long long)v.f_bavail * bs);
+    strcat(r->value, " free");
+    size_text(used, sizeof used, u);
+    size_text(total, sizeof total, all);
+    snprintf(r->detail, sizeof r->detail, "%d%% used  ·  %s of %s", r->pct, used, total);
+}
+
+static void read_data(reading_t *r) { read_disk(r, TG_PATH_DATA_ROOT); }
+static void read_vendor(reading_t *r) { read_disk(r, TG_PATH_VENDOR_MOUNT); }
+
+/* A new reading is a function and a line here; a new section starts where the name changes. */
+static const struct { const char *section, *label; int icon; void (*read)(reading_t *); } INFO[] = {
+    { "TINKERGLASS", "Version", TG_ICON_TAG, read_version },
+    { "GOGGLES", "Uptime", TG_ICON_CLOCK, read_uptime },
+    { "STORAGE", "Data", TG_ICON_STORAGE, read_data },
+    { "STORAGE", "Vendor", TG_ICON_STORAGE, read_vendor },
+};
+#define NINFO (sizeof INFO / sizeof INFO[0])
+static reading_t g_info[NINFO];
+
+static int refresh_info(void) {
+    int changed = 0;
+    for (size_t i = 0; i < NINFO; i++) {
+        reading_t r = { .pct = -1 };
+        INFO[i].read(&r);
+        changed |= memcmp(&r, &g_info[i], sizeof r) != 0;
+        g_info[i] = r;
+    }
+    return changed;
+}
+
+static uint32_t usage_tone(int pct) { return pct >= 95 ? TG_UI_DOT_RED : pct >= 80 ? TG_UI_DOT_AMBER : 0; }
+
+/* the tab's dot: the fullest bar's warning, if any */
+static uint32_t info_tone(void) {
+    int worst = -1;
+    for (size_t i = 0; i < NINFO; i++) if (g_info[i].pct > worst) worst = g_info[i].pct;
+    return usage_tone(worst);
 }
 
 static void load_apps(void) {
@@ -501,7 +566,7 @@ static int request_launch(const char *id, int publish, char *path, size_t n) {
     return rc == 0;
 }
 
-enum { TAB_HOME, TAB_MODS, TAB_LOGS, TAB_SYSTEM, NTABS };
+enum { TAB_HOME, TAB_MODS, TAB_LOGS, TAB_SYSTEM, TAB_INFO, NTABS };
 
 typedef struct { tg_ui_item it[MAX_ROWS]; int n, first_line, pinned; } frame_t;   /* pinned: tg_ui_screen's */
 
@@ -855,6 +920,18 @@ static void build_tabs(tg_ui_tab *tabs) {
     tabs[TAB_LOGS] = (tg_ui_tab){ .label = "Logs", .icon = TG_ICON_LOGS, .dot = g_error_total ? TG_UI_DOT_RED : 0,
                                   .value = g_error_total ? strf("%d", g_error_total) : NULL };
     tabs[TAB_SYSTEM] = (tg_ui_tab){ .label = "System", .icon = TG_ICON_SYSTEM };
+    tabs[TAB_INFO] = (tg_ui_tab){ .label = "Info", .icon = TG_ICON_INFO, .dot = info_tone() };
+}
+
+static void build_info(frame_t *f) {
+    for (size_t i = 0; i < NINFO; i++) {
+        if (!i || strcmp(INFO[i].section, INFO[i - 1].section))
+            add(f, (tg_ui_item){ .label = INFO[i].section, .kind = TG_ITEM_HEADER });
+        const reading_t *r = &g_info[i];
+        add(f, (tg_ui_item){ .label = INFO[i].label, .kind = TG_ITEM_METER, .icon = INFO[i].icon, .value = r->value,
+                             .detail = *r->detail ? r->detail : NULL, .pos = r->pct, .max = r->pct >= 0 ? 100 : 0,
+                             .dot = usage_tone(r->pct) });
+    }
 }
 
 #define MAX_AFTER 8
@@ -865,7 +942,6 @@ typedef struct {
     line_id anchor[NTABS];
     int reload, ready, action, failed, nafter;   /* ready: the reload and its apps are prepared */
     const char *note;
-    char version[64], uptime[32], storage[32];   /* version: "v" + TG_BUILD_VERSION (suffix up to 40) */
     char launch[TG_REQUEST_PATH];          /* an app's request, published once the popup is gone */
     char after[MAX_AFTER * (TXT + 1)];     /* ids the reload at closing would stop: for the next UI */
     char after_req[TG_REQUEST_PATH];       /* their request to tgd, prepared */
@@ -903,10 +979,12 @@ static void remember_load(console_t *c) {
     char p[TGC_PATH_MAX], b[128];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_SETTINGS_REMEMBER);
     if (tgc_read(p, b, sizeof b) <= 0) return;
-    /* the second number is the layout: 1 is Home, Mods, Logs, System (0 had Apps and Settings) */
-    int tab, layout, sel[NTABS];
-    if (sscanf(b, "%d %d %d %d %d %d", &tab, &layout, &sel[0], &sel[1], &sel[2], &sel[3]) != NTABS + 2 ||
-        layout != 1 || tab < 0 || tab >= NTABS) return;
+    /* the second number is the layout: 2 is Home, Mods, Logs, System, Info; 1 the same without Info
+     * (0 had Apps and Settings) */
+    int tab, layout, sel[NTABS] = { 0 };
+    int n = sscanf(b, "%d %d %d %d %d %d %d", &tab, &layout, &sel[0], &sel[1], &sel[2], &sel[3], &sel[4]);
+    if (!(layout == 2 && n == NTABS + 2) && !(layout == 1 && n == NTABS + 1)) return;
+    if (tab < 0 || tab >= NTABS) return;
     c->tab = tab;
     memcpy(c->sel, sel, sizeof sel);
 }
@@ -914,7 +992,7 @@ static void remember_load(console_t *c) {
 static void remember_save(const console_t *c) {
     char p[TGC_PATH_MAX], b[128];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_SETTINGS_REMEMBER);
-    snprintf(b, sizeof b, "%d 1 %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3]);
+    snprintf(b, sizeof b, "%d 2 %d %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3], c->sel[4]);
     tgc_write_str(p, b);
 }
 
@@ -951,12 +1029,7 @@ static int refresh(tg_ui *ui, console_t *c) {
         if (a->want < 0) continue;
         if (on == a->want || tgc_mono_ms() >= a->until) { a->want = -1; changed = 1; }
     }
-    char ver[sizeof c->version], up[sizeof c->uptime], data[sizeof c->storage];
-    version_text(ver, sizeof ver);
-    uptime_text(up, sizeof up);
-    storage_text(data, sizeof data);
-    changed |= strcmp(ver, c->version) != 0 || strcmp(up, c->uptime) != 0 || strcmp(data, c->storage) != 0;
-    strcpy(c->version, ver); strcpy(c->uptime, up); strcpy(c->storage, data);
+    changed |= refresh_info();
     return changed;
 }
 
@@ -1041,11 +1114,7 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
         head.title = m->name;
         hint = mod_changes(m) ? "BACK  apply & leave" : "BACK  mods";
     } else switch (c->tab) {
-    case TAB_HOME:
-        build_home(f);
-        head.status = strf("%s%s%s%s%s", c->version, *c->uptime ? "  ·  " : "", c->uptime,
-                           *c->storage ? "  ·  " : "", c->storage);
-        break;
+    case TAB_HOME: build_home(f); break;
     case TAB_MODS: build_mods(f); break;
     case TAB_LOGS: build_logs(f); break;
     case TAB_SYSTEM:
@@ -1054,6 +1123,7 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
                                  .kind = actions[i].action == ACT_NONE ? TG_ITEM_HEADER : TG_ITEM_ACTION,
                                  .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE });
         break;
+    case TAB_INFO: build_info(f); break;
     }
     restore_selection(c, f);
     tg_ui_screen sc = { .tabs = tabs, .ntabs = NTABS, .tab = c->tab, .focus = c->content, .dim_rail = c->page >= 0,
