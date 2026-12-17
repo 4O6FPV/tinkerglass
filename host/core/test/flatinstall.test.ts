@@ -5,6 +5,7 @@ import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } f
 import { device, firmwareInfo, type FirmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { installFlat, uninstallFlat } from "../src/flatinstall.ts";
+import { install, uninstall } from "../src/install.ts";
 import { md5Hex, swapGpsHook, type GpsPatchConfig } from "../src/gpshook.ts";
 import { validateManifest, type Manifest } from "../src/mod/manifest.ts";
 
@@ -158,4 +159,39 @@ test("uninstallFlat removes the flat vendor files and restores stock gps.default
   assert.deepEqual([...dev.files.keys()].filter((k) => k.startsWith("/vendor/")), ["/vendor/lib64/gps.default.so"]);
   assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);
   assert.ok(dev.commands.includes("mount -o remount,ro /vendor"));
+});
+
+test("install()/uninstall() route vendor_flat firmware through the flat pipeline", async () => {
+  const bundle = await fixture();
+  const stock = syntheticElf();
+  const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
+  const fw = n3WithSyntheticGps(stock, patched);
+  const { dev, svc } = fakeDevice(stock);
+  dev.firmware = fw;
+  dev.permissive = false;
+  const steps: string[] = [];
+  let started = false;
+  const res = await install(dev, bundle, { mods: ["analog"], bootStart: false }, {
+    firmware: fw, target: "vendor", log: () => {}, runService: svc,
+    step: (s) => { steps.push(s); },
+    flatStart: async () => { started = true; },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(started, true);
+  assert.deepEqual(steps, ["check", "prepare", "upload", "commit", "start", "finish"]);
+  assert.ok(dev.files.has("/vendor/tg_loader.so"));
+  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, patched);
+
+  await assert.rejects(() => install(dev, bundle, { mods: [], bootStart: false }, {
+    firmware: fw, target: "ram", log: () => {}, runService: svc,
+  }), /RAM install is not supported/);
+  await assert.rejects(() => install(dev, bundle, { mods: [], bootStart: false }, {
+    firmware: fw, target: "vendor", log: () => {},
+  }), /needs the dji_services command runner/);
+
+  const un = await uninstall(dev, true, () => {}, svc);
+  assert.deepEqual(un, { left: null });
+  assert.ok(dev.commands.some((c) => c.includes("rm -rf '/data/tinkerglass/current'")));
+  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);
+  assert.equal([...dev.files.keys()].filter((k) => k.startsWith("/vendor/tg_")).length, 0);
 });

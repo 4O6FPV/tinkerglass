@@ -7,7 +7,9 @@ import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, 
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
-import { requirePermissive } from "./selinux.ts";
+import { requireInstallable, requirePermissive } from "./selinux.ts";
+import { installFlat, uninstallFlat } from "./flatinstall.ts";
+import type { ServiceRunner } from "./vendorpush.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -43,6 +45,10 @@ export interface InstallOpts {
    *  ADB connection; `reconnect` opens a new one in the new mode, `reconnected` hands it to the
    *  caller, who keeps using it. Without this the USB mode comes with a boot start only. */
   usbSwitch?: { reconnect: () => Promise<Device>; release?: () => Promise<void>; reconnected?: (d: Device) => void };
+  /** dji_services command runner for the flat /vendor backend (N3 enforcing, firmware.installLayout vendor_flat) */
+  runService?: ServiceRunner;
+  /** start the mods after a flat install (the vendor boot launcher); resolves once started */
+  flatStart?: (dev: Device, log: (s: string) => void) => Promise<void>;
 }
 
 /** How the host runs sessions, the same in `tg` and the web app: as at boot (the stock UI's
@@ -69,6 +75,29 @@ export interface InstallResult {
   rollbackError?: string;
   /** set when the health check failed (null: no suspect); absent when a later step failed */
   suspect?: string | null;
+}
+
+/** Enforcing flat /vendor install (Goggles N3): data files as su, flat preloads via the two-domain
+ *  push, gps.default.so boot hook, then the launcher start callback when given. */
+async function installVendorFlat(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
+  const { log } = opts;
+  opts.step?.("check");
+  await makePlan(bundle, { mods: sel.mods, bootStart: false }, opts.firmware.version, opts.firmware.platform);
+  if (opts.target === "ram") throw new Error("a RAM install is not supported on this firmware: it installs flat into /vendor");
+  requireInstallable(dev);
+  await opts.preflight?.();
+  if (!opts.runService) throw new Error("flat /vendor install needs the dji_services command runner (runService)");
+  opts.step?.("prepare");
+  opts.step?.("upload");
+  log("installing flat into /vendor and /data (enforcing backend)…");
+  const res = await installFlat(dev, bundle, { mods: sel.mods, bootStart: false }, opts.firmware, opts.runService, { log });
+  opts.step?.("commit");
+  opts.step?.("start");
+  if (opts.flatStart) await opts.flatStart(dev, log);
+  else log("files installed; starting the mods needs the vendor boot launcher (not wired on this host)");
+  opts.step?.("finish");
+  log("flat install finished");
+  return { ok: true, plan: res.plan, status: null, rolledBack: false };
 }
 
 async function upload(dev: Device, stage: string, plan: Plan, opts: InstallOpts): Promise<void> {
@@ -169,6 +198,7 @@ export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnec
 }
 
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
+  if (opts.firmware.installLayout === "vendor_flat") return installVendorFlat(dev, bundle, sel, opts);
   const { log } = opts;
   const ram = opts.target === "ram";
   opts.step?.("check");
@@ -333,7 +363,16 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
 const LOCAL_TMP = "/data/local/tmp";
 
 /** `left` counts versions still in use, kept on /vendor; null means unknown. */
-export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
+export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void, runService?: ServiceRunner): Promise<{ left: number | null }> {
+  if (dev.firmware?.installLayout === "vendor_flat") {
+    requireInstallable(dev);
+    if (!runService) throw new Error("flat /vendor uninstall needs the dji_services command runner");
+    log(purge ? "removing the flat /vendor files, the boot hook and data…" : "removing the flat /vendor files and the boot hook (data is kept)…");
+    const r = await uninstallFlat(dev, dev.firmware, runService, { log });
+    if (purge && dev.firmware.flat) await dev.sh(`rm -rf ${shq(dev.firmware.flat.data_current)}`);
+    log(`removed ${r.removed.length} flat file(s)${r.gpsRestored ? ", gps.default.so restored" : ""}; the stock UI is running`);
+    return { left: null };
+  }
   requirePermissive(dev);
   const args = `uninstall${purge ? " --purge" : ""}`;
   const removing = () => log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
