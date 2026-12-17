@@ -56,6 +56,8 @@ export interface ImageUnit {
   src: string;            // relative to the mod directory
   ld: string;             // linker script
   max: number;            // bytes
+  cflags?: string[];      // extra compiler flags for this image
+  ldflags?: string[];     // extra linker flags for this image
 }
 
 export interface BuildProto {
