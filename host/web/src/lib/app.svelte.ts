@@ -30,6 +30,7 @@ import { installsEnforcing, stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { blackboxLinkOn, enableAdb, UsbClaimError } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/n3service.ts";
+import { stopFlatSession } from "#core/flatsession.ts";
 import type { ServiceRunner } from "#core/vendorpush.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
@@ -874,6 +875,10 @@ class App {
     () => this.link && this.status?.session.running ? this.reloadOverLink() : this.withAdb((dev) => reloadSession(dev, this.session()))));
 
   stop = () => this.guard("Stopping", () => this.withAdb(async (dev) => {
+    if (this.fw?.installLayout === "vendor_flat") {
+      await stopFlatSession(dev, { log: this.log });
+      return;
+    }
     const r = await tgd(dev, "stop");
     if (!r.ok) throw new Error(r.error);
     this.status = await new AdbGoggles(dev).status();

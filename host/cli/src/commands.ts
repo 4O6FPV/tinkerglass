@@ -37,6 +37,7 @@ import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
 import { DUML_PORTS } from "../../core/src/duml.ts";
+import { stopFlatSession } from "../../core/src/flatsession.ts";
 import type { ServiceRunner } from "../../core/src/vendorpush.ts";
 
 /** `--serial S` (with a space) parses as a bare flag and a positional: refused, or the command would act on
@@ -560,7 +561,13 @@ register("stop", {
   summary: "stop the mods; the stock UI comes back",
   usage: "tg stop",
   run: async (a, out) => {
-    const r = await tgd(await connectDevice(serial(a)), "stop");
+    const dev = await connectDevice(serial(a));
+    if (deviceFirmware(dev).installLayout === "vendor_flat") {
+      const stopped = await stopFlatSession(dev, { log: progress(a, out) });
+      out(stopped ? "done" : "not running", { ok: true, stopped });
+      return 0;
+    }
+    const r = await tgd(dev, "stop");
     out(r.ok ? "done" : `failed: ${r.error}`, r);
     return r.ok ? 0 : 1;
   },
