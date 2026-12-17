@@ -1028,6 +1028,8 @@ static void pane_text(const tg_ui_screen *s) {
 }
 #endif
 
+int tg_ui_pane_more(tg_ui *ui) { return ui->pane_more; }
+
 void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     pb c = cbox(ui);
     ui_state_pane(ui, s);
@@ -1069,14 +1071,15 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     draw_head(ui, s, c, px, pw);
     ui->row_box_ok = 0;
     int n = rows - pin;
-    int sel = s->focus ? s->sel : -1;
+    int sel = s->focus && !s->scroll ? s->sel : -1;
     int target = sel >= n ? n - 1 : sel;
-    int first = first_visible(s->items, n, target, bottom - top);
+    int top_row = !s->scroll || !s->focus || s->sel < 0 ? 0 : s->sel >= n ? (n ? n - 1 : 0) : s->sel;
+    int first = s->scroll ? top_row : first_visible(s->items, n, target, bottom - top);
     /* rows hidden below: a marker under the last row shown says how many, in room kept for it */
     int mark_h = tg_ui_line_height(ui, TG_FONT_SMALL) + 8;
     if (!rows_fit(s->items, n, first, bottom - top)) {
         bottom -= mark_h;
-        first = first_visible(s->items, n, target, bottom - top);
+        if (!s->scroll) first = first_visible(s->items, n, target, bottom - top);
     }
     int y = top, end = top, more = 0;
     for (int i = first; i < n;) {
@@ -1116,6 +1119,7 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         y += h + item_gap(it);
         i++;
     }
+    ui->pane_more = more;
     if (more) {
         char m[32];
         snprintf(m, sizeof m, "···  %d more", more);
@@ -1138,8 +1142,10 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     }
     char line[400];
     if (s->focus == 0) {
-        int enter = tg_ui_move(s->items, s->n, 0, 0) >= 0;
+        int enter = s->scroll ? more > 0 : tg_ui_move(s->items, s->n, 0, 0) >= 0;
         snprintf(line, sizeof line, "UP DOWN  categories   ·   %sBACK  close", enter ? "OK  open   ·   " : "");
+    } else if (s->scroll) {
+        snprintf(line, sizeof line, "UP DOWN  scroll%s%s", s->hint && *s->hint ? "   ·   " : "", s->hint ? s->hint : "");
     } else {
         const char *k = sel >= 0 && sel < s->n ? pane_keys(&s->items[sel]) : NULL;
         if (k && s->hint && *s->hint) snprintf(line, sizeof line, "%s   ·   %s", k, s->hint);

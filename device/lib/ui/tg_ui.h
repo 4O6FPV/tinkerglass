@@ -165,11 +165,15 @@ typedef struct {
     int pinned;           /* the last `pinned` items (before a trailing bar): read-only rows held at the pane's foot,
                            * above the bar, while the rows above them scroll; they scroll too if they need over half */
     const char *hint;     /* after the key hint, e.g. "BACK  close" */
+    int scroll;           /* read-only content that scrolls: `sel` is the first row shown (0 while the rail has the
+                           * keys) and no row is highlighted; the rail offers OK while rows are hidden below */
 } tg_ui_screen;
 
 /* Draw a screen: a rail of categories and the live content of the focused one. Clears the
  * canvas and draws the card. */
 void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s);
+/* The rows of the last tg_ui_pane hidden below what it showed (its "··· N more"); 0 when the rest fit. */
+int tg_ui_pane_more(tg_ui *ui);
 /* A list under the selected row of the last tg_ui_pane; returns the chosen index, -1 on Back, -2 on exit. */
 int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current);
 /* A modal with all of `text`, wrapped, under `title`; Up and Down scroll, OK or Back closes it. `level` colours the

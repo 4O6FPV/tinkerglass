@@ -1120,8 +1120,16 @@ static void anchor_selection(console_t *c, const frame_t *f) {
     c->anchor[c->tab] = i >= 0 && i < n ? lines[i].id : (line_id){0};
 }
 
+/* Info has nothing to select: its content scrolls, and the selection is the first row shown */
+static int scrolls(const console_t *c) { return c->tab == TAB_INFO && c->page < 0; }
+
 static void restore_selection(console_t *c, const frame_t *f) {
     int *sel = selection(c);
+    if (scrolls(c)) {
+        if (*sel >= f->n) *sel = f->n - 1;
+        if (*sel < 0 || !c->content) *sel = 0;
+        return;
+    }
     line_id id = c->anchor[c->tab];
     if (id.ino) {
         int n;
@@ -1159,7 +1167,7 @@ static uint64_t screen_hash(const tg_ui_screen *s) {
         long long v[] = { it->kind, it->pos, it->min, it->max, it->icon, it->level, it->dot, it->danger };
         hash_bytes(&h, v, sizeof v);
     }
-    hash_int(&h, s->n); hash_int(&h, s->sel); hash_int(&h, s->pinned); hash_str(&h, s->hint);
+    hash_int(&h, s->n); hash_int(&h, s->sel); hash_int(&h, s->pinned); hash_str(&h, s->hint); hash_int(&h, s->scroll);
     return h ? h : 1;
 }
 
@@ -1199,7 +1207,8 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
     }
     restore_selection(c, f);
     tg_ui_screen sc = { .tabs = tabs, .ntabs = NTABS, .tab = c->tab, .focus = c->content, .dim_rail = c->page >= 0,
-                        .head = head, .live = footer, .nlive = nfooter, .items = f->it, .n = f->n, .sel = *selection(c), .pinned = f->pinned, .hint = hint };
+                        .head = head, .live = footer, .nlive = nfooter, .items = f->it, .n = f->n, .sel = *selection(c), .pinned = f->pinned, .hint = hint,
+                        .scroll = scrolls(c) };
     /* a log or status change often shows nowhere (an info line on Home): a full redraw costs ~0.1 s of CPU */
     uint64_t h = screen_hash(&sc);
     if (h == g_drawn) return;
@@ -1328,12 +1337,19 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         if (key == TG_UI_UP) c->tab = (c->tab - 1 + NTABS) % NTABS;
         if (key == TG_UI_DOWN) c->tab = (c->tab + 1) % NTABS;
         if (c->tab != was && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
-        if ((key == TG_UI_RIGHT || key == TG_UI_OK) && tg_ui_move(f->it, f->n, 0, 0) >= 0) {
+        int enter = scrolls(c) ? tg_ui_pane_more(ui) > 0 : tg_ui_move(f->it, f->n, 0, 0) >= 0;
+        if ((key == TG_UI_RIGHT || key == TG_UI_OK) && enter) {
             c->content = 1;
+            if (scrolls(c)) c->sel[c->tab] = 0;
         }
         return key == TG_UI_BACK;
     }
     int *sel = selection(c);
+    if (scrolls(c) && (key == TG_UI_UP || key == TG_UI_DOWN)) {
+        if (key == TG_UI_UP && *sel > 0) *sel -= 1;
+        if (key == TG_UI_DOWN && tg_ui_pane_more(ui) > 0) *sel += 1;
+        return 0;
+    }
     int on_lines = c->tab == TAB_LOGS && c->page < 0;
     if (on_lines && *sel < log_pills() && pills_key(c, f, key)) {
         anchor_selection(c, f);

@@ -513,7 +513,8 @@ red at 95 %; only the partitions' also mark the Info tab, as CPU and RAM peak br
 `TG_ITEM_METER` row per reading, each a function and a line in `settings.c`'s `INFO` table, so a new
 reading is one more line). It opens on the rail at the last category.
 Up/Down stop at the ends. Right or OK enters a category that has a row to select (Home without
-errors and Info have none); Left or Back returns to the rail; Back
+errors has none), or Info while rows are hidden below; there Up/Down scroll a row at a time (the
+toolkit's `scroll` mode: `sel` is the first row shown); Left or Back returns to the rail; Back
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
 adjust a field or flip the switch, and Back returns to the list.
 The rail's LIVE footer shows the mods that declare a `footer`. The host writes the
