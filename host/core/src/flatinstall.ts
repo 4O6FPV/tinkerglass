@@ -9,6 +9,7 @@ import { makeFlatPlan, type FlatPlan } from "./flat.ts";
 import { md5Hex, patchGpsHook } from "./gpshook.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
+import { flatSessionStatus, stopFlatSession } from "./flatsession.ts";
 
 export interface FlatInstallOpts {
   /** patch /vendor/lib64/gps.default.so and install the original under backup_dir (default true) */
@@ -37,6 +38,10 @@ export async function installFlat(
     throw new Error(`${fw.platform} firmware ${fw.version ?? "unknown"} does not use the flat /vendor layout`);
   const plan = await makePlan(bundle, sel, fw.version, fw.platform);
   const flat = await makeFlatPlan(plan, fw);
+  if ((await flatSessionStatus(dev)).running) {
+    log("stopping the running modded UI before replacing its files…");
+    await stopFlatSession(dev, { log });
+  }
 
   // 1. data files under data_current as su (adb push into /data)
   const dirs = new Set<string>();
@@ -89,6 +94,10 @@ export async function uninstallFlat(
   const log = opts.log ?? (() => {});
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
+  if ((await flatSessionStatus(dev)).running) {
+    log("stopping the running modded UI before uninstalling…");
+    await stopFlatSession(dev, { log });
+  }
   const vendorDests: string[] = [];
   try {
     const raw = await dev.pull(`${cfg.data_current}/flat.index`);

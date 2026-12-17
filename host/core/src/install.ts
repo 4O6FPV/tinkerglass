@@ -10,6 +10,7 @@ import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
 import { requireInstallable, requirePermissive } from "./selinux.ts";
 import { installFlat, uninstallFlat } from "./flatinstall.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
+import { startFlatSession } from "./flatsession.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -58,6 +59,8 @@ export interface SessionOpts {
   healthTimeoutMs?: number;
   session?: (p: SessionProgress) => void;
   running?: (s: TgdStatus) => void;
+  /** dji_services command runner for the flat /vendor backend (N3) */
+  runService?: ServiceRunner;
 }
 
 export interface SessionResult {
@@ -93,8 +96,11 @@ async function installVendorFlat(dev: Device, bundle: Bundle, sel: Selection, op
   const res = await installFlat(dev, bundle, { mods: sel.mods, bootStart: false }, opts.firmware, opts.runService, { log });
   opts.step?.("commit");
   opts.step?.("start");
-  if (opts.flatStart) await opts.flatStart(dev, log);
-  else log("files installed; starting the mods needs the vendor boot launcher (not wired on this host)");
+  if (opts.flatStart) {
+    await opts.flatStart(dev, log);
+  } else {
+    await startFlatSession(dev, opts.firmware, opts.runService, { log, timeoutMs: opts.healthTimeoutMs ?? 20000 });
+  }
   opts.step?.("finish");
   log("flat install finished");
   return { ok: true, plan: res.plan, status: null, rolledBack: false };
@@ -498,6 +504,12 @@ export async function setBootMode(dev: Device, mode: BootMode) {
 /** (Re)start the session as at boot: tgd in the stock UI's domain, SELinux permissive; wait for
  * health. */
 export async function startSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
+  if (dev.firmware?.installLayout === "vendor_flat") {
+    requireInstallable(dev);
+    if (!o.runService) throw new Error("starting a flat /vendor session needs the dji_services command runner");
+    const st = await startFlatSession(dev, dev.firmware, o.runService, { log: o.log, timeoutMs: o.healthTimeoutMs ?? 20000 });
+    return { ok: st.running, status: null };
+  }
   requirePermissive(dev);
   const { log } = o;
   log("starting the mods…");
@@ -511,6 +523,7 @@ export async function startSession(dev: Device, o: SessionOpts): Promise<Session
  * does: no stock UI in between, so no settle wait for it), anything else starts a session.
  * Waits for health like a start. */
 export async function reloadSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
+  if (dev.firmware?.installLayout === "vendor_flat") return startSession(dev, o);
   const s = await status(dev);
   const ui = sessionView(s).ui;
   if (!s?.session.running || !ui) return startSession(dev, o);

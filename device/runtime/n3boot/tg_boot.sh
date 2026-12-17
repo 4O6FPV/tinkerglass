@@ -14,6 +14,11 @@ log "start ctx=$(cat /proc/self/attr/current 2>/dev/null)"
 
 INDEX=/data/tinkerglass/current/flat.index
 [ -f "$INDEX" ] || { log "no flat.index, stay stock"; exit 0; }
+if [ -f $S/ui.pid ] && kill -0 "$(cat $S/ui.pid 2>/dev/null)" 2>/dev/null; then
+    log "modded UI already running (pid $(cat $S/ui.pid))"
+    exit 0
+fi
+rm -f $S/stop
 
 # Wait for the stock UI so DJI finishes its own start-up first.
 n=0
@@ -39,9 +44,22 @@ for i in 1 2 3 4; do pidof dji_glasses >/dev/null || break; pkill -9 -x dji_glas
 LD_PRELOAD="$P" TG_DATA_DIR=/data/tinkerglass/current \
     /system/bin/dji_glasses -g -f > $S/ui.log 2>&1 < /dev/null &
 UI=$!
+echo $UI > $S/ui.pid
 log "modded UI pid=$UI"
-wait $UI
+while kill -0 $UI 2>/dev/null; do
+    if [ -f $S/stop ]; then
+        log "stop requested"
+        kill $UI 2>/dev/null
+        sleep 1
+        kill -9 $UI 2>/dev/null
+        rm -f $S/stop
+        break
+    fi
+    sleep 1
+done
+wait $UI 2>/dev/null
 log "modded UI exited rc=$?"
+rm -f $S/ui.pid
 sleep 3
 if ! pidof dji_glasses >/dev/null; then
     log "no UI running, restoring stock"
