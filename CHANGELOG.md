@@ -6,6 +6,11 @@ Newest first.
 
 ## Unreleased
 
+### Fixed
+
+- `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
+  so the OSD of the analog and Doom mods follows the theme, not only the console.
+
 ### SDK 1.4.0
 
 - `tg_style` in [tg_palette.h](device/sdk/tg_palette.h) and `tg_ui_set_style`: a theme can change the
