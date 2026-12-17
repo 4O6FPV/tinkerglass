@@ -1004,6 +1004,10 @@ class App {
     }
     await this.withAdb(async (dev) => {
       await setBootStart(dev, on);
+      if (this.fw?.installLayout === "vendor_flat") {
+        if (this.status) this.status = { ...this.status, armed: on };
+        return;
+      }
       this.status = await new AdbGoggles(dev).status();
     });
   });
@@ -1035,9 +1039,13 @@ class App {
     })));
 
   safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.withAdb(async (dev) => {
-    await setSafeMode(dev, on);
-    if (!on) await this.watched("restart", "Starting the mods", () => startSession(dev, this.session()));
-    else this.status = await new AdbGoggles(dev).status();
+    const flat = await this.flatRunner();
+    try {
+      await setSafeMode(dev, on);
+      if (!on) await this.watched("restart", "Starting the mods", () => startSession(dev, { ...this.session(), runService: flat.runService }));
+      else if (this.fw?.installLayout === "vendor_flat") { if (this.status) this.status = { ...this.status, disabled: true }; }
+      else this.status = await new AdbGoggles(dev).status();
+    } finally { await flat.close(); }
   }));
 
   remove = (purge: boolean) => this.guard("Uninstalling", () => this.withAdb(async (dev) => {

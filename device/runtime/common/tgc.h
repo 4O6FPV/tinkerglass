@@ -22,6 +22,9 @@
 char *tgc_path(char *out, size_t n, const char *abs);
 /* tgc_path of "<dir>/<name>" */
 char *tgc_join(char *out, size_t n, const char *dir, const char *name);
+/* The installed version's directory: TG_DATA_DIR when set (flat /vendor backend, N3 boot launcher),
+ * else the contract's TG_PATH_CURRENT (/vendor/tinkerglass/current). Cached after first call. */
+const char *tgc_current_dir(void);
 
 int tgc_exists(const char *path);          /* real path */
 int tgc_is_dir(const char *path);

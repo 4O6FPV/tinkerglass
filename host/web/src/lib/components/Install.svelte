@@ -39,6 +39,7 @@
   const hidden = $derived(picked.filter((m) => !mods.some((x) => x.manifest.id === m.manifest.id)).length);
   const reinstall = $derived(!!app.status?.installed);
   const blocked = $derived(!!app.busy);
+  const flatBackend = $derived(app.fw?.installLayout === "vendor_flat");
   const icon = (m: Manifest): IconName => m.id === "pcdisplay" ? "monitor" : m.id === "background" ? "image" : m.id === "sounds" ? "bolt" : "puzzle";
 
   function toggle(id: string, on: boolean) {
@@ -66,6 +67,13 @@
     </div>
   {/if}
 
+  {#if flatBackend}
+    <div class="note plain">
+      <Icon name="info" />
+      <strong>Enforcing firmware: flat /vendor install.</strong>
+      <span>Preload libraries and the boot launcher go flat into /vendor (via the dji_services channel), the rest into /data/tinkerglass/current. Experimental; the "try" mode is not available.</span>
+    </div>
+  {/if}
   {#if !reinstall}
     <ExperimentalWarning />
   {/if}
@@ -130,7 +138,7 @@
       </button>
       {#if reinstall}<button class="ghost" onclick={() => { app.screen = "overview"; void goto(resolve("/app")); }} disabled={!!app.busy}>Cancel</button>{/if}
       <!-- not when installed (outside previews): a try would hide the installed mods until the next restart -->
-      {#if !reinstall || preview}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
+      {#if (!reinstall || preview) && !flatBackend}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
     </div>
     {/if}
     <p class="small muted">{selected - hidden} of {mods.length} selected. The display and menu services come with every install.</p>

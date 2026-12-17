@@ -26,6 +26,15 @@ char *tgc_path(char *out, size_t n, const char *abs) {
     return out;
 }
 
+const char *tgc_current_dir(void) {
+    static const char *dir;
+    if (!dir) {
+        const char *env = getenv("TG_DATA_DIR");
+        dir = env && *env ? env : TG_PATH_CURRENT;
+    }
+    return dir;
+}
+
 char *tgc_join(char *out, size_t n, const char *dir, const char *name) {
     char tmp[TGC_PATH_MAX];
     snprintf(tmp, sizeof tmp, "%s/%s", dir, name);
@@ -435,7 +444,7 @@ int tgc_valid_relpath(const char *p) {
 
 static int cfg_schema(char *buf, size_t n) {
     char p[TGC_PATH_MAX], abs[TGC_PATH_MAX];
-    snprintf(abs, sizeof abs, "%s/%s", TG_PATH_CURRENT, TG_FILE_SETTINGS);
+    snprintf(abs, sizeof abs, "%s/%s", tgc_current_dir(), TG_FILE_SETTINGS);
     tgc_path(p, sizeof p, abs);
     return tgc_read(p, buf, n) < 0 ? -1 : 0;
 }
