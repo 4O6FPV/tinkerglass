@@ -2,6 +2,8 @@
 // /vendor/tg_boot.sh starts the modded UI; the host triggers it through dji_services, reads the
 // pid from /data/local/tmp/tg/ui.pid and stops it with /data/local/tmp/tg/stop.
 import type { FirmwareInfo } from "./contract.ts";
+import { md5Hex } from "./gpshook.ts";
+import type { TgdStatus } from "./tgd.ts";
 import { shq, type Device } from "./device.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
@@ -102,4 +104,76 @@ export async function stopFlatSession(dev: Device, opts: FlatSessionOpts = {}): 
 export async function setFlatBootDisabled(dev: Device, disabled: boolean): Promise<void> {
   if (disabled) await dev.sh(`mkdir -p ${shq(FLAT_STATE_DIR)} && touch ${shq(`${FLAT_STATE_DIR}/DISABLED`)}`);
   else await dev.sh(`rm -f ${shq(`${FLAT_STATE_DIR}/DISABLED`)}`);
+}
+
+export interface FlatIndexInfo {
+  version: string;
+  id: string;
+  mods: { id: string; version: string; kind: "core" | "mod" }[];
+  vendor: string[];
+  preload: string[];
+}
+
+/** Parse flat.index (written by makeFlatPlan): version, id, file/preload/mod lines. */
+export function parseFlatIndex(text: string): FlatIndexInfo | null {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.includes("tinkerglass-flat 1")) return null;
+  let version = "", id = "";
+  const mods: FlatIndexInfo["mods"] = [], vendor: string[] = [], preload: string[] = [];
+  for (const line of lines) {
+    const f = line.split(/\s+/);
+    if (f[0] === "version") version = f[1] ?? "";
+    else if (f[0] === "id") id = f[1] ?? "";
+    else if (f[0] === "mod" && f[1] && f[2]) mods.push({ id: f[1], version: f[2], kind: f[1].startsWith("core.") ? "core" : "mod" });
+    else if (f[0] === "file" && f[1] === "vendor" && f[2]) vendor.push(f[2]);
+    else if (f[0] === "preload" && f[1]) preload.push(f[1]);
+  }
+  return { version, id, mods, vendor, preload };
+}
+
+/** tgd-shaped status for the flat /vendor backend (Goggles N3) from flat.index, the health report
+ *  and the gps boot-hook checksum, so the web overview/status UI works without tgd. Null when no
+ *  flat install is present. */
+export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdStatus | null> {
+  const cfg = fw.flat;
+  if (fw.installLayout !== "vendor_flat" || !cfg) return null;
+  let indexText: string;
+  try { indexText = new TextDecoder().decode(await dev.pull(`${cfg.data_current}/flat.index`)); }
+  catch { return null; }
+  const info = parseFlatIndex(indexText);
+  if (!info) return null;
+  const session = await flatSessionStatus(dev);
+  let gpsPatched = false;
+  try { gpsPatched = md5Hex(await dev.pull(cfg.gps_lib)) === cfg.gps_md5_patched.toLowerCase(); }
+  catch { gpsPatched = false; }
+  const disabled = (await dev.sh(`test -e ${shq(`${FLAT_STATE_DIR}/DISABLED`)}`)).code === 0;
+  const crash = await dev.sh(`cat ${shq("/data/tinkerglass/run/crash")} 2>/dev/null`).catch(() => ({ out: "", code: 1 }));
+  const lastCrash = crash.code === 0 && crash.out.trim() ? crash.out.trim().split("\n")[0] : null;
+  return {
+    ok: true,
+    tgd: "flat",
+    installed: true,
+    version: info.version,
+    dir: cfg.data_current,
+    mods: info.mods,
+    other_versions: [],
+    boot_start_installed: gpsPatched,
+    boot_trigger: gpsPatched,
+    armed: gpsPatched && !disabled,
+    disabled,
+    attempts: 0,
+    attempts_max: 0,
+    build: { current: info.version, installed: null },
+    last_boot: null,
+    last_crash: lastCrash,
+    session: {
+      running: session.running,
+      info: session.running ? `pid=${session.pid} loaded=${session.loaded}/${session.expected} frames=${session.frames}` : null,
+      health: session.healthy ? "ok" : null,
+    },
+    stock_ui: "",
+    vendor_ro: null,
+    ram: false,
+    tree: null,
+  };
 }

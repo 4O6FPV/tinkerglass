@@ -8,6 +8,7 @@ import { getConfig, setConfig } from "./install.ts";
 import { Capability, FILE_CHUNK, settings, type ControlLink } from "./link.ts";
 import { parseSystemInfo, readSystemInfo, type SystemInfo } from "./sysinfo.ts";
 import { log as tgdLog, status as tgdStatus, type TgdStatus } from "./tgd.ts";
+import { flatTgdStatus } from "./flatsession.ts";
 
 export interface SetResult {
   /** every setting of the mod, as stored (checked against the schema, defaults filled in) */
@@ -112,7 +113,10 @@ export class AdbGoggles implements Goggles {
   readonly dev: Device;
   constructor(dev: Device) { this.dev = dev; }
 
-  status() { return tgdStatus(this.dev); }
+  status() {
+    if (this.dev.firmware?.installLayout === "vendor_flat") return flatTgdStatus(this.dev, this.dev.firmware);
+    return tgdStatus(this.dev);
+  }
   getConfig(mod: string) { return getConfig(this.dev, mod); }
   setConfig(mod: string, values: Record<string, string>) { return setConfig(this.dev, mod, values); }
 
