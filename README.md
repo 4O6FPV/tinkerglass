@@ -18,6 +18,7 @@
 **[Website](https://tinkerglass.org)** &nbsp;·&nbsp;
 **[Open the app](https://tinkerglass.org/app/)** &nbsp;·&nbsp;
 **[Discord](https://discord.gg/VDQUHDF6An)** &nbsp;·&nbsp;
+**[Mods](https://dev.tinkerglass.org/mods/)** &nbsp;·&nbsp;
 **[Write a mod](docs/mods.md)**
 
 </div>
@@ -46,20 +47,14 @@ are never modified, and one click puts the goggles back the way they were.
 
 ## Mods
 
-Mods can also be installed from separate forge repositories. Use a repository URL to download,
-preview and install its latest release; suggested repositories may not yet be published.
-See [Writing a mod](docs/mods.md).
+Mods are small add-ons that extend the goggles with new features, such as screen streaming, custom sounds or analog video, and appear in the goggles' own menu.
 
-| Mod | Description |
-|---|---|
-| [PC Display](mods/pcdisplay) | Stream a PC monitor to the goggles over USB with hardware decoding and head tracking (pairs with [eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc)). |
-| [Background](mods/background) | Replace the home screen background with bundled presets (`tinkerglass`, `Aurora`, `Stars`, `Contours`) or a custom image. |
-| [OSD Fonts](mods/osd_fonts) | Choose the typeface and the symbols of a Betaflight or INAV OSD overlay, and the typeface of the goggles' own readouts (voltage, battery, timer, bitrate; spacing and icons stay DJI's): INAV's and Betaflight's own sets, Atkinson Hyperlegible, or your own font converted in the app. |
-| [Sounds](mods/sounds) | Customize the button clicks (soft clicks, chimes, bubbles, wood, tick, or off) and the buzzer volume, for the clicks only or for every sound including warnings *(experimental)*. |
-| [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
-| [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(experimental)*. |
-| [template](mods/template) | Minimal starter template for authoring new mods. |
-| Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, the console on joystick left from the home screen, UI-hide lease, and health monitoring. |
+- **[Mod listing](https://dev.tinkerglass.org/mods/):** browse available mods.
+- **[`tinkerglass-mod` topic](https://github.com/topics/tinkerglass-mod):** mods on GitHub. Tag your repository with it to be found.
+
+Install a mod from its repository URL: the app downloads, previews and installs the latest
+release. Always installed: the core (*More* menu integration, console, UI-hide lease, health
+monitoring). See [Writing a mod](docs/mods.md).
 
 ## Quick start
 
