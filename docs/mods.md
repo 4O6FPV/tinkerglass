@@ -440,7 +440,9 @@ device-native mod code runs with device privileges.
   zeros (`01.00.1600` is `1.0.1600`). Installation is blocked unless the platform is listed
   and its range matches; an unknown firmware version also blocks installation. Offline
   previews warn that compatibility is unchecked.
-  For now, platform matching uses this build's target in `contract/device.json`, not device detection.
+  Platform matching uses the connected device's platform, detected from the DUML handshake `id=` or the
+  Android `ro.product.device`/`ro.product.name` properties; offline previews and hosts without a device fall
+  back to the build target (`TG_PLATFORM`, default `contract/device.json`'s `platform`).
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
   by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life

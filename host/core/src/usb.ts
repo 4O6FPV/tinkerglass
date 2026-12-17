@@ -3,7 +3,7 @@
 // WebUSB client). Works with navigator.usb in the browser and with the `usb`
 // package's WebUSB implementation in Node. Sends the firmware's known cmd_id
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
-import { detectPlatform, device as contract, firmwareInfo, n3AdbConfig, type FirmwareInfo } from "./contract.ts";
+import { detectPlatform, device as contract, firmwareInfo, n3AdbConfig, targetPlatform, type FirmwareInfo } from "./contract.ts";
 import { blackboxCommandFrame, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
 import { sleep } from "./device.ts";
 
@@ -156,7 +156,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     if (claimed === 0) throw new UsbClaimError(claimErr);
     throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
   }
-  const platform = detectPlatform(hsDevice) ?? contract.platform;
+  const platform = detectPlatform(hsDevice) ?? targetPlatform();
   const fw = firmwareInfo(fwVersion ?? null, platform);
   log(`firmware ${fw.version ?? "unknown"} on ${fw.platform} (${fw.status})`);
   if (!(await opts.confirmFirmware(fw))) {

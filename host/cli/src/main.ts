@@ -50,12 +50,17 @@ export function parseArgs(argv: string[]): Args {
 
 register(`${DEV}build`, {
   summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip; --no-cache: compile everything without the object cache (release builds)",
-  usage: "tg dev build [--only=<id,...>|--core-only] [--experimental] [--no-cache] [--out=<dir>]",
+  usage: "tg dev build [--only=<id,...>|--core-only] [--experimental] [--no-cache] [--out=<dir>] [--platform=<id>]",
   run: async (a, out) => {
     const only = typeof a.flags.get("only") === "string" ? String(a.flags.get("only")).split(",") : undefined;
     const output = a.flags.get("out");
     if (output === true || output === "") throw new Error("--out needs a directory");
     if (typeof a.flags.get("core-only") === "string") throw new Error("--core-only takes no value");
+    const platform = a.flags.get("platform");
+    if (platform !== undefined) {
+      if (typeof platform !== "string" || !platform) throw new Error("--platform needs a platform ID, e.g. --platform=zv300");
+      process.env.TG_PLATFORM = platform;
+    }
     const r = await build(ROOT, { only, out: output, coreOnly: a.flags.has("core-only"), experimental: a.flags.has("experimental"), noCache: a.flags.has("no-cache"), log: a.json ? undefined : (s) => out(s) });
     for (const w of r.warnings) out(`warning: ${w}`);
     out(`${r.zip}: ${r.mods.length} module(s), ${r.files.length} files, ${(r.bytes / 1024).toFixed(0)} KB code`, { ok: true, ...r });

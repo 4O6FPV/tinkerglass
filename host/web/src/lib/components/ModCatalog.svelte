@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
-  import { device } from "#core/contract.ts";
+  import { device, targetPlatform } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import type { InstalledMod } from "#core/mod/installed.ts";
   import {
@@ -66,7 +66,7 @@
   } = $props();
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
-  const platform = $derived(app.fw?.platform ?? device.platform);
+  const platform = $derived(app.fw?.platform ?? targetPlatform());
   const sdk = $derived(app.bundle?.meta.sdk ?? device.sdk);
   let variants = $state<Record<string, string>>({});
   let loading = $state(true);

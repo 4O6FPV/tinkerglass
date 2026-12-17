@@ -10,6 +10,7 @@ import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compo
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import device from "../../../contract/device.json" with { type: "json" };
+import { targetPlatform } from "../../core/src/contract.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -370,6 +371,7 @@ export async function build(
     name: "tinkerglass",
     version,
     sdk: device.sdk,
+    platform: targetPlatform(),
     git: gitRev(root),
     built: new Date().toISOString(),
     runtime: { files: await Promise.all(runtimeFiles.map(entry)) },

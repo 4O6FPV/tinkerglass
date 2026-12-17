@@ -44,6 +44,16 @@ const platforms = firmware.platforms as Record<string, PlatformFirmware>;
 /** Platform IDs declared in contract/firmware.json (e.g. "zv902", "zv300"). */
 export const KNOWN_PLATFORMS: readonly string[] = Object.keys(platforms);
 
+/** The platform this build targets: TG_PLATFORM when set (a build for another platform), else
+ *  contract/device.json's platform. The host still detects the connected device's platform; this is
+ *  the fallback and what generated C contracts and per-platform mod contract values compile for. */
+export function targetPlatform(): string {
+  const env = typeof process !== "undefined" ? process.env?.TG_PLATFORM : undefined;
+  const id = env || device.platform;
+  if (!platforms[id]) throw new Error(`unknown target platform ${JSON.stringify(id)}; known: ${KNOWN_PLATFORMS.join(", ")}`);
+  return id;
+}
+
 const platformPatterns = KNOWN_PLATFORMS.map((id) => ({
   id,
   re: new RegExp(`(?:^|[^a-z0-9])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`),
@@ -76,7 +86,7 @@ export interface FirmwareInfo {
   bootStartNote?: string;
 }
 
-export function firmwareInfo(version: string | null, platform: string = device.platform): FirmwareInfo {
+export function firmwareInfo(version: string | null, platform: string = targetPlatform()): FirmwareInfo {
   const p = platforms[platform];
   const e = version ? p?.firmware[version] : undefined;
   return {
@@ -109,7 +119,7 @@ export const INTERACTIVE_SHELL = `ENV=/dev/null PS1='tg:$PWD # ' exec ${device.p
 /** Formal version from the module build (ro.dji.build.version; the control link reports it joined with
  *  ro.build.display.id as "a|b", so only the part before "|" counts), when ADB is
  *  already on and no DUML handshake told us the formal version. */
-export function firmwareFromBuild(build: string, platform: string = device.platform): string | null {
+export function firmwareFromBuild(build: string, platform: string = targetPlatform()): string | null {
   const head = build.split("|")[0].trim();
   if (!head) return null;
   const fw = platforms[platform]?.firmware;
@@ -121,7 +131,7 @@ export function firmwareFromBuild(build: string, platform: string = device.platf
 
 /** Formal version from ro.build.version.incremental, used when ro.dji.build.version is not yet
  *  recorded for a platform/version in contract/firmware.json. */
-export function firmwareFromIncremental(incremental: string, platform: string = device.platform): string | null {
+export function firmwareFromIncremental(incremental: string, platform: string = targetPlatform()): string | null {
   const v = incremental.trim();
   if (!v) return null;
   const fw = platforms[platform]?.firmware;

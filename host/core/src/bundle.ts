@@ -26,6 +26,8 @@ export interface BundleMeta {
   name: "tinkerglass";
   version: string;
   sdk: string;
+  /** DJI platform the bundle was built for (contract/device.json's platform or TG_PLATFORM). */
+  platform?: string;
   git?: string;
   built?: string;
   runtime: { files: FileEntry[] };

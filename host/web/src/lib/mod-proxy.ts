@@ -3,7 +3,7 @@ import {
   modProxyArchiveUrl, type KnownMod, type ModVariantSelection, type ProxiedDownloadOptions,
 } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
-import { device } from "#core/contract.ts";
+import { device, targetPlatform } from "#core/contract.ts";
 import { compatibleManifest } from "#web/mod-catalog.ts";
 import { assessTrust, isTrusted, NO_TRUST, untrustedError, type ModTrust } from "#core/mod/trust.ts";
 
@@ -69,7 +69,7 @@ export function downloadSelectedMod(selection: ModVariantSelection, allowUntrust
 
 export async function addBrowserRepository(
   input: string, selected: string[], firmware: string, sdk = device.sdk, allowUntrusted = false,
-  platform: string = device.platform,
+  platform: string = targetPlatform(),
 ): Promise<KnownMod[]> {
   const url = input.trim();
   if (/\s/.test(url)) throw new Error("Enter one repository URL at a time.");

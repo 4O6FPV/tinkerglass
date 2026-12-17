@@ -6,7 +6,7 @@
   import { resolve } from "$app/paths";
   import { app, localModIds } from "#web/app.svelte.ts";
   import { isAlpha, isCore, modMaturity, requiredIds, supportsFirmware, supportsPlatform, type Manifest } from "#core/mod/manifest.ts";
-  import { device } from "#core/contract.ts";
+  import { targetPlatform } from "#core/contract.ts";
   import { IS_DEV, PREVIEW_PR, SOURCE } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";
   import MarketplaceInstall from "./MarketplaceInstall.svelte";
@@ -14,7 +14,7 @@
 
   const preview = SOURCE === "preview";
 
-  const platform = $derived(app.fw?.platform ?? device.platform);
+  const platform = $derived(app.fw?.platform ?? targetPlatform());
   const mods = $derived(
     (app.bundle?.meta.mods ?? []).filter((m) =>
       !isCore(m.manifest.id) && supportsPlatform(m.manifest, platform)

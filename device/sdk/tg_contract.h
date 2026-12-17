@@ -3,6 +3,7 @@
 #define TG_CONTRACT_H
 
 #define TG_NAME "tinkerglass"
+#define TG_PLATFORM "zv902"
 #define TG_SDK_MAJOR 1
 #define TG_SDK_MINOR 5
 #define TG_SDK_PATCH 0
@@ -210,7 +211,7 @@
 #define TG_USB_PROTOCOLS_CONTROL1 2
 #define TG_USB_PROTOCOLS_VIDEO 3
 
-/* SELinux: physical addresses of the kernel's selinux_state (tried on any firmware), the
+/* SELinux: physical addresses of the kernel's selinux_state on zv902 (tried on any firmware), the
  * enforce byte's offset and the words that identify the struct */
 #define TG_SELINUX_STATE_COUNT 2
 #define TG_SELINUX_STATE { 0x17b6648u, 0x17e6888u }

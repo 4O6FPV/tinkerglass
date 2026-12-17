@@ -1,7 +1,7 @@
 // SELinux for host connections: goggles that booted stock are made permissive once, when the ADB
 // connection opens (docs/safety.md, I8). `setenforce 0` is not allowed there; toolya's method
 // writes the enforce byte of the kernel's selinux_state through busybox devmem.
-import { detectPlatform, device, firmware, firmwareFromBuild, firmwareFromIncremental, firmwareInfo, type FirmwareInfo } from "./contract.ts";
+import { detectPlatform, firmware, firmwareFromBuild, firmwareFromIncremental, firmwareInfo, targetPlatform, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
 
 export type SelinuxMode = "Enforcing" | "Permissive" | "unknown";
@@ -31,7 +31,7 @@ export function devmemScript(fw: FirmwareInfo): string {
 /** The one sentence for goggles that stayed enforcing: the warning when they connect and the
  *  error of every operation that needs permissive. */
 export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
-  `SELinux stays enforcing: ${fw && fw.platform !== device.platform ? `${fw.platform} ` : ""}firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
+  `SELinux stays enforcing: ${fw && fw.platform !== targetPlatform() ? `${fw.platform} ` : ""}firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
   "status, logs and the shell work, installing and starting the mods don't";
 
 /** Detect the goggles' platform from Android product properties, preferring a known handshake hint. */
@@ -41,7 +41,7 @@ export async function detectDevicePlatform(dev: Device, hint?: string | null): P
   const fromDevice = detectPlatform((await dev.sh("getprop ro.product.device")).out);
   if (fromDevice) return fromDevice;
   const fromName = detectPlatform((await dev.sh("getprop ro.product.name")).out);
-  return fromName ?? device.platform;
+  return fromName ?? targetPlatform();
 }
 
 /** Once per ADB connection: records the firmware and makes SELinux permissive until the next

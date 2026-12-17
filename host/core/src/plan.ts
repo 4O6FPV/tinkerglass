@@ -1,7 +1,7 @@
 // Install planner: bundle + selection → the staging tree, the device index and
 // the generated menu file. Pure (no device access), shared by web and CLI.
 import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
-import { device } from "./contract.ts";
+import { device, targetPlatform } from "./contract.ts";
 import { dirName, isAlpha, isCore, modMaturity, modRoot, preloadPath, supportsFirmware, supportsPlatform } from "./mod/manifest.ts";
 import { satisfies, valid } from "semver";
 
@@ -19,7 +19,7 @@ export interface Resolved {
 }
 
 /** Schema 2 adds required modules; schema 3 validates the selected set. */
-export function resolveSelection(bundle: Bundle, wanted: string[], firmware: string | null, platform: string = device.platform): Resolved {
+export function resolveSelection(bundle: Bundle, wanted: string[], firmware: string | null, platform: string = targetPlatform()): Resolved {
   if (valid(bundle.meta.sdk) !== bundle.meta.sdk) throw new Error(`invalid mod SDK version ${bundle.meta.sdk}`);
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m]));
   if (byId.size !== bundle.meta.mods.length) throw new Error("duplicate mod id in bundle");
@@ -186,7 +186,7 @@ export function settingsText(mods: BundleMod[]): string {
   return lines.join("\n") + "\n";
 }
 
-export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = device.platform): Promise<Plan> {
+export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = targetPlatform()): Promise<Plan> {
   const { mods, warnings } = resolveSelection(bundle, sel.mods, firmware, platform);
   /* the boot rc is part of every version; it only runs when init parses it
    * after the trigger set ctl.loadrc, and `tgd arm` is what plants that */
@@ -239,7 +239,7 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
 }
 
 /** Default selection: every stable or beta mod marked default and targeting this platform. */
-export function defaultSelection(bundle: Bundle, platform: string = device.platform): string[] {
+export function defaultSelection(bundle: Bundle, platform: string = targetPlatform()): string[] {
   return bundle.meta.mods
     .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !isAlpha(m.manifest) && modMaturity(m.manifest) !== "eol" && supportsPlatform(m.manifest, platform))
     .map((m) => m.manifest.id);

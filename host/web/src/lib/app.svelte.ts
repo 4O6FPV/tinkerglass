@@ -10,7 +10,7 @@
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { detectPlatform, device, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
+import { detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { tgd, isHealthy, status as tgdStatus, suspect, type TgdStatus } from "#core/tgd.ts";
@@ -424,7 +424,7 @@ class App {
     connection.connected = true;
     this.startHealth();
     if (!this.fw?.version && this.status?.build.current) {
-      const platform = this.fw?.platform ?? detectPlatform(this.status.build.current) ?? device.platform;
+      const platform = this.fw?.platform ?? detectPlatform(this.status.build.current) ?? targetPlatform();
       this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current, platform), platform));
     }
     await this.loadBundle();
