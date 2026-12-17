@@ -8,7 +8,7 @@ import { shOk, shq, type Device } from "./device.ts";
 import { makeFlatPlan, type FlatPlan } from "./flat.ts";
 import { md5Hex, patchGpsHook } from "./gpshook.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
-import { pushVendorFiles, type ServiceRunner } from "./vendorpush.ts";
+import { pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
 
 export interface FlatInstallOpts {
   /** patch /vendor/lib64/gps.default.so and install the original under backup_dir (default true) */
@@ -66,4 +66,59 @@ export async function installFlat(
     }
   }
   return { plan, flat, gpsPatched };
+}
+
+export interface FlatUninstallOpts {
+  /** leave the gps.default.so boot hook in place (default: restore the backed-up original) */
+  keepGps?: boolean;
+  log?: (s: string) => void;
+}
+
+export interface FlatUninstallResult {
+  removed: string[];
+  gpsRestored: boolean;
+}
+
+/** Remove the flat /vendor files listed in flat.index and put the original gps.default.so back. */
+export async function uninstallFlat(
+  dev: Device,
+  fw: FirmwareInfo,
+  runService: ServiceRunner,
+  opts: FlatUninstallOpts = {},
+): Promise<FlatUninstallResult> {
+  const log = opts.log ?? (() => {});
+  const cfg = fw.flat;
+  if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
+  const vendorDests: string[] = [];
+  try {
+    const raw = await dev.pull(`${cfg.data_current}/flat.index`);
+    for (const line of new TextDecoder().decode(raw).split("\n")) {
+      const m = /^file vendor (\/vendor\/\S+) / .exec(line);
+      if (m) vendorDests.push(m[1]);
+    }
+  } catch { /* no manifest on device: nothing to remove */ }
+  let gpsRestored = false;
+  if (opts.keepGps !== true) {
+    let backup: Uint8Array | null = null;
+    try { backup = await dev.pull(`${cfg.backup_dir}/gps.default.so`); } catch { backup = null; }
+    if (backup) {
+      const bmd5 = md5Hex(backup);
+      if (bmd5 !== cfg.gps_md5_stock.toLowerCase())
+        throw new Error(`gps.default.so backup md5 ${bmd5} is not the stock file; not restoring it`);
+      let cur: Uint8Array | null = null;
+      try { cur = await dev.pull(cfg.gps_lib); } catch { cur = null; }
+      const curMd5 = cur ? md5Hex(cur) : "";
+      if (curMd5 === cfg.gps_md5_stock.toLowerCase()) {
+        log("gps.default.so is already stock");
+      } else if (curMd5 === cfg.gps_md5_patched.toLowerCase()) {
+        log("restoring the original gps.default.so from backup");
+        await pushVendorFiles(dev, fw, [{ dest: cfg.gps_lib, data: backup, mode: "0644" }], runService, log, { existing: true });
+        gpsRestored = true;
+      } else {
+        throw new Error(`gps.default.so on the device is neither stock nor the patched file (md5 ${curMd5}); not touching it`);
+      }
+    }
+  }
+  await removeVendorFiles(dev, fw, vendorDests, runService, log);
+  return { removed: vendorDests, gpsRestored };
 }

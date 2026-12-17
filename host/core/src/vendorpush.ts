@@ -143,3 +143,39 @@ export async function pushVendorFiles(
   if (failed) throw failed;
   log(`/vendor installed ${files.length} flat file(s), verified, read-only again`);
 }
+
+/** Remove files from /vendor through dji_services (su remount rw, dji_services rm, su check gone, ro). */
+export async function removeVendorFiles(
+  dev: Device,
+  fw: FirmwareInfo,
+  dests: string[],
+  runService: ServiceRunner,
+  log: (s: string) => void = () => {},
+): Promise<void> {
+  const cfg = fw.flat;
+  if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
+  if (!fw.n3Adb) throw new Error(`${fw.platform} has no dji_services command channel configured (n3_adb)`);
+  for (const d of dests) vendorExistingPath(d);
+  if (!dests.length) return;
+  log("remounting /vendor read-write…");
+  await remount(dev, "rw");
+  let failed: unknown;
+  try {
+    for (const dest of dests) {
+      log(`dji_services: removing ${dest}`);
+      await runService(`rm -f ${shq(dest)} && sync`);
+      const t = await dev.sh(`test ! -e ${shq(dest)}`);
+      if (t.code !== 0) throw new Error(`verification failed: ${dest} still exists`);
+    }
+  } catch (e) {
+    failed = e;
+  }
+  try {
+    await remount(dev, "ro");
+  } catch (e) {
+    if (!failed) throw e;
+    log(`warning: /vendor remount read-only failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (failed) throw failed;
+  log(`/vendor removed ${dests.length} file(s), read-only again`);
+}

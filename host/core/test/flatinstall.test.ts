@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo, type FirmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
-import { installFlat } from "../src/flatinstall.ts";
+import { installFlat, uninstallFlat } from "../src/flatinstall.ts";
 import { md5Hex, swapGpsHook, type GpsPatchConfig } from "../src/gpshook.ts";
 import { validateManifest, type Manifest } from "../src/mod/manifest.ts";
 
@@ -65,6 +65,8 @@ function fakeDevice(stockGps: Uint8Array) {
       if (cmd === "mount") return { out: `/dev/block/x /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`, code: 0 };
       const rm = /^rm -f '([^']+)'$/.exec(cmd);
       if (rm) { files.delete(rm[1]); return { out: "", code: 0 }; }
+      const gone = /^test ! -e '([^']+)'$/.exec(cmd);
+      if (gone) return { out: "", code: files.has(gone[1]) ? 1 : 0 };
       return { out: "", code: 0 };
     },
     async push(path: string, data: Uint8Array, mode = 0o644) {
@@ -77,6 +79,8 @@ function fakeDevice(stockGps: Uint8Array) {
     },
   };
   const svc = async (cmd: string) => {
+    const rmr = /^rm -f '([^']+)' && sync$/.exec(cmd);
+    if (rmr) { files.delete(rmr[1]); return; }
     const m = /^cp '([^']+)' '([^']+)' && sync && mv '([^']+)' '([^']+)' && chmod (\d+) '([^']+)' && sync && rm -f '([^']+)'$/.exec(cmd);
     if (!m) throw new Error(`unexpected service command: ${cmd}`);
     const [, stage, tmp, , dest, mode, , rm] = m;
@@ -139,4 +143,19 @@ test("installFlat skips the gps hook when already patched or bootHook false", as
     const { dev, svc } = fakeDevice(enc("not a stock gps file"));
     await assert.rejects(() => installFlat(dev, bundle, { mods: [], bootStart: false }, fw, svc), /is not the expected .* for add/);
   }
+});
+
+test("uninstallFlat removes the flat vendor files and restores stock gps.default.so", async () => {
+  const bundle = await fixture();
+  const stock = syntheticElf();
+  const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
+  const fw = n3WithSyntheticGps(stock, patched);
+  const { dev, svc } = fakeDevice(stock);
+  await installFlat(dev, bundle, { mods: ["analog"], bootStart: false }, fw, svc, { bootHook: true });
+  const res = await uninstallFlat(dev, fw, svc);
+  assert.equal(res.gpsRestored, true);
+  assert.deepEqual(res.removed.sort(), ["/vendor/tg_analog.so", "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so"]);
+  assert.deepEqual([...dev.files.keys()].filter((k) => k.startsWith("/vendor/")), ["/vendor/lib64/gps.default.so"]);
+  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);
+  assert.ok(dev.commands.includes("mount -o remount,ro /vendor"));
 });
