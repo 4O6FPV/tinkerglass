@@ -255,6 +255,75 @@ static void read_uptime(reading_t *r) {
     strcpy(r->detail, "Since the goggles started");
 }
 
+/* the share of time all cores were busy (not idle, not waiting for I/O) since the last sample */
+typedef struct { unsigned long long busy, total; int cores; } cpu_sample;
+static cpu_sample g_cpu;
+static int g_cpu_pct = -1;
+
+static int cpu_read(cpu_sample *s) {
+    char p[TGC_PATH_MAX], b[4096];
+    if (tgc_read(tgc_path(p, sizeof p, "/proc/stat"), b, sizeof b) < 0) return -1;
+    unsigned long long v[8] = { 0 };
+    if (sscanf(b, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) < 4)
+        return -1;
+    *s = (cpu_sample){ .cores = 0 };
+    for (int i = 0; i < 8; i++) s->total += v[i];
+    s->busy = s->total - v[3] - v[4];
+    for (const char *l = strstr(b, "\ncpu"); l; l = strstr(l + 1, "\ncpu")) s->cores += l[4] >= '0' && l[4] <= '9';
+    return 0;
+}
+
+/* a counter that did not move (no time passed) keeps the last share */
+static void cpu_sample_now(void) {
+    cpu_sample s;
+    if (cpu_read(&s) < 0) { g_cpu_pct = -1; g_cpu.total = 0; return; }
+    if (g_cpu.total && s.total > g_cpu.total && s.busy >= g_cpu.busy) {
+        unsigned long long dt = s.total - g_cpu.total, db = s.busy - g_cpu.busy;
+        g_cpu_pct = (int)((db * 100 + dt / 2) / dt);
+        if (g_cpu_pct > 100) g_cpu_pct = 100;
+    }
+    if (s.total != g_cpu.total) g_cpu = s;
+}
+
+static void read_cpu(reading_t *r) {
+    char p[TGC_PATH_MAX], b[128];
+    double l1, l5, l15;
+    cpu_sample_now();
+    if (!g_cpu.total) { strcpy(r->value, "Unknown"); return; }
+    if (g_cpu_pct < 0) strcpy(r->value, "Measuring…");
+    else {
+        r->pct = g_cpu_pct;
+        snprintf(r->value, sizeof r->value, "%d%% busy", g_cpu_pct);
+    }
+    int n = snprintf(r->detail, sizeof r->detail, "%d core%s", g_cpu.cores, g_cpu.cores == 1 ? "" : "s");
+    if (tgc_read(tgc_path(p, sizeof p, "/proc/loadavg"), b, sizeof b) >= 0 && sscanf(b, "%lf %lf %lf", &l1, &l5, &l15) == 3)
+        snprintf(r->detail + n, sizeof r->detail - (size_t)n, "  ·  load %.1f, %.1f, %.1f", l1, l5, l15);
+}
+
+static long long meminfo_kb(const char *b, const char *key) {
+    const char *l = strstr(b, key);
+    return l ? strtoll(l + strlen(key), NULL, 10) : -1;
+}
+
+static void size_text(char *out, size_t n, unsigned long long bytes);
+
+/* MemAvailable: what programs can still get without swapping, page cache included */
+static void read_ram(reading_t *r) {
+    char p[TGC_PATH_MAX], b[4096], used[16], total[16];
+    long long all = -1, avail = -1;
+    if (tgc_read(tgc_path(p, sizeof p, "/proc/meminfo"), b, sizeof b) >= 0) {
+        all = meminfo_kb(b, "MemTotal:");
+        avail = meminfo_kb(b, "MemAvailable:");
+    }
+    if (all <= 0 || avail < 0 || avail > all) { strcpy(r->value, "Unknown"); return; }
+    r->pct = (int)((all - avail) * 100 / all);
+    size_text(r->value, sizeof r->value, (unsigned long long)avail * 1024);
+    strcat(r->value, " available");
+    size_text(used, sizeof used, (unsigned long long)(all - avail) * 1024);
+    size_text(total, sizeof total, (unsigned long long)all * 1024);
+    snprintf(r->detail, sizeof r->detail, "%d%% used  ·  %s of %s", r->pct, used, total);
+}
+
 static void size_text(char *out, size_t n, unsigned long long bytes) {
     static const char *const unit[] = { "B", "KB", "MB", "GB", "TB" };
     double v = (double)bytes;
@@ -280,12 +349,15 @@ static void read_disk(reading_t *r, const char *mount) {
 static void read_data(reading_t *r) { read_disk(r, TG_PATH_DATA_ROOT); }
 static void read_vendor(reading_t *r) { read_disk(r, TG_PATH_VENDOR_MOUNT); }
 
-/* A new reading is a function and a line here; a new section starts where the name changes. */
-static const struct { const char *section, *label; int icon; void (*read)(reading_t *); } INFO[] = {
-    { "TINKERGLASS", "Version", TG_ICON_TAG, read_version },
-    { "GOGGLES", "Uptime", TG_ICON_CLOCK, read_uptime },
-    { "STORAGE", "Data", TG_ICON_STORAGE, read_data },
-    { "STORAGE", "Vendor", TG_ICON_STORAGE, read_vendor },
+/* A new reading is a function and a line here; a new section starts where the name changes. warn: its bar's
+ * colour also marks the Info tab (a lasting state, not a busy moment) */
+static const struct { const char *section, *label; int icon, warn; void (*read)(reading_t *); } INFO[] = {
+    { "TINKERGLASS", "Version", TG_ICON_TAG, 0, read_version },
+    { "GOGGLES", "Uptime", TG_ICON_CLOCK, 0, read_uptime },
+    { "GOGGLES", "CPU", TG_ICON_CPU, 0, read_cpu },
+    { "GOGGLES", "RAM", TG_ICON_MEMORY, 0, read_ram },
+    { "STORAGE", "Data", TG_ICON_STORAGE, 1, read_data },
+    { "STORAGE", "Vendor", TG_ICON_STORAGE, 1, read_vendor },
 };
 #define NINFO (sizeof INFO / sizeof INFO[0])
 static reading_t g_info[NINFO];
@@ -303,10 +375,10 @@ static int refresh_info(void) {
 
 static uint32_t usage_tone(int pct) { return pct >= 95 ? TG_UI_DOT_RED : pct >= 80 ? TG_UI_DOT_AMBER : 0; }
 
-/* the tab's dot: the fullest bar's warning, if any */
+/* the tab's dot: the fullest warning bar's colour, if any */
 static uint32_t info_tone(void) {
     int worst = -1;
-    for (size_t i = 0; i < NINFO; i++) if (g_info[i].pct > worst) worst = g_info[i].pct;
+    for (size_t i = 0; i < NINFO; i++) if (INFO[i].warn && g_info[i].pct > worst) worst = g_info[i].pct;
     return usage_tone(worst);
 }
 
@@ -1338,6 +1410,7 @@ static void publish_close(const console_t *c) {
 
 int main(int argc, char **argv) {
     tgc_log('I', "settings", "start");
+    cpu_sample_now();   /* the first frame's CPU share then spans the popup's opening */
     g_sources[0].label = "tinkerglass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
     g_nsources = 1;

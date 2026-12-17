@@ -1349,8 +1349,8 @@ test("Info: a row per reading under its section, read-only; Home no longer shows
   const s = last(r, `${INFO},RIGHT,OK`);
   assert.deepEqual([s.title, s.content], ["Info", false], "nothing to select: the rail keeps the keys");
   assert.deepEqual(s.items.map((i) => [i.kind, i.label]), [
-    [K.HEADER, "TINKERGLASS"], [K.METER, "Version"], [K.HEADER, "GOGGLES"], [K.METER, "Uptime"],
-    [K.HEADER, "STORAGE"], [K.METER, "Data"], [K.METER, "Vendor"],
+    [K.HEADER, "TINKERGLASS"], [K.METER, "Version"], [K.HEADER, "GOGGLES"], [K.METER, "Uptime"], [K.METER, "CPU"],
+    [K.METER, "RAM"], [K.HEADER, "STORAGE"], [K.METER, "Data"], [K.METER, "Vendor"],
   ]);
   const row = (label: string) => s.items.find((i) => i.label === label)!;
   assert.deepEqual([row("Version").value, row("Version").detail], ["v0.5.0", `Pull request #12  ·  abc1234  ·  SDK ${device.sdk}`]);
@@ -1373,6 +1373,55 @@ test("Info: uptime in minutes, hours and days; a missing reading says so", () =>
   assert.equal(shown(), "2d 0h 5m");
   rmSync(join(r, "proc"), { recursive: true });
   assert.equal(shown(), "Unknown");
+});
+
+test("Info: RAM is what programs can still get (MemAvailable), with a bar of the rest", () => {
+  const r = withMenu();
+  mkdirSync(join(r, "proc"), { recursive: true });
+  writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\nMemFree:           58072 kB\nMemAvailable:     118812 kB\n");
+  const ram = () => last(r, INFO).items.find((i) => i.label === "RAM")!;
+  assert.deepEqual([ram().value, ram().detail, ram().dot], ["116 MB available", "74% used  ·  334 MB of 450 MB", "00000000"]);
+  writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\nMemAvailable:      18812 kB\n");
+  assert.equal(ram().dot, DOT.RED, "nearly full: the bar turns red");
+  writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\n");
+  assert.deepEqual([ram().value, ram().detail], ["Unknown", ""]);
+});
+
+test("Info: CPU is the busy share between two refreshes; until the second it is being measured", async () => {
+  const r = withMenu();
+  mkdirSync(join(r, "proc"), { recursive: true });
+  const cores = "cpu0 1 0 1 1 0 0 0 0 0 0\ncpu1 1 0 1 1 0 0 0 0 0 0\ncpu2 1 0 1 1 0 0 0 0 0 0\ncpu3 1 0 1 1 0 0 0 0 0 0\n";
+  const stat = (user: number, system: number, idle: number, iowait: number) =>
+    writeFileSync(join(r, "proc/stat"), `cpu  ${user} 0 ${system} ${idle} ${iowait} 0 0 0 0 0\n${cores}intr 1 2 3\n`);
+  writeFileSync(join(r, "proc/loadavg"), "1.23 0.51 2.07 3/1184 9478\n");
+  stat(100, 100, 700, 100);
+  const text = join(mkdtempSync(join(TMP, "text-")), "screens.txt");
+  const p = spawn(join(TMP, "render"), [], {
+    env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
+  });
+  const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  async function step(cmd: string) {
+    p.stdin.write(`${cmd}\n`);
+    await lines.next();
+    const items = readFileSync(text, "utf8").split("\n").filter((l) => l.startsWith("item\t"));
+    const cpu = items.filter((l) => l.split("\t")[2] === "CPU").at(-1)?.split("\t");
+    return cpu ? [cpu[3], cpu[4]] : null;
+  }
+  try {
+    for (let i = 0; i < 3; i++) await step("down");
+    assert.deepEqual(await step("down"), ["Measuring…", "4 cores  ·  load 1.2, 0.5, 2.1"], "one sample is no share yet");
+    stat(400, 200, 1200, 200);   // 400 of 1000 ticks busy: idle and I/O wait are not
+    assert.deepEqual(await step("poll"), ["40% busy", "4 cores  ·  load 1.2, 0.5, 2.1"]);
+    assert.deepEqual(await step("poll"), ["40% busy", "4 cores  ·  load 1.2, 0.5, 2.1"], "no time passed: the last share stays");
+    stat(400, 200, 2200, 200);
+    assert.deepEqual(await step("poll"), ["0% busy", "4 cores  ·  load 1.2, 0.5, 2.1"]);
+    rmSync(join(r, "proc/stat"));
+    assert.deepEqual(await step("poll"), ["Unknown", ""]);
+  } finally {
+    const exited = new Promise((done) => p.once("exit", done));
+    p.stdin.end();
+    if (p.exitCode === null && p.signalCode === null) await exited;
+  }
 });
 
 test("only pages with staged fields have an Apply bar", () => {

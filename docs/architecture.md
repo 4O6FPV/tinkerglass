@@ -506,10 +506,12 @@ Logs (tinkerglass.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
 shows it in full), System (reboot, stop until reboot, off permanently: buttons that ask first) and
-Info (read-only: the tinkerglass version, the goggles' uptime, and the free space of the data and vendor
-partitions with a usage bar that turns amber at 80 % and red at 95 %, as the Info tab's dot does; one
+Info (read-only: the tinkerglass version; the goggles' uptime, CPU load (the share of time all cores
+were busy, neither idle nor waiting for I/O, between two refreshes, with the load average) and RAM
+(`MemAvailable`); the free space of the data and vendor partitions. Usage bars turn amber at 80 % and
+red at 95 %; only the partitions' also mark the Info tab, as CPU and RAM peak briefly. One
 `TG_ITEM_METER` row per reading, each a function and a line in `settings.c`'s `INFO` table, so a new
-reading such as CPU load or RAM is one more line). It opens on the rail at the last category.
+reading is one more line). It opens on the rail at the last category.
 Up/Down stop at the ends. Right or OK enters a category that has a row to select (Home without
 errors and Info have none); Left or Back returns to the rail; Back
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
