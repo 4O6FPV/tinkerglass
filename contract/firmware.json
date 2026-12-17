@@ -33,6 +33,19 @@
     "zv300": {
       "name": "DJI Goggles N3",
       "latest": null,
+      "install": "vendor_flat",
+      "session": "vendor_hook",
+      "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries and boot launcher as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current; session vendor_hook = boot-time /vendor launcher instead of tgd start. See docs/t1-enforcing.md.",
+      "install_flat": {
+        "vendor_prefix": "/vendor/tg_",
+        "loader": "/vendor/tg_loader.so",
+        "boot_so": "/vendor/b.so",
+        "boot_script": "/vendor/tg_boot.sh",
+        "gps_lib": "/vendor/lib64/gps.default.so",
+        "stage_dir": "/data/dji",
+        "data_current": "/data/tinkerglass/current",
+        "backup_dir": "/data/tinkerglass/orig"
+      },
       "$comment_selinux": "No physical selinux_state address is known for zv300 yet, so SELinux stays enforcing and requirePermissive refuses installs and starts.",
       "selinux_state": [],
       "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. ADB is enabled through the dji_blackbox command below instead.",

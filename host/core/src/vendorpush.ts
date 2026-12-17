@@ -1,0 +1,129 @@
+// Two-domain push of flat files into /vendor on an enforcing Goggles N3 (see docs/t1-enforcing.md):
+//   1. su: mount -o remount,rw /vendor
+//   2. stage file on /data (su push; /data/dji is readable by dji_services)
+//   3. dji_services (through the blackbox channel): cp stage tmp, sync, mv tmp dest, chmod, sync, rm stage
+//   4. su: read the file back and compare with the host copy, then mount -o remount,ro /vendor
+// Pure command planning + a small executor over Device and a service-runner callback (unit-testable).
+import { shq, type Device } from "./device.ts";
+import type { FirmwareInfo } from "./contract.ts";
+
+export interface VendorFile {
+  /** /vendor/<name>: flat file directly in /vendor, never a new subdirectory */
+  dest: string;
+  data: Uint8Array;
+  /** octal mode string, default 0644 */
+  mode?: string;
+}
+
+/** Runs one shell command as dji_services (blackbox DUML 0x5d/0x19/0x31 on the N3). Resolves on success. */
+export type ServiceRunner = (cmd: string) => Promise<void>;
+
+const VENDOR = "/vendor/";
+const STAGE_TAG = ".tg_push_";
+
+export function flatVendorPath(dest: string): string {
+  if (!dest.startsWith(VENDOR) || dest.length <= VENDOR.length) throw new Error(`not a /vendor file: ${dest}`);
+  const name = dest.slice(VENDOR.length);
+  if (name.includes("/") || name.startsWith(".")) throw new Error(`only flat files directly in /vendor are allowed: ${dest}`);
+  if (/[\s'"\\$`;|&<>]/.test(name)) throw new Error(`bad character in /vendor file name: ${dest}`);
+  return name;
+}
+
+/** Path of the staged copy on /data and the temporary name in /vendor used for the rename. */
+export function stagePaths(stageDir: string, dest: string): { stage: string; tmp: string } {
+  const name = flatVendorPath(dest);
+  return { stage: `${stageDir}/${STAGE_TAG}${name}`, tmp: `${VENDOR}.${name}.tg_tmp` };
+}
+
+/** The dji_services shell line that installs the staged bytes as `dest` (cp -> sync -> mv -> chmod -> sync -> rm stage). */
+export function serviceInstallCommand(stage: string, dest: string, mode: string): string {
+  const name = flatVendorPath(dest);
+  const tmp = `${VENDOR}.${name}.tg_tmp`;
+  return `cp ${shq(stage)} ${shq(tmp)} && sync && mv ${shq(tmp)} ${shq(dest)} && chmod ${mode} ${shq(dest)} && sync && rm -f ${shq(stage)}`;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Mount options of /vendor from `mount` / /proc/mounts output (toybox "(rw,seclabel)" or mounts "rw,seclabel"). */
+function vendorOptions(mountOut: string): string | null {
+  const line = mountOut.split("\n").find((l) => / \/vendor /.test(l));
+  if (!line) return null;
+  const rest = line.slice(line.indexOf(" /vendor ") + " /vendor ".length);
+  const sp = rest.indexOf(" ");
+  return (sp < 0 ? rest : rest.slice(sp + 1)).replace(/^\(/, "").replace(/\)$/, "");
+}
+
+/** True when `mount` output shows /vendor mounted read-write. */
+export function vendorIsRw(mountOut: string): boolean {
+  const opts = vendorOptions(mountOut);
+  return opts !== null && /(?:^|,)rw(?:,|$)/.test(opts.trim());
+}
+
+/** True when `mount` output shows /vendor mounted read-only (or not listed). */
+export function vendorIsRo(mountOut: string): boolean {
+  const opts = vendorOptions(mountOut);
+  return opts === null || /(?:^|,)ro(?:,|$)/.test(opts.trim());
+}
+
+async function remount(dev: Device, how: "rw" | "ro"): Promise<void> {
+  const r = await dev.sh(`mount -o remount,${how} /vendor`);
+  if (r.code !== 0) throw new Error(`remount /vendor ${how} failed (${r.code}): ${r.out.trim().slice(-200)}`);
+  const m = await dev.sh("mount");
+  if (m.code !== 0) throw new Error(`mount failed (${m.code}): ${m.out.trim().slice(-200)}`);
+  if (how === "rw" ? !vendorIsRw(m.out) : !vendorIsRo(m.out))
+    throw new Error(`/vendor did not remount ${how}: ${m.out.split("\n").find((l) => / \/vendor /.test(l)) ?? "not mounted"}`);
+}
+
+/**
+ * Push flat files into /vendor. `runService` executes one command in dji_services. Always tries to
+ * remount /vendor ro again, on success and on failure. Each file is read back through su and compared
+ * with the host bytes before continuing.
+ */
+export async function pushVendorFiles(
+  dev: Device,
+  fw: FirmwareInfo,
+  files: VendorFile[],
+  runService: ServiceRunner,
+  log: (s: string) => void = () => {},
+): Promise<void> {
+  const cfg = fw.flat;
+  if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
+  if (!fw.n3Adb) throw new Error(`${fw.platform} has no dji_services command channel configured (n3_adb)`);
+  for (const f of files) flatVendorPath(f.dest);
+  if (!files.length) return;
+
+  log("remounting /vendor read-write…");
+  await remount(dev, "rw");
+  let failed: unknown;
+  try {
+    for (const f of files) {
+      const { stage } = stagePaths(cfg.stage_dir, f.dest);
+      const mode = f.mode ?? "0644";
+      log(`staging ${f.dest} (${f.data.length} B) at ${stage}`);
+      await dev.push(stage, f.data, 0o644);
+      log(`dji_services: installing ${f.dest}`);
+      try {
+        await runService(serviceInstallCommand(stage, f.dest, mode));
+      } finally {
+        await dev.sh(`rm -f ${shq(stage)}`).catch(() => undefined);
+      }
+      const got = await dev.pull(f.dest);
+      if (!sameBytes(got, f.data))
+        throw new Error(`verification failed for ${f.dest}: device has ${got.length} B, host ${f.data.length} B`);
+    }
+  } catch (e) {
+    failed = e;
+  }
+  try {
+    await remount(dev, "ro");
+  } catch (e) {
+    if (!failed) throw e;
+    log(`warning: /vendor remount read-only failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (failed) throw failed;
+  log(`/vendor installed ${files.length} flat file(s), verified, read-only again`);
+}

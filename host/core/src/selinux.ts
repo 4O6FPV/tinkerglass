@@ -73,6 +73,19 @@ export function requirePermissive(dev: Device): void {
     : "the SELinux mode is not known: the ADB connection did not finish opening; reconnect");
 }
 
+/** True when this firmware installs without permissive mode: a flat /vendor layout with the
+ *  two-domain push and a boot launcher (Goggles N3, contract/firmware.json install: vendor_flat). */
+export const installsEnforcing = (fw: FirmwareInfo | undefined): boolean =>
+  fw?.installLayout === "vendor_flat" && fw.flat !== null;
+
+/** Guard for installs/starts: permissive mode or an enforcing-backend firmware; any other
+ *  enforcing connection is refused with the same message as requirePermissive. */
+export function requireInstallable(dev: Device): void {
+  if (dev.permissive !== false) return;
+  if (installsEnforcing(dev.firmware)) return;
+  requirePermissive(dev);
+}
+
 /** The mode after a switch. Right after it the shell's answers can get lost for a few seconds
  * (the ADB shell's writes to adbd's socket were refused under enforcing), so
  * look again before giving up. */

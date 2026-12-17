@@ -14,9 +14,23 @@ interface FirmwareEntry {
   boot_start_note?: string;
 }
 
+export interface FlatInstallConfig {
+  vendor_prefix: string;
+  loader: string;
+  boot_so: string;
+  boot_script: string;
+  gps_lib: string;
+  stage_dir: string;
+  data_current: string;
+  backup_dir: string;
+}
+
 interface PlatformFirmware {
   name?: string;
   latest: string | null;
+  install?: string;
+  session?: string;
+  install_flat?: FlatInstallConfig;
   selinux_state?: string[];
   adb_cmd_id: number | null;
   scan_cmd_ids?: number[];
@@ -81,6 +95,11 @@ export interface FirmwareInfo {
   n3Adb: N3Adb | null;
   selinuxState: string[];
   selinuxEnforceOffset: number;
+  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902); "vendor_flat" = enforcing N3 flat /vendor files + boot launcher */
+  installLayout: "versioned" | "vendor_flat";
+  /** "tgd" = tgd start/stop (zv902); "vendor_hook" = boot-time /vendor launcher (zv300) */
+  sessionBackend: "tgd" | "vendor_hook";
+  flat: FlatInstallConfig | null;
   /** whether init on this firmware reads our .rc (boot start possible) */
   bootStart: boolean;
   bootStartNote?: string;
@@ -99,6 +118,9 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     n3Adb: p?.n3_adb ?? null,
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
+    installLayout: p?.install === "vendor_flat" ? "vendor_flat" : "versioned",
+    sessionBackend: p?.session === "vendor_hook" ? "vendor_hook" : "tgd",
+    flat: p?.install_flat ?? null,
     bootStart: e?.boot_start === true,
     bootStartNote: e ? e.boot_start_note : "untested firmware",
   };
