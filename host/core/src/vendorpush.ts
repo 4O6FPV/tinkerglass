@@ -29,15 +29,29 @@ export function flatVendorPath(dest: string): string {
   return name;
 }
 
+/** An existing file in an existing /vendor subdirectory (e.g. /vendor/lib64/gps.default.so):
+ *  allowed for patching existing files only, never for creating new paths. */
+export function vendorExistingPath(dest: string): string {
+  if (!dest.startsWith(VENDOR) || dest.length <= VENDOR.length) throw new Error(`not a /vendor file: ${dest}`);
+  const rel = dest.slice(VENDOR.length);
+  for (const seg of rel.split("/")) {
+    if (!seg || seg.startsWith(".") || seg === "..") throw new Error(`bad /vendor path: ${dest}`);
+    if (/[\s'"\\$`;|&<>]/.test(seg)) throw new Error(`bad character in /vendor path: ${dest}`);
+  }
+  return rel;
+}
+
 /** Path of the staged copy on /data and the temporary name in /vendor used for the rename. */
-export function stagePaths(stageDir: string, dest: string): { stage: string; tmp: string } {
-  const name = flatVendorPath(dest);
+export function stagePaths(stageDir: string, dest: string, existing = false): { stage: string; tmp: string } {
+  const rel = existing ? vendorExistingPath(dest) : flatVendorPath(dest);
+  const name = rel.slice(rel.lastIndexOf("/") + 1);
   return { stage: `${stageDir}/${STAGE_TAG}${name}`, tmp: `${VENDOR}.${name}.tg_tmp` };
 }
 
 /** The dji_services shell line that installs the staged bytes as `dest` (cp -> sync -> mv -> chmod -> sync -> rm stage). */
-export function serviceInstallCommand(stage: string, dest: string, mode: string): string {
-  const name = flatVendorPath(dest);
+export function serviceInstallCommand(stage: string, dest: string, mode: string, existing = false): string {
+  if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
+  const name = dest.slice(dest.lastIndexOf("/") + 1);
   const tmp = `${VENDOR}.${name}.tg_tmp`;
   return `cp ${shq(stage)} ${shq(tmp)} && sync && mv ${shq(tmp)} ${shq(dest)} && chmod ${mode} ${shq(dest)} && sync && rm -f ${shq(stage)}`;
 }
@@ -89,11 +103,13 @@ export async function pushVendorFiles(
   files: VendorFile[],
   runService: ServiceRunner,
   log: (s: string) => void = () => {},
+  opts: { existing?: boolean } = {},
 ): Promise<void> {
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
   if (!fw.n3Adb) throw new Error(`${fw.platform} has no dji_services command channel configured (n3_adb)`);
-  for (const f of files) flatVendorPath(f.dest);
+  const existing = opts.existing === true;
+  for (const f of files) { if (existing) vendorExistingPath(f.dest); else flatVendorPath(f.dest); }
   if (!files.length) return;
 
   log("remounting /vendor read-write…");
@@ -101,13 +117,13 @@ export async function pushVendorFiles(
   let failed: unknown;
   try {
     for (const f of files) {
-      const { stage } = stagePaths(cfg.stage_dir, f.dest);
+      const { stage } = stagePaths(cfg.stage_dir, f.dest, existing);
       const mode = f.mode ?? "0644";
       log(`staging ${f.dest} (${f.data.length} B) at ${stage}`);
       await dev.push(stage, f.data, 0o644);
       log(`dji_services: installing ${f.dest}`);
       try {
-        await runService(serviceInstallCommand(stage, f.dest, mode));
+        await runService(serviceInstallCommand(stage, f.dest, mode, existing));
       } finally {
         await dev.sh(`rm -f ${shq(stage)}`).catch(() => undefined);
       }

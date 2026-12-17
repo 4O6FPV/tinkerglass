@@ -1,0 +1,142 @@
+// installFlat pipeline tests: data files, flat /vendor push and gps.default.so boot hook.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
+import { device, firmwareInfo, type FirmwareInfo } from "../src/contract.ts";
+import type { Device, ShellResult } from "../src/device.ts";
+import { installFlat } from "../src/flatinstall.ts";
+import { md5Hex, swapGpsHook, type GpsPatchConfig } from "../src/gpshook.ts";
+import { validateManifest, type Manifest } from "../src/mod/manifest.ts";
+
+const enc = (s: string) => new TextEncoder().encode(s);
+interface Entry { data: Uint8Array; mode: string }
+
+function w32(b: Uint8Array, o: number, v: number) { b[o] = v & 255; b[o + 1] = (v >>> 8) & 255; b[o + 2] = (v >>> 16) & 255; b[o + 3] = (v >>> 24) & 255; }
+function w64(b: Uint8Array, o: number, v: number) { w32(b, o, v >>> 0); w32(b, o + 4, Math.floor(v / 0x100000000)); }
+function syntheticElf(): Uint8Array {
+  const b = new Uint8Array(0x200);
+  b.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  w64(b, 0x20, 0x40); b[0x36] = 56; b[0x38] = 2;
+  w32(b, 0x40, 1); w64(b, 0x40 + 8, 0x100); w64(b, 0x40 + 16, 0x10000); w64(b, 0x40 + 32, 0x100);
+  const p1 = 0x40 + 56;
+  w32(b, p1, 2); w64(b, p1 + 8, 0x140); w64(b, p1 + 16, 0x10040); w64(b, p1 + 32, 48);
+  b.set(enc("\0gps.default.so\0"), 0x100);
+  w64(b, 0x140, 5); w64(b, 0x148, 0x10000);
+  w64(b, 0x150, 14); w64(b, 0x158, 1);
+  return b;
+}
+
+async function fixture() {
+  const files = new Map<string, Uint8Array>();
+  const entry = async (path: string, data: string, label: FileEntry["label"], mode: FileEntry["mode"] = "0644") => {
+    files.set(path, enc(data));
+    return { path, sha256: await sha256Hex(enc(data)), size: enc(data).length, mode, label } satisfies FileEntry;
+  };
+  const core = (id: string): Manifest => validateManifest({ schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } } });
+  const meta: BundleMeta = {
+    schema: 2, name: "tinkerglass", version: "0.1.0", sdk: device.sdk,
+    runtime: { files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib")] },
+    mods: [
+      { manifest: core("core.menu"), files: [await entry("core/menu.so", "menu", "lib")] },
+      { manifest: core("core.display"), files: [await entry("core/display.so", "display", "lib")] },
+      {
+        manifest: validateManifest({
+          schema: 2, id: "analog", name: "Analog", version: "0.6.0", summary: "s", default: true,
+          requires: ["core.display"], build: { preload: { src: ["hook.c"] } },
+        }),
+        files: [await entry("mods/analog/analog.so", "analog", "lib")],
+      },
+    ],
+  };
+  return readBundle(writeBundle(meta, files), "local");
+}
+
+function fakeDevice(stockGps: Uint8Array) {
+  const files = new Map<string, Entry>();
+  files.set("/vendor/lib64/gps.default.so", { data: stockGps, mode: "0644" });
+  let rw = false;
+  const commands: string[] = [];
+  const dev: Device & { files: Map<string, Entry>; commands: string[] } = {
+    label: "fake-n3", files, commands,
+    async sh(cmd: string): Promise<ShellResult> {
+      commands.push(cmd);
+      if (cmd === "mount -o remount,rw /vendor") { rw = true; return { out: "", code: 0 }; }
+      if (cmd === "mount -o remount,ro /vendor") { rw = false; return { out: "", code: 0 }; }
+      if (cmd === "mount") return { out: `/dev/block/x /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`, code: 0 };
+      const rm = /^rm -f '([^']+)'$/.exec(cmd);
+      if (rm) { files.delete(rm[1]); return { out: "", code: 0 }; }
+      return { out: "", code: 0 };
+    },
+    async push(path: string, data: Uint8Array, mode = 0o644) {
+      files.set(path, { data: new Uint8Array(data), mode: mode.toString(8) });
+    },
+    async pull(path: string) {
+      const e = files.get(path);
+      if (!e) throw new Error(`no file ${path}`);
+      return new Uint8Array(e.data);
+    },
+  };
+  const svc = async (cmd: string) => {
+    const m = /^cp '([^']+)' '([^']+)' && sync && mv '([^']+)' '([^']+)' && chmod (\d+) '([^']+)' && sync && rm -f '([^']+)'$/.exec(cmd);
+    if (!m) throw new Error(`unexpected service command: ${cmd}`);
+    const [, stage, tmp, , dest, mode, , rm] = m;
+    const src = files.get(stage);
+    if (!src) throw new Error(`service cannot read stage ${stage}`);
+    files.set(tmp, { data: src.data, mode: "0644" });
+    const moved = files.get(tmp)!;
+    files.delete(tmp);
+    files.set(dest, { data: moved.data, mode });
+    files.delete(rm);
+  };
+  return { dev, svc };
+}
+
+function n3WithSyntheticGps(stock: Uint8Array, patched: Uint8Array): FirmwareInfo {
+  const fw = firmwareInfo("01.00.0900", "zv300");
+  const cfg: GpsPatchConfig = { ...fw.flat!, gps_md5_stock: md5Hex(stock), gps_md5_patched: md5Hex(patched) };
+  return { ...fw, flat: cfg };
+}
+
+test("installFlat writes data files, pushes flat /vendor libs and installs the gps boot hook", async () => {
+  const bundle = await fixture();
+  const stock = syntheticElf();
+  const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
+  const fw = n3WithSyntheticGps(stock, patched);
+  const { dev, svc } = fakeDevice(stock);
+  const logs: string[] = [];
+  const res = await installFlat(dev, bundle, { mods: ["analog"], bootStart: false }, fw, svc, { log: (s) => logs.push(s) });
+  assert.equal(res.gpsPatched, true);
+  assert.deepEqual([...dev.files.keys()].filter((k) => k.startsWith("/vendor/")).sort(),
+    ["/vendor/lib64/gps.default.so", "/vendor/tg_analog.so", "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so"]);
+  assert.equal(dev.files.get("/vendor/tg_loader.so")!.mode, "0644");
+  assert.ok(dev.files.has("/data/tinkerglass/current/bin/tgd"));
+  assert.ok(dev.files.has("/data/tinkerglass/current/flat.index"));
+  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, patched);
+  assert.deepEqual(dev.files.get("/data/tinkerglass/orig/gps.default.so")!.data, stock);
+  assert.ok(dev.commands.some((c) => c.startsWith("umask 022; mkdir -p ") && c.includes("/data/tinkerglass/current")));
+  assert.ok(dev.commands.includes("mount -o remount,ro /vendor"));
+  assert.equal(logs.some((l) => l.includes("verified")), true);
+});
+
+test("installFlat skips the gps hook when already patched or bootHook false", async () => {
+  const bundle = await fixture();
+  const stock = syntheticElf();
+  const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
+  const fw = n3WithSyntheticGps(stock, patched);
+  {
+    const { dev, svc } = fakeDevice(patched);
+    const res = await installFlat(dev, bundle, { mods: [], bootStart: false }, fw, svc);
+    assert.equal(res.gpsPatched, true);
+    assert.equal(dev.files.has("/data/tinkerglass/orig/gps.default.so"), false);
+  }
+  {
+    const { dev, svc } = fakeDevice(stock);
+    const res = await installFlat(dev, bundle, { mods: [], bootStart: false }, fw, svc, { bootHook: false });
+    assert.equal(res.gpsPatched, false);
+    assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);
+  }
+  {
+    const { dev, svc } = fakeDevice(enc("not a stock gps file"));
+    await assert.rejects(() => installFlat(dev, bundle, { mods: [], bootStart: false }, fw, svc), /is not the expected .* for add/);
+  }
+});
