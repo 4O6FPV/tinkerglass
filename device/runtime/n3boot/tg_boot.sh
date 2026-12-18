@@ -97,20 +97,12 @@ N=0
 # a short bound, then SIGKILL for the survivors.
 reap_console_apps() {
     pids=""
-    for p in /proc/[0-9]*; do
-        [ "$p" = "/proc/$$" ] && continue
-        exe=$(readlink $p/exe 2>/dev/null) || continue
-        case "$exe" in
-            /vendor/tg_*) ;;
-            *) continue ;;
-        esac
-        case "$exe" in
-            /vendor/tg_tg_usbd) continue ;;
-            /vendor/tg_tgd) continue ;;
-        esac
-        kill ${p#/proc/} 2>/dev/null
-        pids="$pids ${p#/proc/}"
-        log "reaped $(basename $exe) (${p#/proc/})"
+    # one ls for all of them: a readlink for each process took about 5 s on the goggles
+    for p in $(ls -l /proc/[0-9]*/exe 2>/dev/null | sed -n 's|^.* /proc/\([0-9]*\)/exe -> /vendor/\(tg_[^ ]*\).*$|\1:\2|p'); do
+        case "${p#*:}" in tg_tg_usbd|tg_tgd) continue ;; esac
+        kill ${p%%:*} 2>/dev/null
+        pids="$pids ${p%%:*}"
+        log "reaped ${p#*:} (${p%%:*})"
     done
     [ -z "$pids" ] && return 0
     sleep 1

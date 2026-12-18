@@ -21,6 +21,7 @@ export interface FlatSessionStatus {
 
 const HEALTH_PATH = "/data/tinkerglass/run/health";
 const LAUNCHER_END_MS = 30000;
+const STOP_MS = 45000;             // with analog running the UI and its programs took 15 s to end
 
 /** The firmware an install was made on (BUILD_ID_SH). */
 export const BUILD_FILE = devPath("state", device.files.build);
@@ -121,7 +122,7 @@ export async function startFlatSession(
 /** Stop the modded UI through the launcher's stop file and wait for its pid to disappear. */
 export async function stopFlatSession(dev: Device, opts: FlatSessionOpts = {}): Promise<boolean> {
   const log = opts.log ?? (() => {});
-  const timeoutMs = opts.timeoutMs ?? 15000;
+  const timeoutMs = opts.timeoutMs ?? STOP_MS;
   const pollMs = opts.pollMs ?? 250;
   if (!(await flatSessionStatus(dev)).running) return false;
   log("stopping the modded UI…");
