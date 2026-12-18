@@ -6,6 +6,12 @@ Newest first.
 
 ## Unreleased
 
+### Changed
+
+- Web app: marketplace mods with maturity alpha are listed, and their detail pages open, only in
+  Developer mode or a pull-request preview. Installed releases, and the alpha releases a legacy
+  or locally-installed mod can migrate to (unless a compatible non-alpha release exists), stay available.
+
 ### SDK 1.2.0
 
 - `cfg_get_many` on `tg_host` reads multiple config keys from one config-file revision atomically.
@@ -48,7 +54,6 @@ Newest first.
 - Web app: install an older version in developer mode; the build's version in the footer; the
   final check in the overview.
 - Alpha, beta and stable maturity; beta mods are shown by default.
-- Web app: marketplace mods with maturity alpha are listed only in Developer mode.
 
 - Console: a power-off action for the goggles, UP/DOWN wrap at the ends of a list, navigation
   hints as keycaps, button sounds, ON/OFF words and a Saved pill.

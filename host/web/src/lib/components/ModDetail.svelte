@@ -5,6 +5,7 @@
   import AuthorLinks from "./AuthorLinks.svelte";
   import { device } from "#core/contract.ts";
   import { app, localMods } from "#web/app.svelte.ts";
+  import { PREVIEW_PR } from "#web/site.ts";
   import { modVariantKey, safeModLink, spdxLicenseUrl, versionOptions } from "#web/mod-catalog.ts";
   import { loadModDetails, type ModDetails, type ModDetailsTarget } from "#web/mod-details.ts";
   import { listKnownMods, proxiedArchiveUrl } from "#web/mod-proxy.ts";
@@ -37,12 +38,16 @@
   $effect(() => {
     const current = target;
     void retry;
+    const showAlpha = app.devMode || PREVIEW_PR !== undefined;
+    const allowUntrusted = app.allowUntrusted;
     let active = true;
     loading = true;
     error = "";
     detail = null;
     untrack(() => loadModDetails(current, {
       locals: localMods,
+      showAlpha,
+      allowUntrusted,
       platform: device.platform,
       firmware: app.fw?.version ?? "",
       listKnownMods,

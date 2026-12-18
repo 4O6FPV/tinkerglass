@@ -19,6 +19,7 @@
     filterMods,
     isInstalledRelease,
     isLegacyMod,
+    localUntrustedIds as untrustedLocalIds,
     modSelectionKey,
     modVariantKey,
     versionOptions,
@@ -85,6 +86,13 @@
   const permitted = $derived(
     mods.filter((mod) => app.allowUntrusted || mod.trusted),
   );
+  // installed before the marketplace, or installed locally without Developer mode: replaced by a marketplace release, or removed
+  const legacyIds = $derived(
+    new Set(installed.filter(isLegacyMod).map((mod) => mod.id)),
+  );
+  const localUntrustedIds = $derived(
+    untrustedLocalIds(installed, app.allowUntrusted, locals),
+  );
   const choices = $derived(
     catalogChoices(
       mods,
@@ -95,6 +103,7 @@
       browseAllWhenDisconnected,
       sdk,
       app.devMode || PREVIEW_PR !== undefined,
+      new Set([...legacyIds, ...localUntrustedIds]),
     ),
   );
   const installedVariants = $derived(
@@ -128,17 +137,6 @@
     if (localActive(mod.id)) onselect?.(mod, false);
     else onversion?.(mod);
   }
-  // installed before the marketplace, or installed locally without Developer mode: replaced by a marketplace release, or removed
-  const legacyIds = $derived(
-    new Set(installed.filter(isLegacyMod).map((mod) => mod.id)),
-  );
-  const localUntrustedIds = $derived(
-    new Set(
-      installed
-        .filter((mod) => !!mod.local && !app.allowUntrusted && !locals.some((item) => item.id === mod.id))
-        .map((mod) => mod.id),
-    ),
-  );
   const available = $derived.by<ListedMod[]>(() => {
     if (!loaded) return [];
     const localMods = locals.filter(

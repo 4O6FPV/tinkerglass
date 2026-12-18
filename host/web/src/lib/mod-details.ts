@@ -4,8 +4,8 @@ import type { Manifest } from "#core/mod/manifest.ts";
 import type { InstalledMods } from "#core/mod/installed.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
-import type { ModTrust } from "#core/mod/trust.ts";
-import { compatibleReleases, modVariantKey } from "#web/mod-catalog.ts";
+import { isTrusted, NO_TRUST, type ModTrust } from "#core/mod/trust.ts";
+import { compatibleReleases, migrationIds, modVariantKey, visibleReleases } from "#web/mod-catalog.ts";
 
 export type ModDetailsTarget =
   | { kind: "local"; directory: string }
@@ -22,20 +22,26 @@ export type ModDetails = {
 
 export async function loadModDetails(target: ModDetailsTarget, deps: {
   locals: { id: string; directory: string }[]; platform: string; firmware: string;
+  /** alpha releases are listed (Developer mode or a PR preview); otherwise only installed ones and migration targets are */
+  showAlpha: boolean; allowUntrusted: boolean;
   listKnownMods: () => Promise<(KnownMod & { trust?: ModTrust })[]>; loadBundle: () => Promise<Bundle>;
   installedSnapshot: () => Promise<InstalledMods | null>; currentBundle: () => Bundle | null;
 }): Promise<ModDetails> {
   checkTarget(target);
   if (target.kind === "remote") {
     const mods = await deps.listKnownMods();
-    const releases = mods.filter((item) => item.source.url === target.source && (!target.id || item.id === target.id));
+    const snapshot = await deps.installedSnapshot().catch(() => null);
+    const sdk = deps.currentBundle()?.meta.sdk ?? device.sdk;
+    const releases = visibleReleases(
+      mods.filter((item) => item.source.url === target.source && (!target.id || item.id === target.id)),
+      snapshot?.mods ?? [], migrationIds(snapshot?.mods ?? [], deps.allowUntrusted, deps.locals),
+      (item) => deps.allowUntrusted || isTrusted(item.trust ?? NO_TRUST), deps.showAlpha, deps.platform, deps.firmware, true, sdk);
     if (!releases.length) throw new Error("This repository is not in the marketplace catalog.");
-    const compatible = compatibleReleases(releases, deps.platform, deps.firmware, true, deps.currentBundle()?.meta.sdk ?? device.sdk);
+    const compatible = compatibleReleases(releases, deps.platform, deps.firmware, true, sdk);
     const matches = (item: KnownMod) => (!target.tag || item.tag === target.tag) &&
       (!target.sha256 || item.sha256 === target.sha256);
     const mod = compatible.find(matches) ?? (target.tag || target.sha256 ? releases.find(matches) : undefined);
     if (!mod) throw new Error(target.tag ? "This release is not in the marketplace catalog." : "No compatible release is available.");
-    const snapshot = await deps.installedSnapshot().catch(() => null);
     const installedVariants = (snapshot?.mods ?? []).flatMap((item) => item.id === mod.id && item.release?.identity.source === mod.source.url
       ? [modVariantKey(item.release.identity)] : []);
     return { manifest: mod.manifest, origin: "Remote", installedVariants, source: mod.source, tag: mod.tag, id: mod.id, digest: mod.sha256,
