@@ -46,6 +46,37 @@ sleep 3
 
 P=""
 N=0
+# The UI's console apps are double-forked and survive its death; an orphaned one
+# keeps its popup surface and the next session inherits it frozen. tgd's stop_apps
+# does this for the versioned backend by exe path: kill everything running from the
+# flat /vendor/tg_* files (but not tg-usbd, which outlives sessions), SIGTERM with
+# a short bound, then SIGKILL for the survivors.
+reap_console_apps() {
+    pids=""
+    for p in /proc/[0-9]*; do
+        [ "$p" = "/proc/$$" ] && continue
+        exe=$(readlink $p/exe 2>/dev/null) || continue
+        case "$exe" in
+            /vendor/tg_*) ;;
+            *) continue ;;
+        esac
+        case "$exe" in
+            /vendor/tg_tg_usbd) continue ;;
+            /vendor/tg_tgd) continue ;;
+        esac
+        kill ${p#/proc/} 2>/dev/null
+        pids="$pids ${p#/proc/}"
+        log "reaped $(basename $exe) (${p#/proc/})"
+    done
+    [ -z "$pids" ] && return 0
+    sleep 1
+    for pid in $pids; do
+        kill -0 $pid 2>/dev/null || continue
+        kill -9 $pid 2>/dev/null
+        log "pid $pid ignored SIGTERM; killed it"
+    done
+    return 0
+}
 while read -r tag dest src; do
     case "$tag" in
         preload)
@@ -76,6 +107,7 @@ while kill -0 $UI 2>/dev/null; do
         sleep 1
         kill -9 $UI 2>/dev/null
         rm -f $S/stop
+        reap_console_apps
         break
     fi
     sleep 1
@@ -83,6 +115,7 @@ done
 wait $UI 2>/dev/null
 log "modded UI exited rc=$?"
 rm -f $S/ui.pid
+reap_console_apps
 sleep 3
 if ! pidof dji_glasses >/dev/null; then
     log "no UI running, restoring stock"
