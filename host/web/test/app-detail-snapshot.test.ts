@@ -8,7 +8,9 @@ import { USB_CLASS, USB_PROTOCOL, USB_SUBCLASS } from "#core/link.ts";
 
 type Gate = { connects: number; wait?: Promise<void>; adb: Adb[]; closeFails: number;
   /** the next connect fails with this; a close waits on `closeWait` and says it was reached */
-  fail?: Error; closeWait?: Promise<void>; closeEntered?: () => void };
+  fail?: Error; closeWait?: Promise<void>; closeEntered?: () => void;
+  /** a shell command (Stop's tgd call) waits on `shWait` and says it was reached */
+  shWait?: Promise<void>; shEntered?: () => void };
 /** What the next device listing (the first step of the hand-back) does: wait on `wait`, say it was reached, fail. */
 type Listing = { wait?: Promise<void>; entered?: () => void; fail?: Error };
 class Adb {
@@ -24,7 +26,14 @@ class Adb {
     if (gate.closeFails > 0) { gate.closeFails--; throw new Error("ADB close failed"); }
   }
   /** what tgd answers to stop and status */
-  async sh() { return { code: 0, out: '{"ok":true,"installed":true}' }; }
+  async sh() {
+    const gate: Gate = Reflect.get(globalThis, "__detailGate");
+    const { shWait, shEntered } = gate;
+    gate.shWait = gate.shEntered = undefined;
+    shEntered?.();
+    if (shWait) await shWait;
+    return { code: 0, out: '{"ok":true,"installed":true}' };
+  }
 }
 class Link {
   onEvent() {}
@@ -98,7 +107,7 @@ test("a details page's installed read hands ADB back to the control link", async
     app.link = null; app.g = null; app.dev = null; app.disconnected = false; app.lost = false;
     app.usb = usb as unknown as USBDevice;
     gate.connects = 0; gate.adb.length = 0; gate.wait = undefined; gate.closeFails = 0;
-    gate.fail = gate.closeWait = gate.closeEntered = undefined;
+    gate.fail = gate.closeWait = gate.closeEntered = gate.shWait = gate.shEntered = undefined;
     app.devMode = false;
     Reflect.set(app, "acquiring", null);
     for (const key of ["marketplaceAdb", "detailAdb", "handBackToLink", "handbackPending"]) Reflect.set(app, key, false);
@@ -720,6 +729,47 @@ test("a details page's installed read hands ADB back to the control link", async
     assert.deepEqual(during, [0, 0], "neither read saw its device closed");
     assert.equal(gate.adb[0].closes, 1, "kept tracked, then handed back by the last reader");
     assert.equal(app.dev, null);
+  });
+
+  await t.test("a report that finishes while Stop still runs over the shared ADB closes nothing; Stop's end hands back", async () => {
+    noLink();
+    Reflect.deleteProperty(app, "withAdb");
+    const inReport = Promise.withResolvers<void>(), endReport = Promise.withResolvers<string>();
+    const report = app.adb(async () => { inReport.resolve(); return endReport.promise; });
+    await inReport.promise;
+    const stopping = Promise.withResolvers<void>(), endStop = Promise.withResolvers<void>();
+    gate.shWait = endStop.promise;
+    gate.shEntered = stopping.resolve;
+    const stop = app.stop();
+    await stopping.promise;
+    assert.equal(app.busy, "Stopping");
+    assert.equal(gate.connects, 1, "Stop shares the report's connection");
+    endReport.resolve("report");
+    assert.equal(await report, "report");
+    await Reflect.get(app, "handback");
+    assert.equal(gate.adb[0].closes, 0, "the report's cleanup left the device to Stop");
+    assert.ok(app.dev);
+    endStop.resolve();
+    await stop;
+    assert.equal(gate.adb[0].closes, 1, "Stop, ending last, handed it back");
+    assert.equal(app.busy, null);
+    recovered();
+  });
+
+  await t.test("Stop that finishes while a report still runs closes nothing; the report's end hands back", async () => {
+    noLink();
+    Reflect.deleteProperty(app, "withAdb");
+    const inReport = Promise.withResolvers<void>(), endReport = Promise.withResolvers<string>();
+    const report = app.adb(async () => { inReport.resolve(); return endReport.promise; });
+    await inReport.promise;
+    await app.stop();
+    assert.equal(app.busy, null);
+    assert.equal(gate.adb[0].closes, 0, "the report still uses the device");
+    assert.ok(app.dev);
+    endReport.resolve("report");
+    assert.equal(await report, "report");
+    assert.equal(gate.adb[0].closes, 1, "the report, ending last, handed it back");
+    recovered();
   });
 
   await t.test("with a way to the goggles up, ADB is not taken", async () => {
