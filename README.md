@@ -18,7 +18,6 @@
 **[Website](https://tinkerglass.org)** &nbsp;·&nbsp;
 **[Open the app](https://tinkerglass.org/app/)** &nbsp;·&nbsp;
 **[Discord](https://discord.gg/VDQUHDF6An)** &nbsp;·&nbsp;
-**[Mods](https://dev.tinkerglass.org/mods/)** &nbsp;·&nbsp;
 **[Write a mod](docs/mods.md)**
 
 </div>
@@ -49,12 +48,19 @@ are never modified, and one click puts the goggles back the way they were.
 
 Mods are small add-ons that extend the goggles with new features, such as screen streaming, custom sounds or analog video, and appear in the goggles' own menu.
 
-- **[Mod listing](https://dev.tinkerglass.org/mods/):** browse available mods.
 - **[`tinkerglass-mod` topic](https://github.com/topics/tinkerglass-mod):** mods on GitHub. Tag your repository with it to be found.
+- **[`mods/`](mods/):** mods whose sources live in this repository. See [Writing a mod](docs/mods.md).
 
-Install a mod from its repository URL: the app downloads, previews and installs the latest
-release. Always installed: the core (*More* menu integration, console, UI-hide lease, health
-monitoring). See [Writing a mod](docs/mods.md).
+Install trusted mods from the catalog in the web app: connect the goggles, select a mod, then
+**Preview** and **Install**. To install a mod from a repository URL, turn on Developer mode and
+then **Show and install untrusted mods** (this page session only); that is also how untrusted
+mods, ZIP files and local checkouts are added.
+
+A mod is trusted when a verified attestation shows it was built in the `tinkerglass-org`
+organization or attested by a maintainer. Trust does not guarantee that a mod is safe.
+
+Always installed: the core (*More* menu integration, console, UI-hide lease, health
+monitoring).
 
 ## Quick start
 
