@@ -89,6 +89,30 @@ export function makeBlackboxServiceRunner(n3: N3Adb, link: BlackboxLink, opts: B
   };
 }
 
+/** One raw exchange: the reply status byte (0x00 = exit 0, 0xe8 = ran non-zero), or null
+ *  when nothing answered. A ServiceRunner accepts both and cannot answer questions;
+ *  this can. Retries on busy like the runner. */
+export async function blackboxStatusExchange(
+  n3: N3Adb, link: BlackboxLink, cmd: string, opts: BlackboxRunnerOpts = {},
+): Promise<number | null> {
+  const timeoutMs = opts.timeoutMs ?? 10000;
+  const retries = opts.retries ?? 5;
+  const busyDelayMs = opts.busyDelayMs ?? 300;
+  const sleep = opts.sleep ?? defaultSleep;
+  let seq = n3.seq & 0xffff;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const s = seq;
+    seq = (seq + 1) & 0xffff;
+    const frame = blackboxServiceFrame(cmd, s, n3);
+    const blob = await link.exchange(frame, timeoutMs);
+    const payload = blob ? blackboxReplyPayload(blob, s, n3) : null;
+    const st = blackboxStatus(payload);
+    if (st !== null && st !== 0xd7) return st;
+    if (attempt < retries) await sleep(busyDelayMs);
+  }
+  return null;
+}
+
 /** Minimal WebUSB-like device (browser navigator.usb and the Node `usb` package). */
 export interface UsbLike {
   transferOut(endpointNumber: number, data: Uint8Array): Promise<unknown>;

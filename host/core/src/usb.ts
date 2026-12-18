@@ -5,7 +5,8 @@
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
 import { detectPlatform, device as contract, firmwareInfo, n3AdbConfig, targetPlatform, type FirmwareInfo } from "./contract.ts";
 import { DUML_PORTS, blackboxCommandFrame, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
-import { makeUsbBlackboxLink, type BlackboxLink } from "./n3service.ts";
+import { makeUsbBlackboxLink, makeBlackboxServiceRunner, blackboxStatusExchange, type BlackboxLink } from "./n3service.ts";
+import { BOOT_ADB_FILE, provisionBootAdb } from "./bootadb.ts";
 import { sleep } from "./device.ts";
 
 export interface EnableResult {
@@ -171,6 +172,16 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   let cmdId: number | null;
   if (useN3) {
     const n3 = (fw.n3Adb ?? n3AdbConfig("zv300"))!;
+    // A fresh unit has no /data/dji/boot-adb.sh yet: the allowed command would run an
+    // empty shell line. Create it over the same service channel first (only when
+    // missing — a hand-made one, e.g. analog-n3's, is never touched).
+    const link = makeUsbBlackboxLink(d as unknown as Parameters<typeof makeUsbBlackboxLink>[0], live.epOut, live.epIn);
+    const probeOpts = { timeoutMs: 8000, retries: 8, busyDelayMs: 400 };
+    const present = await blackboxStatusExchange(n3, link, `test -f ${BOOT_ADB_FILE}`, probeOpts) === 0x00;
+    if (!present) {
+      log(`no ${BOOT_ADB_FILE} yet: provisioning it over dji_services…`);
+      await provisionBootAdb(makeBlackboxServiceRunner(n3, link, probeOpts), { exists: present, log });
+    }
     log(`enabling ADB (N3 blackbox 0x${n3.cmd_set.toString(16)}/0x${n3.cmd_id.toString(16)})…`);
     cmdId = await sendUntilGone(usb, d, live, [blackboxCommandFrame(n3.adb_command, n3.seq, n3)], 5000);
   } else {
