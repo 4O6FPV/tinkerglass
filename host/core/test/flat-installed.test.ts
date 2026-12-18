@@ -1,7 +1,7 @@
 // The installed mods, their panels and settings as read back from the flat layout (Goggles N3).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -117,16 +117,18 @@ test("a flat index that does not match the files is refused", async () => {
 linuxC.test("settings go through the flat layout's own tgd and schema", async () => {
   const root = tmpDir("flat-config-");
   try {
-    const bin = join(root, "tgd"), { flat, dev } = await installed();
-    buildHostTgd(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), bin);
+    const built = join(root, "built"), vendor = join(root, "tg_tgd"), { flat, dev } = await installed();
+    buildHostTgd(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), built);
+    copyFileSync(built, vendor);
+    chmodSync(vendor, 0o644);   // as on the N3: readable for the ADB shell, not executable
     for (const f of flat.data) {
       mkdirSync(dirname(join(root, f.dest)), { recursive: true });
       writeFileSync(join(root, f.dest), f.data);
     }
     execFileSync("mkdir", ["-p", join(root, device.paths.config), join(root, device.paths.log), join(root, device.paths.run)]);
     dev.sh = async (cmd) => {
-      assert.match(cmd, /^TG_CURRENT_DIR='\/data\/tinkerglass\/current' \/vendor\/tg_tgd config /);
-      const r = spawnSync("sh", ["-c", cmd.replace("/vendor/tg_tgd", bin)], { env: { ...process.env, TG_ROOT: root }, encoding: "utf8" });
+      const copy = "/data/tinkerglass/current/tgd", local = cmd.replaceAll("/vendor/tg_tgd", vendor).replaceAll(copy, join(root, copy));
+      const r = spawnSync("sh", ["-c", local], { env: { ...process.env, TG_ROOT: root }, encoding: "utf8" });
       return { out: r.stdout, code: r.status ?? 1 };
     };
     const { getConfig, setConfig } = backendOf(fw);
@@ -134,5 +136,9 @@ linuxC.test("settings go through the flat layout's own tgd and schema", async ()
     assert.deepEqual(await setConfig(dev, "alpha", { picture: "two" }), { config: { picture: "two" }, reload: false });
     assert.deepEqual(await getConfig(dev, "alpha"), { picture: "two" });
     await assert.rejects(setConfig(dev, "alpha", { colour: "red" }), /no setting/);
+    // an update brings another tgd: the copy follows
+    writeFileSync(vendor, "#!/bin/sh\necho '{\"ok\":true,\"config\":{\"picture\":\"new\"}}'\n");
+    assert.deepEqual(await getConfig(dev, "alpha"), { picture: "new" });
+    assert.equal(existsSync(join(root, "data/tinkerglass/current/tgd")), true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

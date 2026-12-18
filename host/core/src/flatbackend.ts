@@ -2,7 +2,7 @@
 // into /vendor through dji_services, the rest to /data/tinkerglass/current, and a launcher starts
 // the mods. tgd is used for the mods' settings only, so that they keep their one writer.
 import type { Backend, HostOpts } from "./backend.ts";
-import { device, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
+import { device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { shq, shOk, type Device } from "./device.ts";
 import { flatBinName } from "./flat.ts";
 import { installFlat, uninstallFlat } from "./flatinstall.ts";
@@ -28,9 +28,12 @@ async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner
   try { return await fn(channel.run); } finally { await channel.close(); }
 }
 
+/** `tgd config`, from a copy under /data: the ADB shell (su) may read the programs in /vendor but
+ *  not execute them (measured on 01.00.0900). The copy is renewed when it differs. */
 async function config(dev: Device, args: string): Promise<Record<string, unknown>> {
-  const { cfg } = layout(dev);
-  return tgdOk(dev, `config ${args}`, `TG_CURRENT_DIR=${shq(cfg.data_current)} ${flatBinName(device.files.tgd, cfg)}`);
+  const { cfg } = layout(dev), tgd = flatBinName(device.files.tgd, cfg), copy = `${cfg.data_current}/tgd`;
+  const renew = `cmp -s ${tgd} ${copy} || ( umask 022; cp ${tgd} ${copy}.$$ && chmod 755 ${copy}.$$ && mv -f ${copy}.$$ ${copy} )`;
+  return tgdOk(dev, `config ${args}`, `${renew}; TG_CURRENT_DIR=${cfg.data_current} ${copy}`);
 }
 
 async function bootStart(dev: Device, on: boolean) {
@@ -58,6 +61,12 @@ export const flatBackend: Backend = {
   status: (dev) => flatTgdStatus(dev, layout(dev).fw),
   installedMods: (dev) => readInstalledModsFrom(() => flatBackend.status(dev),
     (path, limit) => shOk(dev, `head -c ${limit + 1} ${shq(path)}`), layout(dev).cfg),
+
+  // the rotated part first; a power cut can leave NUL bytes in the file
+  async log(dev, lines = 300) {
+    const path = devPath("log", device.files.log);
+    return (await dev.sh(`cat ${shq(`${path}.1`)} ${shq(path)} 2>/dev/null | tr -d '\\000' | tail -n ${lines}`)).out;
+  },
 
   async install(dev, bundle, sel, opts) {
     const { log, firmware: fw } = opts, selection = { mods: sel.mods, bootStart: false };

@@ -7,10 +7,10 @@ import { createInterface } from "node:readline/promises";
 import { readBundle, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
 import { device, devPath, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
-import { tgd, tgdOk, isHealthy, log as tgdLog, suspect, type TgdStatus } from "../../core/src/tgd.ts";
+import { tgd, tgdOk, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { backendOf, installedModsOf, statusOf, type ServiceChannel } from "../../core/src/backend.ts";
+import { backendOf, installedModsOf, logOf, statusOf, type ServiceChannel } from "../../core/src/backend.ts";
 import { BOOT_MODES, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
@@ -24,7 +24,7 @@ import { defaultSelection, fitsRamInstall } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
-import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
+import { installsEnforcing, requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
@@ -283,7 +283,7 @@ async function sinceMs(dev: Device, v: string | undefined, now: number): Promise
   if (m) return now - Number(m[1]) * { s: 1e3, m: 6e4, h: 36e5 }[m[2] as "s" | "m" | "h"];
   if (v === "session") {
     // a session is one tgd process: the first line of the tgd that logged the last start/boot
-    const log = (await tgdLog(dev, 2000)).split("\n");
+    const log = (await logOf(dev, 2000)).split("\n");
     const pid = log.findLast((l) => / tgd\[\d+\] (start|boot): /.test(l))?.match(/ tgd\[(\d+)\]/)?.[1];
     const first = pid ? log.find((l) => l.includes(` tgd[${pid}] `)) : undefined;
     const t = first ? Date.parse(first.slice(0, 24)) : NaN;
@@ -304,7 +304,7 @@ async function timeline(dev: Device, lines: number): Promise<{ t: number; line: 
   const iso = (t: number) => { const d = new Date(t); return Number.isNaN(d.getTime()) ? "????-??-??T??:??:??.???Z" : d.toISOString(); };
   const out: { t: number; line: string }[] = [];
   const note = (what: string) => { const t = Number.isFinite(now) ? now : Date.now(); out.push({ t, line: `${iso(t)} (tg) ${what}` }); };
-  for (const l of (await tgdLog(dev, lines)).split("\n")) {
+  for (const l of (await logOf(dev, lines)).split("\n")) {
     const t = Date.parse(l.slice(0, 24));
     if (l && !Number.isNaN(t)) out.push({ t, line: l });
   }
@@ -363,12 +363,12 @@ register("logs", {
       return 0;
     }
     const filter = (t: string) => t.split("\n").filter(keep);
-    let seen = filter(await tgdLog(dev, lines));
+    let seen = filter(await logOf(dev, lines));
     out(seen.join("\n"), { ok: true, lines: seen });
     if (!a.flags.has("follow") && !a.flags.has("f") && !a.pos.includes("-f")) return 0;
     for (;;) {
       await sleep(2000);
-      const now = filter(await tgdLog(dev, 200));
+      const now = filter(await logOf(dev, 200));
       const last = seen[seen.length - 1];
       const i = last ? now.lastIndexOf(last) : -1;
       const fresh = i >= 0 ? now.slice(i + 1) : now;
@@ -788,7 +788,7 @@ register("doctor", {
     if (dev) {
       const fw = deviceFirmware(dev);
       add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.platform}, ${fw.status}${fw.latest ? `; latest ${fw.latest}` : ""})`);
-      add("selinux", dev.permissive, dev.permissive ? "permissive" : stayedEnforcing(fw));
+      add("selinux", dev.permissive || installsEnforcing(fw), dev.permissive ? "permissive" : installsEnforcing(fw) ? "enforcing (these goggles install and run the mods that way)" : stayedEnforcing(fw));
       const ro = (await dev.sh("grep ' /vendor ' /proc/mounts")).out;
       add("/vendor read-only", /\sro[,\s]/.test(ro), ro.trim().split(" ").slice(3, 4).join("") || "?");
       const df = (await dev.sh("df /vendor /data 2>/dev/null | tail -n 2")).out.trim().replace(/\s+/g, " ");

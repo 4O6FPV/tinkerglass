@@ -12,7 +12,7 @@ import { enterUsbMode, getConfig, install, maybeEnterUsbMode, reloadSession, set
   type BootMode, type ConfigResult, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
 import { readInstalledMods, type InstalledMods } from "./mod/installed.ts";
 import type { Selection } from "./plan.ts";
-import { status, tgd, type TgdResult, type TgdStatus } from "./tgd.ts";
+import { log, status, tgd, type TgdResult, type TgdStatus } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
 /** The goggles' dji_services command channel, open for one operation. */
@@ -38,6 +38,8 @@ export interface Backend {
   /** null when tinkerglass is not installed */
   status(dev: Device): Promise<TgdStatus | null>;
   installedMods(dev: Device): Promise<InstalledMods | null>;
+  /** the last `lines` lines of tinkerglass' log, "" when there is none */
+  log(dev: Device, lines?: number): Promise<string>;
   install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts & HostOpts): Promise<InstallResult>;
   uninstall(dev: Device, purge: boolean, opts: { log: (s: string) => void } & HostOpts): Promise<{ left: number | null }>;
   start(dev: Device, o: SessionOpts & HostOpts): Promise<SessionResult>;
@@ -58,6 +60,7 @@ const versionedBackend: Backend = {
   can: { ramInstall: true, usbMode: true },
   status,
   installedMods: readInstalledMods,
+  log,
   install,
   uninstall: (dev, purge, { log }) => uninstall(dev, purge, log),
   start: startSession,
@@ -71,4 +74,5 @@ export const backendOf = (fw: FirmwareInfo | null | undefined): Backend =>
   fw?.installLayout === "vendor_flat" ? flatBackend : versionedBackend;
 
 export const statusOf = (dev: Device) => backendOf(dev.firmware).status(dev);
+export const logOf = (dev: Device, lines?: number) => backendOf(dev.firmware).log(dev, lines);
 export const installedModsOf = (dev: Device) => backendOf(dev.firmware).installedMods(dev);

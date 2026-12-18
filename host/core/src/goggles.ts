@@ -4,10 +4,10 @@
 // and stopping, start at power-on and the developer tools need ADB and do not go through here.
 import { device as contract, devPath } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
-import { backendOf, statusOf } from "./backend.ts";
+import { backendOf, logOf, statusOf } from "./backend.ts";
 import { Capability, FILE_CHUNK, settings, type ControlLink } from "./link.ts";
 import { parseSystemInfo, readSystemInfo, type SystemInfo } from "./sysinfo.ts";
-import { log as tgdLog, type TgdStatus } from "./tgd.ts";
+import type { TgdStatus } from "./tgd.ts";
 
 export interface SetResult {
   /** every setting of the mod, as stored (checked against the schema, defaults filled in) */
@@ -137,7 +137,7 @@ export class AdbGoggles implements Goggles {
     return lastLines((await this.dev.sh(`tail -n ${lines} ${shq(path)} 2>/dev/null`)).out, lines);
   }
 
-  log(lines: number) { return tgdLog(this.dev, lines); }
+  log(lines: number) { return logOf(this.dev, lines); }
   systemInfo() { return readSystemInfo(this.dev); }
 }
 

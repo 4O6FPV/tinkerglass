@@ -18,6 +18,8 @@ Newest first.
   changed) and report a command that did not run.
 - The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
   update keeps them and the plan shows what it removes. "Try until restart" is not offered there.
+- Settings and logs work on the Goggles N3: `tgd` runs from a copy under `/data`, as its ADB shell may not
+  execute programs in `/vendor`, and the log files are read directly.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
 - Background runs on the Goggles N3.

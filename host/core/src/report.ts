@@ -3,7 +3,8 @@
 // carry none, and nothing here reads DJI's identity files.
 import { devPath, device } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
-import { log, type TgdStatus } from "./tgd.ts";
+import { logOf } from "./backend.ts";
+import type { TgdStatus } from "./tgd.ts";
 import { selinuxMode } from "./selinux.ts";
 
 export interface Report {
@@ -24,7 +25,7 @@ export interface Report {
 const ALL_LINES = Math.ceil((2 * device.limits.log_bytes) / 40);
 
 export async function collectReport(dev: Device, o: { client: string; firmware: string | null; status: TgdStatus | null; host?: string[] }): Promise<Report> {
-  const logs: Record<string, string> = { "tinkerglass.log": await log(dev, ALL_LINES).catch((e) => `(unreadable: ${e})`) };
+  const logs: Record<string, string> = { "tinkerglass.log": await logOf(dev, ALL_LINES).catch((e) => `(unreadable: ${e})`) };
   for (const mod of ["pcdisplay", "screencast"]) {
     const bridge = devPath("run", `${mod}/${device.files.bridge_log}`);
     for (const p of [`${bridge}.1`, bridge]) {

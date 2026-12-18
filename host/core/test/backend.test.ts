@@ -1,10 +1,12 @@
 // The border between the backends and everything else: hosts ask a backend, never the layout.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { backendOf } from "../src/backend.ts";
+import { tmpDir } from "../../leftovers.ts";
+import { backendOf, logOf } from "../src/backend.ts";
 import { firmwareInfo } from "../src/contract.ts";
 import type { Device } from "../src/device.ts";
 
@@ -32,6 +34,8 @@ test("hosts reach the layout-dependent operations through a backend only", () =>
     assert.deepEqual(imports(text, "install").filter((n) => !free.includes(n)), [], `${path} imports from install.ts`);
     if (!path.startsWith("core/src/flat"))
       assert.deepEqual([...imports(text, "flatbackend"), ...imports(text, "flatinstall"), ...imports(text, "flatsession")].filter((n) => n !== "parseFlatIndex"), [], path);
+    if (!["core/src/install.ts", "core/src/tgd.ts"].includes(path))
+      assert.deepEqual(imports(text, "tgd").filter((n) => n === "log"), [], `${path}: use logOf`);
     if (path.startsWith("core/")) continue;
     assert.deepEqual(imports(text, "installed").filter((n) => n === "readInstalledMods"), [], `${path}: use installedModsOf`);
     assert.deepEqual(imports(text, "tgd").filter((n) => n === "status" || n === "start"), [], `${path}: use statusOf`);
@@ -61,4 +65,25 @@ test("the Goggles 3 backend never opens the service channel", async () => {
   const service = async () => { throw new Error("opened the service channel"); };
   await backendOf(dev.firmware).uninstall(dev, false, { log: () => {}, service });
   assert.ok(commands.length > 0);
+});
+
+test("the flat backend reads the log files themselves, the rotated one first", async () => {
+  const dir = tmpDir("flat-log-"), log = join(dir, "tinkerglass.log");
+  try {
+    writeFileSync(`${log}.1`, "one\ntwo\n");
+    writeFileSync(log, "three\0\0\nfour\n");
+    const dev: Device = {
+      label: "fake-n3", firmware: firmwareInfo("01.00.0900", "zv300"), permissive: false,
+      async sh(cmd) {
+        const r = spawnSync("sh", ["-c", cmd.replaceAll("/data/tinkerglass/log", dir)], { encoding: "utf8" });
+        return { out: r.stdout, code: r.status ?? 1 };
+      },
+      async push() {}, async pull() { return new Uint8Array(); },
+    };
+    assert.equal(await logOf(dev, 3), "two\nthree\nfour\n");
+    rmSync(`${log}.1`);
+    assert.equal(await logOf(dev), "three\nfour\n");
+    rmSync(log);
+    assert.equal(await logOf(dev), "");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
