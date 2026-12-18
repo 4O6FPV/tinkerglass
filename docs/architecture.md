@@ -1,5 +1,7 @@
 # Architecture
 
+See [Platform compatibility](platforms.md) for model differences and firmware coverage.
+
 tinkerglass turns a rooted DJI Goggles 3 into a small, safe mod platform. It has four parts that
 share one contract ([`contract/`](../contract)):
 
