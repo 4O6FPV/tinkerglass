@@ -6,7 +6,7 @@ import { device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./co
 import { shq, shOk, type Device } from "./device.ts";
 import { flatBinName } from "./flat.ts";
 import { installBootHook, installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
-import { clearFlatBootState, flatTgdStatus, refuseKilled, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "./flatsession.ts";
+import { FLAT_STATE_DIR, clearFlatBootState, flatTgdStatus, refuseKilled, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "./flatsession.ts";
 import { readInstalledModsFrom } from "./mod/installed.ts";
 import { makePlan } from "./plan.ts";
 import { requireInstallable } from "./selinux.ts";
@@ -94,7 +94,7 @@ export const flatBackend: Backend = {
       try {
         opts.step?.("upload");
         log("installing flat into /vendor and /data (enforcing backend)…");
-        await installFlat(dev, bundle, selection, fw, run, { log, previous, progress: opts.progress });
+        await installFlat(dev, bundle, selection, fw, run, { log, progress: opts.progress });
         written = true;
         opts.step?.("commit");
         opts.step?.("start");
@@ -136,8 +136,8 @@ export const flatBackend: Backend = {
       log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
       const r = await uninstallFlat(dev, fw, run, { log });
       await clearFlatBootState(dev);
-      if (purge) await shOk(dev, `rm -rf ${shq(device.paths.data_root)}`);
-      log(`removed ${r.removed.length} flat file(s)${r.gpsRestored ? ", gps.default.so restored" : ""}; the stock UI is running`);
+      if (purge) for (const dir of [device.paths.data_root, FLAT_STATE_DIR]) await shOk(dev, `rm -rf ${shq(dir)}`);
+      log(`removed ${r.removed.length} flat file(s)${r.gpsRestored ? ", gps.default.so restored" : ""}; the stock UI is running. Switch the goggles off and on once: until then DJI's system still has our boot file loaded`);
       return { left: null };
     });
   },

@@ -5,7 +5,7 @@ import { BUILD_ID_SH, device, devPath, type FirmwareInfo } from "./contract.ts";
 import { md5Hex } from "./gpshook.ts";
 import type { TgdStatus } from "./tgd.ts";
 import { shOk, shq, type Device } from "./device.ts";
-import type { ServiceRunner } from "./vendorpush.ts";
+import { vendorIsRo, type ServiceRunner } from "./vendorpush.ts";
 
 export const FLAT_STATE_DIR = "/data/local/tmp/tg";
 
@@ -214,6 +214,7 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
   try { gpsPatched = md5Hex(await dev.pull(cfg.gps_lib)) === cfg.gps_md5_patched.toLowerCase(); }
   catch { gpsPatched = false; }
   const disabled = await exists(dev, "DISABLED"), armed = await exists(dev, "BOOT");
+  const mounts = await dev.sh("mount");
   const tried = await read(dev, "attempts"), max = device.limits.boot_attempts_max;
   return {
     ok: true,
@@ -237,8 +238,8 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
       info: session.running ? `pid=${session.pid} loaded=${session.loaded}/${session.expected} frames=${session.frames} healthy=${session.healthy ? 1 : 0}` : null,
       health: session.healthy ? "ok" : null,
     },
-    stock_ui: "",
-    vendor_ro: null,
+    stock_ui: (await dev.sh("getprop init.svc.dji_glasses")).out.trim(),
+    vendor_ro: mounts.code === 0 && / \/vendor /.test(mounts.out) ? vendorIsRo(mounts.out) : null,
     ram: false,
     tree: null,
   };

@@ -18,8 +18,6 @@ type Log = (s: string) => void;
 export interface FlatInstallOpts {
   log?: Log;
   progress?: (done: number, total: number) => void;
-  /** what is installed now (readFlatSnapshot): its unchanged /vendor files are left alone */
-  previous?: FlatSnapshot | null;
 }
 
 export interface FlatInstallResult {
@@ -62,6 +60,20 @@ export async function readFlatSnapshot(dev: Device, fw: FirmwareInfo, log: Log =
     log(`the installed version is damaged and can't be returned to: ${e instanceof Error ? e.message : String(e)}`);
     return null;
   }
+}
+
+/** The /vendor files that already are as `files` wants them, by what is really there: an install may
+ *  have been cut off anywhere, between a file and its mode too. Leaving them alone matters for b.so:
+ *  dji_sys has it mapped since power-on, and while a replaced file is in use /vendor can't be made
+ *  read-only again. */
+async function unchangedVendorFiles(dev: Device, files: FlatFile[]): Promise<Set<string>> {
+  const wanted = files.filter(inVendor), same = new Set<string>();
+  if (!wanted.length) return same;
+  const modes = new Map((await dev.sh(`stat -c '%a %n' ${wanted.map((f) => shq(f.dest)).join(" ")} 2>/dev/null`)).out
+    .split("\n").map((l) => l.trim().split(" ")).map(([mode, path]) => [path, mode?.padStart(4, "0")]));
+  for (const f of wanted)
+    if (modes.get(f.dest) === f.mode && await dev.pull(f.dest).then(sha256Hex, () => "") === f.sha256) same.add(f.dest);
+  return same;
 }
 
 /** Put a version in place of what is there. `same`: the /vendor files that already are as wanted. */
@@ -107,21 +119,15 @@ export async function installFlat(
   }
   const dirs: string[] = device.tree.data_dirs.map((k) => device.paths[k as keyof typeof device.paths]);
   for (const k of device.tree.mod_dirs) for (const d of flat.modDirs) dirs.push(`${device.paths[k as keyof typeof device.paths]}/${d}`);
-  const before = new Map((opts.previous?.files ?? []).filter(inVendor).map((f) => [f.dest, f]));
   const version = { index: index.data, files: flat.files.filter((f) => f !== index) };
-  const same = new Set(version.files.filter((f) => before.get(f.dest)?.sha256 === f.sha256 && before.get(f.dest)?.mode === f.mode).map((f) => f.dest));
-  await writeFlat(dev, fw, version, same, dirs, runService, log, opts.progress);
+  await writeFlat(dev, fw, version, await unchangedVendorFiles(dev, version.files), dirs, runService, log, opts.progress);
   return { plan, flat };
 }
 
 /** Return to the version read before a failed install. */
 export async function rollbackFlat(dev: Device, fw: FirmwareInfo, previous: FlatSnapshot, runService: ServiceRunner, log: Log = () => {}): Promise<void> {
   if ((await flatSessionStatus(dev)).running) await stopFlatSession(dev, { log });
-  // the failed install may have stopped anywhere: look at what is really there
-  const same = new Set<string>();
-  for (const f of previous.files.filter(inVendor))
-    if (await dev.pull(f.dest).then(sha256Hex, () => "") === f.sha256) same.add(f.dest);
-  await writeFlat(dev, fw, previous, same, [], runService, log);
+  await writeFlat(dev, fw, previous, await unchangedVendorFiles(dev, previous.files), [], runService, log);
 }
 
 /** Our files in /vendor that `keep` does not name, a cut-off push's temporary ones included. The
@@ -199,5 +205,7 @@ export async function uninstallFlat(dev: Device, fw: FirmwareInfo, runService: S
   if ((await dev.sh(`test -e ${shq(cfg.boot_so)}`)).code === 0) removed.push(cfg.boot_so);
   await removeVendorFiles(dev, fw, removed, runService, log);
   await shOk(dev, `rm -rf ${shq(cfg.data_current)}`);
+  // the UI's own files: this shell may not remove its sockets, the UI's domain may
+  await runService(`rm -rf ${shq(device.paths.run)}`);
   return { removed, gpsRestored };
 }

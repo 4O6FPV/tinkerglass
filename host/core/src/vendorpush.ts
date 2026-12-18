@@ -177,7 +177,7 @@ export async function pushVendorFiles(
     log(`warning: /vendor stays read-write: ${(e as Error).message}; power-cycle the goggles to mount it read-only again`);
   }
   if (failed) throw failed;
-  log(`/vendor installed ${files.length} flat file(s), verified, read-only again`);
+  log(`/vendor: installed ${files.length} flat file(s), verified`);
 }
 
 /** Remove files from /vendor through dji_services (su remount rw, dji_services rm, su check gone, ro). */
@@ -217,5 +217,5 @@ export async function removeVendorFiles(
     log(`warning: /vendor stays read-write: ${(e as Error).message}; power-cycle the goggles to mount it read-only again`);
   }
   if (failed) throw failed;
-  log(`/vendor removed ${dests.length} file(s), read-only again`);
+  log(`/vendor: removed ${dests.length} file(s)`);
 }

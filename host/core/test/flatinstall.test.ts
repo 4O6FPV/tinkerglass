@@ -54,6 +54,7 @@ async function fixture(version = "0.1.0") {
   return readBundle(writeBundle(meta, files), "local");
 }
 
+const SOCKET = "/data/tinkerglass/run/display/ui-sound.sock";   // the UI made it: the ADB shell may not remove it
 const STATE = "/data/local/tmp/tg", LOCK = `${STATE}/launch.lock`, CURRENT = "/data/tinkerglass/current", GPS = "/vendor/lib64/gps.default.so";
 
 /** An N3 as files. `cutAfter`: the cable is pulled after that many changes to the files; `starts`:
@@ -86,6 +87,9 @@ function fakeDevice(stockGps: Uint8Array, opts: { starts?: (version: string) => 
       }
       if ((m = /^test ! -e '([^']+)'$/.exec(cmd))) return ok("", files.has(m[1]) ? 1 : 0);
       if ((m = /^cat '([^']+)' 2>\/dev\/null$/.exec(cmd))) { const t = text(m[1]); return ok(t ?? "", t === null ? 1 : 0); }
+      if ((m = /^stat -c '%a %n' (.*) 2>\/dev\/null$/.exec(cmd)))
+        return ok(quoted(m[1]).filter((f) => files.has(f)).map((f) => `${files.get(f)!.mode.replace(/^0/, "")} ${f}`).join("\n"));
+      if (/^rm -rf '/.test(cmd) && files.has(SOCKET) && SOCKET.startsWith(`${quoted(cmd)[0]}/`)) return ok("Permission denied", 1);
       if (/^rm -rf '/.test(cmd)) { change(() => { for (const f of [...files.keys()]) if (f.startsWith(`${quoted(cmd)[0]}/`)) files.delete(f); }); return ok(); }
       if (/^rm -f '/.test(cmd)) { change(() => { for (const f of quoted(cmd)) files.delete(f); }); return ok(); }
       if ((m = /^sync && mv -f '([^']+)' '([^']+)' && sync$/.exec(cmd))) { change(() => { files.set(m![2], files.get(m![1])!); files.delete(m![1]); }); return ok(); }
@@ -107,12 +111,14 @@ function fakeDevice(stockGps: Uint8Array, opts: { starts?: (version: string) => 
   const svc = async (cmd: string) => {
     const rm = /^rm -f '([^']+)' && sync$/.exec(cmd);
     if (rm) { change(() => files.delete(rm[1])); return; }
+    if (cmd === "rm -rf '/data/tinkerglass/run'") { change(() => { for (const f of [...files.keys()]) if (f.startsWith("/data/tinkerglass/run/")) files.delete(f); }); return; }
     if (cmd.includes("/vendor/tg_boot.sh start </dev/null")) {
       const version = /^version (.*)$/m.exec(text(`${CURRENT}/flat.index`) ?? "")?.[1];
       if (files.has(LOCK) || !version) return;
       if (opts.starts?.(version) === false) { put("/data/tinkerglass/state/last_crash", "2026-12-18T20:00:00Z dji_glasses exited with 1; suspect=analog; sig=11\n"); return; }
       put(LOCK, "");
       put(`${STATE}/ui.pid`, "42\n");
+      put(SOCKET, "");
       put("/data/tinkerglass/run/health", "pid=42 loaded=3 expected=3 frames=9 t=2\n");
       return;
     }
@@ -262,6 +268,17 @@ test("a cable pulled at any point of an update never leaves a mix that counts as
   }
 });
 
+test("installing again after a cut leaves b.so alone, and repairs a file that lost its mode", async () => {
+  const g = goggles(), logs: string[] = [], log = (s: string) => logs.push(s);
+  await install(g, "0.1.0", []);
+  g.dev.files.delete(`${CURRENT}/flat.index`);                       // as a cut-off update leaves it
+  g.dev.files.get("/vendor/tg_tgd")!.mode = "0644";
+  const res = await install(g, "0.1.0", [], false, { log });
+  assert.equal(res.ok, true);
+  assert.deepEqual(logs.filter((l) => l.startsWith("dji_services: installing")), ["dji_services: installing /vendor/tg_tgd"]);
+  assert.equal(g.dev.files.get("/vendor/tg_tgd")!.mode, "0755");
+});
+
 test("a damaged previous version is not returned to", async () => {
   const g = goggles({ starts: (version) => version !== "0.2.0" }), logs: string[] = [];
   await install(g, "0.1.0", ["analog"]);
@@ -293,7 +310,7 @@ test("uninstall puts DJI's library back first, removes all of ours, and keeps se
   await install(g, "0.1.0", ["analog"]);
   g.put("/data/tinkerglass/config/analog.conf", "bandwidth=1\n");
   await N3.uninstall(g.dev, true, { log: () => {}, service: g.service });
-  assert.deepEqual([...g.dev.files.keys()].filter((f) => f.startsWith("/data/tinkerglass/")), []);
+  assert.deepEqual([...g.dev.files.keys()].filter((f) => f.startsWith("/data/")), []);
 });
 
 test("an install is refused before it changes anything: RAM, the kill switch, no service channel", async () => {
