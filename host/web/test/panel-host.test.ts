@@ -25,6 +25,12 @@ test("panel document keeps the doctype and safely embeds host styles", () => {
   assert.equal((result.match(/<\/script>/gi) ?? []).length, 1);
   assert.ok(result.includes("\\u003c/script>"));
   assert.ok(panelDocument("<div>panel</div>", "").endsWith("<div>panel</div>"));
+
+  const themed = panelDocument(html, "", "dark");
+  assert.match(themed, /^<!doctype html><script>/);
+  assert.equal((themed.match(/<\/script>/gi) ?? []).length, 1);
+  assert.ok(themed.includes('applyTheme("dark")'));
+  assert.ok(themed.includes('"tinkerglass-panel-theme"'));
 });
 
 function fixture(openVideo?: () => Promise<PanelVideo>, readFile?: (path: string) => Promise<Uint8Array>,
