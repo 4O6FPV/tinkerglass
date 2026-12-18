@@ -171,8 +171,28 @@ class App {
     if (!on) this.allowUntrusted = false;
     store("tg.dev", on);
     if (!this.usb || !this.link && !this.dev) return;
-    if (on && !this.dev) void WebAdbDevice.connect(false, this.usb).then((d) => { this.dev = d; }, (e) => { this.error = String(e?.message ?? e); });
-    else if (!on && this.dev && this.link) void this.releaseAdb().catch((e) => this.log(`releasing ADB failed: ${e instanceof Error ? e.message : String(e)}`));
+    if (on) void this.keepAdb();
+    else if (this.dev && this.link) void this.returnAdbToLink();
+  }
+
+  /** Developer mode on: take ADB (one acquisition shared with every reader and operation), after any hand-back in progress. */
+  private async keepAdb() {
+    while (this.handback) await this.handback;
+    if (!this.usb || !this.link || this.dev || !this.devMode) return;
+    try {
+      this.dev ??= await this.acquireAdb(this.usb);
+    } catch (e) { this.error = e instanceof Error ? e.message : String(e); return; }
+    // Developer mode went off while ADB was being taken: the ADB is not wanted
+    if (!this.devMode) void this.returnAdbToLink();
+  }
+
+  /** Developer mode off: ADB goes back to the control link through the tracked hand-back, which waits for no one: a
+   *  running operation or details read defers it and whoever ends last repeats it, a failed close keeps it for a retry. */
+  private returnAdbToLink(): Promise<void> {
+    return this.exclusiveHandBack(() => {
+      this.handBackToLink = true;   // set when it runs: an earlier hand-back ahead of it may have reset the flag
+      return this.handBackAdb();
+    });
   }
 
   /** Sessions run as at boot, exactly as from ./tg (same core code). */
@@ -328,9 +348,11 @@ class App {
     const own = !this.dev;
     if (own) {
       this.log("connecting ADB for this step…");
-      const d = await WebAdbDevice.connect(false, this.usb ?? undefined);
-      if (!this.link) this.adopt(d);
-      else this.dev = d;
+      const d = await this.acquireAdb(this.usb ?? undefined);
+      if (this.dev !== d) {
+        if (!this.link) this.adopt(d);
+        else this.dev = d;
+      }
     }
     try {
       return await fn(this.dev!);
@@ -349,7 +371,7 @@ class App {
     this.dev = null;
     this.marketplaceAdb = false;
     this.detailAdb = false;
-    this.operationAdb = false;
+    this.handBackToLink = false;
     this.handbackPending = false;
     this.link = null;
     this.g = null;
@@ -375,7 +397,7 @@ class App {
     try {
       if (await this.tryLink()) return;
       let dev: WebAdbDevice | null = null;
-      if (await grantedAdbDevice()) dev = await WebAdbDevice.connect(false);
+      if (await grantedAdbDevice()) dev = await this.acquireAdb();
       else {
         const r = await enableAdb(navigator.usb, {
           log: this.log,
@@ -390,7 +412,7 @@ class App {
         // they re-enumerate within a few seconds; look twice a second
         for (let i = 0; i < 30 && !dev; i++) {
           await sleep(500);
-          try { if (await grantedAdbDevice()) dev = await WebAdbDevice.connect(false); } catch { /* settling */ }
+          try { if (await grantedAdbDevice()) dev = await this.acquireAdb(); } catch { /* settling */ }
         }
         if (!dev) { this.needClick = true; this.screen = "start"; this.log("click Connect again to choose the goggles in ADB mode"); return; }
       }
@@ -578,7 +600,7 @@ class App {
         }
       }
       if (!(await grantedAdbDevice().catch(() => undefined))) return;
-      this.adopt(await WebAdbDevice.connect(false));
+      this.adopt(await this.acquireAdb());
       connection.connected = true;
       this.status = await new AdbGoggles(this.dev!).status();
       this.lost = false;
@@ -619,8 +641,20 @@ class App {
   private marketplaceAdb = false;
   /** The hand-back in progress: operations and new readers wait for it, a second caller joins it. */
   private handback: Promise<void> | null = null;
-  /** The ADB must go back to the link even when the link is up: an operation connected or used it and is done. */
-  private operationAdb = false;
+  /** The ADB must go back to the link even when the link is up: an operation connected or used it and is done, or
+   *  Developer mode, which kept it, was switched off. */
+  private handBackToLink = false;
+  /** The ADB connection being opened: every caller that needs ADB meanwhile shares it (a second claim of the USB device fails). */
+  private acquiring: Promise<WebAdbDevice> | null = null;
+
+  private acquireAdb(expected?: USBDevice): Promise<WebAdbDevice> {
+    if (!this.acquiring) {
+      const pending: Promise<WebAdbDevice> = WebAdbDevice.connect(false, expected)
+        .finally(() => { if (this.acquiring === pending) this.acquiring = null; });
+      this.acquiring = pending;
+    }
+    return this.acquiring;
+  }
   /** A hand-back found the device in use (an operation, a details read) or failed: whoever ends last repeats it. */
   private handbackPending = false;
 
@@ -629,8 +663,15 @@ class App {
   async ensureGoggles(): Promise<void> {
     while (this.handback) await this.handback;
     if (this.g || !this.usb || this.disconnected || this.lost) return;
-    const d = await WebAdbDevice.connect(false, this.usb);
-    if (this.g) { await d.close().catch(() => {}); return; }
+    const d = await this.acquireAdb(this.usb);
+    if (this.dev === d) return;   // a caller that shared this acquisition took it
+    if (this.g) {
+      if (this.dev) { await d.close().catch(() => {}); return; }
+      // the link came up while ADB was being taken, and a caller sharing the connection may use it: keep it tracked, not discarded
+      this.dev = d;
+      this.handBackToLink = this.handbackPending = true;
+      return;
+    }
     this.adopt(d);
     this.marketplaceAdb = true;
     this.log("connected ADB for the marketplace (the control link is not up yet)");
@@ -664,13 +705,13 @@ class App {
    *  they end; it never waits for them, and they wait for it only at their start, so none can wait on another. */
   private async handBackAdb(byOperation = false): Promise<void> {
     this.handbackPending = false;
-    if (byOperation) this.operationAdb = true;
-    if (!this.marketplaceAdb && !this.operationAdb) return;
-    const viaOperation = this.operationAdb;
+    if (byOperation) this.handBackToLink = true;
+    if (!this.marketplaceAdb && !this.handBackToLink) return;
+    const viaOperation = this.handBackToLink;
     const dev = this.dev;
     const gone = () => this.dev !== dev || !this.usb || this.devMode || (!viaOperation && !!this.link);
     // nothing of ours to hand back, or Developer mode keeps ADB
-    const forget = () => { this.marketplaceAdb = this.detailAdb = this.operationAdb = false; };
+    const forget = () => { this.marketplaceAdb = this.detailAdb = this.handBackToLink = false; };
     if (!dev || gone()) { forget(); return; }
     const inUse = () => this.detailReaders > 0 || (!byOperation && !!this.busy);
     if (inUse()) { this.handbackPending = true; return; }
@@ -710,7 +751,7 @@ class App {
       signal?.throwIfAborted();
       return await this.installedSnapshot();
     } finally {
-      if (--this.detailReaders === 0 && (this.detailAdb || this.operationAdb || this.handbackPending)) await this.releaseMarketplace();
+      if (--this.detailReaders === 0 && (this.detailAdb || this.handBackToLink || this.handbackPending)) await this.releaseMarketplace();
     }
   }
 
