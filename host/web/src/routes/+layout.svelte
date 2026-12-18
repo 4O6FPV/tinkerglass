@@ -10,7 +10,7 @@
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
   import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
-  import { themeColorFor, themeLabel } from "#web/theme.ts";
+  import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
   import { theme } from "#web/theme.svelte.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
@@ -90,6 +90,15 @@
     <nav class="row">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
       <a class="hide-xs" href={resolve("/about")} aria-current={here("/about/")}>About</a>
+      <button
+        type="button"
+        class="theme-btn ghost"
+        onclick={() => theme.cycle()}
+        aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+        title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+      >
+        <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
+      </button>
     </nav>
   </div>
 </header>
@@ -120,21 +129,6 @@
           <li><a class="ext" href={DISCORD_URL}><Icon name="discord" size={16} /> Discord <span class="muted">· Chat and help</span></a></li>
           <li><a class="ext" href="{REPO_URL}/issues"><Icon name="github" size={16} /> Issues <span class="muted">· Report a problem</span></a></li>
         </ul>
-      </div>
-    </div>
-    <div class="foot-theme">
-      <div class="theme-switch" role="group" aria-label="Theme">
-        {#each ["system", "light", "dark"] as const as mode (mode)}
-          <button
-            type="button"
-            class:active={theme.mode === mode}
-            aria-pressed={theme.mode === mode}
-            onclick={() => theme.set(mode)}
-          >
-            <Icon name={mode === "light" ? "sun" : mode === "dark" ? "moon" : "contrast"} size={14} />
-            {themeLabel(mode)}
-          </button>
-        {/each}
       </div>
     </div>
     <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
@@ -180,6 +174,7 @@
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
   nav a:hover { color: var(--ink); background: var(--accent-soft); }
   nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+  .theme-btn { width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 8px; color: var(--muted); }
   .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
     background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
     transition: box-shadow 0.2s, transform 0.15s, filter 0.15s; }
@@ -201,14 +196,6 @@
   .col a:hover { text-decoration: underline; }
   .col .muted { font-weight: 400; }
   .col .ext { display: inline-flex; align-items: center; gap: 7px; }
-  .foot-theme { display: flex; justify-content: flex-end; }
-  .theme-switch { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px;
-    border: 1px solid var(--line); background: var(--surface); }
-  .theme-switch button { min-height: 30px; padding: 5px 11px; gap: 6px; border: 0; border-radius: 999px;
-    background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; box-shadow: none; }
-  .theme-switch button:hover:not(:disabled) { color: var(--ink); background: var(--surface-2); border-color: transparent; }
-  .theme-switch button:active:not(:disabled) { transform: none; }
-  .theme-switch button.active { background: var(--accent-soft); color: var(--accent); }
   .fine a.plain { color: inherit; text-decoration: none; }
   .fine a.plain:hover { text-decoration: underline; }
   .fine { width: 100%; max-width: none; font-size: 12.5px; padding-top: 16px; border-top: 1px solid var(--line); }
@@ -224,9 +211,8 @@
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
     .brand { font-size: 0; gap: 0; }
     nav a { padding-inline: 10px; }
+    .theme-btn { width: 44px; height: 44px; }
     .app { padding-inline: 18px; }
-    .foot-theme { justify-content: center; }
-    .theme-switch button { min-height: 38px; padding-inline: 12px; }
   }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
 </style>
