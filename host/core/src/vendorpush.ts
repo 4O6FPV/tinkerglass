@@ -105,10 +105,10 @@ export function vendorIsRw(mountOut: string): boolean {
   return opts !== null && /(?:^|,)rw(?:,|$)/.test(opts.trim());
 }
 
-/** True when `mount` output shows /vendor mounted read-only (or not listed). */
+/** True when `mount` output shows /vendor mounted read-only. */
 export function vendorIsRo(mountOut: string): boolean {
   const opts = vendorOptions(mountOut);
-  return opts === null || /(?:^|,)ro(?:,|$)/.test(opts.trim());
+  return opts !== null && /(?:^|,)ro(?:,|$)/.test(opts.trim());
 }
 
 async function remount(dev: Device, how: "rw" | "ro"): Promise<void> {
@@ -141,9 +141,9 @@ export async function pushVendorFiles(
   if (!files.length) return;
 
   log("remounting /vendor read-write…");
-  await remount(dev, "rw");
   let failed: unknown;
   try {
+    await remount(dev, "rw");
     for (const [i, f] of files.entries()) {
       const { stage, tmp } = uniqueStagePaths(cfg.stage_dir, f.dest, existing);
       const mode = f.mode ?? "0644";
@@ -194,9 +194,9 @@ export async function removeVendorFiles(
   for (const d of dests) if (!/^\/vendor\/\.tg_[0-9a-f]+$/.test(d)) vendorExistingPath(d);   // or a cut-off push's temporary file
   if (!dests.length) return;
   log("remounting /vendor read-write…");
-  await remount(dev, "rw");
   let failed: unknown;
   try {
+    await remount(dev, "rw");
     for (const dest of dests) {
       log(`dji_services: removing ${dest}`);
       const rcmd = `rm -f ${shq(dest)} && sync`;
