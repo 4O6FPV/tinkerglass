@@ -17,8 +17,10 @@ export type ModDetails = {
   manifest: Manifest; origin: string; source?: ModSource; tag?: string; id?: string; digest?: string;
   stars?: number | null; downloads?: number; attestations?: number; yanked?: string; trust?: ModTrust;
   versions?: { tag: string; version: string; sha256: string }[];
-  /** variant keys of the releases of this mod that are installed on the connected goggles */
+  /** variant keys of the releases of this mod that are installed on the connected goggles; absent when that is unknown */
   installedVariants?: string[];
+  /** why the installed mods could not be read: which releases are installed is then unknown, not none */
+  installedError?: string;
 };
 
 export async function loadModDetails(target: ModDetailsTarget, deps: {
@@ -41,8 +43,9 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
     if (!scoped.length) throw new Error("This repository is not in the marketplace catalog.");
     if (explicit ? !scoped.some(matches) : !compatibleReleases(scoped, deps.platform, deps.firmware, true, sdk).length)
       throw new Error(explicit ? "This release is not in the marketplace catalog." : "No compatible release is available.");
-    let installed: InstalledMods["mods"] = [], unavailable: unknown;
-    try { installed = (await deps.installedSnapshot())?.mods ?? []; } catch (error) { unavailable = error ?? new Error("unknown error"); }
+    let installed: InstalledMods["mods"] = [], unavailable: string | undefined;
+    try { installed = (await deps.installedSnapshot())?.mods ?? []; }
+    catch (error) { unavailable = error instanceof Error ? error.message : String(error ?? "unknown error"); }
     let releases: typeof scoped, compatible: typeof scoped, mod: typeof scoped[number];
     try {
       // the alpha policy sees every repository, as the catalogue does: a stable release elsewhere can outrank a migration alpha
@@ -58,14 +61,15 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
     } catch (error) {
       // alpha releases are hidden unless installed or migrating: with the installed set unknown, that is not why this one is missing
       if (unavailable !== undefined && scoped.some((item) => modMaturity(item.manifest) === "alpha"))
-        throw new Error(`The installed mods could not be read (${unavailable instanceof Error ? unavailable.message : String(unavailable)}), ` +
+        throw new Error(`The installed mods could not be read (${unavailable}), ` +
           "and an alpha release opens only in Developer mode, in a pull-request preview, or while it is installed or being migrated. " +
           "Reconnect the goggles in the app and retry.", { cause: error });
       throw error;
     }
     const installedVariants = installed.flatMap((item) => item.id === mod.id && item.release?.identity.source === mod.source.url
       ? [modVariantKey(item.release.identity)] : []);
-    return { manifest: mod.manifest, origin: "Remote", installedVariants, source: mod.source, tag: mod.tag, id: mod.id, digest: mod.sha256,
+    return { manifest: mod.manifest, origin: "Remote", source: mod.source, tag: mod.tag, id: mod.id, digest: mod.sha256,
+      ...(unavailable === undefined ? { installedVariants } : { installedError: unavailable }),
       stars: mod.stars, downloads: mod.downloads, attestations: mod.attestations, yanked: mod.yanked,
       ...(mod.trust ? { trust: mod.trust } : {}),
       versions: [...new Set([...compatible, ...releases.filter((item) => installedVariants.includes(modVariantKey(item)))])]

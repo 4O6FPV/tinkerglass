@@ -308,13 +308,42 @@ test("details do not ask the goggles about requests no installed state can chang
   state = "down";
   const open = await loadModDetails({ kind: "remote", source: source.url, id: "beta" }, deps);
   assert.equal(open.id, "beta");
-  assert.deepEqual(open.installedVariants, []);
+  assert.equal(open.installedVariants, undefined, "which releases are installed is unknown, not none");
+  assert.equal(open.installedError, "goggles disconnected");
   // the installed-only route reads the state itself and reports its failure as it is
   await assert.rejects(loadModDetails({ kind: "installed", id: "alpha" }, deps), /goggles disconnected/);
   state = "installed";
   assert.equal((await loadModDetails({ kind: "installed", id: "alpha" }, deps)).tag, alpha.tag);
   state = "empty";
   await assert.rejects(loadModDetails({ kind: "installed", id: "alpha" }, deps), /not installed/);
+});
+
+test("a stable release opens with an unknown installed state marked as such, and a retry replaces it", async () => {
+  const { source, release } = alphaFixture();
+  const stable = release("beta", "1.0.0", {}, "stable");
+  let state: "down" | "empty" | "installed" = "down";
+  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false,
+    currentBundle: () => null, listKnownMods: async () => [stable],
+    installedSnapshot: async () => {
+      if (state === "down") throw new Error("goggles disconnected");
+      return state === "empty" ? null : { dir: "t", version: "1", mods: [{ id: "beta", version: "1.0.0", release: {
+        identity: { schema: 1, source: source.url, tag: stable.tag, sha256: stable.sha256, releaseId: 1, assetId: 2 }, manifest: stable.manifest, files: [] } }] } as unknown as InstalledMods;
+    },
+    loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
+  const target = { kind: "remote" as const, source: source.url, id: "beta" };
+  const unknown = await loadModDetails(target, deps);
+  assert.equal(unknown.installedError, "goggles disconnected");
+  assert.equal(unknown.installedVariants, undefined, "not an empty list");
+  assert.equal(unknown.id, "beta", "the release itself still opens");
+  state = "empty";
+  const none = await loadModDetails(target, deps);
+  assert.deepEqual(none.installedVariants, [], "a confirmed empty state is an empty list");
+  assert.equal(none.installedError, undefined);
+  state = "installed";
+  const known = await loadModDetails(target, deps);
+  assert.deepEqual(known.installedVariants, [modVariantKey(stable)]);
+  assert.equal(known.installedError, undefined);
+  assert.equal((await loadModDetails({ kind: "remote", source: source.url, id: "beta" }, { ...deps, installedSnapshot: async () => { throw "plain text"; } })).installedError, "plain text");
 });
 
 test("the migration preference spans repositories in catalog and detail pages", async () => {
@@ -404,7 +433,9 @@ test("catalog and details preserve same-tag variant digests", async () => {
   const withInstalled = { ...deps, installedSnapshot: async () => ({ mods: [{ id: "alpha", version: "1.0.0",
     release: { identity: { source: source.url, tag: second.tag, sha256: second.sha256 } } }] }) as never };
   assert.deepEqual((await loadModDetails(target, withInstalled)).installedVariants, [modVariantKey(second)]);
-  assert.deepEqual((await loadModDetails(target, { ...deps, installedSnapshot: async () => { throw new Error("offline"); } })).installedVariants, []);
+  const offline = await loadModDetails(target, { ...deps, installedSnapshot: async () => { throw new Error("offline"); } });
+  assert.equal(offline.installedVariants, undefined);
+  assert.equal(offline.installedError, "offline");
   assert.equal((await loadModDetails({ ...target, sha256: first.sha256 }, deps)).digest, first.sha256);
   const all = await loadModDetails({ ...target, sha256: second.sha256 }, { ...deps, listKnownMods: async () => [first, second] });
   assert.deepEqual(all.versions?.map((version) => version.sha256), [first.sha256, second.sha256]);

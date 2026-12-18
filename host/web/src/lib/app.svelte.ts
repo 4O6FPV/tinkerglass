@@ -172,7 +172,7 @@ class App {
     store("tg.dev", on);
     if (!this.usb || !this.link && !this.dev) return;
     if (on && !this.dev) void WebAdbDevice.connect(false, this.usb).then((d) => { this.dev = d; }, (e) => { this.error = String(e?.message ?? e); });
-    else if (!on && this.dev && this.link) void this.releaseAdb();
+    else if (!on && this.dev && this.link) void this.releaseAdb().catch((e) => this.log(`releasing ADB failed: ${e instanceof Error ? e.message : String(e)}`));
   }
 
   /** Sessions run as at boot, exactly as from ./tg (same core code). */
@@ -292,7 +292,7 @@ class App {
     const dev = this.dev;
     if (dev && (!usb || !sameUsbDevice(dev.usb, usb))) {
       this.dev = null;
-      void dev.close();
+      void dev.close().catch(() => {});
     }
   }
 
@@ -336,21 +336,21 @@ class App {
       return await fn(this.dev!);
     } finally {
       // also when ADB was the only way in (the mods were stopped): in the tinkerglass mode the
-      // link takes over once the mods answer
-      if (this.usb && !this.devMode && (own || !this.link)) {
-        if (await this.tinkerglassDevice()) await this.releaseAdb();
-        else if (!this.link && this.status?.usb?.active)
-          this.log("control link: the tinkerglass USB mode is active but no control interface is granted; staying on ADB");
-      }
+      // link takes over once the mods answer. A mod details read that still uses the device delays this
+      // (the last reader finishes it), and a failed close keeps the ADB ours for another attempt.
+      if (this.usb && !this.devMode && (own || !this.link)) await this.exclusiveHandBack(() => this.handBackAdb(true));
     }
   }
 
-  /** Let go of ADB and use the link again (now, or once the mods run). */
+  /** Let go of ADB and use the link again (now, or once the mods run). Rejects, with the ADB still ours,
+   *  when the connection cannot be closed. */
   private async releaseAdb() {
-    await this.dev?.close().catch(() => {});
+    await this.dev?.close();
     this.dev = null;
     this.marketplaceAdb = false;
     this.detailAdb = false;
+    this.operationAdb = false;
+    this.handbackPending = false;
     this.link = null;
     this.g = null;
     if (!this.usb) return;
@@ -475,7 +475,7 @@ class App {
     if (this.dev !== dev) return false;
     await dev.reconnect();
     if (this.dev !== dev) {
-      await dev.close();
+      await dev.close().catch(() => {});
       return false;
     }
     if (this.link) return false;
@@ -619,7 +619,9 @@ class App {
   private marketplaceAdb = false;
   /** The hand-back in progress: operations and new readers wait for it, a second caller joins it. */
   private handback: Promise<void> | null = null;
-  /** A hand-back found the device in use (an operation, a details read): whoever ends last repeats it. */
+  /** The ADB must go back to the link even when the link is up: an operation connected or used it and is done. */
+  private operationAdb = false;
+  /** A hand-back found the device in use (an operation, a details read) or failed: whoever ends last repeats it. */
   private handbackPending = false;
 
   /** The marketplace reads the installed set and prepares plans through `g`. Right after an install
@@ -637,30 +639,49 @@ class App {
   /** The marketplace page was left: hand the USB device back to the control link. Never throws:
    *  a failure is logged and the ADB stays ours (the flags stay set), for the next attempt. */
   releaseMarketplace(): Promise<void> {
-    if (this.handback) return this.handback;
-    const run: Promise<void> = this.handBackAdb()
+    return this.handback ?? this.trackHandBack(() => this.handBackAdb());
+  }
+
+  /** An operation's own hand-back, after any other: tracked, so readers and operations that start wait for it. */
+  private async exclusiveHandBack(run: () => Promise<void>): Promise<void> {
+    while (this.handback) await this.handback;
+    await this.trackHandBack(run);
+  }
+
+  private trackHandBack(run: () => Promise<void>): Promise<void> {
+    const tracked: Promise<void> = run()
       .catch((e) => {
         this.handbackPending = true;   // still ours: the next reader or operation to end tries again
         this.log(`handing ADB back failed: ${e instanceof Error ? e.message : String(e)}`);
       })
-      .finally(() => { if (this.handback === run) this.handback = null; });
-    this.handback = run;
-    return run;
+      .finally(() => { if (this.handback === tracked) this.handback = null; });
+    this.handback = tracked;
+    return tracked;
   }
 
-  private async handBackAdb(): Promise<void> {
+  /** Give the USB device back to the control link. Never closes a connection something still uses: a details
+   *  read, or (unless `byOperation`: the operation itself is done) a running operation. Those repeat it when
+   *  they end; it never waits for them, and they wait for it only at their start, so none can wait on another. */
+  private async handBackAdb(byOperation = false): Promise<void> {
     this.handbackPending = false;
-    if (!this.marketplaceAdb) return;
+    if (byOperation) this.operationAdb = true;
+    if (!this.marketplaceAdb && !this.operationAdb) return;
+    const viaOperation = this.operationAdb;
     const dev = this.dev;
+    const gone = () => this.dev !== dev || !this.usb || this.devMode || (!viaOperation && !!this.link);
     // nothing of ours to hand back, or Developer mode keeps ADB
-    if (!dev || this.link || this.devMode || !this.usb) { this.marketplaceAdb = this.detailAdb = false; return; }
-    // in use: whoever finishes last (the last details read, the running operation) repeats this; it never waits for them,
-    // and operations and new readers wait for it only at their start, so the two cannot wait on each other
-    if (this.detailReaders > 0 || this.busy) { this.handbackPending = true; return; }
-    if (!(await this.tinkerglassDevice())) return;
-    // the wait may have changed things: never close a device another operation took, or one that is no longer ours
-    if (this.busy || this.detailReaders > 0) { this.handbackPending = true; return; }
-    if (this.dev !== dev || this.link || this.devMode) { this.marketplaceAdb = this.detailAdb = false; return; }
+    const forget = () => { this.marketplaceAdb = this.detailAdb = this.operationAdb = false; };
+    if (!dev || gone()) { forget(); return; }
+    const inUse = () => this.detailReaders > 0 || (!byOperation && !!this.busy);
+    if (inUse()) { this.handbackPending = true; return; }
+    if (!(await this.tinkerglassDevice())) {
+      if (byOperation && !this.link && this.status?.usb?.active)
+        this.log("control link: the tinkerglass USB mode is active but no control interface is granted; staying on ADB");
+      return;
+    }
+    // the wait may have changed things: never close a device another operation or a read took, or one that is no longer ours
+    if (inUse()) { this.handbackPending = true; return; }
+    if (gone()) { forget(); return; }
     await this.releaseAdb();
   }
 
@@ -689,7 +710,7 @@ class App {
       signal?.throwIfAborted();
       return await this.installedSnapshot();
     } finally {
-      if (--this.detailReaders === 0 && (this.detailAdb || this.handbackPending)) await this.releaseMarketplace();
+      if (--this.detailReaders === 0 && (this.detailAdb || this.operationAdb || this.handbackPending)) await this.releaseMarketplace();
     }
   }
 
@@ -1105,7 +1126,7 @@ class App {
     this.link = null;
     this.g = null;
     await link?.close().catch(() => {});
-    await this.dev?.close();
+    await this.dev?.close().catch(() => {});
     this.dev = null;
     try { if (this.usb?.opened) await this.usb.close(); } catch { /* gone */ }
     this.usb = null;

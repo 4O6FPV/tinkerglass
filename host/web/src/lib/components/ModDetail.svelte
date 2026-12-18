@@ -119,6 +119,10 @@
         }} /></div>
       {/if}
       <ModFacts {manifest} source={detail.source} tag={detail.tag} stars={detail.stars} downloads={detail.downloads} attestations={detail.attestations} trust={detail.trust} />
+      {#if detail.installedError !== undefined}<div class="note warn" role="alert">
+          <p>Which releases are installed on the goggles is unknown: the installed mods could not be read ({detail.installedError}). Reconnect the goggles in the app and retry.</p>
+          <button onclick={() => retry++}>Retry</button>
+        </div>{/if}
       {#if detail.yanked !== undefined}<p class="note warn" role="alert">
           Yanked{detail.yanked ? `: ${detail.yanked}` : ""}
         </p>{/if}

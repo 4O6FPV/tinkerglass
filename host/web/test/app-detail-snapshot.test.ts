@@ -6,7 +6,7 @@ import { compileModule } from "svelte/compiler";
 import ts from "typescript";
 import { USB_CLASS, USB_PROTOCOL, USB_SUBCLASS } from "#core/link.ts";
 
-type Gate = { connects: number; wait?: Promise<void>; adb: Adb[] };
+type Gate = { connects: number; wait?: Promise<void>; adb: Adb[]; closeFails: number };
 /** What the next device listing (the first step of the hand-back) does: wait on `wait`, say it was reached, fail. */
 type Listing = { wait?: Promise<void>; entered?: () => void; fail?: Error };
 class Adb {
@@ -14,7 +14,13 @@ class Adb {
   permissive = true;
   firmware = undefined;
   constructor(readonly usb: Usb) {}
-  async close() { this.closes++; }
+  async close() {
+    this.closes++;
+    const gate: Gate = Reflect.get(globalThis, "__detailGate");
+    if (gate.closeFails > 0) { gate.closeFails--; throw new Error("ADB close failed"); }
+  }
+  /** what tgd answers to stop and status */
+  async sh() { return { code: 0, out: '{"ok":true,"installed":true}' }; }
 }
 class Link {
   onEvent() {}
@@ -39,7 +45,7 @@ test("a details page's installed read hands ADB back to the control link", async
   const appUrl = new URL("../src/lib/app.svelte.ts", import.meta.url);
   const linkUrl = new URL("../../core/src/link.ts", import.meta.url);
   const moduleUrl = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
-  const gate: Gate = { connects: 0, adb: [] };
+  const gate: Gate = { connects: 0, adb: [], closeFails: 0 };
   Reflect.set(globalThis, "__detailGate", gate);
   const hook = registerHooks({
     resolve(specifier, context, next) {
@@ -86,7 +92,11 @@ test("a details page's installed read hands ADB back to the control link", async
   const noLink = () => {
     app.link = null; app.g = null; app.dev = null; app.disconnected = false; app.lost = false;
     app.usb = usb as unknown as USBDevice;
-    gate.connects = 0; gate.adb.length = 0; gate.wait = undefined;
+    gate.connects = 0; gate.adb.length = 0; gate.wait = undefined; gate.closeFails = 0;
+    for (const key of ["marketplaceAdb", "detailAdb", "operationAdb", "handbackPending"]) Reflect.set(app, key, false);
+    Reflect.set(app, "detailReaders", 0);
+    Reflect.set(app, "handback", null);
+    app.status = null; app.busy = null;
     listing.wait = listing.entered = listing.fail = undefined;
     usb.down = false;
   };
@@ -329,6 +339,58 @@ test("a details page's installed read hands ADB back to the control link", async
     await app.releaseMarketplace();
     assert.equal(dev.closes, 1);
     recovered();
+  });
+
+  await t.test("an operation that ends while a details read still uses the shared ADB leaves it open until that read ends", async () => {
+    noLink();
+    Reflect.deleteProperty(app, "withAdb");   // the real withAdb: earlier tests replaced it on the instance
+    const inRead = Promise.withResolvers<void>();
+    const finishRead = Promise.withResolvers<null>();
+    reading(async () => { inRead.resolve(); return finishRead.promise; });
+    const controller = new AbortController();
+    const read = app.detailSnapshot(controller.signal);
+    const readEnded = read.then(() => "ended", (error: Error) => error.name);
+    await inRead.promise;
+    assert.ok(app.dev, "the read holds the ADB");
+    await app.stop();   // the real operation, over the device the read shares
+    assert.equal(app.busy, null);
+    assert.equal(gate.adb[0].closes, 0, "the operation did not close the connection the read is using");
+    assert.ok(app.dev, "the ADB is still held");
+    assert.equal(app.link, null, "and the control link was not opened over it");
+    // the page is left: the read ends, it is the last user, and it hands the ADB back
+    finishRead.reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    assert.equal(await readEnded, "AbortError");
+    assert.equal(gate.adb[0].closes, 1, "the last reader handed it back");
+    assert.equal(gate.connects, 1);
+    recovered();
+  });
+
+  await t.test("an operation that connects its own ADB while a read waits hands it back at the end of the last user", async () => {
+    noLink();
+    Reflect.deleteProperty(app, "withAdb");
+    reading(async () => null);
+    await app.stop();
+    assert.equal(gate.adb[0].closes, 1, "an operation's own ADB goes back when nothing else uses it");
+    recovered();
+  });
+
+  await t.test("a close that fails keeps the ADB ours, opens no link, and a later attempt closes and releases it", async () => {
+    noLink();
+    gate.closeFails = 1;
+    reading(async () => null);
+    assert.equal(await app.detailSnapshot(), null, "the snapshot result survives the failed hand-back");
+    assert.ok(app.lines.some((line) => /handing ADB back failed: ADB close failed/.test(line)));
+    assert.equal(gate.adb[0].closes, 1);
+    assert.ok(app.dev, "the connection was not closed, so it is still ours");
+    assert.equal(app.link, null, "the control link was not opened as if ADB had been released");
+    assert.equal(app.g?.via, "adb");
+    assert.equal(Reflect.get(app, "marketplaceAdb"), true);
+    assert.equal(Reflect.get(app, "detailAdb"), true);
+    await app.releaseMarketplace();
+    assert.equal(gate.adb[0].closes, 2, "the retry closed it");
+    recovered();
+    assert.equal(Reflect.get(app, "marketplaceAdb"), false);
+    assert.equal(Reflect.get(app, "detailAdb"), false);
   });
 
   await t.test("with a way to the goggles up, ADB is not taken", async () => {
