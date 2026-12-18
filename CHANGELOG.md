@@ -8,7 +8,7 @@ Newest first.
 
 ### Added
 
-- Web app: manual light, dark, and system theme switcher in the footer, synced across tabs and sandboxed mod panels.
+- Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
 
 ### Changed
 
