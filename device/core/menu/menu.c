@@ -334,14 +334,15 @@ static int load_icon(const char *path, int *w, int *h) {
     return 1;
 }
 
-static void *make_icon(int w, int h, const unsigned char *src) {
+static void *make_icon(int w, int h, const unsigned char *src, int frames) {
     if (!g_create_bmp || !g_lock_bmp || !g_unlock_bmp) return NULL;
     XPoint sz = { w, h }, dl = { 0, 0 };
-    void *raw = g_create_bmp(EW_FMT_RGBA, sz, dl, 1);
+    void *raw = g_create_bmp(EW_FMT_RGBA, sz, dl, frames);
     if (!raw) return NULL;
     XRect area = { 0, 0, w, h };
-    unsigned char *lk = g_lock_bmp(raw, 0, area, 0, 1);
-    if (lk) {
+    for (int f = 0; f < frames; f++) {
+        unsigned char *lk = g_lock_bmp(raw, f, area, 0, 1);
+        if (!lk) continue;
         unsigned char *px = *(unsigned char **)lk;
         int pitch_x = *(int *)(lk + 8), pitch_y = *(int *)(lk + 12);
         if (px && pitch_x > 0 && pitch_y > 0)
@@ -394,12 +395,16 @@ static void inject(void *self, void *menudata, int add_stock, int main_menu) {
     if (!tmpl) return;
     void *item0 = get_item(menudata, 0);
     void *stock_bmp = item0 ? (void *)((unsigned long *)item0)[5] : NULL;
-    int iw = 0, ih = 0;
+    int iw = 0, ih = 0, frames = 1;
     if (stock_bmp) {
         iw = *(int *)((unsigned char *)stock_bmp + 56);
         ih = *(int *)((unsigned char *)stock_bmp + 60);
+        /* N3's main sidebar icons carry normal/selected frames; a one-frame bitmap
+         * disappears when its row is selected. */
+        frames = *(int *)((unsigned char *)stock_bmp + 52);
     }
     if (iw <= 0 || iw > 512 || ih <= 0 || ih > 512) { iw = 104; ih = 104; }
+    if (frames < 1 || frames > 8) frames = 1;
 
     for (int i = 0; i < g_nslots; i++) {
         slot_t *s = &g_slots[i];
@@ -412,7 +417,7 @@ static void inject(void *self, void *menudata, int add_stock, int main_menu) {
         void *sub = s->subtitle[0] ? g_new_str(s->subtitle) : NULL;
         if (sub) ((unsigned long *)s->act_data)[6] = (unsigned long)sub;
         int w = 0, h = 0;
-        void *icon = s->icon[0] && load_icon(s->icon, &w, &h) ? make_icon(w, h, g_icon_buf) : make_icon(iw, ih, NULL);
+        void *icon = s->icon[0] && load_icon(s->icon, &w, &h) ? make_icon(w, h, g_icon_buf, frames) : make_icon(iw, ih, NULL, frames);
         memcpy(s->item_data, tmpl, 256);
         unsigned long *d = (unsigned long *)s->item_data;
         d[4] = (unsigned long)s->act_data;

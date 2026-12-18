@@ -8,6 +8,8 @@ Newest first.
 
 ### Fixed
 
+- `core.menu`: menu icons copy the stock bitmap's frame count, so an entry's icon stays visible when its
+  row is selected on the Goggles N3 main sidebar.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
 
