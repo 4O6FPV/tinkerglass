@@ -200,8 +200,8 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
       return readInstalledLocalMod(snapshot, mod, (path) => dev.pull(path));
     };
     const prepared = a.flags.has("updates")
-      ? await planMarketplaceUpdates(platform, snapshot, remove, firmware.version, readExact, readLatest, readLocal)
-      : await planMarketplace(platform, snapshot, sources, remove, firmware.version, readExact, readLatest, local, readLocal);
+      ? await planMarketplaceUpdates(platform, snapshot, remove, firmware.version, readExact, readLatest, readLocal, firmware.platform)
+      : await planMarketplace(platform, snapshot, sources, remove, firmware.version, readExact, readLatest, local, readLocal, firmware.platform);
     if (temporary && !fitsRamInstall(prepared.plan)) throw new Error("install exceeds RAM size limit");
     if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
       throw new Error("installed set changed while preparing the preview");
@@ -440,7 +440,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
       (mod) => {
         if (!installedSnapshot) throw new Error("installed snapshot unavailable");
         return readInstalledLocalMod(installedSnapshot, mod, (path) => dev.pull(path));
-      }, { sources, readLatest: (source, selection) => read(source, undefined, selection) });
+      }, { sources, readLatest: (source, selection) => read(source, undefined, selection) }, fw.platform);
     if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
       throw new Error("installed set changed while preparing the preview");
     const confirmation = await sha256Hex(new TextEncoder().encode(JSON.stringify({
