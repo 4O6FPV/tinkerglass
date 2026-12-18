@@ -1,13 +1,14 @@
 // Install, update (= reinstall), "try" (RAM until reboot), uninstall.
 // The same code runs in the web app and in `tg install` / `tg dev push`.
 import type { Bundle } from "./bundle.ts";
-import { device, devPath, type FirmwareInfo } from "./contract.ts";
+import { device, devPath, TGD, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
 import { requireInstallable, requirePermissive } from "./selinux.ts";
+import { flatBinName } from "./flat.ts";
 import { installFlat, uninstallFlat } from "./flatinstall.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 import { setFlatBootDisabled, startFlatSession, stopFlatSession } from "./flatsession.ts";
@@ -440,16 +441,22 @@ export interface ConfigResult {
   reload: boolean;
 }
 
+/** tgd for a mod's settings. The flat layout has it in /vendor and the schema under /data. */
+function configTgd(dev: Device): string {
+  const cfg = dev.firmware?.installLayout === "vendor_flat" ? dev.firmware.flat : null;
+  return cfg ? `TG_CURRENT_DIR=${shq(cfg.data_current)} ${flatBinName(device.files.tgd, cfg)}` : TGD;
+}
+
 /** A mod's settings over ADB (`tgd config get`; the control link has GetConfig). */
 export async function getConfig(dev: Device, mod: string): Promise<Record<string, string>> {
-  return (await tgdOk(dev, `config get ${shq(mod)}`)).config as Record<string, string>;
+  return (await tgdOk(dev, `config get ${shq(mod)}`, configTgd(dev))).config as Record<string, string>;
 }
 
 /** Change some settings of a mod over ADB, through the goggles' one writer (`tgd config set`:
  *  checked against the installed schema, merged with the others, written atomically). */
 export async function setConfig(dev: Device, mod: string, values: Record<string, string>): Promise<ConfigResult> {
   const args = Object.entries(values).map(([k, v]) => shq(`${k}=${v}`)).join(" ");
-  const r = await tgdOk(dev, `config set ${shq(mod)} ${args}`);
+  const r = await tgdOk(dev, `config set ${shq(mod)} ${args}`, configTgd(dev));
   return { config: r.config as Record<string, string>, reload: !!r.reload };
 }
 

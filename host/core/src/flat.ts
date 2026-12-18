@@ -75,6 +75,34 @@ export function flatBinName(path: string, cfg: Pick<FlatInstallConfig, "vendor_p
   return null;
 }
 
+export interface FlatIndexFile { dest: string; mode: string; hash: string; size: number }
+
+/** The installed files of a flat.index by their path in the bundle. An executable's entry names only
+ *  its /vendor file, so `find` gets there from the bundle path; `files` lists the others. */
+export function flatIndexFiles(text: string, cfg: FlatInstallConfig): { files: Map<string, FlatIndexFile>; find: (path: string) => FlatIndexFile | undefined } {
+  const lines = text.split("\n").map((line) => line.split(" "));
+  const source = new Map([[cfg.boot_so, "lib/b.so"], [cfg.boot_script, "boot.sh"]]);
+  for (const f of lines) if (f[0] === "preload" && f.length === 3) source.set(f[1], f[2]);
+  const files = new Map<string, FlatIndexFile>(), vendor = new Map<string, FlatIndexFile>();
+  const safe = (path: string) => /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) && !path.split("/").some((part) => part === "." || part === "..");
+  for (const f of lines) {
+    if (f[0] !== "file") continue;
+    const [, kind, dest, mode, hash, size] = f;
+    const data = kind === "data" && !!dest?.startsWith(`${cfg.data_current}/`);
+    if (f.length !== 6 || !(data || (kind === "vendor" && /^\/vendor\/[A-Za-z0-9._-]+$/.test(dest))) ||
+        !/^[0-9a-f]{64}$/.test(hash) || !/^\d+$/.test(size) || !Number.isSafeInteger(Number(size)))
+      throw new Error("invalid installed index file");
+    const path = data ? dest.slice(cfg.data_current.length + 1) : source.get(dest);
+    if ((path !== undefined && (!safe(path) || files.has(path))) || vendor.has(dest) ||
+        files.size + vendor.size > device.limits.max_files)
+      throw new Error("invalid installed index file");
+    const entry = { dest, mode, hash, size: Number(size) };
+    if (path !== undefined) files.set(path, entry);
+    else vendor.set(dest, entry);
+  }
+  return { files, find: (path) => files.get(path) ?? vendor.get(flatBinName(path, cfg) ?? "") };
+}
+
 /** menu file runs whose program moved to flat /vendor become absolute /vendor/... paths. */
 function rewriteMenuRuns(data: Uint8Array, vendorBySrc: Map<string, string>): Uint8Array {
   const text = new TextDecoder().decode(data);

@@ -13,7 +13,7 @@ import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
 import { detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
-import { tgd, isHealthy, status as tgdStatus, suspect, type TgdStatus } from "#core/tgd.ts";
+import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
 import { enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
@@ -769,7 +769,7 @@ class App {
       if (confirmed) {
         if (JSON.stringify(snapshot) !== JSON.stringify(confirmed.snapshot))
           throw new Error("installed set changed; preview the marketplace plan again");
-        if (!!(await tgdStatus(this.dev!))?.armed !== confirmed.bootStart)
+        if (!!(await new AdbGoggles(this.dev!).status())?.armed !== confirmed.bootStart)
           throw new Error("boot start changed; preview the marketplace plan again");
         const selected = confirmed.prepared.plan.mods.filter((mod) => !isCore(mod.manifest.id)).map((mod) => mod.manifest.id);
         if (JSON.stringify(mods) !== JSON.stringify(selected)) throw new Error("selection changed; preview the plan again");
@@ -805,7 +805,7 @@ class App {
             if (confirmed?.localBuild) await this.checkLocalRevision(confirmed);
             if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(this.dev!)))
               throw new Error("installed set changed before installation");
-            if (confirmed && !!(await tgdStatus(this.dev!))?.armed !== confirmed.bootStart)
+            if (confirmed && !!(await new AdbGoggles(this.dev!).status())?.armed !== confirmed.bootStart)
               throw new Error("boot start changed before installation");
           },
           // the session was stopped (no in-place switch): its stock UI settles from here
