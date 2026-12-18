@@ -5,7 +5,8 @@
   import type { ModSource } from "#core/mod/source.ts";
   import type { ModTrust } from "#core/mod/trust.ts";
   import type { VersionOption } from "#web/mod-catalog.ts";
-  import Icon, { type IconName } from "./Icon.svelte";
+  import Icon from "./Icon.svelte";
+  import { modIcon } from "#web/mod-icons.ts";
   import ModFacts from "./ModFacts.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
@@ -35,7 +36,7 @@
     children?: Snippet;
   } = $props();
 
-  const icon = $derived<IconName>(id === "pcdisplay" ? "monitor" : id === "background" ? "image" : id === "sounds" ? "bolt" : "puzzle");
+  const icon = $derived(modIcon(id));
   const name = $derived(manifest?.name ?? id);
 </script>
 
@@ -88,9 +89,9 @@
     border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow);
     overflow-wrap: anywhere; transition: border-color 0.15s, box-shadow 0.15s; }
   .available:hover { border-color: var(--line-strong); }
-  .badge { padding: 1px 6px; line-height: 1.2; border-radius: 5px; background: #f28c28; color: #1f1100; font-size: 11px; font-weight: 700; }
+  .badge { padding: 1px 6px; line-height: 1.2; border-radius: 5px; background: var(--update); color: var(--update-ink); font-size: 11px; font-weight: 700; }
   .available.selected { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); }
-  .available.update { border-color: color-mix(in srgb, #f28c28 70%, var(--line)); background: color-mix(in srgb, #f28c28 7%, var(--surface)); }
+  .available.update { border-color: color-mix(in srgb, var(--update) 70%, var(--line)); background: color-mix(in srgb, var(--update) 7%, var(--surface)); }
   .top { display: flex; align-items: flex-start; gap: 12px; }
   .mod-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
     color: var(--accent); background: var(--accent-soft); }

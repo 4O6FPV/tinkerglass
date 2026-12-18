@@ -165,7 +165,7 @@
   /* on its page: a ring in the header's colour, then the accent */
   .app[aria-current="page"] { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--accent), var(--glow); }
   /* running: a bright green dot with a white rim on the pill's corner */
-  .app .dot { position: absolute; top: 3px; right: 3px; color: #3ee08a; width: 10px; height: 10px; outline: 2px solid rgb(255 255 255 / 0.9); }
+  .app .dot { position: absolute; top: 3px; right: 3px; color: var(--live-dot); width: 10px; height: 10px; outline: 2px solid rgb(255 255 255 / 0.9); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   main { min-height: 62vh; }
   footer { border-top: 1px solid var(--line); margin-top: 56px; background: linear-gradient(180deg, var(--surface-2), var(--bg) 70%); position: relative; }

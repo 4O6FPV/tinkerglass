@@ -681,11 +681,6 @@
   }
   .catalog-controls select {
     box-sizing: border-box;
-    padding: 9px 11px;
-    border-radius: 10px;
-    border: 1px solid var(--line-strong);
-    background: var(--surface);
-    font: inherit;
     font-weight: 400;
   }
   @media (min-width: 701px) {
@@ -695,13 +690,7 @@
     }
   }
   .catalog-controls input {
-    font: inherit;
     font-size: 15px;
-    padding: 9px 11px;
-    border-radius: 10px;
-    border: 1px solid var(--line-strong);
-    background: var(--surface);
-    color: var(--ink);
   }
   .list-head {
     display: flex;
@@ -770,14 +759,14 @@
     gap: 8px;
   }
   .orange {
-    background: #f28c28;
+    background: var(--update);
     border-color: transparent;
-    color: #1f1100;
+    color: var(--update-ink);
     font-weight: 700;
   }
   .orange:hover:not(:disabled) {
-    background: #f59b45;
+    background: var(--update-hover);
     border-color: transparent;
-    color: #1f1100;
+    color: var(--update-ink);
   }
 </style>
