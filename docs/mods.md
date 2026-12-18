@@ -386,6 +386,61 @@ hardware or with a real private repository.
 The preview shows mod authors' declared behavior, not a sandbox or verified permissions list;
 device-native mod code runs with device privileges.
 
+## Checking N3 compatibility
+
+Goggles N3 (`zv300`, firmware `01.00.0900`) keeps SELinux enforcing and uses the flat `/vendor`
+layout: preload libraries and executables live as flat `/vendor/tg_*` files, data lives under
+`/data/tinkerglass/current`, `/vendor` cannot gain directories, and RAM tries and the tinkerglass
+USB mode are unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
+range covering the firmware, and its code must respect those constraints.
+
+`./tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
+
+| Command | Does |
+|---|---|
+| `./tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
+| `./tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
+| `./tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
+| `./tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
+| `./tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
+| `./tg dev check --list-rules` | print the rule catalogue |
+
+It is also a library in [`host/core/src/mod/compat.ts`](../host/core/src/mod/compat.ts):
+`checkModDir(dir, opts)`, `checkRelease(zip, opts)`, `checkManifest(manifest, opts)`,
+`getCompatProfile("n3" | "g3")` and `COMPAT_RULES`. A rule is an entry in `COMPAT_RULES` with a
+stable `id`, a `severity`, optional `targets` and `check(ctx)`, returning issues with a file/line
+where available. `contract/device.json` and `contract/firmware.json` remain the source of the
+paths, platform IDs and install layout the profile is built from.
+
+Errors fail the check; warnings fail only with `--strict`:
+
+| Rule | Severity | What it checks |
+|---|---|---|
+| `manifest.legacy` | warning | schema 2 manifest instead of schema 3 `platforms`; a legacy `firmware` list omitting the target firmware |
+| `manifest.sdk` | error | the manifest's `sdk` range does not accept the bundle/app SDK |
+| `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3) |
+| `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
+| `source.hardcoded-path` | error on N3, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
+| `n3.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 keeps SELinux enforcing) |
+| `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
+| `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
+| `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
+| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config`, `TG_USB_*` or the SDK `usbvideo` library (tinkerglass USB mode is unavailable on N3) |
+| `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
+| `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
+| `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
+| `artifact.elf-needed` | error | DT_NEEDED outside `libc.so`, `libdl.so`, `libm.so`, `liblog.so` |
+| `artifact.elf-textrel` | error | text relocations (Android's loader rejects them) |
+| `artifact.preload-symbols` | error | preload missing exported `tg_mod_id`, `tg_mod_init` or `tg_mod_sdk_*` |
+| `artifact.preload-id` | error | `TG_MOD` id inside the preload differs from `mod.json` |
+| `artifact.preload-sdk` | error | preload built with an SDK newer than or a different major than the app SDK |
+| `check.source-scan-skipped` | info | release mode has no sources to scan; use `--dir` for the source rules |
+
+`--release` checks a published archive; source rules are skipped there (and listed as that info
+issue). `checkModDir` reports malformed manifests as `manifest.invalid`, `checkRelease` reports
+malformed archives/`release.json` as `release.invalid`. Passing the static check is a checklist,
+not a substitute for trying the mod on an N3: declare `zv300` only after verifying it there.
+
 ## mod.json
 
 ```json
@@ -607,7 +662,7 @@ UI; mods/pcdisplay writes one while its bridge serves a PC. The host tests in
 #include "tg.h"
 TG_MOD("my_mod");
 
-int tg_mod_init(const tg_host *h) {           /* called once, in preload order */
+__attribute__((visibility("default"))) int tg_mod_init(const tg_host *h) {   /* called once, in preload order */
     char v[8] = "";
     h->cfg_get(NULL, "enabled", v, sizeof v);     /* the default when it is not set */
     int on = v[0] == '1';
@@ -621,6 +676,8 @@ int tg_mod_init(const tg_host *h) {           /* called once, in preload order *
 Rules:
 
 - Everything happens in `tg_mod_init`; no constructors (their order is undefined).
+- Export `tg_mod_init` (and `tg_mod_changed` if you define it) with
+  `__attribute__((visibility("default")))`: libraries compile with `-fvisibility=hidden`.
 - Hooks run on the UI's threads: no blocking I/O, no sleeping, no locks the UI might hold.
 - Interposed functions (`open`, `ioctl`, …) must also work in processes where `tg_mod_init` was
   never called: `dji_glasses`' children inherit `LD_PRELOAD`. Resolve the real function lazily.
@@ -688,6 +745,7 @@ New providers (screen grant, buttons) come through this repository as part of
 
 ```sh
 ./tg dev build --only=my_mod      # compile, ELF dependency check, size budget
-./tg dev push my_mod              # RAM install (ask before running on someone's goggles)
+./tg dev check my_mod             # static N3 compatibility check (manifest, source, built ELF with --release)
+./tg dev push my_mod              # RAM install on G3 (ask before running on someone's goggles; N3 has no RAM try)
 ./tg logs -f --mod=my_mod
 ```
