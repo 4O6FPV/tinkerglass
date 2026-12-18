@@ -597,6 +597,7 @@ class App {
     if (this.busy || !same) return;
     this.lost = true;
     this.healthFails = 0;
+    this.outdated = null;   // other goggles may come next; these say so again at their next hello
     this.log("the goggles were unplugged");
   }
 
