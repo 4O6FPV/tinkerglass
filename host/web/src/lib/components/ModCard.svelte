@@ -84,15 +84,21 @@
   // read again when the settings changed anywhere (an event over the link) or after a refresh
   $effect(() => {
     const g = app.g;
+    if (!active || hasPanel || !manifest?.config || !g) return;
     void app.configTick;
-    void app.status;
-    if (hasPanel || !manifest?.config || !g) return;
+    void app.status?.dir;
+    void app.status?.ram;
+    void app.status?.session.running;
+    if (!app.link) void app.status;
+    let stale = false;
     g.getConfig(id).then((c) => {
+      if (stale) return;
       const fresh = parseConfig(manifest!, Object.entries(c).map(([k, v]) => `${k}=${v}`).join("\n"));
       savedValues = { ...fresh };
       for (const k of changed) fresh[k] = values[k];       // keep what is being edited
       values = fresh;
     }, () => {});
+    return () => { stale = true; };
   });
 
   async function upload(slot: { file: string; max_kb: number }, input: HTMLInputElement) {
