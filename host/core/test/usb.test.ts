@@ -58,11 +58,22 @@ test("an older tinkerglass layout: interface 4 keeps DUML but its endpoints move
 
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-function fakeUsbSession(handshakeXml: string) {
+/** What the goggles do with an N3 service command: a reply status, no answer, or leaving USB. */
+type N3Answer = number | null | "gone";
+const n3Command = (pkt: Uint8Array) => new TextDecoder().decode(pkt.subarray(15, pkt.length - 3)).replace(/^foo;/, "");
+
+function fakeUsbSession(handshakeXml: string, n3: (cmd: string) => N3Answer = (cmd) => cmd.startsWith("test -f") ? 0x00 : "gone") {
   const sent: Uint8Array[] = [];
   const listeners = new Set<(e: USBConnectionEvent) => void>();
-  let readDone = false;
-  const reply = frame([0xbc, 0x2a, 0x14, 0x27, 0xc0, 0x00, 0x4f, ...new TextEncoder().encode(handshakeXml)]);
+  const replies = [frame([0xbc, 0x2a, 0x14, 0x27, 0xc0, 0x00, 0x4f, ...new TextEncoder().encode(handshakeXml)])];
+  let waiting: (() => void) | undefined;
+  let gone = false;
+  const state = { closed: 0 };
+  const disconnect = () => {
+    gone = true;
+    waiting?.();
+    for (const fn of listeners) fn({ device: dev } as unknown as USBConnectionEvent);
+  };
   const dev = {
     productName: "DJI Goggles",
     configuration: fakeDevice([
@@ -71,13 +82,14 @@ function fakeUsbSession(handshakeXml: string) {
       bulkIf(3, 3, 4), bulkIf(4, 4, 5),
     ]).configuration,
     async open() {},
-    async close() {},
+    async close() { state.closed++; },
     async selectConfiguration() {},
     async claimInterface() {},
     async releaseInterface() {},
     async transferIn() {
-      if (readDone) throw new Error("eof");
-      readDone = true;
+      while (!replies.length && !gone) await new Promise<void>((r) => { waiting = r; });
+      if (!replies.length) throw new Error("disconnected");
+      const reply = replies.shift()!;
       return { status: "ok", data: new DataView(reply.buffer, reply.byteOffset, reply.byteLength) };
     },
     async transferOut(_ep: number, data: BufferSource) {
@@ -86,9 +98,14 @@ function fakeUsbSession(handshakeXml: string) {
         : new Uint8Array(data);
       const copy = new Uint8Array(view);
       sent.push(copy);
-      // Trigger USB disconnect when an ADB-enable command (WMS 0x07 or N3 blackbox 0x19) is sent.
-      if (copy[9] === 0x07 || copy[9] === 0x19) {
-        for (const fn of listeners) fn({ device: dev } as unknown as USBConnectionEvent);
+      if (copy[9] === 0x07) disconnect();     // the G3's WMS command
+      if (copy[9] === 0x19) {                 // the N3's blackbox service
+        const st = n3(n3Command(copy));
+        if (st === "gone") disconnect();
+        else if (st !== null) {
+          replies.push(frame([copy[5], copy[4], copy[6], copy[7], 0xc0, copy[9], copy[10], st]));
+          waiting?.();
+        }
       }
       return { status: "ok", bytesWritten: copy.length };
     },
@@ -97,11 +114,14 @@ function fakeUsbSession(handshakeXml: string) {
     addEventListener(type: string, fn: (e: USBConnectionEvent) => void) { if (type === "disconnect") listeners.add(fn); },
     removeEventListener(type: string, fn: (e: USBConnectionEvent) => void) { if (type === "disconnect") listeners.delete(fn); },
   } as unknown as USB;
-  return { usb, dev, sent };
+  return { usb, dev, sent, state };
 }
+const N3_XML = '<dji><device id="zv300"><firmware formal="01.00.0900"/></device></dji>';
+const ADB_COMMAND = firmware.platforms.zv300.n3_adb.adb_command;
+const n3Commands = (sent: Uint8Array[]) => sent.filter((p) => p[9] === 0x19).map(n3Command);
 
 test("enableAdb dispatches N3 blackbox 19/31 frame when handshake reports zv300", async () => {
-  const { usb, dev, sent } = fakeUsbSession('<dji><device id="zv300"><firmware formal="01.00.0900"/></device></dji>');
+  const { usb, dev, sent } = fakeUsbSession(N3_XML);
   const r = await enableAdb(usb, {
     log: () => {},
     pick: async () => dev,
@@ -112,8 +132,9 @@ test("enableAdb dispatches N3 blackbox 19/31 frame when handshake reports zv300"
   assert.equal(r.firmware.version, "01.00.0900");
   assert.equal(r.cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
   const enablePkts = sent.filter((p) => p[9] !== 0x00);
-  assert.equal(enablePkts.length, 1);
-  assert.equal(hex(enablePkts[0]), hex(blackboxCommandFrame()));
+  assert.deepEqual(n3Commands(enablePkts), ["test -f /data/dji/boot-adb.sh", ADB_COMMAND], "the script is there: the probe, then the command once");
+  const seq = enablePkts[1][6] | (enablePkts[1][7] << 8);
+  assert.equal(hex(enablePkts[1]), hex(blackboxCommandFrame(ADB_COMMAND, seq)));
 });
 
 test("enableAdb keeps the G3 WMS 07/64 path unchanged for non-N3 handshakes", async () => {
@@ -143,6 +164,30 @@ test("enableAdb honors the injectable isN3 override", async () => {
   assert.deepEqual(seen, [{ device: "unknown", firmware: "01.00.0900" }]);
   assert.equal(r.cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
   const enablePkts = sent.filter((p) => p[9] !== 0x00);
-  assert.equal(enablePkts.length, 1);
-  assert.equal(hex(enablePkts[0]), hex(blackboxCommandFrame()));
+  assert.deepEqual(n3Commands(enablePkts), ["test -f /data/dji/boot-adb.sh", ADB_COMMAND], "the script is there: the probe, then the command once");
+  const seq = enablePkts[1][6] | (enablePkts[1][7] << 8);
+  assert.equal(hex(enablePkts[1]), hex(blackboxCommandFrame(ADB_COMMAND, seq)));
+});
+
+test("enableAdb on the N3 reports a command that did not run, and closes the device", async () => {
+  const enable = (answer: N3Answer) => {
+    const s = fakeUsbSession(N3_XML, (cmd) => cmd.startsWith("test -f") ? 0x00 : answer);
+    const logs: string[] = [];
+    return { ...s, logs, result: enableAdb(s.usb, { log: (l) => logs.push(l), pick: async () => s.dev, confirmFirmware: async () => true }) };
+  };
+  await Promise.all(([[0xd7, /busy/], [0xe0, /no handler/]] as const).map(async ([st, message]) => {
+    const r = enable(st);
+    await assert.rejects(r.result, message);
+    assert.equal(r.state.closed, 1);
+    assert.ok(!r.logs.some((l) => l.startsWith("ADB enabled")), r.logs.join("\n"));
+    assert.equal(n3Commands(r.sent).filter((c) => c === ADB_COMMAND).length, 1, "never resent");
+  }));
+  const ran = enable(0x00);
+  assert.equal((await ran.result).cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
+});
+
+test("enableAdb on the N3: no reply and no disconnect is not a switch", async () => {
+  const { usb, dev, state } = fakeUsbSession(N3_XML, (cmd) => cmd.startsWith("test -f") ? 0x00 : null);
+  await assert.rejects(enableAdb(usb, { log: () => {}, pick: async () => dev, confirmFirmware: async () => true }), /did not switch to ADB/);
+  assert.equal(state.closed, 1);
 });
