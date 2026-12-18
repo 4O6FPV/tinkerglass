@@ -17,30 +17,32 @@ export function panelDocument(html: string, css: string, theme: ThemeMode = "sys
   const initialTheme = JSON.stringify(theme).replace(/</g, "\\u003c");
   const themeMessage = JSON.stringify(PANEL_THEME_MESSAGE).replace(/</g, "\\u003c");
   const script = `<script>
-const applyTheme = (mode) => {
-  if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;
-  else delete document.documentElement.dataset.theme;
-};
-applyTheme(${initialTheme});
-window.addEventListener("message", (event) => {
-  if (event.source === parent && event.data && event.data.type === ${themeMessage}) applyTheme(event.data.theme);
-});
-document.addEventListener("DOMContentLoaded", () => {
-  const style = document.createElement("style");
-  style.textContent = ${styles};
-  document.head.append(style);
-  const body = document.body;
-  let last = -1;
-  const report = () => {
-    const height = Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height));
-    if (height === last) return;
-    last = height;
-    parent.postMessage({ type: "${HEIGHT_MESSAGE}", height }, "*");
+(() => {
+  const applyTheme = (mode) => {
+    if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;
+    else delete document.documentElement.dataset.theme;
   };
-  new ResizeObserver(report).observe(body);
-  window.addEventListener("load", report);
-  report();
-});
+  applyTheme(${initialTheme});
+  window.addEventListener("message", (event) => {
+    if (event.source === parent && event.data && event.data.type === ${themeMessage}) applyTheme(event.data.theme);
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    const style = document.createElement("style");
+    style.textContent = ${styles};
+    document.head.append(style);
+    const body = document.body;
+    let last = -1;
+    const report = () => {
+      const height = Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height));
+      if (height === last) return;
+      last = height;
+      parent.postMessage({ type: "${HEIGHT_MESSAGE}", height }, "*");
+    };
+    new ResizeObserver(report).observe(body);
+    window.addEventListener("load", report);
+    report();
+  });
+})();
 </script>`;
   return html.replace(/^(\s*<!doctype\s+html[^>]*>)?/i, (doctype) => doctype + script);
 }

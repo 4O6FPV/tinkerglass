@@ -8,6 +8,14 @@ class Theme {
     return resolveTheme(this.mode, this.systemDark);
   }
 
+  private readStored(): ThemeMode {
+    try {
+      return parseThemeMode(localStorage.getItem(THEME_STORAGE_KEY));
+    } catch {
+      return "system";
+    }
+  }
+
   private apply(mode: ThemeMode) {
     if (typeof document === "undefined") return;
     if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;
@@ -31,18 +39,14 @@ class Theme {
 
   start(): () => void {
     if (typeof window === "undefined") return () => {};
-    try {
-      this.mode = parseThemeMode(localStorage.getItem(THEME_STORAGE_KEY));
-    } catch {
-      this.mode = "system";
-    }
+    this.mode = this.readStored();
     this.apply(this.mode);
     const mq = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
     this.systemDark = !!mq?.matches;
     const onMedia = (event: MediaQueryListEvent) => { this.systemDark = event.matches; };
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== THEME_STORAGE_KEY) return;
-      this.mode = parseThemeMode(event.newValue);
+      if (event.key !== null && event.key !== THEME_STORAGE_KEY) return;
+      this.mode = this.readStored();
       this.apply(this.mode);
     };
     mq?.addEventListener("change", onMedia);

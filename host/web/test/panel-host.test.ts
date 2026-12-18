@@ -29,6 +29,8 @@ test("panel document keeps the doctype and safely embeds host styles", () => {
   const themed = panelDocument(html, "", "dark");
   assert.match(themed, /^<!doctype html><script>/);
   assert.equal((themed.match(/<\/script>/gi) ?? []).length, 1);
+  assert.ok(themed.includes("(() => {"));
+  assert.ok(themed.includes("})();\n</script>"));
   assert.ok(themed.includes('applyTheme("dark")'));
   assert.ok(themed.includes('"tinkerglass-panel-theme"'));
 });
