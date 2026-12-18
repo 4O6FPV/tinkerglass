@@ -12,10 +12,15 @@ export function ciBundle(sha: string, repo: string[] = []): string {
   const run = runs.find((r) => r.conclusion === "success");
   if (!run) throw new Error(`no successful CI run for ${sha.slice(0, 8)} (pushed? CI done?)`);
   const dir = mkdtempSync(join(tmpdir(), "tg-ci-"));
-  execFileSync("gh", ["run", "download", String(run.databaseId), ...repo, "-n", "bundle", "-D", dir]);
-  const zip = readdirSync(dir).find((f) => f.endsWith(".zip"));
-  if (!zip) throw new Error("the CI run has no bundle artifact");
-  return join(dir, zip);
+  try {
+    execFileSync("gh", ["run", "download", String(run.databaseId), ...repo, "-n", "bundle", "-D", dir]);
+    const zip = readdirSync(dir).find((f) => f.endsWith(".zip"));
+    if (!zip) throw new Error("the CI run has no bundle artifact");
+    return join(dir, zip);
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
 }
 
 /** The CI bundle of the tree's HEAD, downloaded once per commit into `<out>/cache/ci` (only the
@@ -27,7 +32,8 @@ export function headCiBundle(root: string, out = join(root, "out")): { zip: stri
   const got = ciBundle(sha);
   try {
     mkdirSync(dir, { recursive: true });
-    for (const f of readdirSync(dir)) rmSync(join(dir, f), { force: true });
+    // other commits' files only: another command of this commit may be copying or reading its own
+    for (const f of readdirSync(dir)) if (!f.startsWith(sha)) rmSync(join(dir, f), { force: true });
     copyFileSync(got, `${zip}.${process.pid}.tmp`);
     renameSync(`${zip}.${process.pid}.tmp`, zip);
   } finally {
