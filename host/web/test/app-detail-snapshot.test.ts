@@ -581,6 +581,147 @@ test("a details page's installed read hands ADB back to the control link", async
     recovered();
   });
 
+  await t.test("overlapping reports share one connection: the first to finish closes nothing, the last hands it back", async () => {
+    noLink();
+    const connecting = Promise.withResolvers<void>();
+    gate.wait = connecting.promise;
+    const firstDone = Promise.withResolvers<string>(), secondDone = Promise.withResolvers<string>();
+    const inFirst = Promise.withResolvers<void>(), inSecond = Promise.withResolvers<void>();
+    const first = app.adb(async (dev) => { inFirst.resolve(); return `first ${await firstDone.promise} ${(dev as unknown as Adb).closes}`; });
+    const second = app.adb(async (dev) => { inSecond.resolve(); return `second ${await secondDone.promise} ${(dev as unknown as Adb).closes}`; });
+    connecting.resolve();
+    await Promise.all([inFirst.promise, inSecond.promise]);
+    assert.equal(gate.connects, 1, "both reports share the one connection");
+    firstDone.resolve("a");
+    assert.equal(await first, "first a 0", "the result is passed through");
+    await Reflect.get(app, "handback");
+    assert.equal(gate.adb[0].closes, 0, "the second report still uses the device");
+    assert.ok(app.dev);
+    secondDone.resolve("b");
+    assert.equal(await second, "second b 0");
+    assert.equal(gate.adb[0].closes, 1, "the last report handed it back");
+    recovered();
+    assert.equal(Reflect.get(app, "adbUsers"), 0);
+  });
+
+  await t.test("a report whose ADB cannot be taken leaks no user, and its error is the caller's", async () => {
+    noLink();
+    gate.fail = new Error("claim failed");
+    await assert.rejects(app.adb(async () => "never"), /claim failed/);
+    assert.equal(Reflect.get(app, "adbUsers"), 0);
+    assert.equal(await app.adb(async () => "ok"), "ok", "the next report connects again");
+    assert.equal(gate.connects, 2);
+    recovered();
+  });
+
+  await t.test("a report whose function throws hands back and rethrows", async () => {
+    noLink();
+    await assert.rejects(app.adb(async () => { throw new Error("report failed"); }), /report failed/);
+    assert.equal(gate.adb[0].closes, 1);
+    assert.equal(Reflect.get(app, "adbUsers"), 0);
+    recovered();
+  });
+
+  await t.test("Developer mode switched off during a report closes nothing until the report ends", async () => {
+    const adb = devModeOn();
+    const inside = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<string>();
+    const report = app.adb(async (dev) => { inside.resolve(); return `${await finish.promise} ${(dev as unknown as Adb).closes}`; });
+    await inside.promise;
+    assert.equal(app.busy, null, "a report is not a guarded operation");
+    app.setDevMode(false);
+    await Reflect.get(app, "handback");
+    assert.equal(adb.closes, 0);
+    finish.resolve("done");
+    assert.equal(await report, "done 0");
+    assert.equal(adb.closes, 1, "the report, ending last, repeated the hand-back although withAdb itself left the device alone");
+    recovered();
+  });
+
+  await t.test("a report that starts during a hand-back waits for it", async () => {
+    const adb = devModeOn();
+    const closing = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    gate.closeWait = closing.promise;
+    gate.closeEntered = reached.resolve;
+    app.setDevMode(false);
+    await reached.promise;
+    let ran = false;
+    const report = app.adb(async () => { ran = true; });
+    assert.ok(await waiting(report));
+    assert.equal(ran, false);
+    closing.resolve();
+    await report;
+    assert.equal(adb.closes, 1);
+    assert.equal(gate.connects, 1, "it connected afresh once the old one was closed");
+    assert.equal(gate.adb[0].closes, 1);
+  });
+
+  await t.test("the link drops while Developer mode takes ADB and a reader joins: one connection, read over it, kept by Developer mode", async () => {
+    noLink();
+    Reflect.set(app, "link", usb.fixtureLink);
+    Reflect.set(app, "g", { via: "link" });
+    const connecting = Promise.withResolvers<void>();
+    gate.wait = connecting.promise;
+    app.setDevMode(true);   // keepAdb starts the acquisition
+    await Promise.resolve();
+    // the control link goes away meanwhile (what linkGone leaves with no ADB yet), then a reader joins the acquisition
+    Reflect.set(app, "link", null);
+    Reflect.set(app, "g", null);
+    const seen: unknown[] = [];
+    reading(async () => { seen.push(app.dev); return null; });
+    const read = app.detailSnapshot();
+    assert.equal(gate.connects, 1, "the reader joined the acquisition");
+    connecting.resolve();
+    assert.equal(await read, null);
+    assert.equal(gate.connects, 1, "no second acquisition");
+    assert.deepEqual(seen, [gate.adb[0]], "read over the shared connection");
+    assert.equal(app.g?.via, "adb", "the goggles are reached through it");
+    assert.equal(app.dev as unknown, gate.adb[0]);
+    assert.equal(gate.adb[0].closes, 0, "Developer mode keeps it");
+  });
+
+  await t.test("Developer mode switched off again before its connection arrives and a reader joined: the connection is handed back once", async () => {
+    noLink();
+    Reflect.set(app, "link", usb.fixtureLink);
+    Reflect.set(app, "g", { via: "link" });
+    const connecting = Promise.withResolvers<void>();
+    gate.wait = connecting.promise;
+    const first = Reflect.get(app, "keepAdb");
+    app.devMode = true;
+    const keeping = first.call(app) as Promise<void>;
+    await Promise.resolve();
+    app.devMode = false;   // switched off again before the connection arrives
+    Reflect.set(app, "link", null);
+    Reflect.set(app, "g", null);
+    reading(async () => null);
+    const read = app.detailSnapshot();
+    connecting.resolve();
+    await Promise.all([keeping, read]);
+    await Reflect.get(app, "handback");
+    assert.equal(gate.connects, 1);
+    assert.equal(gate.adb[0].closes, 1, "nobody wants it any more: handed back once, not leaked");
+    recovered();
+  });
+
+  await t.test("the link comes up while ADB is being taken for a reader: the shared connection is kept tracked, then handed back", async () => {
+    noLink();
+    const connecting = Promise.withResolvers<void>();
+    gate.wait = connecting.promise;
+    const during: number[] = [];
+    reading(async () => { during.push(gate.adb[0].closes); return null; });
+    const first = app.detailSnapshot();
+    const second = app.detailSnapshot();
+    Reflect.set(app, "link", usb.fixtureLink);
+    Reflect.set(app, "g", { via: "link" });
+    connecting.resolve();
+    await Promise.all([first, second]);
+    assert.equal(gate.connects, 1);
+    assert.deepEqual(during, [0, 0], "neither read saw its device closed");
+    assert.equal(gate.adb[0].closes, 1, "kept tracked, then handed back by the last reader");
+    assert.equal(app.dev, null);
+  });
+
   await t.test("with a way to the goggles up, ADB is not taken", async () => {
     noLink();
     const link = new Link();

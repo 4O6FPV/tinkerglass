@@ -180,7 +180,9 @@ class App {
     while (this.handback) await this.handback;
     if (!this.usb || !this.link || this.dev || !this.devMode) return;
     try {
-      this.dev ??= await this.acquireAdb(this.usb);
+      const d = await this.acquireAdb(this.usb);
+      if (this.dev && this.dev !== d) await d.close().catch(() => {});   // something else took ADB meanwhile
+      else this.takeAdb(d);
     } catch (e) { this.error = e instanceof Error ? e.message : String(e); return; }
     // Developer mode went off while ADB was being taken: the ADB is not wanted
     if (!this.devMode) void this.returnAdbToLink();
@@ -348,11 +350,7 @@ class App {
     const own = !this.dev;
     if (own) {
       this.log("connecting ADB for this step…");
-      const d = await this.acquireAdb(this.usb ?? undefined);
-      if (this.dev !== d) {
-        if (!this.link) this.adopt(d);
-        else this.dev = d;
-      }
+      this.takeAdb(await this.acquireAdb(this.usb ?? undefined));
     }
     try {
       return await fn(this.dev!);
@@ -600,7 +598,7 @@ class App {
         }
       }
       if (!(await grantedAdbDevice().catch(() => undefined))) return;
-      this.adopt(await this.acquireAdb());
+      this.takeAdb(await this.acquireAdb());
       connection.connected = true;
       this.status = await new AdbGoggles(this.dev!).status();
       this.lost = false;
@@ -647,6 +645,14 @@ class App {
   /** The ADB connection being opened: every caller that needs ADB meanwhile shares it (a second claim of the USB device fails). */
   private acquiring: Promise<WebAdbDevice> | null = null;
 
+  /** Use the connection `acquireAdb` gave this caller. Whoever resumes first stores it; the others find it in place,
+   *  and the goggles are reached through it whenever no control link is up (never replaced while a reader holds them). */
+  private takeAdb(d: WebAdbDevice) {
+    if (this.dev === d && this.g) return;
+    if (this.link) this.dev = d;
+    else this.adopt(d);
+  }
+
   private acquireAdb(expected?: USBDevice): Promise<WebAdbDevice> {
     if (!this.acquiring) {
       const pending: Promise<WebAdbDevice> = WebAdbDevice.connect(false, expected)
@@ -664,15 +670,16 @@ class App {
     while (this.handback) await this.handback;
     if (this.g || !this.usb || this.disconnected || this.lost) return;
     const d = await this.acquireAdb(this.usb);
-    if (this.dev === d) return;   // a caller that shared this acquisition took it
-    if (this.g) {
-      if (this.dev) { await d.close().catch(() => {}); return; }
-      // the link came up while ADB was being taken, and a caller sharing the connection may use it: keep it tracked, not discarded
-      this.dev = d;
-      this.handBackToLink = this.handbackPending = true;
+    if (this.dev && this.dev !== d) { await d.close().catch(() => {}); return; }
+    if (this.link) {
+      // the link came up while ADB was being taken, and a caller sharing the connection may use it: keep it tracked
+      // (the last user hands it back), never discard it
+      if (this.dev !== d) { this.dev = d; this.handBackToLink = this.handbackPending = true; }
       return;
     }
-    this.adopt(d);
+    // a caller that shared this acquisition (Developer mode) may have stored it already, with or without the goggles over it
+    if (this.dev === d && this.g) return;
+    this.takeAdb(d);
     this.marketplaceAdb = true;
     this.log("connected ADB for the marketplace (the control link is not up yet)");
   }
@@ -713,7 +720,7 @@ class App {
     // nothing of ours to hand back, or Developer mode keeps ADB
     const forget = () => { this.marketplaceAdb = this.detailAdb = this.handBackToLink = false; };
     if (!dev || gone()) { forget(); return; }
-    const inUse = () => this.detailReaders > 0 || (!byOperation && !!this.busy);
+    const inUse = () => this.detailReaders > 0 || this.adbUsers > 0 || (!byOperation && !!this.busy);
     if (inUse()) { this.handbackPending = true; return; }
     if (!(await this.tinkerglassDevice())) {
       if (byOperation && !this.link && this.status?.usb?.active)
@@ -1143,8 +1150,26 @@ class App {
     this.screen = "install";
   }));
 
-  /** ADB for something only a root shell does (the log report, developer tools). */
-  adb = <T>(fn: (dev: WebAdbDevice) => Promise<T>) => this.withAdb(fn);
+  /** Callers of `adb` that run now: a hand-back leaves the device alone until the last of them is done. */
+  private adbUsers = 0;
+
+  /** ADB for something only a root shell does (the log report, developer tools). It waits for a hand-back under way,
+   *  counts as a user of the device for as long as `fn` runs (not for the hand-back that follows it), and the last
+   *  one repeats a hand-back that was deferred for it, also when `withAdb` itself left the device in place. */
+  adb = async <T>(fn: (dev: WebAdbDevice) => Promise<T>): Promise<T> => {
+    while (this.handback) await this.handback;
+    this.adbUsers++;
+    let counted = true;
+    const done = () => { if (counted) { counted = false; this.adbUsers--; } };
+    try {
+      return await this.withAdb(async (dev) => {
+        try { return await fn(dev); } finally { done(); }
+      });
+    } finally {
+      done();   // ADB could not be taken: fn never ran
+      if (!this.adbUsers && this.handbackPending) await this.releaseMarketplace();
+    }
+  };
 
   deviceLog = async (lines = 400) => (this.g ? this.g.log(lines) : "");
 
