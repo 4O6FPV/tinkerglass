@@ -30,6 +30,7 @@ Newest first.
   a version that does not start is replaced by the previous one. Updates remove the files of earlier
   versions and dropped mods. Uninstalling removes everything of ours, always puts DJI's library back
   first, and no longer still shows as installed; `--purge` also removes settings and data.
+- Reconnect in the app also works after the goggles were switched off and on: it switches ADB on again.
 - The site, CI and releases carry a build for each goggles model, the app loads the one for the connected
   goggles, and a build for another model is refused before anything is written. `tg install` builds for
   the goggles that are connected.
