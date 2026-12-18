@@ -176,14 +176,14 @@
       }),
     ),
   );
-  // a card shows the repository that is selected or installed, else the one picked in its dropdown
+  // a card shows the repository that is selected, else the installed one while it stays installed and its release is
+  // one of the choices (cancelling a replacement returns to it), else the one picked in its dropdown
   function shownRepository(id: string): string | undefined {
     const key = selected.find((value) => value.split("\0")[1] === id);
-    return (
-      (key && key.split("\0")[0]) ||
-      repositories[id] ||
-      installed.find((mod) => mod.id === id)?.release?.identity.source
-    );
+    if (key) return key.split("\0")[0];
+    const source = installed.find((mod) => mod.id === id)?.release?.identity.source;
+    if (source && !removed.includes(id) && `${source}\0${id}` in installedVariants) return source;
+    return repositories[id] || source;
   }
   const available = $derived.by<ListedMod[]>(() => {
     if (!loaded) return [];
