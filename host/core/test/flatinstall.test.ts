@@ -54,7 +54,7 @@ async function fixture(version = "0.1.0") {
   return readBundle(writeBundle(meta, files), "local");
 }
 
-const STATE = "/data/local/tmp/tg", CURRENT = "/data/tinkerglass/current", GPS = "/vendor/lib64/gps.default.so";
+const STATE = "/data/local/tmp/tg", LOCK = `${STATE}/launch.lock`, CURRENT = "/data/tinkerglass/current", GPS = "/vendor/lib64/gps.default.so";
 
 /** An N3 as files. `cutAfter`: the cable is pulled after that many changes to the files; `starts`:
  *  whether the launcher brings the installed version up healthy. */
@@ -79,7 +79,11 @@ function fakeDevice(stockGps: Uint8Array, opts: { starts?: (version: string) => 
       if (cmd === "ls -a /vendor") return ok([...files.keys()].filter((f) => /^\/vendor\/[^/]+$/.test(f)).map((f) => f.slice(8)).concat(".", "..", "lib64", "tg").join("\n"));
       let m = /^find '([^']+)' -type f$/.exec(cmd);
       if (m) return ok([...files.keys()].filter((f) => f.startsWith(`${m![1]}/`)).join("\n"));
-      if ((m = /^test -e '([^']+)'$/.exec(cmd))) return ok("", files.has(m[1]) ? 0 : 1);
+      if ((m = /^test -e '([^']+)'$/.exec(cmd))) {
+        const there = files.has(m[1]);
+        if (m[1] === LOCK && !files.has(`${STATE}/ui.pid`)) files.delete(LOCK);   // the ending launcher is done at the next look
+        return ok("", there ? 0 : 1);
+      }
       if ((m = /^test ! -e '([^']+)'$/.exec(cmd))) return ok("", files.has(m[1]) ? 1 : 0);
       if ((m = /^cat '([^']+)' 2>\/dev\/null$/.exec(cmd))) { const t = text(m[1]); return ok(t ?? "", t === null ? 1 : 0); }
       if (/^rm -rf '/.test(cmd)) { change(() => { for (const f of [...files.keys()]) if (f.startsWith(`${quoted(cmd)[0]}/`)) files.delete(f); }); return ok(); }
@@ -103,7 +107,8 @@ function fakeDevice(stockGps: Uint8Array, opts: { starts?: (version: string) => 
     if (rm) { change(() => files.delete(rm[1])); return; }
     if (cmd.includes("/vendor/tg_boot.sh start </dev/null")) {
       const version = /^version (.*)$/m.exec(text(`${CURRENT}/flat.index`) ?? "")?.[1];
-      if (!version || opts.starts?.(version) === false) return;
+      if (files.has(LOCK) || !version || opts.starts?.(version) === false) return;
+      put(LOCK, "");
       put(`${STATE}/ui.pid`, "42\n");
       put("/data/tinkerglass/run/health", "pid=42 loaded=3 expected=3 frames=9 t=2\n");
       return;

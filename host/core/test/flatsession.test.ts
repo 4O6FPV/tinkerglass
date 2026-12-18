@@ -72,6 +72,25 @@ test("startFlatSession launches through dji_services, polls pid and stops via st
   assert.equal(dev.files.has("/data/local/tmp/tg/BOOT"), false);
 });
 
+test("a start waits for the last launcher to end; one that ended with the power is not waited for", async () => {
+  const fw = firmwareInfo("01.00.0900", "zv300"), LOCK = "/data/local/tmp/tg/launch.lock", BOOT_ID = "/proc/sys/kernel/random/boot_id";
+  const { dev, runService } = fakeDevice();
+  dev.files.set(LOCK, "");
+  let launched = 0;
+  const launcher = async (cmd: string) => { launched++; if (!dev.files.has(LOCK)) await runService(cmd); };   // as tg_boot.sh does
+  setTimeout(() => dev.files.delete(LOCK), 40);
+  assert.equal((await startFlatSession(dev, fw, launcher, { pollMs: 1, timeoutMs: 100 })).healthy, true);
+  assert.equal(launched, 1);
+  // a power cut: lock, pid and health report are still there
+  dev.files.set(LOCK, ""); dev.files.set(`${LOCK}/boot`, "boot-1\n"); dev.files.set(BOOT_ID, "boot-1\n");
+  assert.equal((await flatSessionStatus(dev)).running, true);
+  dev.files.set(BOOT_ID, "boot-2\n");
+  assert.equal((await flatSessionStatus(dev)).running, false, "not running after a power-on");
+  const began = Date.now();
+  await startFlatSession(dev, fw, async (cmd) => { dev.files.set(`${LOCK}/boot`, "boot-2\n"); await runService(cmd); }, { pollMs: 1, timeoutMs: 100 });
+  assert.ok(Date.now() - began < 2000);
+});
+
 test("parseDumlFrames and blackboxReplyPayload match the service reply", () => {
   const n3 = firmwareInfo("01.00.0900", "zv300").n3Adb!;
   const req = blackboxServiceFrame("echo hi", 0x1234, n3);

@@ -20,6 +20,7 @@ export interface FlatSessionStatus {
 }
 
 const HEALTH_PATH = "/data/tinkerglass/run/health";
+const LAUNCHER_END_MS = 30000;
 
 export interface FlatSessionOpts {
   timeoutMs?: number;
@@ -34,11 +35,33 @@ function numField(line: string, key: string): number | null {
   return m ? Number.parseInt(m[1], 10) : null;
 }
 
+const LOCK = `${FLAT_STATE_DIR}/launch.lock`;
+/** The launcher's lock is from before the last power-on: what it and ui.pid say is over. A launcher
+ *  from before the lock named its boot says nothing here. */
+async function lockIsStale(dev: Device): Promise<boolean> {
+  const then = (await dev.sh(`cat ${shq(`${LOCK}/boot`)} 2>/dev/null`)).out.trim();
+  if (!then) return false;
+  const now = (await dev.sh(`cat ${shq("/proc/sys/kernel/random/boot_id")} 2>/dev/null`)).out.trim();
+  return !!now && now !== then;
+}
+
+/** Wait until a launcher that is ending has put the stock UI back. Until then it holds its lock, and
+ *  a new launcher leaves without a word (measured on fw 0900: up to 10 s after the modded UI's end). */
+async function launcherEnded(dev: Device, pollMs: number, log: (s: string) => void): Promise<void> {
+  if (!(await exists(dev, "launch.lock")) || await lockIsStale(dev)) return;
+  log("waiting for the stock UI to be back…");
+  for (const end = Date.now() + LAUNCHER_END_MS; Date.now() <= end;) {
+    await defaultSleep(pollMs);
+    if (!(await exists(dev, "launch.lock"))) return;
+  }
+  log("the last launcher still holds its lock; going on");
+}
+
 export async function flatSessionStatus(dev: Device): Promise<FlatSessionStatus> {
   const empty: FlatSessionStatus = { running: false, pid: null, loaded: null, expected: null, frames: null, healthy: false };
   const r = await dev.sh(`cat ${shq(`${FLAT_STATE_DIR}/ui.pid`)} 2>/dev/null`);
   const pid = Number.parseInt(r.out.trim(), 10);
-  if (!Number.isInteger(pid) || pid <= 0) return empty;
+  if (!Number.isInteger(pid) || pid <= 0 || await lockIsStale(dev)) return empty;
   let alive = (await dev.sh(`test -d /proc/${pid}`)).code === 0;
   if (!alive) {
     // Enforcing N3: the su shell cannot read /proc of dji_services processes, but the
@@ -74,6 +97,7 @@ export async function startFlatSession(
   let st = await flatSessionStatus(dev);
   if (st.running && st.healthy) return st;
   await refuseKilled(dev);
+  if (!st.running) await launcherEnded(dev, pollMs, log);
   log("starting the mods through /vendor/tg_boot.sh…");
   const cmd = `/system/bin/sh ${cfg.boot_script} start </dev/null >/dev/null 2>&1 &`;
   await runService(cmd);
@@ -105,6 +129,7 @@ export async function stopFlatSession(dev: Device, opts: FlatSessionOpts = {}): 
   }
   await dev.sh(`rm -f ${shq(`${FLAT_STATE_DIR}/stop`)}`).catch(() => undefined);
   if (!gone) throw new Error(`the modded UI did not stop within ${timeoutMs} ms`);
+  await launcherEnded(dev, pollMs, log);
   return true;
 }
 

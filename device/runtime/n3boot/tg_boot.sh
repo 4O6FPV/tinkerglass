@@ -37,15 +37,20 @@ fi
 # One launcher at a time. The blackbox RCE executes each command twice (DUML retransmit)
 # and service retries can resend it; without this lock two launchers wait for the stock
 # UI together and both start dji_glasses.
+# The lock is held until the stock UI is back, and names the boot it was taken in: after a power cut
+# the lock and ui.pid stay behind, and their pids may be other programs' by now. The hosts read it.
 LOCK=$S/launch.lock
+BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+own_lock() { echo "$BOOT_ID" > "$LOCK/boot"; echo $$ > "$LOCK/pid"; }
 take_lock() {
-    mkdir -p $S 2>/dev/null
-    if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; return 0; fi
+    was=$(cat "$LOCK/boot" 2>/dev/null)
+    if [ -n "$was" ] && [ "$was" != "$BOOT_ID" ]; then rm -rf "$LOCK" $S/ui.pid 2>/dev/null; fi
+    if mkdir "$LOCK" 2>/dev/null; then own_lock; return 0; fi
     lp=$(cat "$LOCK/pid" 2>/dev/null)
     if [ -z "$lp" ]; then sleep 1; lp=$(cat "$LOCK/pid" 2>/dev/null); fi
     if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then return 1; fi
     rm -rf "$LOCK" 2>/dev/null
-    if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; return 0; fi
+    if mkdir "$LOCK" 2>/dev/null; then own_lock; return 0; fi
     return 1
 }
 take_lock || { log "another launcher holds $LOCK, exit"; exit 0; }

@@ -131,6 +131,20 @@ for (const ui of ["crash", "silent"] as const)
     assert.match(g.file("last_boot")!, /Z paused: 2 failed starts$/);
   });
 
+test("a lock and a pid from before the last power-on are not believed, even when the pids are in use", async () => {
+  const g = goggles("power-cut", "healthy");
+  mkdirSync(join(g.state, "launch.lock"));
+  g.set("launch.lock/boot", "another boot\n"); g.set("launch.lock/pid", `${process.pid}\n`); g.set("ui.pid", `${process.pid}\n`);
+  const ended = g.start("start");
+  await until("the UI", () => g.starts() === 1);
+  assert.equal(g.file("launch.lock/boot"), readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim());
+  g.run("start");
+  assert.equal(g.starts(), 1, "a second launcher of this boot leaves");
+  g.set("stop");
+  await ended;
+  assert.ok(!existsSync(join(g.state, "launch.lock")));
+});
+
 test("an unreadable count means paused", () => {
   const g = goggles("garbage", "healthy");
   g.set("BOOT"); g.set("attempts", "x\n");
