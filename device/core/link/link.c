@@ -635,11 +635,12 @@ static void do_write_file(const tinkerglass_control_v1_WriteFile *q, response *r
     r->body.written.size = size;
 }
 
-/* The mounted block devices (statvfs of each mount point) */
+/* The mounted block devices (statvfs of each mount point); host tests give their own mount list */
 static void do_disk_usage(response *r) {
     r->which_body = tinkerglass_control_v1_Response_disk_usage_tag;
     tinkerglass_control_v1_DiskUsage *du = &r->body.disk_usage;
-    FILE *f = fopen("/proc/mounts", "re");
+    char mounts[TGC_PATH_MAX];
+    FILE *f = fopen(tgc_path(mounts, sizeof mounts, "/proc/mounts"), "re");
     if (!f) return;
     char line[512];
     while (fgets(line, sizeof line, f) && du->mounts_count < sizeof du->mounts / sizeof du->mounts[0]) {

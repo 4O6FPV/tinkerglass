@@ -6,7 +6,7 @@
 // Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux and a C compiler (mkfifo, /proc; skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
+import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, statfsSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
@@ -412,8 +412,13 @@ describe("core.link", { timeout: 60_000 }, () => {
     for (const sneaky of ["//system/etc/x", "/data//x", "//vendor/tinkerglass/x", "/data/x/"])
       await assert.rejects(l.writeFile(sneaky, new Uint8Array([1])), (e: LinkError) => e.code === Code.INVALID, sneaky);
     assert.ok(!existsSync(join(r.dir, "system/etc/x")) && !existsSync(join(r.dir, "vendor/tinkerglass/x")));
-    const mounts = await l.diskUsage();
-    assert.ok(mounts.every((m) => m.device.startsWith("/dev/") && m.path.startsWith("/") && m.usedKb <= m.totalKb), JSON.stringify(mounts));
+    // the root as the one block device among others: statvfs of the path it names
+    mkdirSync(join(r.dir, "proc"));
+    writeFileSync(join(r.dir, "proc/mounts"), `tmpfs /dev tmpfs rw 0 0\n/dev/block/test ${r.dir} ext4 rw 0 0\nproc /proc proc rw 0 0\n`);
+    const fs = statfsSync(r.dir), kb = (n: number) => Math.floor(n * fs.bsize / 1024);
+    const [mount, ...more] = await l.diskUsage();
+    assert.deepEqual([mount?.device, mount?.path, mount?.totalKb, more.length], ["/dev/block/test", r.dir, kb(fs.blocks), 0]);
+    assert.ok(mount.usedKb <= mount.totalKb && mount.availKb <= mount.totalKb, JSON.stringify(mount));
     await l.close();
   });
 
