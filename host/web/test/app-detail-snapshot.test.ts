@@ -230,19 +230,105 @@ test("a details page's installed read hands ADB back to the control link", async
     recovered();
   });
 
-  await t.test("a hand-back that fails is logged, does not hang later readers, and does not fail the read", async () => {
+  await t.test("a hand-back that fails is logged, keeps the ADB ours, and a later attempt hands it back", async () => {
     noLink();
     listing.fail = new Error("USB listing failed");
     let reads = 0;
     reading(async () => { reads++; return null; });
     assert.equal(await app.detailSnapshot(), null, "the read itself succeeded");
     assert.ok(app.lines.some((line) => /handing ADB back failed: USB listing failed/.test(line)));
-    // the failed hand-back left no pending cleanup: the next reader runs, over the connection still held
+    assert.ok(app.dev, "the ADB is still held");
+    assert.equal(gate.adb[0].closes, 0);
+    // a later read finds the ADB (not taken by it) and still hands it back at its end
     assert.equal(await app.detailSnapshot(), null);
     assert.equal(reads, 2);
     assert.equal(gate.connects, 1);
-    assert.equal(gate.adb[0].closes, 0);
-    await app.releaseMarketplace().catch(() => {});
+    assert.equal(gate.adb[0].closes, 1, "the retry released it");
+    recovered();
+  });
+
+  await t.test("after a failed hand-back, leaving the marketplace page releases the ADB", async () => {
+    noLink();
+    listing.fail = new Error("USB listing failed");
+    reading(async () => null);
+    await app.detailSnapshot();
+    assert.ok(app.dev);
+    await app.releaseMarketplace();
+    assert.equal(gate.adb[0].closes, 1);
+    recovered();
+  });
+
+  t.after(() => Reflect.deleteProperty(app, "withAdb"));
+
+  await t.test("Stop that arrives during the listing wait waits for the hand-back, then uses a valid device", async () => {
+    noLink();
+    const wait = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    listing.wait = wait.promise;
+    listing.entered = reached.resolve;
+    reading(async () => null);
+    const used: { closes?: number; dev?: unknown }[] = [];
+    Reflect.set(app, "withAdb", async () => { used.push({ closes: (app.dev as unknown as Adb | null)?.closes, dev: app.dev }); });
+    const read = app.detailSnapshot();
+    await reached.promise;
+    const stop = app.stop();
+    assert.equal(await Promise.race([stop.then(() => "done"), Promise.resolve("waiting")]), "waiting");
+    assert.equal(app.busy, null, "Stop has not started: the device is not shared with the hand-back");
+    assert.equal(used.length, 0);
+    wait.resolve();
+    await read;
+    await stop;
+    assert.equal(gate.adb[0].closes, 1, "the hand-back finished first");
+    assert.equal(used.length, 1);
+    assert.equal(used[0].closes ?? 0, 0, "Stop ran over a device that was not closed");
+    assert.ok(app.link, "the control link was back for Stop");
+    assert.equal(app.busy, null);
+  });
+
+  await t.test("whatever takes the device during the listing wait, the hand-back rechecks and closes nothing", async () => {
+    noLink();
+    const wait = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    listing.wait = wait.promise;
+    listing.entered = reached.resolve;
+    reading(async () => null);
+    const read = app.detailSnapshot();
+    await reached.promise;
+    app.busy = "taken without the guard";
+    wait.resolve();
+    await read;
+    assert.equal(gate.adb[0].closes, 0, "the device another operation took was not closed");
+    assert.ok(app.dev, "and stays ours");
+    app.busy = null;
+    await app.releaseMarketplace();
+    assert.equal(gate.adb[0].closes, 1, "released once nothing uses it");
+    recovered();
+  });
+
+  await t.test("a hand-back that finds Stop already running leaves the device alone until Stop is done", async () => {
+    noLink();
+    const working = Promise.withResolvers<void>();
+    const inside = Promise.withResolvers<void>();
+    reading(async () => null);
+    // the marketplace page's ADB, then Stop starts using it
+    await app.ensureGoggles();
+    assert.ok(app.dev);
+    const dev = gate.adb[0];
+    let during: number | undefined;
+    Reflect.set(app, "withAdb", async () => { inside.resolve(); await working.promise; during = dev.closes; });
+    const stop = app.stop();
+    await inside.promise;
+    assert.equal(app.busy, "Stopping");
+    await app.releaseMarketplace();
+    assert.equal(dev.closes, 0, "the hand-back did not close a device Stop is using");
+    assert.ok(app.dev, "and the ADB is still ours");
+    working.resolve();
+    await stop;
+    assert.equal(during, 0, "Stop's device stayed open");
+    // Stop's end repeats the hand-back that had to wait
+    await app.releaseMarketplace();
+    assert.equal(dev.closes, 1);
+    recovered();
   });
 
   await t.test("with a way to the goggles up, ADB is not taken", async () => {

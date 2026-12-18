@@ -223,6 +223,8 @@ class App {
   /** Run one operation: `busy` names it (an update waits for it, see UpdateNotice), errors
    *  end up in `error`. Nested calls keep the outer label. */
   private async guard(label: string, fn: () => Promise<void>) {
+    // an operation does not start while ADB is being handed back (the hand-back never waits for an operation: no cycle)
+    while (!this.busy && this.handback) await this.handback;
     const outer = this.busy;
     if (!outer) { this.error = null; this.claimError = null; }
     this.busy = label;
@@ -233,6 +235,8 @@ class App {
       this.log(`error: ${msg}`);
     } finally {
       this.busy = outer;
+      // a hand-back that found this operation using the device is done now
+      if (!outer && this.handbackPending) void this.releaseMarketplace();
       // a link that could not be opened while an operation ran is tried again now
       if (!outer && !this.g && this.usb) void this.findLink();
     }
@@ -345,6 +349,8 @@ class App {
   private async releaseAdb() {
     await this.dev?.close().catch(() => {});
     this.dev = null;
+    this.marketplaceAdb = false;
+    this.detailAdb = false;
     this.link = null;
     this.g = null;
     if (!this.usb) return;
@@ -608,12 +614,18 @@ class App {
     throw new Error("installed metadata is unavailable");
   }
 
-  /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
+  /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up.
+   *  Kept until releaseAdb has let go of it, so a failed hand-back can be tried again. */
   private marketplaceAdb = false;
+  /** The hand-back in progress: operations and new readers wait for it, a second caller joins it. */
+  private handback: Promise<void> | null = null;
+  /** A hand-back found the device in use (an operation, a details read): whoever ends last repeats it. */
+  private handbackPending = false;
 
   /** The marketplace reads the installed set and prepares plans through `g`. Right after an install
    *  the control link is still being re-opened and there is none; use ADB until it is back. */
   async ensureGoggles(): Promise<void> {
+    while (this.handback) await this.handback;
     if (this.g || !this.usb || this.disconnected || this.lost) return;
     const d = await WebAdbDevice.connect(false, this.usb);
     if (this.g) { await d.close().catch(() => {}); return; }
@@ -622,18 +634,39 @@ class App {
     this.log("connected ADB for the marketplace (the control link is not up yet)");
   }
 
-  /** The marketplace page was left: hand the USB device back to the control link. */
-  async releaseMarketplace(): Promise<void> {
+  /** The marketplace page was left: hand the USB device back to the control link. Never throws:
+   *  a failure is logged and the ADB stays ours (the flags stay set), for the next attempt. */
+  releaseMarketplace(): Promise<void> {
+    if (this.handback) return this.handback;
+    const run: Promise<void> = this.handBackAdb()
+      .catch((e) => {
+        this.handbackPending = true;   // still ours: the next reader or operation to end tries again
+        this.log(`handing ADB back failed: ${e instanceof Error ? e.message : String(e)}`);
+      })
+      .finally(() => { if (this.handback === run) this.handback = null; });
+    this.handback = run;
+    return run;
+  }
+
+  private async handBackAdb(): Promise<void> {
+    this.handbackPending = false;
     if (!this.marketplaceAdb) return;
-    this.marketplaceAdb = false;
-    if (this.busy || this.devMode || !this.usb || !this.dev || this.link) return;
-    if (await this.tinkerglassDevice()) await this.releaseAdb();
+    const dev = this.dev;
+    // nothing of ours to hand back, or Developer mode keeps ADB
+    if (!dev || this.link || this.devMode || !this.usb) { this.marketplaceAdb = this.detailAdb = false; return; }
+    // in use: whoever finishes last (the last details read, the running operation) repeats this; it never waits for them,
+    // and operations and new readers wait for it only at their start, so the two cannot wait on each other
+    if (this.detailReaders > 0 || this.busy) { this.handbackPending = true; return; }
+    if (!(await this.tinkerglassDevice())) return;
+    // the wait may have changed things: never close a device another operation took, or one that is no longer ours
+    if (this.busy || this.detailReaders > 0) { this.handbackPending = true; return; }
+    if (this.dev !== dev || this.link || this.devMode) { this.marketplaceAdb = this.detailAdb = false; return; }
+    await this.releaseAdb();
   }
 
   private detailReaders = 0;
+  /** A details reader took the ADB (the marketplace page did not): the last reader hands it back. */
   private detailAdb = false;
-  /** The hand-back of ADB the last details reader took: a reader that starts meanwhile waits for it. */
-  private detailCleanup: Promise<void> | null = null;
 
   /**
    * The installed set for a mod details page. ADB taken for this read (no way to the goggles was up) goes back to the
@@ -643,8 +676,8 @@ class App {
    * takes its own, so the hand-back never closes a connection a read is using.
    */
   async detailSnapshot(signal?: AbortSignal): Promise<InstalledMods | null> {
-    while (this.detailCleanup) {
-      await this.detailCleanup;
+    while (this.handback) {
+      await this.handback;
       signal?.throwIfAborted();
     }
     signal?.throwIfAborted();
@@ -656,14 +689,7 @@ class App {
       signal?.throwIfAborted();
       return await this.installedSnapshot();
     } finally {
-      if (--this.detailReaders === 0 && this.detailAdb) {
-        this.detailAdb = false;
-        const cleanup = this.releaseMarketplace().catch((e) => {
-          this.log(`mod details: handing ADB back failed: ${e instanceof Error ? e.message : String(e)}`);
-        }).finally(() => { if (this.detailCleanup === cleanup) this.detailCleanup = null; });
-        this.detailCleanup = cleanup;
-        await cleanup;
-      }
+      if (--this.detailReaders === 0 && (this.detailAdb || this.handbackPending)) await this.releaseMarketplace();
     }
   }
 
