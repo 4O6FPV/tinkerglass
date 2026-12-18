@@ -632,16 +632,24 @@ class App {
 
   private detailReaders = 0;
   private detailAdb = false;
+  /** The hand-back of ADB the last details reader took: a reader that starts meanwhile waits for it. */
+  private detailCleanup: Promise<void> | null = null;
 
   /**
    * The installed set for a mod details page. ADB taken for this read (no way to the goggles was up) goes back to the
    * control link once no details read is left, whether the read succeeded, failed, or was cancelled by `signal`
    * (the page was left or reloaded; a connection already under way is released when it completes).
+   * Readers that overlap share the connection; one that starts while it is being handed back waits for that, then
+   * takes its own, so the hand-back never closes a connection a read is using.
    */
   async detailSnapshot(signal?: AbortSignal): Promise<InstalledMods | null> {
+    while (this.detailCleanup) {
+      await this.detailCleanup;
+      signal?.throwIfAborted();
+    }
+    signal?.throwIfAborted();
     this.detailReaders++;
     try {
-      signal?.throwIfAborted();
       const held = this.marketplaceAdb;
       await this.ensureGoggles();
       if (!held && this.marketplaceAdb) this.detailAdb = true;
@@ -650,7 +658,11 @@ class App {
     } finally {
       if (--this.detailReaders === 0 && this.detailAdb) {
         this.detailAdb = false;
-        await this.releaseMarketplace();
+        const cleanup = this.releaseMarketplace().catch((e) => {
+          this.log(`mod details: handing ADB back failed: ${e instanceof Error ? e.message : String(e)}`);
+        }).finally(() => { if (this.detailCleanup === cleanup) this.detailCleanup = null; });
+        this.detailCleanup = cleanup;
+        await cleanup;
       }
     }
   }

@@ -7,6 +7,8 @@ import ts from "typescript";
 import { USB_CLASS, USB_PROTOCOL, USB_SUBCLASS } from "#core/link.ts";
 
 type Gate = { connects: number; wait?: Promise<void>; adb: Adb[] };
+/** What the next device listing (the first step of the hand-back) does: wait on `wait`, say it was reached, fail. */
+type Listing = { wait?: Promise<void>; entered?: () => void; fail?: Error };
 class Adb {
   closes = 0;
   permissive = true;
@@ -25,7 +27,12 @@ class Usb {
   serialNumber = "a";
   configurations = [{ interfaces: [{ alternates: [{ interfaceClass: USB_CLASS, interfaceSubclass: USB_SUBCLASS,
     interfaceProtocol: USB_PROTOCOL.control0 }] }] }];
-  fixtureLink = new Link();
+  down = false;
+  private readonly link = new Link();
+  get fixtureLink() {
+    if (this.down) throw new Error("no control link");
+    return this.link;
+  }
 }
 
 test("a details page's installed read hands ADB back to the control link", async (t) => {
@@ -64,7 +71,15 @@ test("a details page's installed read hands ADB back to the control link", async
   t.after(() => hook.deregister());
   const usb = new Usb();
   Reflect.set(globalThis, "__newAdb", (device: Usb) => new Adb(device));
-  Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return [usb]; }, addEventListener() {} } });
+  const listing: Listing = {};
+  Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() {
+    const { wait, entered, fail } = listing;
+    listing.wait = listing.entered = listing.fail = undefined;
+    entered?.();
+    if (wait) await wait;
+    if (fail) throw fail;
+    return [usb];
+  }, addEventListener() {} } });
   t.after(() => { Reflect.deleteProperty(navigator, "usb"); Reflect.deleteProperty(globalThis, "__detailGate"); Reflect.deleteProperty(globalThis, "__newAdb"); });
   // dynamic: the resolve/load hooks above must be registered before the module is first loaded
   const { app } = await import("../src/lib/app.svelte.ts");
@@ -72,6 +87,8 @@ test("a details page's installed read hands ADB back to the control link", async
     app.link = null; app.g = null; app.dev = null; app.disconnected = false; app.lost = false;
     app.usb = usb as unknown as USBDevice;
     gate.connects = 0; gate.adb.length = 0; gate.wait = undefined;
+    listing.wait = listing.entered = listing.fail = undefined;
+    usb.down = false;
   };
   const recovered = () => {
     assert.equal(app.dev, null, "ADB is let go");
@@ -142,6 +159,90 @@ test("a details page's installed read hands ADB back to the control link", async
     assert.equal(gate.connects, 1);
     assert.equal(gate.adb[0].closes, 1);
     recovered();
+  });
+
+  const overlapping = async (linkBack: boolean) => {
+    noLink();
+    usb.down = !linkBack;
+    const cleanup = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    listing.wait = cleanup.promise;
+    listing.entered = reached.resolve;
+    let readB = 0, seen: { dev: Adb | null; via?: string; closes?: number } | undefined, first = true;
+    reading(async () => {
+      if (first) { first = false; return null; }
+      readB++;
+      seen = { dev: app.dev as unknown as Adb | null, via: app.g?.via, closes: (app.dev as unknown as Adb | null)?.closes };
+      return null;
+    });
+    const a = app.detailSnapshot();
+    await reached.promise;
+    assert.equal(gate.adb[0].closes, 0, "the hand-back has not closed anything yet");
+    const b = app.detailSnapshot();
+    // B has to wait: it neither connects nor reads while the hand-back is pending
+    assert.equal(await Promise.race([b.then(() => "done"), Promise.resolve("waiting")]), "waiting");
+    assert.equal(gate.connects, 1);
+    assert.equal(readB, 0);
+    cleanup.resolve();
+    assert.equal(await a, null);
+    assert.equal(await b, null);
+    assert.equal(gate.adb[0].closes, 1, "A's hand-back closed A's connection, once");
+    assert.equal(readB, 1);
+    return seen!;
+  };
+
+  await t.test("a reader that starts while ADB is being handed back waits, then reads over the control link that came back", async () => {
+    const seen = await overlapping(true);
+    assert.equal(gate.connects, 1, "no second ADB: the link is up again");
+    assert.equal(seen.dev, null);
+    assert.notEqual(seen.via, "adb");
+    recovered();
+  });
+
+  await t.test("a reader that starts while ADB is being handed back waits, then reads on an ADB connection of its own", async () => {
+    const seen = await overlapping(false);
+    assert.equal(gate.connects, 2, "B took a connection of its own");
+    assert.equal(seen.dev, gate.adb[1]);
+    assert.equal(seen.closes, 0, "B read on a connection that was open");
+    assert.equal(gate.adb[1].closes, 1, "and it went back once, after B's read");
+    assert.equal(app.dev, null);
+    app.disconnected = true;
+    usb.down = false;
+  });
+
+  await t.test("a page left while it waits for the hand-back reads nothing and takes no ADB", async () => {
+    noLink();
+    const cleanup = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    listing.wait = cleanup.promise;
+    listing.entered = reached.resolve;
+    reading(async () => null);
+    const a = app.detailSnapshot();
+    await reached.promise;
+    const controller = new AbortController();
+    const b = assert.rejects(app.detailSnapshot(controller.signal), { name: "AbortError" });
+    controller.abort();
+    cleanup.resolve();
+    await b;
+    await a;
+    assert.equal(gate.connects, 1);
+    assert.equal(gate.adb[0].closes, 1);
+    recovered();
+  });
+
+  await t.test("a hand-back that fails is logged, does not hang later readers, and does not fail the read", async () => {
+    noLink();
+    listing.fail = new Error("USB listing failed");
+    let reads = 0;
+    reading(async () => { reads++; return null; });
+    assert.equal(await app.detailSnapshot(), null, "the read itself succeeded");
+    assert.ok(app.lines.some((line) => /handing ADB back failed: USB listing failed/.test(line)));
+    // the failed hand-back left no pending cleanup: the next reader runs, over the connection still held
+    assert.equal(await app.detailSnapshot(), null);
+    assert.equal(reads, 2);
+    assert.equal(gate.connects, 1);
+    assert.equal(gate.adb[0].closes, 0);
+    await app.releaseMarketplace().catch(() => {});
   });
 
   await t.test("with a way to the goggles up, ADB is not taken", async () => {
