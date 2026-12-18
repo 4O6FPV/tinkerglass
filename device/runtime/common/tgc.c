@@ -16,12 +16,12 @@
 
 static volatile int g_legacy_data;   /* tgc_legacy_data: the data tree is the one of 0.3.0 and older */
 
-char *tgc_path(char *out, size_t n, const char *abs) {
+static char *map_path(char *out, size_t n, const char *abs, int legacy) {
     char mapped[TGC_PATH_MAX];
     size_t l = sizeof TG_PATH_DATA_ROOT - 1;
     size_t t = sizeof TG_PATH_TMP - 1;       /* the temp folder is the host's, whatever is installed */
     int tmp = !strncmp(abs, TG_PATH_TMP, t) && (abs[t] == '/' || !abs[t]);
-    if (g_legacy_data && !tmp && !strncmp(abs, TG_PATH_DATA_ROOT, l) && (abs[l] == '/' || !abs[l])) {
+    if (legacy && !tmp && !strncmp(abs, TG_PATH_DATA_ROOT, l) && (abs[l] == '/' || !abs[l])) {
         snprintf(mapped, sizeof mapped, "%s%s", TG_PATH_LEGACY_DATA_ROOT, abs + l);
         abs = mapped;
     }
@@ -36,6 +36,10 @@ char *tgc_path(char *out, size_t n, const char *abs) {
     return out;
 }
 
+char *tgc_path(char *out, size_t n, const char *abs) {
+    return map_path(out, n, abs, g_legacy_data);
+}
+
 /* The installed index of 0.3.0 and older says "sdk 1"; later SDKs have three numbers. */
 static int legacy_install(void) {
     char p[TGC_PATH_MAX], head[512];
@@ -45,8 +49,8 @@ static int legacy_install(void) {
 
 int tgc_legacy_data(void) {
     char state[TGC_PATH_MAX], old[TGC_PATH_MAX];
-    g_legacy_data = 0;
-    tgc_path(state, sizeof state, TG_PATH_STATE);
+    /* never cleared on the way: the event thread maps paths meanwhile */
+    map_path(state, sizeof state, TG_PATH_STATE, 0);
     tgc_join(old, sizeof old, TG_PATH_LEGACY_DATA_ROOT, "state");
     /* both trees after a downgrade or a rollback to 0.3.0: the installed version's */
     g_legacy_data = tgc_is_dir(old) && (!tgc_is_dir(state) || legacy_install());

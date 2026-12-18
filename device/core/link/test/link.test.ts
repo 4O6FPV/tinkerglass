@@ -798,5 +798,18 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     assert.deepEqual(await g.getConfig("background"), { image: "sea" }, "a later version installed: the new tree");
     await l.close();
   });
+
+  test("an install as 0.3.0 left it: its settings' events before any request", async () => {
+    const r = oldRoot("0.3.0");
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const seen: LinkEvent[] = [];
+    l.onEvent((e) => seen.push(e));
+    await l.subscribe([Topic.CONFIG]);
+    await sleep(700);
+    writeFileSync(join(r.dir, "data/vendor/tinkerglass/config/background.conf"), "image=sea\n");
+    await until(() => seen.some((e) => e.$case === "config" && e.value.mod === "background"), 3000, "the config event");
+    await l.close();
+  });
 });
 

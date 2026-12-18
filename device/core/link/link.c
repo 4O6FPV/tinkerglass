@@ -1081,6 +1081,7 @@ static int serve_socket(const char *name) {
     iface *f = &g_if[0];
     *f = (iface){ .n = 0, .out = c, .in = c, .fifo = 1, .name = "adb" };
     pthread_mutex_init(&f->wmu, NULL);
+    tgc_legacy_data();                           /* before the event thread's first look, not at the first request */
     int started = pthread_create(&f->ev_thread, NULL, event_thread, f) == 0 ? 1 << NIF : 0;
     atomic_store(&f->done, 1);
     serve(f);
