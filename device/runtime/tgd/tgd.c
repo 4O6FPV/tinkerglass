@@ -76,7 +76,8 @@ static void status_json(const tinkerglass_control_v1_TgdStatus *st) {
     j_bool("armed", st->armed);
     j_bool("disabled", st->disabled);
     printf(",\"attempts\":%u,\"attempts_max\":%u", (unsigned)st->attempts, (unsigned)st->attempts_max);
-    printf(",\"usb\":{\"enabled\":%s,\"active\":%s}", st->usb.enabled ? "true" : "false", st->usb.active ? "true" : "false");
+    printf(",\"usb\":{\"enabled\":%s,\"active\":%s,\"restart\":%s}", st->usb.enabled ? "true" : "false",
+           st->usb.active ? "true" : "false", st->usb.restart ? "true" : "false");
     printf(",\"build\":{\"current\":");
     tgc_json_str(stdout, st->build.current);
     j_opt("installed", st->build.installed);

@@ -461,7 +461,8 @@ device-native mod code runs with device privileges.
   ones, as currently edited. It may name up to four other `bool`, `enum` or `int` settings; values
   are typed like them. A hidden setting keeps its value.
 - `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
-  `1`/`0`), only those someone set. Read them with `host->cfg_get()`: it returns the stored value
+  `1`/`0`), only those someone set. Read them with `host->cfg_get()` (or `host->cfg_get_many()`
+  to read several keys from one config revision atomically): it returns the stored value
   checked against your `config` (an unknown choice or a bad number gives the default, numbers stay
   in range) or the default, so a mod needs no defaults or fallbacks of its own. It reads the file
   each time: call it when you use the value. Settings belong on the goggles (see architecture.md):
@@ -470,11 +471,22 @@ device-native mod code runs with device privileges.
   non-live setting needs a UI reload. Export `void tg_mod_changed(int what)` to hear of changes: the
   loader calls it (on its watcher thread, a few hundred ms after the change) with
   `TG_CHANGED_CONFIG` for new settings and `TG_CHANGED_DATA` when a file in your data folder was
-  added, replaced or removed (the Sounds and Background mods do).
+  added, replaced or removed (the Sounds and Background mods do). Stamps are taken before
+  `tg_mod_init` so changes made during startup are not missed; a mod that writes its own config or
+  data folder during `tg_mod_init` therefore receives one `tg_mod_changed` call right after start.
 - A program with `"use": ["ui"]` gets the UI toolkit (`device/lib/ui/tg_ui.h`): it owns the
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
-  `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`.
+  `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`. `tg_ui_set_palette()` swaps the
+  16-role `tg_palette` (`device/sdk/tg_palette.h`), and `tg_ui_load_palette()` syncs it live from
+  `<run>/ui/palette` (`tg_palette_file`) so the console and other `tg_ui` apps follow a theme mod.
+  `tg_ui_open_canvas()` gives only the fonts and the canvas, no screen and no buttons: for a
+  picture the program publishes itself, such as the overlay card (`tg_popup.h` frames in
+  `$TG_RUN_ROOT/display/overlay`, shown while it holds `display/overlay.lock`).
+  A theme can change shapes too: `tg_ui_set_style()` takes a `tg_style` (corner radii, bevelled
+  edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
+  card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
+  opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
 - Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
   interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
   `use` is for programs (`build.bins`); a preload cannot have it.

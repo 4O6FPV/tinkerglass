@@ -4,6 +4,70 @@ What each tinkerglass release changes, and what it adds to the mod SDK and the c
 mod can require them in its manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)).
 Newest first.
 
+## Unreleased
+
+### Changed
+
+- Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
+
+### Fixed
+
+- `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
+  so the OSD of the analog and Doom mods follows the theme, not only the console.
+
+### SDK 1.4.0
+
+- `tg_style` in [tg_palette.h](device/sdk/tg_palette.h) and `tg_ui_set_style`: a theme can change the
+  shapes that `tg_ui` draws, not only its colors: squarer corners, bevelled edges, a band behind
+  headings, check boxes for switches, trackbars for sliders, and a separate color for dialogs and
+  lists (for a translucent card). A palette file of version 2 carries the style after the palette;
+  `tg_ui_load_palette` reads both versions. A style of zeros is the toolkit's own look. A file without a
+  style, or its removal, takes back only a style that came from a file, not one from `tg_ui_set_style`.
+
+### SDK 1.3.0
+
+- `tg_ui_open_canvas` in [tg_ui.h](device/lib/ui/tg_ui.h): the fonts and a canvas without the
+  screen or the buttons, e.g. for an overlay card.
+
+### SDK 1.2.0
+
+- `cfg_get_many` on `tg_host` reads multiple config keys from one config-file revision atomically.
+- Added [tg_palette.h](device/sdk/tg_palette.h), `tg_ui_set_palette`, and `tg_ui_load_palette` with
+  16 shared UI palette roles backed by `<run>/ui/palette` (managed by `tgd` and cleared on session
+  start).
+- Restyled warning/error log rows, Home alerts, and diagnostic detail modals onto a protected dark
+  surface (`#0c1416`) with a colored left stripe and high-contrast text so diagnostics stay
+  legible under any theme.
+
+### core.settings 1.6.0
+
+- The Home header shows the build version first (`v0.5.0-dev-f4b441e  ·  Up 17m  ·  Data 10% used`).
+- `tg_ui`'s header status may use the space a short title leaves free, not only half the pane width,
+  so the storage text is no longer cut off.
+- A rail tab with a status dot draws the dot at the tab's right edge, after the value, not before
+  it; the value sits 4 px lower, nearer the label's baseline.
+
+### core.settings 1.5.0
+
+- Follows the style of a version 2 palette file, as it follows the palette.
+- An `enum` setting can have 16 options (12 before); the list scrolls after 8. The control
+  protocol's schema answer and the runtime's option storage hold the longest permitted list
+  (16 options of 60 characters).
+- A danger question (reboot, power-off, permanent disable) gets no title band: its title keeps
+  the palette's text color.
+
+### core.settings 1.4.0
+
+- Syncs `<run>/ui/palette` via `tg_ui_load_palette`, coloring the console live and restoring the
+  original palette when removed.
+
+### Web app
+
+- Repositories that share a mod ID share one mod card, with a repository dropdown above the version
+  dropdown. Cards name the owner of mods outside tinkerglass-org, mark untrusted releases, warn when
+  a release replaces an installed mod from another repository, and list untrusted mods last under
+  their own heading.
+
 ## 0.4.0 - 2026-12-14
 
 ### Added

@@ -152,8 +152,12 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
   return d;
 }
 
-/** Real install, goggles reachable, the mode enabled and not active: the USB switch applies. */
-export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active;
+/** An install's note when init still runs the previous USB rules (tgd's usb.restart). */
+const USB_RESTART = "the goggles still run the previous USB rules: restart them once to use the tinkerglass USB mode";
+
+/** Real install, goggles reachable, the mode enabled and not active, no restart pending: the USB
+ * switch applies. */
+export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active && !s.usb.restart;
 
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
@@ -192,7 +196,8 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   // when tgd itself changes: the running tgd stays until the next start.
   // The USB switch (below) ends sessions started from the shell, so with it the session is
   // stopped here, as for any install that cannot switch in place.
-  const wantUsb = !ram && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active : true);
+  const wantUsb = !ram && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active && !before.usb.restart : true);
+  if (opts.usbSwitch && before?.usb?.restart) log(USB_RESTART);
   const switching = before?.session.running && !wantUsb ? await canSwitch(dev, before, plan, ram, log) : false;
   // otherwise stop it now, not after the upload: the stock UI this brings back settles meanwhile
   if (before?.session.running && !switching) {
@@ -217,7 +222,8 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   // enters it here: the new files are in place (boot.rc, tg-usbd) and no session runs yet
   if (wantUsb) {
     const u = (await status(dev).catch(() => null))?.usb;
-    if (u && u.enabled && !u.active) {
+    if (u?.restart) log(USB_RESTART);
+    else if (u && u.enabled && !u.active) {
       dev = await enterUsbMode(dev, {
         log, healthTimeoutMs: opts.healthTimeoutMs,
         reconnect: opts.usbSwitch!.reconnect, release: opts.usbSwitch!.release,

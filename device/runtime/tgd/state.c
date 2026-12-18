@@ -218,6 +218,7 @@ void tgd_status_fill(tgd_status *st) {
     st->has_usb = true;
     st->usb.enabled = usb_mode_enabled();
     st->usb.active = usb_mode_active();
+    st->usb.restart = usb_old_rc_loaded();
     st->has_build = true;
     tgd_build_id(st->build.current, sizeof st->build.current);
     read_trim(TG_PATH_STATE, TG_FILE_BUILD, st->build.installed, sizeof st->build.installed);
