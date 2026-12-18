@@ -19,14 +19,9 @@ export interface FlatInstallConfig {
   loader: string;
   boot_so: string;
   boot_script: string;
-  gps_lib: string;
+  boot_rc: string;
   stage_dir: string;
   data_current: string;
-  backup_dir: string;
-  gps_md5_stock: string;
-  gps_md5_patched: string;
-  gps_soname: string;
-  gps_needed: string;
 }
 
 interface PlatformFirmware {

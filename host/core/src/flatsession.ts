@@ -1,8 +1,7 @@
 // Session control for the enforcing flat /vendor backend (Goggles N3): the boot launcher
 // /vendor/tg_boot.sh starts the modded UI; the host triggers it through dji_services, reads the
 // pid from /data/local/tmp/tg/ui.pid and stops it with /data/local/tmp/tg/stop.
-import { BUILD_ID_SH, device, devPath, type FirmwareInfo } from "./contract.ts";
-import { md5Hex } from "./gpshook.ts";
+import { BUILD_ID_SH, device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import type { TgdStatus } from "./tgd.ts";
 import { shOk, shq, type Device } from "./device.ts";
 import { vendorIsRo, type ServiceRunner } from "./vendorpush.ts";
@@ -162,18 +161,64 @@ async function builds(dev: Device): Promise<{ current: string; installed: string
   return { current: (await dev.sh(`echo "${BUILD_ID_SH}"`)).out.trim(), installed: await readFile(dev, BUILD_FILE) };
 }
 
-/** Start at power-on. Turning it on forgets the failed starts, so it also ends a pause. */
-export async function setFlatBootStart(dev: Device, on: boolean): Promise<void> {
+/** The fixed command line the stock upgrade_test reader runs on the next boot (same tag and
+ *  files as tgd plants on the Goggles 3): loads the N3 boot rc and sets the trigger property. */
+export function bootTriggerPayload(cfg: Pick<FlatInstallConfig, "boot_rc">): string {
+  return `/system/bin/setprop ctl.loadrc ${cfg.boot_rc}; /system/bin/setprop ${device.init.boot_trigger_property} 1; : ${device.init.payload_marker}`;
+}
+
+/** Whether the tag/block pair would make the stock reader run our fixed command line. */
+export function flatTriggerPresent(tag: string, block: string, cfg: FlatInstallConfig): boolean {
+  const payload = bootTriggerPayload(cfg);
+  if (block !== payload) return false;
+  const lines = tag.split("\n");
+  const key = `upgrade_tag:${device.init.cache_tag_key}`;
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (lines[i] !== key || !lines[i + 1].startsWith("value:")) continue;
+    const raw = lines[i + 1].slice("value:".length).trim().replace(/^0x/i, "");
+    if (!/^[0-9a-f]+$/i.test(raw)) return false;
+    return Number.parseInt(raw, 16) === new TextEncoder().encode(payload).length;
+  }
+  return false;
+}
+
+const TRIGGER_RESULT = "trigger.result";
+async function callTrigger(dev: Device, fw: FirmwareInfo, runService: ServiceRunner, mode: "arm" | "disarm"): Promise<string | null> {
+  const cfg = fw.flat;
+  if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
+  await dev.sh(`rm -f ${shq(`${FLAT_STATE_DIR}/${TRIGGER_RESULT}`)}`).catch(() => undefined);
+  await runService(`/system/bin/sh ${cfg.boot_script} ${mode} </dev/null >/dev/null 2>&1`);
+  return read(dev, TRIGGER_RESULT);
+}
+export async function armFlatTrigger(dev: Device, fw: FirmwareInfo, runService: ServiceRunner, log: (s: string) => void = () => {}): Promise<void> {
+  const res = await callTrigger(dev, fw, runService, "arm");
+  if (res === "ok") { log("boot trigger planted"); return; }
+  throw new Error(res?.replace(/^error:\s*/, "") || "start at power-on could not plant the boot trigger");
+}
+export async function disarmFlatTrigger(dev: Device, fw: FirmwareInfo, runService: ServiceRunner, log: (s: string) => void = () => {}): Promise<void> {
+  const res = await callTrigger(dev, fw, runService, "disarm");
+  if (res === "ok" || res === null) { log("boot trigger removed"); return; }
+  throw new Error(res.replace(/^error:\s*/, ""));
+}
+
+/** Start at power-on. Turning it on plants the /cache trigger and forgets the failed starts,
+ *  so it also ends a pause; off removes the trigger again. */
+export async function setFlatBootStart(dev: Device, fw: FirmwareInfo, on: boolean, runService: ServiceRunner, log: (s: string) => void = () => {}): Promise<void> {
   const build = on ? await builds(dev) : null;
   if (build?.installed && build.current !== build.installed)
     throw new Error("the goggles' firmware changed since the install: install again, then turn start at power-on on");
-  if (on) await shOk(dev, `rm -f ${shq(`${FLAT_STATE_DIR}/attempts`)}`);
+  if (on) {
+    await armFlatTrigger(dev, fw, runService, log);
+    await shOk(dev, `rm -f ${shq(`${FLAT_STATE_DIR}/attempts`)}`);
+  } else {
+    await disarmFlatTrigger(dev, fw, runService, log);
+  }
   await setSwitch(dev, "BOOT", on);
 }
 
 /** Forget everything the launcher keeps (an uninstall). */
 export const clearFlatBootState = (dev: Device) =>
-  dev.sh(`rm -f ${[...["BOOT", "DISABLED", "attempts", "last_boot"].map((n) => `${FLAT_STATE_DIR}/${n}`), BUILD_FILE, LAST_CRASH_FILE].map(shq).join(" ")}`);
+  dev.sh(`rm -f ${[...["BOOT", "DISABLED", "attempts", "last_boot", TRIGGER_RESULT].map((n) => `${FLAT_STATE_DIR}/${n}`), BUILD_FILE, LAST_CRASH_FILE].map(shq).join(" ")}`);
 
 export interface FlatIndexInfo {
   version: string;
@@ -200,9 +245,24 @@ export function parseFlatIndex(text: string): FlatIndexInfo | null {
   return { version, id, mods, vendor, preload };
 }
 
+async function triggerPlanted(dev: Device, cfg: FlatInstallConfig): Promise<boolean | null> {
+  const readTrigger = async (name: string) => {
+    const r = await dev.sh(`cat ${shq(`${device.paths.cache_dir}/${name}`)} 2>&1`);
+    if (r.code === 0) return { text: r.out };
+    return /permission denied|operation not permitted|not readable/i.test(r.out) ? "unreadable" : null;
+  };
+  const tag = await readTrigger(device.files.cache_tag);
+  if (tag === "unreadable") return null;
+  if (tag === null) return false;
+  const block = await readTrigger(device.files.cache_block);
+  if (block === "unreadable") return null;
+  if (block === null) return false;
+  return flatTriggerPresent(tag.text, block.text, cfg);
+}
+
 /** tgd-shaped status for the flat /vendor backend (Goggles N3) from flat.index, the health report
- *  and the gps boot-hook checksum, so the web overview/status UI works without tgd. Null when no
- *  flat install is present. */
+ *  and the /cache boot trigger files, so the web overview/status UI works without tgd. Null when
+ *  no flat install is present. */
 export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdStatus | null> {
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg) return null;
@@ -212,9 +272,6 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
   const info = parseFlatIndex(indexText);
   if (!info) return null;
   const session = await flatSessionStatus(dev);
-  let gpsPatched = false;
-  try { gpsPatched = md5Hex(await dev.pull(cfg.gps_lib)) === cfg.gps_md5_patched.toLowerCase(); }
-  catch { gpsPatched = false; }
   const disabled = await exists(dev, "DISABLED"), armed = await exists(dev, "BOOT");
   const mounts = await dev.sh("mount"), checking = session.running && await exists(dev, "launch.lock/checking");
   const tried = await read(dev, "attempts"), max = device.limits.boot_attempts_max;
@@ -226,8 +283,8 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
     dir: cfg.data_current,
     mods: info.mods,
     other_versions: [],
-    boot_start_installed: true,   // the launcher is; its hook comes when start at power-on is turned on
-    boot_trigger: gpsPatched,
+    boot_start_installed: true,
+    boot_trigger: await triggerPlanted(dev, cfg),
     armed,
     disabled,
     attempts: tried === null ? 0 : /^\d+$/.test(tried) ? Number(tried) : max,   // as the launcher reads it

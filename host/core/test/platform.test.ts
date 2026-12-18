@@ -102,7 +102,7 @@ test("firmware 01.00.0900 resolves to distinct entries on zv300 vs zv902", () =>
   assert.deepEqual(n3.scanCmdIds, []);
   assert.deepEqual(n3.selinuxState, []);
   assert.equal(n3.bootStart, true);
-  assert.match(n3.bootStartNote ?? "", /gps\.default\.so/);
+  assert.match(n3.bootStartNote ?? "", /tg_boot\.rc/);
 
   assert.equal(firmwareFromBuild("10.00.67.17", "zv902"), "01.00.1600");
   assert.equal(firmwareFromBuild("10.00.67.17", "zv300"), null);

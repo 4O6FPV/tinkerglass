@@ -29,8 +29,8 @@ export function flatVendorPath(dest: string): string {
   return name;
 }
 
-/** An existing file in an existing /vendor subdirectory (e.g. /vendor/lib64/gps.default.so):
- *  allowed for patching existing files only, never for creating new paths. */
+/** An existing file in an existing /vendor subdirectory (e.g. /vendor/lib64/libfoo.so):
+ *  allowed for existing files only, never for creating new paths. */
 export function vendorExistingPath(dest: string): string {
   if (!dest.startsWith(VENDOR) || dest.length <= VENDOR.length) throw new Error(`not a /vendor file: ${dest}`);
   const rel = dest.slice(VENDOR.length);
@@ -171,9 +171,9 @@ export async function pushVendorFiles(
   } catch (e) {
     if (failed) throw failed;
     // All files are pushed and read back verified; a failed read-only remount leaves
-    // them intact. On the N3 the gps HAL holds a write handle on the patched
-    // gps.default.so, so /vendor stays rw until the next power-cycle; warn, do not
-    // fail the install over it (the goggles boot with /vendor ro again).
+    // them intact. A file still held open by a running process can keep /vendor rw
+    // until the next power-cycle; warn, do not fail the install over it (the goggles
+    // boot with /vendor ro again).
     log(`warning: /vendor stays read-write: ${(e as Error).message}; power-cycle the goggles to mount it read-only again`);
   }
   if (failed) throw failed;

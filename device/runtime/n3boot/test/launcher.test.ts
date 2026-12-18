@@ -7,7 +7,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { n3BootScript } from "../../../../host/cli/src/build.ts";
-import { device } from "../../../../host/core/src/contract.ts";
+import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
+import { bootTriggerPayload, flatTriggerPresent } from "../../../../host/core/src/flatsession.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { linuxC } from "../../../../host/testing.ts";
 
@@ -18,10 +19,13 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const SCRIPT = n3BootScript(ROOT);
 const HEALTH_S = 2;
+const FW = firmwareInfo("01.00.0900", "zv300");
+const PAYLOAD = bootTriggerPayload(FW.flat!);
 
 /** `ui`: what the modded UI does: report healthy and stay, stay without a report, or end at once. */
 function goggles(name: string, ui: "healthy" | "silent" | "crash" | "init" | "noisy") {
   const root = join(TMP, name), bin = join(root, "bin"), state = join(root, "tg"), data = join(root, "data");
+  const cache = join(root, "cache/upgrade_test"), tag = join(cache, device.files.cache_tag), block = join(cache, device.files.cache_block);
   for (const d of [bin, state, join(data, "current"), join(data, "run")]) mkdirSync(d, { recursive: true });
   mkdirSync(join(data, "state"));
   writeFileSync(join(root, "firmware"), "1.0");
@@ -45,14 +49,19 @@ function goggles(name: string, ui: "healthy" | "silent" | "crash" | "init" | "no
   const script = join(root, "boot.sh");
   put(script, SCRIPT.replace(/^ATTEMPTS_MAX=.*$/m, "ATTEMPTS_MAX=2").replace(/^HEALTH_S=.*$/m, `HEALTH_S=${HEALTH_S}`)
     .replaceAll("HEALTH_S + 10", "HEALTH_S + 1").replace("t % 60", "t % 1").replace(/\bsleep 3\b/g, "sleep 0.1").replace(/\bsleep 0\.5\b/g, "sleep 0.05")
-    .replaceAll("/data/local/tmp/tg", state).replaceAll("/data/tinkerglass", data).replaceAll("/system/bin/dji_glasses", join(bin, "ui"))
+    .replaceAll("/data/local/tmp/tg", state).replaceAll("/data/tinkerglass", data).replaceAll("/cache/upgrade_test", cache)
+    .replaceAll("/system/bin/dji_glasses", join(bin, "ui"))
     .replaceAll("/sys/devices/platform/soc/soc:bootmode/bootmode", join(root, "bootmode")));
   // an unrelated library in LD_PRELOAD would make every program of the stand-in UI complain
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   const file = (n: string) => existsSync(join(state, n)) ? readFileSync(join(state, n), "utf8").trim() : null;
+  const read = (path: string) => existsSync(path) ? readFileSync(path, "utf8") : "";
   return {
-    state, stock, root, file, crash: () => existsSync(join(data, "state/last_crash")) ? readFileSync(join(data, "state/last_crash"), "utf8").trim() : null,
+    state, stock, root, cache, tag, block, file, read,
+    trigger: () => flatTriggerPresent(read(tag), read(block), FW.flat!),
+    crash: () => existsSync(join(data, "state/last_crash")) ? readFileSync(join(data, "state/last_crash"), "utf8").trim() : null,
     setCrash: (text: string) => writeFileSync(join(data, "state/last_crash"), text),
+    put: (path: string, text: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); },
     set: (n: string, text = "") => writeFileSync(join(state, n), text),
     run: (...args: string[]) => spawnSync("sh", [script, ...args], { env, encoding: "utf8", timeout: 30_000 }),
     start: (...args: string[]) => {
@@ -133,6 +142,7 @@ for (const ui of ["crash", "silent"] as const)
     assert.equal(g.file("attempts"), "2");
     assert.match(g.file("last_boot")!, /Z failed: boot start paused/);
     assert.ok(existsSync(g.stock));
+    assert.equal(g.trigger(), false, "the ladder pauses by removing the next boot's trigger");
     g.run();
     assert.equal(g.starts(), 2, "the third boot leaves the stock UI alone");
     assert.match(g.file("last_boot")!, /Z paused: 2 failed starts$/);
@@ -222,4 +232,85 @@ test("an unreadable count means paused", () => {
   g.set("BOOT"); g.set("attempts", "x\n");
   g.run();
   assert.equal(g.starts(), 0);
+});
+
+test("arm and disarm write and remove the /cache saved command", () => {
+  const g = goggles("trigger-armdisarm", "healthy");
+  assert.equal(g.run("arm").status, 0);
+  assert.equal(g.file("trigger.result"), "ok");
+  assert.equal(g.trigger(), true);
+  assert.equal(g.read(g.block), PAYLOAD);
+  assert.equal(g.run("disarm").status, 0);
+  assert.equal(g.trigger(), false);
+  assert.ok(!existsSync(g.block));
+});
+
+test("boot mode plants the next trigger right away, charger boots keep it, and off removes it", async () => {
+  const g = goggles("trigger-boot", "healthy");
+  g.set("BOOT");
+  const ended = g.start();
+  await until("the UI", () => g.starts() === 1);
+  assert.equal(g.trigger(), true, "planted before the UI starts");
+  g.set("stop");
+  await ended;
+  assert.equal(g.trigger(), true);
+
+  const charger = goggles("trigger-charger", "healthy");
+  charger.set("BOOT"); charger.put(join(charger.root, "bootmode"), "1\n");
+  charger.run();
+  assert.equal(charger.starts(), 0);
+  assert.equal(charger.trigger(), true, "the next normal boot still starts us");
+
+  const off = goggles("trigger-off", "healthy");
+  off.run("arm");
+  off.run();
+  assert.equal(off.starts(), 0);
+  assert.equal(off.trigger(), false, "start at power-on off removes a stale trigger");
+});
+
+test("a firmware change removes the trigger; a failed start counts and a paused one does not loop", () => {
+  const g = goggles("trigger-firmware", "healthy");
+  g.set("BOOT"); g.run("arm");
+  writeFileSync(join(g.root, "firmware"), "2.0");
+  g.run();
+  assert.equal(g.trigger(), false);
+  assert.equal(g.file("BOOT"), null);
+});
+
+test("DJI's saved command is never overwritten or removed; damaged or older ones of ours are replaced", () => {
+  const g = goggles("trigger-foreign", "crash");
+  const tag = "upgrade_tag:client_saved_cmd_size\nvalue:0x1e\n", block = "upgrade_test -t loop --count 3\n";
+  g.put(g.tag, tag); g.put(g.block, block);
+  const arm = g.run("arm");
+  assert.notEqual(arm.status, 0);
+  assert.match(g.file("trigger.result")!, /^error: DJI has a saved command pending/);
+  assert.equal(g.read(g.tag), tag);
+  assert.equal(g.read(g.block), block);
+  assert.equal(g.run("disarm").status, 0);
+  assert.equal(g.read(g.tag), tag, "disarm leaves it too");
+  assert.equal(g.read(g.block), block);
+  g.set("BOOT");
+  g.run();
+  assert.equal(g.starts(), 1, "this boot still runs; only the next one belongs to DJI");
+  assert.equal(g.read(g.tag), tag);
+  assert.equal(g.read(g.block), block);
+
+  const old = goggles("trigger-old", "healthy");
+  const oldBlock = `/system/bin/setprop ctl.loadrc ${FW.flat!.boot_rc}; /system/bin/sleep 2; /system/bin/setprop dji.tinkerglass.boot 1; : upgrade_test`;
+  old.put(old.block, oldBlock);
+  old.put(old.tag, `upgrade_tag:client_saved_cmd_size\nvalue:0x${oldBlock.length.toString(16)}\n`);
+  assert.equal(old.run("arm").status, 0);
+  assert.equal(old.trigger(), true);
+  assert.equal(old.read(old.block), PAYLOAD, "the current payload replaced the older one");
+
+  const cut = goggles("trigger-cut", "healthy");
+  cut.put(cut.tag, "upgrade_tag:someone_else\nvalue:1\nupgrade_tag:client_saved_cmd_size");
+  assert.equal(cut.run("arm").status, 0);
+  assert.equal(cut.trigger(), true);
+  assert.equal(cut.read(cut.tag).match(/upgrade_tag:client_saved_cmd_size/g)?.length, 1);
+  assert.match(cut.read(cut.tag), /^upgrade_tag:someone_else\nvalue:1\nupgrade_tag:client_saved_cmd_size\nvalue:0x[0-9a-f]+\n$/);
+  cut.put(cut.tag, "");
+  cut.put(cut.block, "short");
+  assert.equal(cut.run("arm").status, 0);
+  assert.equal(cut.trigger(), true, "a damaged block is replaced");
 });

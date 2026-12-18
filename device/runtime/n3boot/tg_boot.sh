@@ -3,7 +3,12 @@
 # /data/tinkerglass/current/flat.index, stops the stock UI and starts dji_glasses with the flat
 # /vendor preloads. If the modded UI dies and nothing replaced it, the stock UI is started again.
 #   tg_boot.sh start   a host starts the mods (host/core/src/flatsession.ts)
-#   tg_boot.sh         the boot hook, /vendor/b.so, once per boot: only when start at power-on is on
+#   tg_boot.sh         the boot hook, started by the rc service /vendor/tg_boot.rc through
+#                      /vendor/tg_bootstrap.so once per boot: only when start at power-on is on
+#   tg_boot.sh arm     plant the /cache/upgrade_test saved command for the next boot
+#   tg_boot.sh disarm  remove it again (a saved command that is not ours is left alone)
+# The trigger is the same pair of files tgd plants on the Goggles 3: the stock upgrade_test
+# reader consumes them on every boot, so boot mode plants the next pair before any early exit.
 # State in $S, written by the hosts and here:
 #   BOOT       start at power-on is on          DISABLED   the kill switch: no start at all
 #   attempts   boot starts in a row that did not run HEALTH_S seconds without trouble; at
@@ -23,22 +28,174 @@ BUILD="@build_id@"
 LOG_MAX=65536       # /data is flash: neither log grows beyond this
 ATTEMPTS_MAX=@boot_attempts_max@
 HEALTH_S=@health_check_s@
+CACHE=@cache_dir@
+TAG=$CACHE/@cache_tag@
+BLOCK=$CACHE/@cache_block@
+CACHE_TAG_KEY=@cache_tag_key@
+BOOT_RC=@boot_rc@
+TRIGGER_PROP=@trigger_property@
+PAYLOAD_MARKER=@payload_marker@
+PAYLOAD=@payload@
+BLOCK_MAX=@boot_block_max@
 MODE=${1:-boot}
+PATH=$PATH:/system/bin:/system/xbin:/vendor/bin
 log() { echo "[boot $(date +%T)] $1" >> $LOG 2>/dev/null; }
 put() { echo "$2" > $S/$1.tmp && sync && mv -f $S/$1.tmp $S/$1; }
 last_boot() { [ $MODE = boot ] && put last_boot "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1"; log "$1"; }
 size() { n=$(wc -c 2>/dev/null < $1); echo ${n:-0}; }
+
+# Value of our tag in the stock tag file, or 1 when absent/unreadable.
+tag_value() {
+    [ -r "$TAG" ] || return 1
+    want="upgrade_tag:$CACHE_TAG_KEY"
+    nxt=0
+    while IFS= read -r tl || [ -n "$tl" ]; do
+        if [ "$nxt" = 1 ]; then
+            nxt=0
+            case "$tl" in value:*) echo "${tl#value:}"; return 0 ;; esac
+        fi
+        [ "$tl" = "$want" ] && nxt=1
+    done < "$TAG"
+    return 1
+}
+hexval() {
+    hv_in=$1
+    case "$hv_in" in 0x*|0X*) hv_in=${hv_in#0x}; hv_in=${hv_in#0X} ;; esac
+    [ -n "$hv_in" ] || return 1
+    hv_acc=0
+    while [ -n "$hv_in" ]; do
+        hv_ch=${hv_in%"${hv_in#?}"}; hv_in=${hv_in#?}
+        case "$hv_ch" in
+            [0-9]) hv_d=$hv_ch ;;
+            a|A) hv_d=10 ;; b|B) hv_d=11 ;; c|C) hv_d=12 ;; d|D) hv_d=13 ;; e|E) hv_d=14 ;; f|F) hv_d=15 ;;
+            *) return 1 ;;
+        esac
+        hv_acc=$((hv_acc * 16 + hv_d))
+    done
+    echo "$hv_acc"
+}
+trigger_present() {
+    [ -f "$BLOCK" ] && [ -r "$BLOCK" ] && [ -r "$TAG" ] || return 1
+    [ "$(size "$BLOCK")" = "${#PAYLOAD}" ] || return 1
+    [ "$(cat "$BLOCK" 2>/dev/null)" = "$PAYLOAD" ] || return 1
+    tv=$(tag_value) || return 1
+    hv=$(hexval "$tv") || return 1
+    [ "$hv" = "${#PAYLOAD}" ]
+}
+# A saved command that the stock reader would run on the next boot and that is not ours
+# (or an older one of ours naming our rc/property); never overwritten or removed.
+trigger_foreign() {
+    [ -e "$BLOCK" ] || return 1
+    [ -f "$BLOCK" ] || return 0
+    if [ -r "$BLOCK" ] && [ "$(cat "$BLOCK" 2>/dev/null)" = "$PAYLOAD" ]; then return 1; fi
+    if [ -e "$TAG" ] && [ ! -r "$TAG" ]; then return 0; fi
+    tv=$(tag_value) || return 1
+    hv=$(hexval "$tv") || return 1
+    [ "$hv" -gt 0 ] && [ "$hv" -lt "$BLOCK_MAX" ] || return 1
+    bsz=$(size "$BLOCK")
+    [ -n "$bsz" ] && [ "$bsz" -ge "$hv" ] || return 1
+    blkhead=$(head -c "$hv" "$BLOCK" 2>/dev/null)
+    case "$blkhead" in *"$PAYLOAD_MARKER"*) ;; *) return 1 ;; esac
+    case "$blkhead" in *"$BOOT_RC"*|*"$TRIGGER_PROP"*) return 1 ;; esac
+    return 0
+}
+trigger_plant() {
+    TRIGGER_ERR=""
+    case "$PAYLOAD" in *'
+'*) TRIGGER_ERR="boot payload has a newline"; return 1 ;; esac
+    ( umask 077; mkdir -p "$CACHE" ) 2>/dev/null || { TRIGGER_ERR="cannot create $CACHE"; return 1; }
+    if trigger_foreign; then
+        TRIGGER_ERR="DJI has a saved command pending in $CACHE; not planting, the next boot belongs to it (power-cycle once, then arm again)"
+        return 1
+    fi
+    if [ -e "$TAG" ] && [ ! -r "$TAG" ]; then TRIGGER_ERR="cannot read $TAG"; return 1; fi
+    tmpb="$BLOCK.tmp.$$"; tmpt="$TAG.tmp.$$"
+    if ! ( umask 077; printf '%s' "$PAYLOAD" > "$tmpb" ); then rm -f "$tmpb"; TRIGGER_ERR="cannot write $BLOCK"; return 1; fi
+    sync; if ! mv -f "$tmpb" "$BLOCK"; then rm -f "$tmpb"; TRIGGER_ERR="cannot install $BLOCK"; return 1; fi
+    if ! ( umask 077; : > "$tmpt" ); then rm -f "$tmpt"; TRIGGER_ERR="cannot write $TAG"; return 1; fi
+    if [ -f "$TAG" ]; then
+        skip=0
+        while IFS= read -r tl || [ -n "$tl" ]; do
+            if [ "$skip" = 1 ]; then
+                skip=0
+                case "$tl" in value:*) continue ;; esac
+            fi
+            if [ "$tl" = "upgrade_tag:$CACHE_TAG_KEY" ]; then skip=1; continue; fi
+            printf '%s\n' "$tl" >> "$tmpt" || { rm -f "$tmpt"; TRIGGER_ERR="cannot write $TAG"; return 1; }
+        done < "$TAG"
+    fi
+    printf 'upgrade_tag:%s\nvalue:0x%x\n' "$CACHE_TAG_KEY" "${#PAYLOAD}" >> "$tmpt" || { rm -f "$tmpt"; TRIGGER_ERR="cannot write $TAG"; return 1; }
+    chmod 600 "$tmpt" 2>/dev/null
+    sync
+    if ! mv -f "$tmpt" "$TAG"; then rm -f "$tmpt"; TRIGGER_ERR="cannot install $TAG"; return 1; fi
+    sync
+    if ! trigger_present; then
+        TRIGGER_ERR="boot trigger did not read back as written"
+        trigger_remove
+        return 1
+    fi
+    return 0
+}
+trigger_remove() {
+    if [ ! -e "$BLOCK" ] && [ ! -e "$TAG" ]; then return 0; fi
+    if trigger_foreign; then
+        log "a saved command that is not ours is pending in $CACHE; left alone"
+        return 0
+    fi
+    rc=0
+    if [ -f "$TAG" ]; then
+        if [ -r "$TAG" ]; then
+            tmpt="$TAG.tmp.$$"
+            if ( umask 077; : > "$tmpt" ); then
+                skip=0; had=0
+                while IFS= read -r tl || [ -n "$tl" ]; do
+                    if [ "$skip" = 1 ]; then
+                        skip=0
+                        case "$tl" in value:*) had=1; continue ;; esac
+                    fi
+                    if [ "$tl" = "upgrade_tag:$CACHE_TAG_KEY" ]; then skip=1; had=1; continue; fi
+                    printf '%s\n' "$tl" >> "$tmpt" || rc=1
+                done < "$TAG"
+                if [ "$had" = 1 ]; then
+                    chmod 600 "$tmpt" 2>/dev/null; sync
+                    mv -f "$tmpt" "$TAG" || rc=1
+                else rm -f "$tmpt"; fi
+            else rc=1; fi
+        else rc=1; fi
+    fi
+    if [ -e "$BLOCK" ]; then rm -f "$BLOCK" || rc=1; fi
+    sync
+    return $rc
+}
+
 mkdir -p $S 2>/dev/null
 [ ! -f $LOG ] || [ $(size $LOG) -le $LOG_MAX ] || { tail -n 200 $LOG > $LOG.tmp && mv -f $LOG.tmp $LOG; }
 log "$MODE ctx=$(cat /proc/self/attr/current 2>/dev/null)"
-[ "$(cat /sys/devices/platform/soc/soc:bootmode/bootmode 2>/dev/null)" = "1" ] && { log "charger mode, skip"; exit 0; }
-[ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
+if [ "$MODE" = arm ]; then
+    if trigger_plant; then put trigger.result ok; exit 0
+    else put trigger.result "error: $TRIGGER_ERR"; log "arm failed: $TRIGGER_ERR"; exit 1; fi
+fi
+if [ "$MODE" = disarm ]; then
+    if trigger_remove; then put trigger.result ok; exit 0
+    else put trigger.result "error: could not remove the boot trigger"; log "disarm failed"; exit 1; fi
+fi
 
 TRIED=0
 if [ $MODE = boot ]; then
-    [ -f $S/BOOT ] || { log "start at power-on is off, stay stock"; exit 0; }
+    if [ "$(cat /sys/devices/platform/soc/soc:bootmode/bootmode 2>/dev/null)" = "1" ]; then
+        if [ -f $S/BOOT ] && [ ! -f $S/DISABLED ]; then
+            trigger_plant || log "could not plant the next boot trigger: $TRIGGER_ERR"
+        else trigger_remove; fi
+        log "charger mode, skip"; exit 0
+    fi
+    if [ -f $S/DISABLED ]; then
+        [ -f $S/BOOT ] && { trigger_plant || log "could not plant the next boot trigger: $TRIGGER_ERR"; } || trigger_remove
+        log "DISABLED, stay stock"; exit 0
+    fi
+    [ -f $S/BOOT ] || { trigger_remove; log "start at power-on is off, stay stock"; exit 0; }
     if [ "$(cat $STATE/build 2>/dev/null)" != "$BUILD" ]; then
         rm -f $S/BOOT       # until a host installs on this firmware
+        trigger_remove
         last_boot "skipped: firmware build changed since install"
         exit 0
     fi
@@ -46,7 +203,8 @@ if [ $MODE = boot ]; then
         TRIED=$(cat $S/attempts 2>/dev/null)
         case "$TRIED" in ''|*[!0-9]*) TRIED=$ATTEMPTS_MAX ;; esac   # unreadable: paused, not started
     fi
-    [ "$TRIED" -lt $ATTEMPTS_MAX ] || { last_boot "paused: $TRIED failed starts"; exit 0; }
+    [ "$TRIED" -lt $ATTEMPTS_MAX ] || { trigger_remove; last_boot "paused: $TRIED failed starts"; exit 0; }
+    trigger_plant || log "could not plant the next boot trigger: $TRIGGER_ERR"
 fi
 
 # One launcher at a time. The blackbox RCE executes each command twice (DUML retransmit)
@@ -214,7 +372,9 @@ RC=$?
 log "modded UI exited rc=$RC"
 [ -n "$WHY" ] || { [ $RC -gt 128 ] && WHY="killed by signal $((RC - 128))" || WHY="exited with $RC"; }
 if [ $DONE = 0 ]; then
-    if [ $((TRIED + 1)) -ge $ATTEMPTS_MAX ]; then last_boot "failed: boot start paused after $((TRIED + 1)) failed starts"
+    if [ $((TRIED + 1)) -ge $ATTEMPTS_MAX ]; then
+        last_boot "failed: boot start paused after $((TRIED + 1)) failed starts"
+        trigger_remove
     else last_boot "failed after $t s"; fi
 fi
 rm -f $S/ui.pid

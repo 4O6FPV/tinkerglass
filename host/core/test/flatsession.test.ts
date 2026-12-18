@@ -1,15 +1,14 @@
 // Flat session control + blackbox service runner tests (fake device/link, no hardware).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firmwareInfo } from "../src/contract.ts";
-import { md5Hex } from "../src/gpshook.ts";
+import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { blackboxServiceFrame, frame } from "../src/duml.ts";
-import { flatSessionStatus, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "../src/flatsession.ts";
+import { bootTriggerPayload, flatSessionStatus, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "../src/flatsession.ts";
 import { blackboxReplyPayload, makeBlackboxServiceRunner, makeUsbBlackboxLink, parseDumlFrames } from "../src/n3service.ts";
 import { backendOf } from "../src/backend.ts";
 
-function fakeDevice() {
+function fakeDevice(fw = firmwareInfo("01.00.0900", "zv300")) {
   const files = new Map<string, string>();
   let procPids = new Set<number>();
   const commands: string[] = [];
@@ -17,8 +16,11 @@ function fakeDevice() {
     label: "fake-n3", files, pids: procPids, commands,
     async sh(cmd: string): Promise<ShellResult> {
       commands.push(cmd);
-      const cat = /^cat '([^']+)' 2>\/dev\/null$/.exec(cmd);
-      if (cat) return { out: files.get(cat[1]) ?? "", code: files.has(cat[1]) ? 0 : 1 };
+      const cat = /^cat '([^']+)' 2>(?:\/dev\/null|&1)$/.exec(cmd);
+      if (cat) {
+        if (files.has(cat[1])) return { out: files.get(cat[1])!, code: 0 };
+        return { out: cmd.endsWith("2>&1") ? "cat: No such file or directory\n" : "", code: 1 };
+      }
       const alive = /^test -d \/proc\/(\d+)$/.exec(cmd);
       if (alive) return { out: "", code: procPids.has(Number(alive[1])) ? 0 : 1 };
       const exists = /^test -e '([^']+)'$/.exec(cmd);
@@ -35,6 +37,19 @@ function fakeDevice() {
   };
   const runService = async (cmd: string) => {
     commands.push(`SVC ${cmd}`);
+    if (/tg_boot\.sh arm/.test(cmd)) {
+      const payload = bootTriggerPayload(fw.flat!);
+      files.set("/data/local/tmp/tg/trigger.result", "ok\n");
+      files.set(`${device.paths.cache_dir}/${device.files.cache_tag}`, `upgrade_tag:${device.init.cache_tag_key}\nvalue:0x${payload.length.toString(16)}\n`);
+      files.set(`${device.paths.cache_dir}/${device.files.cache_block}`, payload);
+      return;
+    }
+    if (/tg_boot\.sh disarm/.test(cmd)) {
+      files.set("/data/local/tmp/tg/trigger.result", "ok\n");
+      files.delete(`${device.paths.cache_dir}/${device.files.cache_tag}`);
+      files.delete(`${device.paths.cache_dir}/${device.files.cache_block}`);
+      return;
+    }
     if (cmd.includes("tg_boot.sh")) {
       procPids.add(42);
       files.set("/data/local/tmp/tg/launch.lock", "");
@@ -67,10 +82,12 @@ test("startFlatSession launches through dji_services, polls pid and stops via st
   await setFlatKillSwitch(dev, false);
   assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), false);
   dev.files.set("/data/local/tmp/tg/attempts", "2\n");
-  await setFlatBootStart(dev, true);
+  await setFlatBootStart(dev, fw, true, runService);
   assert.deepEqual([dev.files.has("/data/local/tmp/tg/BOOT"), dev.files.has("/data/local/tmp/tg/attempts")], [true, false], "turning it on ends a pause");
-  await setFlatBootStart(dev, false);
+  assert.equal(dev.files.get(`${device.paths.cache_dir}/${device.files.cache_block}`), bootTriggerPayload(fw.flat!));
+  await setFlatBootStart(dev, fw, false, runService);
   assert.equal(dev.files.has("/data/local/tmp/tg/BOOT"), false);
+  assert.equal(dev.files.has(`${device.paths.cache_dir}/${device.files.cache_block}`), false);
 });
 
 test("a start waits for the last launcher to end; one that ended with the power is not waited for", async () => {
@@ -202,13 +219,14 @@ test("flat boot/session control functions use the flat backend", async () => {
   assert.equal(r.ok, true);
   const o = { log: () => {}, service }, has = (n: string) => dev.files.has(`/data/local/tmp/tg/${n}`);
   await assert.rejects(backend.setBootStart(dev, true, o), /not installed/);
-  // installed, with the hook already in DJI's library
-  dev.pull = async (path) => new TextEncoder().encode(path.endsWith("flat.index") ? "tinkerglass-flat 1\nversion 1\nid 1\n" : "patched");
-  dev.firmware = { ...fw, flat: { ...fw.flat!, gps_md5_patched: md5Hex(new TextEncoder().encode("patched")) } };
+  // installed: start at power-on arms the /cache trigger through the service channel
+  dev.pull = async (path) => new TextEncoder().encode(path.endsWith("flat.index") ? "tinkerglass-flat 1\nversion 1\nid 1\n" : "payload");
   assert.deepEqual(await backend.setBootStart(dev, true, o), { ok: true, boot: "armed" });
   assert.deepEqual([has("BOOT"), has("DISABLED")], [true, false]);
+  assert.ok(dev.files.has(`${device.paths.cache_dir}/${device.files.cache_block}`));
   assert.deepEqual(await backend.setBootMode(dev, "off", o), { ok: true, boot: "off" });
   assert.deepEqual([has("BOOT"), has("DISABLED")], [false, false], "off is not the kill switch: a host can still start the mods");
+  assert.ok(!dev.files.has(`${device.paths.cache_dir}/${device.files.cache_block}`));
   await backend.setBootMode(dev, "never", o);
   assert.equal(has("DISABLED"), true);
   assert.deepEqual(await backend.setBootMode(dev, "on", o), { ok: true, boot: "armed" });
@@ -216,7 +234,7 @@ test("flat boot/session control functions use the flat backend", async () => {
   const safe = await backend.setSafeMode(dev, true);
   assert.equal(safe.ok, true);
   assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), true);
-  assert.deepEqual([opened, closed], [1, 1], "the service channel is open for the start only");
+  assert.deepEqual([opened, closed], [4, 4], "the service channel is opened for each start/arm/disarm");
   await assert.rejects(backend.start(dev, { log: () => {} }), /needs the goggles' dji_services channel/);
 });
 

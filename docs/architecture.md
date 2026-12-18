@@ -83,8 +83,9 @@ policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/loc
 ### Two layouts, two backends
 
 The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, where that tree
-cannot be created: its libraries, programs and launcher are flat `/vendor/tg_*` files, written
-through `dji_services`, and the rest is in `/data/tinkerglass/current` with `flat.index` as its index.
+cannot be created: its libraries, programs, boot rc, boot starter and launcher are flat `/vendor/tg_*`
+files, written through `dji_services`, and the rest is in `/data/tinkerglass/current` with `flat.index`
+as its index.
 
 The host has a backend for each, with the same operations (status, installed mods, install,
 uninstall, start, reload, stop, start at power-on, settings): the versioned one is
@@ -98,8 +99,8 @@ There is one set of files on the N3, replaced in place ([flatinstall.ts](../host
 `flat.index` is removed first and written last: without it the launcher leaves the stock menu alone and
 nothing counts as installed, so an install cut short never runs a mix. The host reads the old version
 before it replaces it and writes it back when the new one does not start. Files of earlier versions and
-dropped mods go once the new version runs. An uninstall puts DJI's `gps.default.so` back before it
-removes the file that library was made to load.
+dropped mods go once the new version runs. An uninstall removes the `/cache` boot trigger first, then
+our flat `/vendor` files and `/data/tinkerglass/current`; DJI's files are left untouched.
 
 ## Processes and SELinux domains
 
@@ -800,3 +801,10 @@ the start goes through DJI's saved-command hook: `tgd` plants one fixed command 
 `/vendor/tinkerglass/boot.rc` (`ctl.loadrc`) and sets the property that starts `tgd boot` in the
 stock UI's domain. Every failure ends in the stock UI. Details, gates and the recovery ladder:
 [safety.md](safety.md). Without boot start, sessions start from the host (the ADB shell).
+
+The N3 uses the same saved-command files with `/vendor/tg_boot.rc`: its `tinkerglass_boot` service
+starts the stock `dji_glasses` binary with `/vendor/tg_bootstrap.so` preloaded in `dji_services`;
+the starter replaces the process with `/system/bin/sh /vendor/tg_boot.sh boot`, which is the N3
+launcher. The trigger is planted and removed by the launcher's `arm`/`disarm` modes
+through `dji_services`; boot mode plants the next boot's pair before any early exit. DJI's
+`gps.default.so` stays untouched.

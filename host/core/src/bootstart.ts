@@ -7,7 +7,8 @@ import type { TgdStatus } from "./tgd.ts";
 
 const count = (n: number) => ["no", "one", "two", "three", "four"][n] ?? String(n);
 
-/** Whose rules: tgd's, or the N3 launcher's, which has no BACK bypass and no trigger in /cache. */
+/** Whose rules: tgd's, or the N3 launcher's, which has no BACK bypass; both use the /cache
+ *  trigger files. */
 export type BootRules = "tgd" | "launcher";
 
 /** The rules, in plain words. `again` names how to switch it on again ("here", "./tg boot on"). */
@@ -28,7 +29,7 @@ export function bootStartNote(again = "here", rules: BootRules = "tgd") {
       items: [
         `${count(device.limits.boot_attempts_max)} starts in a row failed to run ${device.limits.health_check_s} s without trouble (a crash, a hang, or a power cut or switch-off in that time)`,
         "DJI updated the goggles' firmware",
-        ...(tgd ? ["DJI cleared the goggles' cache"] : []),
+        "DJI cleared the goggles' cache",
       ],
     },
   };
@@ -68,7 +69,7 @@ export function bootStartPause(s: TgdStatus | null): string | null {
   if (failedStarts(s) >= s.attempts_max)
     return `${count(failedStarts(s))} starts in a row didn't run ${device.limits.health_check_s} s without trouble`;
   if (s.build.installed && s.build.current !== s.build.installed) return "the goggles' firmware changed since the install";
-  if (s.boot_trigger === false) return "the boot hook is missing (DJI cleared the cache or updated the goggles)";
+  if (s.boot_trigger === false) return "the boot trigger is missing (DJI cleared the cache or updated the goggles)";
   return null;
 }
 
