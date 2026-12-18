@@ -182,20 +182,20 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
       log(`no ${BOOT_ADB_FILE} yet: provisioning it over dji_services…`);
       await provisionBootAdb(makeBlackboxServiceRunner(n3, link, probeOpts), { exists: present, log });
     }
-    // One shot at the allowed command is not enough: a freshly booted exporter is
-    // often busy and drops it, and the caller (CLI and web) polls for ADB to come up
-    // anyway. Exchange with retries instead of watching for the USB to go away, and
-    // take a transfer failing mid-exchange as the switch happening, not as an error.
+    // One shot at the allowed command, no resend: each execution re-runs the USB
+    // switch, and two overlapping runs can leave the gadget half-reconfigured. A
+    // reply (00/e8) confirms it ran; no reply at all is fine too — the callers
+    // (CLI and web) wait for the goggles to come back in ADB mode anyway.
     log(`enabling ADB (N3 blackbox 0x${n3.cmd_set.toString(16)}/0x${n3.cmd_id.toString(16)})…`);
-    let st: number | null = null;
+    let st: number | null;
     try {
-      st = await blackboxStatusExchange(n3, link, n3.adb_command, { timeoutMs: 8000, retries: 3, busyDelayMs: 400 });
-    } catch {
-      st = 0x00;   // the link died mid-command: the goggles re-enumerated under us
+      st = await blackboxStatusExchange(n3, link, n3.adb_command, { timeoutMs: 12000, retries: 0 });
+    } catch (e) {
+      throw new Error(`could not send the N3 ADB command over USB: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (st === null || st === 0xd7) throw new Error("the dji_blackbox channel stayed busy; try again in a few seconds");
-    if (st !== 0x00 && st !== 0xe8) throw new Error(`the N3 ADB command was refused (status 0x${st.toString(16)})`);
-    log(`boot-adb.sh ran (status 0x${st.toString(16)}); the goggles switch USB within a few seconds`);
+    if (st === 0xd7) throw new Error("the dji_blackbox exporter was busy; wait a few seconds and try again");
+    if (st === null) log("no reply from the command; the goggles may still be switching USB — the next step waits for them in ADB mode");
+    else log(`boot-adb.sh ran (status 0x${st.toString(16)}); the goggles switch USB within a few seconds`);
     cmdId = n3.cmd_id;
   } else {
     if (fw.adbCmdId === null) {
