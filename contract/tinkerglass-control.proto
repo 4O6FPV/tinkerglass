@@ -17,6 +17,10 @@
 // replies are new oneof members (a server answers a request it does not know with
 // CODE_UNKNOWN_REQUEST). `protocol` changes only for an incompatible change of meaning.
 // Copies of this file live in other programs (eyepiece-pc's contract/); change it here first.
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later OR MIT
+// This file, and code generated from it, may also be used under the MIT license
+// (contract/LICENSE-MIT), so a client under another license can speak the protocol.
 syntax = "proto3";
 
 package tinkerglass.control.v1;
