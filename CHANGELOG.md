@@ -6,6 +6,17 @@ Newest first.
 
 ## Unreleased
 
+### Goggles N3
+
+- Goggles N3 (`zv300`, firmware `01.00.0900`) core support on the enforcing flat backend: executables
+  are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives in
+  `/data/tinkerglass/current`, and boot start patches the unit's own `gps.default.so` with a
+  `DT_NEEDED` entry for `/vendor/b.so`, gated on the firmware md5. Install, uninstall, status, session
+  start/stop and the CLI and web runner paths use this backend; the Goggles 3 path is unchanged.
+- Root ADB on Goggles N3 through the `dji_blackbox` DUML command.
+- Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
+  platform, and mod image units may set `cflags` and `ldflags`.
+
 ### Fixed
 
 - `core.menu`: menu icons copy the stock bitmap's frame count, so an entry's icon stays visible when its
