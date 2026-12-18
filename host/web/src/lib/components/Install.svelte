@@ -10,6 +10,7 @@
   import { targetPlatform } from "#core/contract.ts";
   import { IS_DEV, PREVIEW_PR, SOURCE } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";
+  import InstallSpace from "./InstallSpace.svelte";
   import MarketplaceInstall from "./MarketplaceInstall.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
 
@@ -46,7 +47,8 @@
   function toggle(id: string, on: boolean) {
     chosen = on ? [...new Set([...chosen, id])] : chosen.filter((x) => x !== id);
   }
-  const go = (ram: boolean) => app.install([...new Set([...chosen, ...required.keys()])], { ram });
+  const selection = $derived([...new Set([...chosen, ...required.keys()])]);
+  const go = (ram: boolean) => app.install(selection, { ram });
 </script>
 
 {#if localModIds.length || app.status?.mods?.some((mod) => mod.kind !== "core") ||
@@ -130,6 +132,8 @@
         {hidden === 1 ? "is" : "are"} installed with the rest.
       </p>
     {/if}
+
+    <InstallSpace mods={selection} />
 
     <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
     {#if !app.legacy?.running}

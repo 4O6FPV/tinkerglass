@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatKb, parseDf, parseMeminfo, parseSystemInfo, sdCard } from "../src/sysinfo.ts";
+import { storageEstimate, storagePurpose, formatKb, parseDf, parseMeminfo, parseSystemInfo, sdCard } from "../src/sysinfo.ts";
 
 const MEMINFO = `MemTotal:        3912664 kB
 MemFree:          212480 kB
@@ -64,4 +64,23 @@ test("sizes read short", () => {
   assert.equal(formatKb(340 * 1024), "340 MB");
   assert.equal(formatKb(3912664), "3.7 GB");
   assert.equal(formatKb(120 * 1024 * 1024), "120 GB");
+});
+
+test("estimates use available blocks on the exact mount and round partial KB up", () => {
+  const vendor = { device: "v", mount: "/vendor", totalKb: 100, usedKb: 1, freeKb: 2 };
+  const unrelated = { ...vendor, mount: "/data/media", freeKb: 500 };
+  assert.deepEqual(storageEstimate({ vendor: 2049, data: 1 }, [vendor, unrelated]), [
+    { mount: "/vendor", sizeKb: 3, freeKb: 2, exceedsFree: true },
+    { mount: "/data", sizeKb: 1, freeKb: undefined, exceedsFree: false },
+  ]);
+  assert.deepEqual(storageEstimate({ vendor: 2048, data: 0 }, [vendor]), [
+    { mount: "/vendor", sizeKb: 2, freeKb: 2, exceedsFree: false },
+  ]);
+  assert.equal(storageEstimate({ vendor: 0, data: 1 }, [{ ...vendor, mount: "/data", freeKb: 0 }])[0].exceedsFree, true);
+});
+
+test("partition descriptions distinguish app data from binaries and omit unknown mounts", () => {
+  assert.match(storagePurpose("/data"), /settings/);
+  assert.match(storagePurpose("/vendor"), /binaries/);
+  assert.equal(storagePurpose("/other"), "");
 });

@@ -95,6 +95,27 @@ export async function readSystemInfo(dev: Device): Promise<SystemInfo> {
   return parseSystemInfo((await dev.sh(READ)).out);
 }
 
+/** Show a mount's purpose without guessing what an unfamiliar volume contains. */
+export function storagePurpose(mount: string): string {
+  switch (mount) {
+    case "/data": return "App data, settings, logs and temporary uploads";
+    case "/vendor": return "Device software and installed mod binaries";
+    case "/system": return "Android system files";
+    case "/cache": return "System cache and update files";
+    case "/blackbox": return "Device diagnostics";
+    default: return "";
+  }
+}
+
+export function storageEstimate(bytes: { vendor: number; data: number }, disks: Disk[]) {
+  return (["vendor", "data"] as const).filter((key) => bytes[key] > 0).map((key) => {
+    const mount = "/" + key;
+    const freeKb = disks.find((d) => d.mount === mount)?.freeKb;
+    const sizeKb = Math.ceil(bytes[key] / 1024);
+    return { mount, sizeKb, freeKb, exceedsFree: freeKb !== undefined && sizeKb > freeKb };
+  });
+}
+
 /** "1.2 GB", "340 MB" from kilobytes */
 export function formatKb(kb: number): string {
   const mb = kb / 1024;

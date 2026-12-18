@@ -12,7 +12,7 @@ import { flatBackend } from "./flatbackend.ts";
 import { enterUsbMode, getConfig, install, maybeEnterUsbMode, reloadSession, setBootMode, setBootStart, setConfig, setSafeMode, startSession, uninstall,
   type BootMode, type ConfigResult, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
 import { readInstalledMods, type InstalledMods } from "./mod/installed.ts";
-import type { Selection } from "./plan.ts";
+import type { Plan, Selection } from "./plan.ts";
 import { log, status, tgd, type TgdResult, type TgdStatus } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
@@ -37,6 +37,8 @@ export interface Backend {
     /** the tinkerglass USB mode (control link, video) */
     readonly usbMode: boolean;
   };
+  /** Payload bytes by destination for a permanent install, including the generated index. */
+  installBytes(plan: Plan, fw: FirmwareInfo): Promise<{ vendor: number; data: number }>;
   /** when start at power-on skips a boot or turns itself off */
   readonly bootRules: BootRules;
   /** null when tinkerglass is not installed */
@@ -63,6 +65,10 @@ export interface Backend {
 const versionedBackend: Backend = {
   can: { ramInstall: true, usbMode: true },
   bootRules: "tgd",
+  async installBytes(plan) {
+    const index = new TextEncoder().encode(plan.index).length;
+    return { vendor: plan.files.reduce((sum, f) => sum + f.data.length, index), data: 0 };
+  },
   status,
   installedMods: readInstalledMods,
   log,

@@ -17,6 +17,7 @@
   import ModCatalog from "./ModCatalog.svelte";
   import ErrorNote from "./ErrorNote.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
+  import InstallSpace from "./InstallSpace.svelte";
   import ModReview from "./ModReview.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
@@ -335,6 +336,7 @@
           Review the retained mods before installing.
         </p>
       {/if}
+      {#if !preview.localBuild}<InstallSpace plan={preview.prepared.plan} />{/if}
       <ModReview
         prepared={preview.prepared}
         localIds={selectedLocal}

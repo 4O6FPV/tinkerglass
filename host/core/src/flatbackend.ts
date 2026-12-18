@@ -4,7 +4,7 @@
 import type { Backend, BootOpts, HostOpts } from "./backend.ts";
 import { device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { shq, shOk, type Device } from "./device.ts";
-import { flatBinName } from "./flat.ts";
+import { flatBinName, makeFlatPlan } from "./flat.ts";
 import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { FLAT_STATE_DIR, clearFlatBootState, flatTgdStatus, refuseKilled, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "./flatsession.ts";
 import { readInstalledModsFrom } from "./mod/installed.ts";
@@ -66,6 +66,12 @@ const setSafeMode: Backend["setSafeMode"] = async (dev, on) => {
 export const flatBackend: Backend = {
   can: { ramInstall: false, usbMode: false },
   bootRules: "launcher",
+  async installBytes(plan, fw) {
+    const flat = await makeFlatPlan(plan, fw);
+    const bytes = { vendor: 0, data: 0 };
+    for (const f of flat.files) bytes[f.kind] += f.data.length;
+    return bytes;
+  },
 
   status: (dev) => flatTgdStatus(dev, layout(dev).fw),
   installedMods: (dev) => readInstalledModsFrom(() => flatBackend.status(dev),
