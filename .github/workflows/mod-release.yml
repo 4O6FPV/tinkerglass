@@ -91,6 +91,13 @@ jobs:
         env:
           MOD_PROXY: ${{ inputs.mod-proxy }}
         run: |
-          curl -sS --fail-with-body --max-time 30 --retry 3 --retry-all-errors -X POST \
-            -w '\nmod proxy: HTTP %{http_code}\n' \
-            "${MOD_PROXY%/}/repos/github.com/$GITHUB_REPOSITORY/-/releases/$GITHUB_REF_NAME"
+          body=$(mktemp)
+          rc=0
+          code=$(curl -sS --fail-with-body --max-time 30 --retry 3 --retry-all-errors -X POST \
+            -o "$body" -w '%{http_code}' \
+            "${MOD_PROXY%/}/repos/github.com/$GITHUB_REPOSITORY/-/releases/$GITHUB_REF_NAME") || rc=$?
+          cat "$body"
+          printf '\nmod proxy: HTTP %s\n' "$code"
+          rm -f "$body"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          case "$code" in 2??) ;; *) exit 1 ;; esac
