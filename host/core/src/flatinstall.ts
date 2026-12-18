@@ -9,7 +9,7 @@ import { BUILD_ID_SH, device, type FirmwareInfo, type FlatInstallConfig } from "
 import { shOk, shq, type Device } from "./device.ts";
 import { flatIndexFiles, makeFlatPlan, type FlatPlan } from "./flat.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
-import { pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
+import { validVendorMode, pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
 import { BUILD_FILE, disarmFlatTrigger, flatSessionStatus, LAST_CRASH_FILE, stopFlatSession } from "./flatsession.ts";
 
 type Log = (s: string) => void;
@@ -47,18 +47,23 @@ export async function readFlatSnapshot(dev: Device, fw: FirmwareInfo, log: Log =
   const cfg = layout(fw);
   let index: Uint8Array;
   try { index = await dev.pull(indexPath(cfg)); } catch { return null; }
+  const files: FlatFile[] = [];
   try {
-    const files: FlatFile[] = [];
     for (const f of flatIndexFiles(new TextDecoder().decode(index), cfg).all) {
       const data = await dev.pull(f.dest);
       if (await sha256Hex(data) !== f.hash) throw new Error(`${f.dest} is not the installed file`);
       files.push({ dest: f.dest, data, mode: f.mode, sha256: f.hash });
     }
-    return { index, files };
   } catch (e) {
     log(`the installed version is damaged and can't be returned to: ${e instanceof Error ? e.message : String(e)}`);
     return null;
   }
+  // Returning null permits replacement without rollback. Keep a valid legacy
+  // install intact when the writer would refuse one of its saved modes.
+  for (const f of files)
+    if (inVendor(f) && !validVendorMode(f.mode))
+      throw new Error(`cannot restore ${f.dest} with mode ${f.mode}; update cancelled`);
+  return { index, files };
 }
 
 /** The /vendor files that already are as `files` wants them, by what is really there: an install may

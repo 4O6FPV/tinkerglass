@@ -334,3 +334,18 @@ test("an install is refused before it changes anything: RAM, the kill switch, no
   await assert.rejects(install(g, "0.1.0", []), /the kill switch is on/);
   assert.equal(g.changes(), before);
 });
+
+test("an update refuses a previous vendor mode it cannot restore before stopping the UI", async () => {
+  const g = goggles({ starts: (version) => version !== "0.2.0" });
+  assert.ok((await install(g, "0.1.0", ["analog"])).ok);
+  const index = `${CURRENT}/flat.index`, path = "/vendor/tg_analog.so";
+  const saved = new TextDecoder().decode(g.dev.files.get(index)!.data);
+  assert.ok(saved.includes(`file vendor ${path} 0644 `));
+  g.put(index, saved.replace(`file vendor ${path} 0644 `, `file vendor ${path} 0750 `));
+  g.dev.files.get(path)!.mode = "0750";
+  const before = g.programs(), changes = g.changes();
+  await assert.rejects(install(g, "0.2.0", ["analog"]), /cannot restore.*tg_analog\.so.*0750/);
+  assert.equal(g.changes(), changes);
+  assert.deepEqual(g.programs(), before);
+  assert.ok(g.dev.files.has(`${STATE}/ui.pid`));
+});
