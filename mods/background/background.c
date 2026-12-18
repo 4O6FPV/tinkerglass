@@ -50,6 +50,8 @@ TG_MOD("background");
 
 /* the file the stock UI reads for the home background: per platform (contract.json) */
 #define PICTURE TG_STOCK_PICTURE
+/* the uploaded picture in the data folder: mod.json data.image.file, the same on every platform */
+#define MINE "background_disconnect.jpg"
 
 static const tg_host *H;
 static char g_dir[256], g_conf[256], g_files[256];
@@ -88,7 +90,7 @@ static int stored(const char *key) {
 /* What to show for the settings and files as they are now. */
 static int decide(void) {
     char mine[320], pic[64], en[8];
-    snprintf(mine, sizeof mine, "%s/%s", g_dir, PICTURE);
+    snprintf(mine, sizeof mine, "%s/%s", g_dir, MINE);
     int have = access(mine, R_OK) == 0;
     int hp = stored("picture") && H->cfg_get(NULL, "picture", pic, sizeof pic) >= 0;
     int he = H->cfg_get(NULL, "enabled", en, sizeof en) >= 0;
@@ -136,7 +138,7 @@ static int redirect(const char *path, char *out, size_t n) {
         int pick = current();
         if (pick == BG_STOCK) return 0;
         if (pick == BG_MINE) {
-            snprintf(out, n, "%s/%s", g_dir, PICTURE);
+            snprintf(out, n, "%s/%s", g_dir, MINE);
             return access(out, R_OK) == 0;
         }
         return preset_path(pick, out, n) == 0;
@@ -209,7 +211,7 @@ static void reload_on_ui(void *arg) {
 static long long mine_stamp(void) {
     char mine[320];
     struct stat st;
-    snprintf(mine, sizeof mine, "%s/%s", g_dir, PICTURE);
+    snprintf(mine, sizeof mine, "%s/%s", g_dir, MINE);
     if (syscall(__NR_newfstatat, AT_FDCWD, mine, &st, 0) < 0) return 0;
     return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + st.st_size;
 }
