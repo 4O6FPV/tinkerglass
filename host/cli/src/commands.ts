@@ -7,14 +7,15 @@ import { createInterface } from "node:readline/promises";
 import { readBundle, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
 import { device, devPath, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
-import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
+import { tgd, tgdOk, isHealthy, log as tgdLog, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
+import { backendOf, installedModsOf, statusOf, type ServiceChannel } from "../../core/src/backend.ts";
+import { BOOT_MODES, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
-import { readInstalledLocalMod, readInstalledMods } from "../../core/src/mod/installed.ts";
+import { readInstalledLocalMod } from "../../core/src/mod/installed.ts";
 import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../../core/src/mod/plan.ts";
 import { readLocalModRelease } from "../../core/src/mod/compose.ts";
 import { modSource, type ModSource } from "../../core/src/mod/source.ts";
@@ -25,7 +26,6 @@ import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { flatTgdStatus } from "../../core/src/flatsession.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
 import { DEV, MOD, ROOT, register, type Args, type Out } from "./registry.ts";
@@ -39,8 +39,6 @@ import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
 import { pickGoggles } from "./usbpick.ts";
 import { DUML_PORTS } from "../../core/src/duml.ts";
-import { stopFlatSession } from "../../core/src/flatsession.ts";
-import type { ServiceRunner } from "../../core/src/vendorpush.ts";
 
 /** `--serial S` (with a space) parses as a bare flag and a positional: refused, or the command would act on
  *  whichever goggles are connected */
@@ -90,7 +88,7 @@ async function loadBundle(a: Args, out: Out, includeLocalMods: boolean, namedLoc
 /** tgd's check does not require frames (with the screens off the UI may draw nothing), but a
  *  healthy session that drew none is worth a word: a leftover app may hold the display. */
 async function framesNote(dev: Device, out: Out): Promise<void> {
-  const r = sessionView(await status(dev).catch(() => null)).report;
+  const r = sessionView(await statusOf(dev).catch(() => null)).report;
   if (r && r.frames === 0)
     out(`warning: the UI drew no frames in its first ${r.t} s (screens off? something else holding the display? ./tg logs --all)`);
 }
@@ -122,8 +120,7 @@ register("status", {
   usage: "tg status [--serial=S]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    const fw = deviceFirmware(dev);
-    const s = fw.installLayout === "vendor_flat" ? await flatTgdStatus(dev, fw) : await status(dev);
+    const s = await statusOf(dev);
     out(describe(s), { ok: true, installed: !!s, status: s, suspect: suspect(s) });
     return 0;
   },
@@ -135,7 +132,7 @@ register(`${MOD}installed`, {
   run: async (a, out) => {
     for (const flag of a.flags.keys())
       if (!["serial", "json"].includes(flag)) throw new Error(`unknown mod installed option --${flag}`);
-    const snapshot = await readInstalledMods(await connectDevice(serial(a)));
+    const snapshot = await installedModsOf(await connectDevice(serial(a)));
     const lines = snapshot?.mods.map((mod) => mod.release
       ? `${mod.id} ${mod.version} ${mod.release.identity.source} ${mod.release.identity.tag} sha256:${mod.release.identity.sha256}`
       : mod.local ? `${mod.id} ${mod.version} local ZIP sha256:${mod.local.sha256}`
@@ -187,7 +184,7 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
     const platform = await readBundle(new Uint8Array(readFileSync(file)), "local");
     const dev = await connectDevice(serial(a));
     const firmware = await deviceFirmware(dev);
-    const snapshot = await readInstalledMods(dev);
+    const snapshot = await installedModsOf(dev);
     if (snapshot?.ram && !temporary) throw new Error("end the temporary install before previewing a persistent marketplace install");
     const readExact = (source: ModSource, identity: ModReleaseIdentity) =>
       read(source, identity.tag, { sha256: identity.sha256 });
@@ -203,9 +200,9 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
       ? await planMarketplaceUpdates(platform, snapshot, remove, firmware.version, readExact, readLatest, readLocal, firmware.platform)
       : await planMarketplace(platform, snapshot, sources, remove, firmware.version, readExact, readLatest, local, readLocal, firmware.platform);
     if (temporary && !fitsRamInstall(prepared.plan)) throw new Error("install exceeds RAM size limit");
-    if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+    if (JSON.stringify(snapshot) !== JSON.stringify(await installedModsOf(dev)))
       throw new Error("installed set changed while preparing the preview");
-    const bootStart = !!(await status(dev))?.armed;
+    const bootStart = !!(await statusOf(dev))?.armed;
     const confirm = await sha256Hex(new TextEncoder().encode(JSON.stringify({
       snapshot, index: prepared.plan.index, changes: prepared.changes, firmware: firmware.version, bootStart, temporary,
     })));
@@ -239,26 +236,22 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
           return 1;
         }
       } else if (!a.json) out(lines.join("\n"));
-      if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
+      if (JSON.stringify(snapshot) !== JSON.stringify(await installedModsOf(dev)))
         throw new Error("installed set changed before installation");
-      const flat = await openFlatRunner(firmware, progress(a, out), serial(a));
-      let result;
-      try {
-        result = await install(dev, prepared.bundle, {
-          mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
-          bootStart: bootStart && !temporary,
-        }, {
-          firmware, target: temporary ? "ram" : "vendor", log: progress(a, out), client: `tg marketplace ${platform.meta.version}`,
-          runService: flat.runService,
-          preflight: async () => {
-            if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
-              throw new Error("installed set changed before installation");
-            if (!!(await status(dev))?.armed !== bootStart)
-              throw new Error("boot start changed before installation");
-          },
-          ...(temporary || firmware.installLayout === "vendor_flat" ? {} : { usbSwitch: { reconnect: () => connectDevice(serial(a)) } }),
-        });
-      } finally { await flat.close(); }
+      const result = await backendOf(firmware).install(dev, prepared.bundle, {
+        mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
+        bootStart: bootStart && !temporary,
+      }, {
+        firmware, target: temporary ? "ram" : "vendor", log: progress(a, out), client: `tg marketplace ${platform.meta.version}`,
+        service: serviceChannel(a, out, firmware),
+        preflight: async () => {
+          if (JSON.stringify(snapshot) !== JSON.stringify(await installedModsOf(dev)))
+            throw new Error("installed set changed before installation");
+          if (!!(await statusOf(dev))?.armed !== bootStart)
+            throw new Error("boot start changed before installation");
+        },
+        ...(temporary ? {} : { usbSwitch: { reconnect: () => connectDevice(serial(a)) } }),
+      });
       out(result.ok ? `${result.plan.dir} installed and healthy` : `failed: ${result.error}${result.rolledBack ? " (rolled back)" : ""}`, {
         ok: result.ok, dir: result.plan.dir, rolledBack: result.rolledBack, error: result.error, suspect: result.suspect,
       });
@@ -347,7 +340,7 @@ register("logs", {
     const dev = await connectDevice(serial(a));
     if (a.flags.has("report")) {
       const file = flagStr(a, "report") ?? `tinkerglass-report-${Date.now()}.json`;
-      const s = await status(dev).catch(() => null);
+      const s = await statusOf(dev).catch(() => null);
       const r = await collectReport(dev, { client: "tg", firmware: deviceFirmware(dev).version, status: s });
       writeFileSync(file, JSON.stringify(r, null, 2) + "\n");
       out(`${file}: ${Object.keys(r.logs).join(", ")}`, { ok: true, file });
@@ -388,13 +381,11 @@ register("logs", {
 /** The USB mode for a command that starts or keeps a session (the same code the web app runs):
  * a session on goggles in DJI's USB mode switches them first. */
 async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
-  return maybeEnterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
+  return backendOf(dev.firmware).maybeEnterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
 }
 
-/** Open the dji_services blackbox link for the flat /vendor backend (N3 enforcing). Returns empty
- *  for versioned firmware (zv902) so callers pass undefined runService. */
-async function openFlatRunner(fw: FirmwareInfo, log: (s: string) => void, ser?: string): Promise<{ runService?: ServiceRunner; close: () => Promise<void> }> {
-  if (fw.installLayout !== "vendor_flat") return { close: async () => {} };
+/** Opens the goggles' dji_services channel over USB, for the backends that write through it. */
+const serviceChannel = (a: Args, out: Out, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
   if (!fw.n3Adb) throw new Error(`${fw.platform} has no n3_adb service channel configured`);
   let usbMod: UsbModule;
   try { usbMod = (await import("usb")) as unknown as UsbModule; }
@@ -402,11 +393,11 @@ async function openFlatRunner(fw: FirmwareInfo, log: (s: string) => void, ser?: 
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
   const { makeBlackboxServiceRunner } = await import("../../core/src/n3service.ts");
   const usb = new usbMod.WebUSB({ allowAllDevices: true });
-  const d = pickGoggles(await usb.getDevices(), ser);
-  if (!d) throw new Error("flat /vendor install needs the goggles' USB device for the dji_services service channel");
-  const h = await openBlackboxLink(usb, { pick: async () => d, log });
-  return { runService: makeBlackboxServiceRunner(fw.n3Adb, h.link), close: h.close };
-}
+  const d = pickGoggles(await usb.getDevices(), serial(a));
+  if (!d) throw new Error("the dji_services channel needs the goggles on USB");
+  const h = await openBlackboxLink(usb, { pick: async () => d, log: progress(a, out) });
+  return { run: makeBlackboxServiceRunner(fw.n3Adb, h.link), close: h.close };
+};
 
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
   const localMods = target === "ram" && !a.flags.has("bundle") && !a.flags.has("pr")
@@ -420,7 +411,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const bundle = await loadBundle(a, out, hasLocalMods, localNames.length > 0);
   const fw = deviceFirmware(dev);
   if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${fw.latest ? `; only ${fw.latest} is supported` : ` on ${fw.platform}`}`);
-  const installedSnapshot = await readInstalledMods(dev);
+  const installedSnapshot = await installedModsOf(dev);
   if (target === "vendor" && installedSnapshot?.ram)
     throw new Error("end the temporary install before installing persistently; the underlying install must be previewed");
   if ((a.flags.has("preview") || a.flags.has("confirm")) && !hasLocalMods)
@@ -441,7 +432,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
         if (!installedSnapshot) throw new Error("installed snapshot unavailable");
         return readInstalledLocalMod(installedSnapshot, mod, (path) => dev.pull(path));
       }, { sources, readLatest: (source, selection) => read(source, undefined, selection) }, fw.platform);
-    if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
+    if (JSON.stringify(installedSnapshot) !== JSON.stringify(await installedModsOf(dev)))
       throw new Error("installed set changed while preparing the preview");
     const confirmation = await sha256Hex(new TextEncoder().encode(JSON.stringify({
       snapshot: installedSnapshot, index: prepared.plan.index, changes: prepared.changes,
@@ -468,13 +459,13 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
     }
     if (flagStr(a, "confirm") !== confirmation)
       throw new Error("local temporary install needs the current confirmation; run dev push with --preview");
-    const result = await install(dev, prepared.bundle, {
+    const result = await backendOf(fw).install(dev, prepared.bundle, {
       mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
       bootStart: false,
     }, {
       firmware: fw, target: "ram", log: progress(a, out), client: `tg local ${bundle.meta.version}`,
       preflight: async () => {
-        if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
+        if (JSON.stringify(installedSnapshot) !== JSON.stringify(await installedModsOf(dev)))
           throw new Error("installed set changed before installation");
       },
     });
@@ -484,7 +475,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   }
   if (installedSnapshot?.mods.length)
     throw new Error("installed mods require mod plan and mod apply; this command would replace them without a preview");
-  const cur = await status(dev);
+  const cur = await statusOf(dev);
   const listed = flagStr(a, "mods")?.split(",").filter(Boolean);
   const pushed = a.pos.filter((p) => !p.startsWith("-"));
   const installed = (cur?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id);
@@ -497,23 +488,16 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const keep = !!cur?.armed && target === "vendor" && !a.flags.has("no-boot-start");
   if (a.flags.has("no-boot-start") && cur?.armed) out("boot start will be off after this install");
   let live: Device = dev;   // the USB switch replaces the ADB connection
-  const flat = await openFlatRunner(fw, progress(a, out), serial(a));
-  let res;
-  try {
-    res = await install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
-      firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
-      replaceNatartos: a.flags.has("replace-natartos"),
-      runService: flat.runService,
-      preflight: async () => {
-        if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
-          throw new Error("installed set changed before installation");
-      },
-      usbSwitch: target === "vendor" && fw.installLayout !== "vendor_flat"
-        ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
-    });
-  } finally {
-    await flat.close();
-  }
+  const res = await backendOf(fw).install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
+    firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
+    replaceNatartos: a.flags.has("replace-natartos"),
+    service: serviceChannel(a, out, fw),
+    preflight: async () => {
+      if (JSON.stringify(installedSnapshot) !== JSON.stringify(await installedModsOf(dev)))
+        throw new Error("installed set changed before installation");
+    },
+    usbSwitch: target === "vendor" ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
+  });
   out(res.ok
     ? `${res.plan.dir} ${target === "ram" ? "running from RAM (a reboot restores the previous state)" : "installed"} and healthy`
     : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}`,
@@ -550,10 +534,7 @@ register("uninstall", {
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
     const fw = deviceFirmware(dev);
-    const flat = await openFlatRunner(fw, progress(a, out), serial(a));
-    let left: number | null;
-    try { ({ left } = await uninstall(dev, a.flags.has("purge"), progress(a, out), flat.runService)); }
-    finally { await flat.close(); }
+    const { left } = await backendOf(fw).uninstall(dev, a.flags.has("purge"), { log: progress(a, out), service: serviceChannel(a, out, fw) });
     out(left ? `removed; ${left} old version(s) were still in use and stay on /vendor. To delete now: restart the goggles, then run tg uninstall again.` : "removed", { ok: true, left });
     return 0;
   },
@@ -567,13 +548,8 @@ register("stop", {
   usage: "tg stop",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    if (deviceFirmware(dev).installLayout === "vendor_flat") {
-      const stopped = await stopFlatSession(dev, { log: progress(a, out) });
-      out(stopped ? "done" : "not running", { ok: true, stopped });
-      return 0;
-    }
-    const r = await tgd(dev, "stop");
-    out(r.ok ? "done" : `failed: ${r.error}`, r);
+    const r = await backendOf(dev.firmware).stop(dev, progress(a, out));
+    out(!r.ok ? `failed: ${r.error}` : r.stopped === false ? "not running" : "done", r);
     return r.ok ? 0 : 1;
   },
 });
@@ -619,7 +595,7 @@ register(`${DEV}usb`, {
     const dev = await connectDevice(serial(a));
     if (arg === "switch") {
       // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
-      const d = await enterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
+      const d = await backendOf(dev.firmware).enterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
       const u = await tgdOk(d, "usb");
       out(u.active ? `in the tinkerglass USB mode (sys.usb.config ${u.config})` : "not switched (see above)", u);
       return u.active ? 0 : 1;
@@ -637,9 +613,9 @@ register("boot", {
     const mode = a.pos[0] as BootMode;
     if (!BOOT_MODES.includes(mode)) throw new Error(`usage: tg boot ${BOOT_MODES.join("|")}`);
     const dev = await connectDevice(serial(a));
-    const s = await status(dev).catch(() => null);
+    const s = await statusOf(dev).catch(() => null);
     if (mode === "on" && s?.ram) throw new Error("a temporary install is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
-    const r = await setBootMode(dev, mode);
+    const r = await backendOf(dev.firmware).setBootMode(dev, mode);
     if (mode === "on") await usbIfWanted(dev, a, out);
     out(mode === "on" ? ARMED_NOTE
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
@@ -653,12 +629,9 @@ register("start", {
   usage: "tg start [--full]",
   run: async (a, out) => {
     const dev = await usbIfWanted(await connectDevice(serial(a)), a, out);
-    const fw = deviceFirmware(dev);
-    const flat = await openFlatRunner(fw, progress(a, out), serial(a));
-    const o = { log: progress(a, out), runService: flat.runService };
-    let r;
-    try { r = a.flags.has("full") ? await startSession(dev, o) : await reloadSession(dev, o); }
-    finally { await flat.close(); }
+    const fw = deviceFirmware(dev), backend = backendOf(fw);
+    const o = { log: progress(a, out), service: serviceChannel(a, out, fw) };
+    const r = a.flags.has("full") ? await backend.start(dev, o) : await backend.reload(dev, o);
     out(r.ok ? "running and healthy"
       : r.status?.session.running ? "not healthy after 90 s; see ./tg logs" : `stopped: ${r.status?.last_crash ?? "see ./tg logs"}`,
     { ok: r.ok, status: r.status });
@@ -671,13 +644,11 @@ register("start", {
  *  checked against the installed schema); a change that is not live reloads the session. */
 async function config(a: Args, out: Out, mod: string, values: Record<string, string>) {
   const dev = await connectDevice(serial(a));
-  if (!Object.keys(values).length) return { config: await getConfig(dev, mod), reload: false };
-  const r = await setConfig(dev, mod, values);
+  const backend = backendOf(dev.firmware);
+  if (!Object.keys(values).length) return { config: await backend.getConfig(dev, mod), reload: false };
+  const r = await backend.setConfig(dev, mod, values);
   if (r.reload) {
-    const flat = await openFlatRunner(deviceFirmware(dev), progress(a, out), serial(a));
-    let s;
-    try { s = await reloadSession(dev, { log: progress(a, out), runService: flat.runService }); }
-    finally { await flat.close(); }
+    const s = await backend.reload(dev, { log: progress(a, out), service: serviceChannel(a, out, deviceFirmware(dev)) });
     if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
   }
   return r;
@@ -827,7 +798,7 @@ register("doctor", {
         add("no old natartos", !legacy.present && !legacy.leftovers, legacy.present || legacy.leftovers
           ? `natartos ${legacy.version ?? ""} ${legacy.present ? "files" : "leftovers in /data"} present${legacy.running ? ", running" : ""} (tg install --replace-natartos removes them)` : "none");
       }
-      const s = await status(dev).catch((e: Error) => { add("tinkerglass", false, e.message); return undefined; });
+      const s = await statusOf(dev).catch((e: Error) => { add("tinkerglass", false, e.message); return undefined; });
       if (s !== undefined) {
         add("tinkerglass", true, s ? `${s.version}${s.ram ? " (temporary install)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
         if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");

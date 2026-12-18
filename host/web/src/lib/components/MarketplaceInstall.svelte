@@ -359,7 +359,7 @@
                 ? "End try and install this plan"
                 : "Install this plan"}
           </button>{/if}
-        {#if app.fw?.installLayout !== "vendor_flat"}<button
+        {#if app.can.ramInstall}<button
           onclick={() => apply(true)}
           disabled={busy ||
             adding ||

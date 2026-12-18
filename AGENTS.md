@@ -24,7 +24,7 @@ Instructions for coding agents (Claude Code, Copilot, others). Human overview: [
 | [device/runtime/usbd](device/runtime/usbd) | `tg-usbd`: holds `ep0` of our USB interfaces (control 0, control 1, video) in the USB mode; init service, outlives sessions (docs/architecture.md, "USB mode") |
 | [device/core](device/core) | `core.display`, `core.menu`, `core.settings`, `core.hub` (the process that owns shared hardware: the head IMU; tests in `hub/test`) |
 | External mod repositories (any name, e.g. `tinkerglass-mod-<id>`) | one repository per mod; ID from `mod.json`: `mod.json`, C, assets, optional `web/Panel.svelte` |
-| [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, tgd client |
+| [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, tgd client; `backend.ts` picks how the connected goggles are installed and run |
 | [host/cli](host/cli) | `./tg` |
 | [host/web](host/web) | SvelteKit static site |
 | [docs](docs) | architecture, safety, mods, dev |
@@ -84,6 +84,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 | Mods in `dji_glasses` | no constructors (init in `tg_mod_init`), no blocking on UI threads, children must not inherit `LD_PRELOAD` |
 | `dji_glasses`' children inherit `LD_PRELOAD` | exported hooks must resolve the real function lazily (see `core.display`) |
 | Stopping the UI may re-enumerate USB | host code goes through `retrying()` / `reconnect()` |
+| Goggles 3 and N3 are installed and run differently | never branch on the layout or call `tgd` in a host: add the operation to `host/core/src/backend.ts`, or a flag to its `can` (`host/core/test/backend.test.ts` checks it) |
 | Device-side formats | line-based only (`index`, `menu`, `config/*.conf`); `tgd` parses no JSON |
 | SELinux enforcing after a stock boot (BACK bypass, boot start off) | `tg` and the app make it permissive when they connect over ADB, until the next reboot. Where no known `selinux_state` address matches (a newer firmware), the ADB shell reads our tree (`system_data_file`) but not `/dev/input`, other domains' `/proc` or their processes, and what needs permissive refuses (`requirePermissive`) |
 | ADB shell umask is 000 | never create directories from host code; `tgd` owns the tree (`contract/device.json` `tree`) |

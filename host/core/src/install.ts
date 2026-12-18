@@ -1,17 +1,13 @@
 // Install, update (= reinstall), "try" (RAM until reboot), uninstall.
 // The same code runs in the web app and in `tg install` / `tg dev push`.
 import type { Bundle } from "./bundle.ts";
-import { device, devPath, TGD, type FirmwareInfo } from "./contract.ts";
+import { device, devPath, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
-import { requireInstallable, requirePermissive } from "./selinux.ts";
-import { flatBinName } from "./flat.ts";
-import { installFlat, uninstallFlat } from "./flatinstall.ts";
-import type { ServiceRunner } from "./vendorpush.ts";
-import { setFlatBootDisabled, startFlatSession, stopFlatSession } from "./flatsession.ts";
+import { requirePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -47,10 +43,6 @@ export interface InstallOpts {
    *  ADB connection; `reconnect` opens a new one in the new mode, `reconnected` hands it to the
    *  caller, who keeps using it. Without this the USB mode comes with a boot start only. */
   usbSwitch?: { reconnect: () => Promise<Device>; release?: () => Promise<void>; reconnected?: (d: Device) => void };
-  /** dji_services command runner for the flat /vendor backend (N3 enforcing, firmware.installLayout vendor_flat) */
-  runService?: ServiceRunner;
-  /** start the mods after a flat install (the vendor boot launcher); resolves once started */
-  flatStart?: (dev: Device, log: (s: string) => void) => Promise<void>;
 }
 
 /** How the host runs sessions, the same in `tg` and the web app: as at boot (the stock UI's
@@ -60,8 +52,6 @@ export interface SessionOpts {
   healthTimeoutMs?: number;
   session?: (p: SessionProgress) => void;
   running?: (s: TgdStatus) => void;
-  /** dji_services command runner for the flat /vendor backend (N3) */
-  runService?: ServiceRunner;
 }
 
 export interface SessionResult {
@@ -79,32 +69,6 @@ export interface InstallResult {
   rollbackError?: string;
   /** set when the health check failed (null: no suspect); absent when a later step failed */
   suspect?: string | null;
-}
-
-/** Enforcing flat /vendor install (Goggles N3): data files as su, flat preloads via the two-domain
- *  push, gps.default.so boot hook, then the launcher start callback when given. */
-async function installVendorFlat(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
-  const { log } = opts;
-  opts.step?.("check");
-  await makePlan(bundle, { mods: sel.mods, bootStart: false }, opts.firmware.version, opts.firmware.platform);
-  if (opts.target === "ram") throw new Error("a RAM install is not supported on this firmware: it installs flat into /vendor");
-  requireInstallable(dev);
-  await opts.preflight?.();
-  if (!opts.runService) throw new Error("flat /vendor install needs the dji_services command runner (runService)");
-  opts.step?.("prepare");
-  opts.step?.("upload");
-  log("installing flat into /vendor and /data (enforcing backend)…");
-  const res = await installFlat(dev, bundle, { mods: sel.mods, bootStart: false }, opts.firmware, opts.runService, { log });
-  opts.step?.("commit");
-  opts.step?.("start");
-  if (opts.flatStart) {
-    await opts.flatStart(dev, log);
-  } else {
-    await startFlatSession(dev, opts.firmware, opts.runService, { log, timeoutMs: opts.healthTimeoutMs ?? 20000 });
-  }
-  opts.step?.("finish");
-  log("flat install finished");
-  return { ok: true, plan: res.plan, status: null, rolledBack: false };
 }
 
 async function upload(dev: Device, stage: string, plan: Plan, opts: InstallOpts): Promise<void> {
@@ -152,10 +116,6 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
  * a running one is started again here. Returns the new connection; when tgd refuses (mode off,
  * rc not loadable) the old one comes back unchanged. */
 export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
-  if (dev.firmware?.installLayout === "vendor_flat") {
-    o.log("tinkerglass USB mode is not available on the flat /vendor backend; keeping ADB");
-    return dev;
-  }
   requirePermissive(dev);
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
@@ -205,12 +165,10 @@ export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
 export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
-  if (dev.firmware?.installLayout === "vendor_flat") return dev;
   return usbSwitchWanted(await status(dev).catch(() => null)) ? enterUsbMode(dev, o) : dev;
 }
 
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
-  if (opts.firmware.installLayout === "vendor_flat") return installVendorFlat(dev, bundle, sel, opts);
   const { log } = opts;
   const ram = opts.target === "ram";
   opts.step?.("check");
@@ -375,16 +333,7 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
 const LOCAL_TMP = "/data/local/tmp";
 
 /** `left` counts versions still in use, kept on /vendor; null means unknown. */
-export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void, runService?: ServiceRunner): Promise<{ left: number | null }> {
-  if (dev.firmware?.installLayout === "vendor_flat") {
-    requireInstallable(dev);
-    if (!runService) throw new Error("flat /vendor uninstall needs the dji_services command runner");
-    log(purge ? "removing the flat /vendor files, the boot hook and data…" : "removing the flat /vendor files and the boot hook (data is kept)…");
-    const r = await uninstallFlat(dev, dev.firmware, runService, { log });
-    if (purge && dev.firmware.flat) await dev.sh(`rm -rf ${shq(dev.firmware.flat.data_current)}`);
-    log(`removed ${r.removed.length} flat file(s)${r.gpsRestored ? ", gps.default.so restored" : ""}; the stock UI is running`);
-    return { left: null };
-  }
+export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
   requirePermissive(dev);
   const args = `uninstall${purge ? " --purge" : ""}`;
   const removing = () => log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
@@ -441,22 +390,16 @@ export interface ConfigResult {
   reload: boolean;
 }
 
-/** tgd for a mod's settings. The flat layout has it in /vendor and the schema under /data. */
-function configTgd(dev: Device): string {
-  const cfg = dev.firmware?.installLayout === "vendor_flat" ? dev.firmware.flat : null;
-  return cfg ? `TG_CURRENT_DIR=${shq(cfg.data_current)} ${flatBinName(device.files.tgd, cfg)}` : TGD;
-}
-
 /** A mod's settings over ADB (`tgd config get`; the control link has GetConfig). */
 export async function getConfig(dev: Device, mod: string): Promise<Record<string, string>> {
-  return (await tgdOk(dev, `config get ${shq(mod)}`, configTgd(dev))).config as Record<string, string>;
+  return (await tgdOk(dev, `config get ${shq(mod)}`)).config as Record<string, string>;
 }
 
 /** Change some settings of a mod over ADB, through the goggles' one writer (`tgd config set`:
  *  checked against the installed schema, merged with the others, written atomically). */
 export async function setConfig(dev: Device, mod: string, values: Record<string, string>): Promise<ConfigResult> {
   const args = Object.entries(values).map(([k, v]) => shq(`${k}=${v}`)).join(" ");
-  const r = await tgdOk(dev, `config set ${shq(mod)} ${args}`, configTgd(dev));
+  const r = await tgdOk(dev, `config set ${shq(mod)} ${args}`);
   return { config: r.config as Record<string, string>, reload: !!r.reload };
 }
 
@@ -471,11 +414,6 @@ export async function writeData(dev: Device, mod: string, file: string, data: Ui
 
 /** Boot start on (plant the trigger; also re-arms after boot start paused itself) or off. */
 export async function setBootStart(dev: Device, on: boolean) {
-  if (dev.firmware?.installLayout === "vendor_flat") {
-    requireInstallable(dev);
-    await setFlatBootDisabled(dev, !on);
-    return { ok: true, boot: on ? "armed" : "off" };
-  }
   requirePermissive(dev);
   return tgdOk(dev, on ? "arm" : "disarm");
 }
@@ -483,12 +421,6 @@ export async function setBootStart(dev: Device, on: boolean) {
 /** Kill switch: on stops the session first; off plants the trigger again if armed. "on" is only
  *  our state file, so it is tried also under enforcing. */
 export async function setSafeMode(dev: Device, on: boolean) {
-  if (dev.firmware?.installLayout === "vendor_flat") {
-    requireInstallable(dev);
-    if (on) await stopFlatSession(dev, { log: () => {} });
-    await setFlatBootDisabled(dev, on);
-    return { ok: true, boot: on ? "off" : "armed" };
-  }
   if (!on) requirePermissive(dev);
   if (on) await tgd(dev, "stop");
   return tgdOk(dev, `safe ${on ? "on" : "off"}`);
@@ -505,11 +437,6 @@ export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
  * before arming (arm refuses while it is on) and puts it back if arming fails. */
 export async function setBootMode(dev: Device, mode: BootMode) {
   if (mode === "never") return setSafeMode(dev, true);
-  if (dev.firmware?.installLayout === "vendor_flat") {
-    requireInstallable(dev);
-    await setFlatBootDisabled(dev, mode !== "on");
-    return { ok: true, boot: mode === "on" ? "armed" : "off" };
-  }
   requirePermissive(dev);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
@@ -532,12 +459,6 @@ export async function setBootMode(dev: Device, mode: BootMode) {
 /** (Re)start the session as at boot: tgd in the stock UI's domain, SELinux permissive; wait for
  * health. */
 export async function startSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
-  if (dev.firmware?.installLayout === "vendor_flat") {
-    requireInstallable(dev);
-    if (!o.runService) throw new Error("starting a flat /vendor session needs the dji_services command runner");
-    const st = await startFlatSession(dev, dev.firmware, o.runService, { log: o.log, timeoutMs: o.healthTimeoutMs ?? 20000 });
-    return { ok: st.running, status: null };
-  }
   requirePermissive(dev);
   const { log } = o;
   log("starting the mods…");
@@ -551,7 +472,6 @@ export async function startSession(dev: Device, o: SessionOpts): Promise<Session
  * does: no stock UI in between, so no settle wait for it), anything else starts a session.
  * Waits for health like a start. */
 export async function reloadSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
-  if (dev.firmware?.installLayout === "vendor_flat") return startSession(dev, o);
   const s = await status(dev);
   const ui = sessionView(s).ui;
   if (!s?.session.running || !ui) return startSession(dev, o);

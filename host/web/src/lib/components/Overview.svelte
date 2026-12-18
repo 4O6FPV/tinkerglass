@@ -13,7 +13,8 @@
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
   import type { Manifest } from "#core/mod/manifest.ts";
-  import { readInstalledMods, readInstalledModsFrom, type InstalledMods } from "#core/mod/installed.ts";
+  import { installedModsOf } from "#core/backend.ts";
+  import { readInstalledModsFrom, type InstalledMods } from "#core/mod/installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
   import { IS_DEV } from "#web/site.ts";
 
@@ -34,7 +35,7 @@
       if (!bytes) throw new Error(`installed file missing: ${path}`);
       if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
       return new TextDecoder().decode(bytes);
-    }) : dev ? readInstalledMods(dev) : Promise.reject(new Error("installed metadata is unavailable"));
+    }) : dev ? installedModsOf(dev) : Promise.reject(new Error("installed metadata is unavailable"));
     read.then((snapshot) => { if (active) marketplace = snapshot; },
       (error) => { if (active) marketplaceError = error instanceof Error ? error.message : String(error); });
     return () => { active = false; };
@@ -201,7 +202,7 @@
         <span>Try runs this version until the goggles restart; the installed version comes back afterwards. A persistent update replaces the installed version{app.bootState === "on" ? " and keeps start at power-on" : ""}.</span>
         <div class="row">
           <button class="primary" onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Update permanently</button>
-          {#if app.fw?.installLayout !== "vendor_flat"}<button onclick={() => update(true)} disabled={!!app.busy}><Icon name="play" size={18} /> Try until restart</button>{/if}
+          {#if app.can.ramInstall}<button onclick={() => update(true)} disabled={!!app.busy}><Icon name="play" size={18} /> Try until restart</button>{/if}
         </div>
       {:else}
         <span>Everything is installed anew, as one piece. Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
@@ -226,7 +227,7 @@
         {#if installedMods.length}
           <button class="danger" onclick={() => downgrade(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Review downgrade</button>
         {:else}
-          {#if app.fw?.installLayout !== "vendor_flat"}<button onclick={() => downgrade(true)} disabled={!!app.busy}><Icon name="play" size={18} /> Try until restart</button>{/if}
+          {#if app.can.ramInstall}<button onclick={() => downgrade(true)} disabled={!!app.busy}><Icon name="play" size={18} /> Try until restart</button>{/if}
           <button class="danger" onclick={() => downgrade(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Downgrade permanently</button>
         {/if}
       </div>

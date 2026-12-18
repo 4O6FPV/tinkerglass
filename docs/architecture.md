@@ -80,6 +80,20 @@ data, state, log) and removes it. Libraries keep the default `/vendor` label (`v
 which `dji_services` may map and execute. Labels are set on our own files at install time; no
 policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/local/tmp`; only the host runs a copy of a leftover `tgd` there (`tinkerglass-tgd.<hex>`) to uninstall it, and every uninstall removes `/data/local/tmp/tinkerglass*` (such copies, and the `tinkerglass-dev` dir of earlier dev tools).
 
+### Two layouts, two backends
+
+The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, where that tree
+cannot be created: its libraries, programs and launcher are flat `/vendor/tg_*` files, written
+through `dji_services`, and the rest is in `/data/tinkerglass/current` with `flat.index` as its index.
+
+The host has a backend for each, with the same operations (status, installed mods, install,
+uninstall, start, reload, stop, start at power-on, settings): the versioned one is
+[install.ts](../host/core/src/install.ts) and `tgd`, the flat one
+[flatbackend.ts](../host/core/src/flatbackend.ts). [backend.ts](../host/core/src/backend.ts) picks one
+from the firmware contract. `tg` and the web app call the backend and ask what it `can` do (a RAM
+try, the USB mode); they never look at the layout, so a change for one model stays out of the
+other's code. On the N3 `tgd` only reads and writes the mods' settings, which keeps one writer for them.
+
 ## Processes and SELinux domains
 
 Nothing of ours runs inside DJI's daemons except the stock UI, `dji_glasses`, and only when `tgd`

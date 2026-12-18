@@ -5,7 +5,7 @@ import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } f
 import { device, firmwareInfo, type FirmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { installFlat, uninstallFlat } from "../src/flatinstall.ts";
-import { install, uninstall } from "../src/install.ts";
+import { backendOf } from "../src/backend.ts";
 import { md5Hex, swapGpsHook, type GpsPatchConfig } from "../src/gpshook.ts";
 import { validateManifest, type Manifest } from "../src/mod/manifest.ts";
 
@@ -166,7 +166,7 @@ test("uninstallFlat removes the flat vendor files and restores stock gps.default
   assert.ok(dev.commands.includes("mount -o remount,ro /vendor"));
 });
 
-test("install()/uninstall() route vendor_flat firmware through the flat pipeline", async () => {
+test("the flat backend installs, starts and uninstalls, with the service channel open for each", async () => {
   const bundle = await fixture();
   const stock = syntheticElf();
   const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
@@ -174,27 +174,42 @@ test("install()/uninstall() route vendor_flat firmware through the flat pipeline
   const { dev, svc } = fakeDevice(stock);
   dev.firmware = fw;
   dev.permissive = false;
-  const steps: string[] = [];
-  let started = false;
-  const res = await install(dev, bundle, { mods: ["analog"], bootStart: false }, {
-    firmware: fw, target: "vendor", log: () => {}, runService: svc,
+  // the launcher, run through the service channel, reports its session in these files
+  const sh = dev.sh.bind(dev), steps: string[] = [];
+  dev.sh = async (cmd) => {
+    const cat = /^cat '([^']+)' 2>\/dev\/null$/.exec(cmd), file = cat && dev.files.get(cat[1]);
+    return cat ? { out: file ? new TextDecoder().decode(file.data) : "", code: file ? 0 : 1 } : sh(cmd);
+  };
+  let opened = 0, closed = 0;
+  const service = async () => {
+    opened++;
+    return { close: async () => { closed++; }, run: async (cmd: string) => {
+      if (!cmd.includes("/vendor/tg_boot.sh </dev/null")) return svc(cmd);
+      dev.files.set("/data/local/tmp/tg/ui.pid", { data: enc("42\n"), mode: "0644" });
+      dev.files.set("/data/tinkerglass/run/health", { data: enc("pid=42 loaded=3 expected=3 frames=9 t=2\n"), mode: "0644" });
+    } };
+  };
+  const backend = backendOf(fw);
+  const res = await backend.install(dev, bundle, { mods: ["analog"], bootStart: false }, {
+    firmware: fw, target: "vendor", log: () => {}, service,
     step: (s) => { steps.push(s); },
-    flatStart: async () => { started = true; },
   });
   assert.equal(res.ok, true);
-  assert.equal(started, true);
+  assert.equal((await backend.status(dev))?.session.running, true);
+  assert.deepEqual([opened, closed], [1, 1]);
   assert.deepEqual(steps, ["check", "prepare", "upload", "commit", "start", "finish"]);
   assert.ok(dev.files.has("/vendor/tg_loader.so"));
   assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, patched);
 
-  await assert.rejects(() => install(dev, bundle, { mods: [], bootStart: false }, {
-    firmware: fw, target: "ram", log: () => {}, runService: svc,
+  await assert.rejects(() => backend.install(dev, bundle, { mods: [], bootStart: false }, {
+    firmware: fw, target: "ram", log: () => {}, service,
   }), /RAM install is not supported/);
-  await assert.rejects(() => install(dev, bundle, { mods: [], bootStart: false }, {
+  await assert.rejects(() => backend.install(dev, bundle, { mods: [], bootStart: false }, {
     firmware: fw, target: "vendor", log: () => {},
-  }), /needs the dji_services command runner/);
+  }), /installing needs the goggles' dji_services channel/);
 
-  const un = await uninstall(dev, true, () => {}, svc);
+  dev.files.delete("/data/local/tmp/tg/ui.pid");   // the session has ended
+  const un = await backend.uninstall(dev, true, { log: () => {}, service });
   assert.deepEqual(un, { left: null });
   assert.ok(dev.commands.some((c) => c.includes("rm -rf '/data/tinkerglass/current'")));
   assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);

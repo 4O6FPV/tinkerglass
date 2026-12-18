@@ -6,7 +6,7 @@ import type { Device, ShellResult } from "../src/device.ts";
 import { blackboxServiceFrame, frame } from "../src/duml.ts";
 import { flatSessionStatus, setFlatBootDisabled, startFlatSession, stopFlatSession } from "../src/flatsession.ts";
 import { blackboxReplyPayload, makeBlackboxServiceRunner, makeUsbBlackboxLink, parseDumlFrames } from "../src/n3service.ts";
-import { install, maybeEnterUsbMode, enterUsbMode, reloadSession, setBootMode, setBootStart, startSession, setSafeMode } from "../src/install.ts";
+import { backendOf } from "../src/backend.ts";
 
 function fakeDevice() {
   const files = new Map<string, string>();
@@ -158,39 +158,43 @@ test("makeUsbBlackboxLink keeps a slow reply (later than readMs) and does not lo
 });
 
 test("flat boot/session control functions use the flat backend", async () => {
-  const fw = firmwareInfo("01.00.0900", "zv300");
+  const fw = firmwareInfo("01.00.0900", "zv300"), backend = backendOf(fw);
   const { dev, runService } = fakeDevice();
+  let opened = 0, closed = 0;
+  const service = async () => { opened++; return { run: runService, close: async () => { closed++; } }; };
   dev.firmware = fw;
   dev.permissive = false;
-  const r = await startSession(dev, { log: () => {}, runService, healthTimeoutMs: 200 });
+  const r = await backend.start(dev, { log: () => {}, service, healthTimeoutMs: 200 });
   assert.equal(r.ok, true);
-  assert.deepEqual(await setBootStart(dev, false), { ok: true, boot: "off" });
+  assert.deepEqual(await backend.setBootStart(dev, false), { ok: true, boot: "off" });
   assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), true);
-  assert.deepEqual(await setBootStart(dev, true), { ok: true, boot: "armed" });
+  assert.deepEqual(await backend.setBootStart(dev, true), { ok: true, boot: "armed" });
   assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), false);
-  assert.deepEqual(await setBootMode(dev, "off"), { ok: true, boot: "off" });
-  assert.deepEqual(await setBootMode(dev, "on"), { ok: true, boot: "armed" });
-  const safe = await setSafeMode(dev, true);
+  assert.deepEqual(await backend.setBootMode(dev, "off"), { ok: true, boot: "off" });
+  assert.deepEqual(await backend.setBootMode(dev, "on"), { ok: true, boot: "armed" });
+  const safe = await backend.setSafeMode(dev, true);
   assert.equal(safe.ok, true);
   assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), true);
-  await assert.rejects(() => setBootMode(dev, "on"), /x/).catch(() => undefined);
+  assert.deepEqual([opened, closed], [1, 1], "the service channel is open for the start only");
+  await assert.rejects(backend.start(dev, { log: () => {} }), /needs the goggles' dji_services channel/);
 });
 
 test("enterUsbMode/maybeEnterUsbMode keep ADB on flat firmware and reloadSession restarts the flat UI", async () => {
-  const fw = firmwareInfo("01.00.0900", "zv300");
+  const fw = firmwareInfo("01.00.0900", "zv300"), backend = backendOf(fw);
   const { dev, runService } = fakeDevice();
+  const service = async () => ({ run: runService, close: async () => {} });
   dev.firmware = fw;
   dev.permissive = false;
   const logs: string[] = [];
   let reconnects = 0;
   const o = { log: (s: string) => logs.push(s), reconnect: async () => { reconnects++; return dev; }, release: async () => {} };
-  assert.equal(await enterUsbMode(dev, o), dev);
-  assert.equal(await maybeEnterUsbMode(dev, o), dev);
+  assert.equal(await backend.enterUsbMode(dev, o), dev);
+  assert.equal(await backend.maybeEnterUsbMode(dev, o), dev);
   assert.equal(reconnects, 0);
   assert.ok(logs.some((l) => l.includes("not available on the flat /vendor backend")));
   assert.equal(dev.commands.filter((c) => c.includes("tgd")).length, 0);
 
-  const r = await reloadSession(dev, { log: () => {}, runService, healthTimeoutMs: 500 });
+  const r = await backend.reload(dev, { log: () => {}, service, healthTimeoutMs: 500 });
   assert.equal(r.ok, true);
   assert.ok(dev.commands.some((c) => c.startsWith("SVC ") && c.includes("tg_boot.sh")));
 });

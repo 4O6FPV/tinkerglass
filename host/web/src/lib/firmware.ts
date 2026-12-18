@@ -2,6 +2,7 @@
 // the tested one (untested, or not known at all), however the connection came about, or one
 // whose kernel tinkerglass can't make permissive.
 import type { FirmwareInfo } from "#core/contract.ts";
+import { installsEnforcing } from "#core/selinux.ts";
 
 export interface FirmwareWarning {
   title: string;
@@ -11,7 +12,7 @@ export interface FirmwareWarning {
 export function firmwareWarning(fw: FirmwareInfo | null, connected: boolean, enforcing: string | null = null): FirmwareWarning | null {
   if (connected && enforcing) return { title: "SELinux stays enforcing", body: `${enforcing}.` };
   if (!connected || !fw || fw.status === "supported") return null;
-  const flat = fw.installLayout === "vendor_flat"
+  const flat = installsEnforcing(fw)
     ? " This firmware installs through the flat /vendor backend under SELinux enforcing (boot launcher, dji_services); it is experimental and needs the USB data channel." : "";
   return {
     title: fw.version ? `Untested firmware ${fw.version}` : "Unknown firmware",

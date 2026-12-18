@@ -4,11 +4,10 @@
 // and stopping, start at power-on and the developer tools need ADB and do not go through here.
 import { device as contract, devPath } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
-import { getConfig, setConfig } from "./install.ts";
+import { backendOf, statusOf } from "./backend.ts";
 import { Capability, FILE_CHUNK, settings, type ControlLink } from "./link.ts";
 import { parseSystemInfo, readSystemInfo, type SystemInfo } from "./sysinfo.ts";
-import { log as tgdLog, status as tgdStatus, type TgdStatus } from "./tgd.ts";
-import { flatTgdStatus } from "./flatsession.ts";
+import { log as tgdLog, type TgdStatus } from "./tgd.ts";
 
 export interface SetResult {
   /** every setting of the mod, as stored (checked against the schema, defaults filled in) */
@@ -113,12 +112,9 @@ export class AdbGoggles implements Goggles {
   readonly dev: Device;
   constructor(dev: Device) { this.dev = dev; }
 
-  status() {
-    if (this.dev.firmware?.installLayout === "vendor_flat") return flatTgdStatus(this.dev, this.dev.firmware);
-    return tgdStatus(this.dev);
-  }
-  getConfig(mod: string) { return getConfig(this.dev, mod); }
-  setConfig(mod: string, values: Record<string, string>) { return setConfig(this.dev, mod, values); }
+  status() { return statusOf(this.dev); }
+  getConfig(mod: string) { return backendOf(this.dev.firmware).getConfig(this.dev, mod); }
+  setConfig(mod: string, values: Record<string, string>) { return backendOf(this.dev.firmware).setConfig(this.dev, mod, values); }
 
   async readFile(path: string, limit?: number): Promise<Uint8Array | null> {
     if ((await this.dev.sh(`[ -e ${shq(path)} ]`)).code !== 0) return null;

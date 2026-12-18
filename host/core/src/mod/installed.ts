@@ -9,7 +9,7 @@ import { readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } 
 import type { LocalModRelease } from "./compose.ts";
 import { status, type TgdStatus } from "../tgd.ts";
 import { flatIndexFiles } from "../flat.ts";
-import { flatTgdStatus, parseFlatIndex } from "../flatsession.ts";
+import { parseFlatIndex } from "../flatsession.ts";
 import { valid } from "semver";
 
 export interface InstalledMod {
@@ -42,9 +42,7 @@ function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
 
 /** Read the indexed release identities of the current installed set. Legacy mods have no release identity. */
 export async function readInstalledMods(dev: Device): Promise<InstalledMods | null> {
-  const fw = dev.firmware?.installLayout === "vendor_flat" && dev.firmware.flat ? dev.firmware : null;
-  return readInstalledModsFrom(() => fw ? flatTgdStatus(dev, fw) : status(dev),
-    (path, limit) => shOk(dev, `head -c ${limit + 1} ${shq(path)}`), fw?.flat ?? undefined);
+  return readInstalledModsFrom(() => status(dev), (path, limit) => shOk(dev, `head -c ${limit + 1} ${shq(path)}`));
 }
 
 /** Read the same snapshot over a control link or another bounded, read-only transport. */

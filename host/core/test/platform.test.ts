@@ -4,7 +4,7 @@ import type { Bundle, BundleMod } from "../src/bundle.ts";
 import { detectPlatform, device, firmwareFromBuild, firmwareFromIncremental, firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { frame, parseHandshake } from "../src/duml.ts";
-import { install } from "../src/install.ts";
+import { backendOf } from "../src/backend.ts";
 import { supportsPlatform, validateManifest } from "../src/mod/manifest.ts";
 import { defaultSelection, resolveSelection } from "../src/plan.ts";
 import { connected, detectDevicePlatform, devmemScript, requirePermissive, stayedEnforcing } from "../src/selinux.ts";
@@ -156,7 +156,7 @@ test("schema-3 mods without a zv300 key are not offered or installable on N3", a
     pull: async () => { ops++; throw new Error("unexpected"); },
   };
   await assert.rejects(
-    install(unused, b, { mods: ["g3only"], bootStart: false }, {
+    backendOf(firmwareInfo("01.00.0900", "zv300")).install(unused, b, { mods: ["g3only"], bootStart: false }, {
       firmware: firmwareInfo("01.00.0900", "zv300"), target: "ram", log: () => {},
     }),
     /not compatible with zv300/,
