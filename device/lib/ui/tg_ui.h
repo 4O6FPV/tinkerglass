@@ -53,13 +53,22 @@ tg_ui *tg_ui_open_popup(const char *app);
  * canvas outside the rectangle is never shown, inside it starts transparent. No full-screen
  * fallback: NULL when core.display can't show it (or the rectangle is off the screen). */
 tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h);
+/* Draw only: the fonts and a transparent canvas, no screen, no buttons, no lease, no stop signal
+ * handlers. For pictures the app publishes itself, e.g. the overlay card's frames (tg_popup.h,
+ * files.overlay): tg_ui_present shows nothing and returns -1, tg_ui_key returns TG_UI_EXIT at once.
+ * Pixels are straight alpha: publish them with tg_popup_write_card(..., premultiplied = 0).
+ * NULL if the fonts are unavailable. */
+tg_ui *tg_ui_open_canvas(const char *app);
 /* Give everything back; the stock GUI shows again. */
 void tg_ui_close(tg_ui *ui);
 /* Palette must outlive ui; NULL restores the toolkit's original colors. */
 void tg_ui_set_palette(tg_ui *ui, const tg_palette *palette);
-/* Sync ui's palette from the shared palette file (<run>/ui/palette); absent
- * restores original colors, invalid files keep the last good palette.
- * Returns 1 if the active palette changed, 0 otherwise. */
+/* Style must outlive ui; NULL restores the toolkit's own shapes. */
+void tg_ui_set_style(tg_ui *ui, const tg_style *style);
+/* Sync ui's palette, and style if the file has one, from the shared palette file
+ * (<run>/ui/palette). A file without a style, or no file, restores the toolkit's shapes only
+ * where they came from a file: a style from tg_ui_set_style stays. Invalid files keep the
+ * last good ones. Returns 1 if the active palette or style changed, 0 otherwise. */
 int tg_ui_load_palette(tg_ui *ui);
 
 uint32_t *tg_ui_pixels(tg_ui *ui);                /* canvas, TG_UI_W x TG_UI_H */

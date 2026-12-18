@@ -172,13 +172,17 @@ const PALETTE_EMBER = [
   0xff22130f, 0xff311b15, 0xff2b1813, 0xff401e11,
 ];
 
-function writePalette(r: string, colors: number[]) {
+/* tg_style, in order: flags, square, bevel_light, bevel_dark, title_from, title_to, title_text,
+ * field, field_edge, check, thumb, modal. A style makes the file a version 2 one. */
+const STYLE_FIELDS = 12;
+function writePalette(r: string, colors: number[], style?: number[]) {
   const dir = join(r, "data/tinkerglass/run/ui");
   mkdirSync(dir, { recursive: true });
-  const buf = Buffer.alloc(8 + colors.length * 4);
+  const words = [...colors, ...(style ?? [])];
+  const buf = Buffer.alloc(8 + words.length * 4);
   buf.writeUInt32LE(PALETTE_MAGIC, 0);
-  buf.writeUInt32LE(PALETTE_VERSION, 4);
-  colors.forEach((c, i) => buf.writeUInt32LE(c >>> 0, 8 + i * 4));
+  buf.writeUInt32LE(style ? 2 : PALETTE_VERSION, 4);
+  words.forEach((c, i) => buf.writeUInt32LE(c >>> 0, 8 + i * 4));
   const tmp = join(dir, `palette.tmp.${process.pid}`);
   writeFileSync(tmp, buf);
   renameSync(tmp, join(dir, "palette"));
@@ -1068,6 +1072,36 @@ test("a palette with light accent ink keeps warning and error tags in their orig
   run(r, LOGS, join(dir, "f-%02d.ppm"));
   assert.ok(count(lastFrame(dir, "f-"), 700, 300, 1560, 900, [0x06, 0x23, 0x20]) > 50,
     "semantic badges keep dark, readable text instead of the palette's white accent ink");
+});
+
+test("a styled palette file changes the console's shapes; an empty style and a cut file do not", () => {
+  const frame = (colors?: number[], style?: number[]) => {
+    const r = root(), dir = mkdtempSync(join(TMP, "style-"));
+    if (colors) writePalette(r, colors, style);
+    run(r, "DOWN", join(dir, "f-%02d.ppm"));
+    return lastFrame(dir, "f-");
+  };
+  const stock = readFileSync(frame());
+  assert.ok(readFileSync(frame(PALETTE_ORIGINAL, new Array(STYLE_FIELDS).fill(0))).equals(stock),
+    "a style of zeros is the console's own look");
+  assert.deepEqual(pixels(frame(PALETTE_EMBER, new Array(STYLE_FIELDS - 1).fill(0)))(1500, 800), [0x0b, 0x13, 0x15],
+    "a style of the wrong size is an invalid file: the original colors stay");
+
+  const MAGENTA = 0xffff00ff, LIME = 0xff00ff00;
+  const bevel = frame(PALETTE_EMBER, [1, 100, LIME, 0xff000000, MAGENTA, MAGENTA, 0xffffffff, 0, 0, 0, 0, 0]);
+  assert.deepEqual(pixels(bevel)(1500, 800), [0x14, 0x0b, 0x09], "the palette of a styled file applies");
+  assert.ok(count(bevel, 700, 60, 1580, 200, [0xff, 0x00, 0xff]) > 20000, "the heading has the title band");
+  assert.ok(count(bevel, 320, 40, 1600, 1040, [0x00, 0xff, 0x00]) > 2000, "panels have the light side of a bevel");
+  const plain = frame(PALETTE_EMBER);
+  assert.equal(count(plain, 320, 40, 1600, 1040, [0x00, 0xff, 0x00]), 0);
+});
+
+test("a theme's title band stays out of a danger question", () => {
+  const MAGENTA = 0xffff00ff, BAND = [1, 100, 0xff00ff00, 0xff000000, MAGENTA, MAGENTA, 0xffffffff, 0, 0, 0, 0, 0];
+  const r = root(), dir = mkdtempSync(join(TMP, "style-danger-"));
+  writePalette(r, PALETTE_EMBER, BAND);
+  run(r, `${SYSTEM},DOWN,OK`, join(dir, "f-%02d.ppm"));   // Power off: a danger dialog
+  assert.equal(count(lastFrame(dir, "f-"), 0, 0, 1920, 1080, [0xff, 0x00, 0xff]), 0, "no band in the dialog; the scrim dims the heading's");
 });
 
 test("Custom cannot hide error alerts or detail text behind matching palette colors", () => {

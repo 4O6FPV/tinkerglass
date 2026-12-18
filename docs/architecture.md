@@ -44,7 +44,7 @@ manifests, plans an install and transfers an extracted staging tree with a line-
   run/                                  cleared on every start: health, breadcrumb, session, leases
   run/hub/                              the hub's socket and lock; imu_on (kept until a stop
                                        of the MCU attitude stream is confirmed)
-  run/ui/palette                        shared tg_palette_file for dynamic tg_ui theming
+  run/ui/palette                        shared tg_palette_file (or tg_style_file: palette and shapes) for dynamic tg_ui theming
   uploads/<uuid>/                       one install's upload, separate from older hosts' stage/
 /cache/upgrade_test/                    derived state, re-planted by every boot start:
   upgrade_info                          upgrade_tag:client_saved_cmd_size + its value

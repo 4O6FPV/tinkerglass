@@ -84,7 +84,7 @@ typedef struct {
     char key[TGC_CFG_KEY];
     char def[TGC_CFG_VALUE];
     char label[64];
-    char opts[512];                      /* enum: "a|b|c"; int: "min|max|step[|unit]" */
+    char opts[1024];                     /* enum: "a|b|c" (16 options of 60 characters); int: "min|max|step[|unit]" */
     int live;
 } tgc_cfg_field;
 

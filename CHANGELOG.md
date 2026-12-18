@@ -12,6 +12,25 @@ Newest first.
   Developer mode or a pull-request preview. Installed releases, and the alpha releases a legacy
   or locally-installed mod can migrate to (unless a compatible non-alpha release exists), stay available.
 
+### Fixed
+
+- `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
+  so the OSD of the analog and Doom mods follows the theme, not only the console.
+
+### SDK 1.4.0
+
+- `tg_style` in [tg_palette.h](device/sdk/tg_palette.h) and `tg_ui_set_style`: a theme can change the
+  shapes that `tg_ui` draws, not only its colors: squarer corners, bevelled edges, a band behind
+  headings, check boxes for switches, trackbars for sliders, and a separate color for dialogs and
+  lists (for a translucent card). A palette file of version 2 carries the style after the palette;
+  `tg_ui_load_palette` reads both versions. A style of zeros is the toolkit's own look. A file without a
+  style, or its removal, takes back only a style that came from a file, not one from `tg_ui_set_style`.
+
+### SDK 1.3.0
+
+- `tg_ui_open_canvas` in [tg_ui.h](device/lib/ui/tg_ui.h): the fonts and a canvas without the
+  screen or the buttons, e.g. for an overlay card.
+
 ### SDK 1.2.0
 
 - `cfg_get_many` on `tg_host` reads multiple config keys from one config-file revision atomically.
@@ -21,6 +40,21 @@ Newest first.
 - Restyled warning/error log rows, Home alerts, and diagnostic detail modals onto a protected dark
   surface (`#0c1416`) with a colored left stripe and high-contrast text so diagnostics stay
   legible under any theme.
+
+### core.settings 1.6.0
+
+- The Home header shows the build version first (`v0.5.0-dev-f4b441e  ·  Up 17m  ·  Data 10% used`).
+- `tg_ui`'s header status may use the space a short title leaves free, not only half the pane width,
+  so the storage text is no longer cut off.
+
+### core.settings 1.5.0
+
+- Follows the style of a version 2 palette file, as it follows the palette.
+- An `enum` setting can have 16 options (12 before); the list scrolls after 8. The control
+  protocol's schema answer and the runtime's option storage hold the longest permitted list
+  (16 options of 60 characters).
+- A danger question (reboot, power-off, permanent disable) gets no title band: its title keeps
+  the palette's text color.
 
 ### core.settings 1.4.0
 

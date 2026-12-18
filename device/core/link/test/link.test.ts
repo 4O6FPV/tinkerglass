@@ -56,6 +56,9 @@ const MENU = [
   "core.settings.app\t80\tSettings\t\t\tcore/bin/settings\t",
 ];
 
+// the most that a manifest allows: 16 options of 60 characters
+const LOOKS = Array.from({ length: 16 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"));
+
 const SETTINGS = [
   "tinkerglass-settings\t1",
   "mod\tdemo\tDemo",
@@ -67,6 +70,7 @@ const SETTINGS = [
   "string\tdemo\tname\tgoggles\tName",
   "mod\tquick\tQuick",
   "bool\tquick\ton\t1\tOn",
+  `enum\tquick\tlook\t${LOOKS[0]}\tLook\t${LOOKS.join("|")}`,
 ];
 
 function makeRoot(): Root {
@@ -322,6 +326,9 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.deepEqual(schema.fields[0].options, ["teal", "amber", "ink"]);
     assert.deepEqual([schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit], [10, 200, 10, "%"]);
     await assert.rejects(l.getSchema("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND);
+    assert.deepEqual((await l.getSchema("quick")).fields[1].options, LOOKS, "all 16 options of the longest permitted list");
+    set = await l.setConfig("quick", { look: LOOKS[15] }, false);
+    assert.equal(settings(set.values).look, LOOKS[15], "the last option is a valid choice, not replaced by the default");
     await l.close();
   });
 

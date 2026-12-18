@@ -52,6 +52,16 @@ test("schema 3 platform ranges match the firmware of that platform only", () => 
   assert.match(resolveSelection(legacy, ["legacy"], "01.00.1700").warnings.join("\n"), /was tested on firmware/);
 });
 
+test("an enum config field takes 2 to 16 options", () => {
+  const enumMod = (n: number) => {
+    const options = Array.from({ length: n }, (_, i) => `Option ${i}`);
+    return mod("choices", { config: { pick: { type: "enum", label: "Pick", default: options[0], options } } });
+  };
+  assert.ok(enumMod(16));
+  assert.throws(() => enumMod(17), /options/);
+  assert.throws(() => enumMod(1), /options/);
+});
+
 test("install preflights SDK and firmware before any device operation", async () => {
   let operations = 0;
   const unexpected = async (): Promise<never> => { operations++; throw new Error("unexpected device operation"); };
