@@ -172,7 +172,7 @@ void tgd_status_fill(tgd_status *st) {
     memset(st, 0, sizeof *st);
     SET(st->tgd, TG_BUILD_VERSION);
 
-    static idx_t x;                 /* large: not on the stack */
+    static __thread idx_t x;        /* large: not on the stack; per thread, core.link serves both interfaces at once */
     char err[200];
     /* any version's index: the host's server reads older installs too (an SDK check is the start's) */
     PJ(p, TG_PATH_CURRENT, TG_FILE_INDEX);

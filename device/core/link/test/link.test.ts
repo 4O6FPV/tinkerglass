@@ -192,6 +192,21 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.match(readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8"), /control 1: hello from "test 1.0" \(role 2, protocol 2\)/);
   });
 
+  test("status on both interfaces at once: each reads the index on its own", async () => {
+    const r = makeRoot();
+    writeFileSync(join(r.version, "index"), ["tinkerglass-index 1", "version 1.0", "id 0badc0de", `sdk ${device.sdk}`,
+      `file bin/tgd 0755 exec ${SHA0} 0`, ...["lib/loader.so", ...Array.from({ length: 200 }, (_, i) => `lib/f${i}.so`)].map((f) => `file ${f} 0644 lib ${SHA0} 0`), "preload lib/loader.so",
+      "mod core.link 1.1.0 core", "mod demo 2.0.0 mod", "dir demo", ""].join("\n"));
+    const p = startLink(r);
+    const links = [await connect(r, 0), await connect(r, 1)];
+    for (const l of links) await l.hello(Role.CLI, "test", 4000);
+    await Promise.all(links.map(async (l) => {
+      for (let i = 0; i < 150; i++) { const s = (await l.status()).tgdStatus; assert.equal(s?.version, "1.0", s?.indexError); }
+    }));
+    assert.equal(p.exitCode, null, "still running");
+    for (const l of links) await l.close();
+  });
+
   test("status: version, session, the installed apps and which of them run", async () => {
     const r = makeRoot();
     startLink(r);
