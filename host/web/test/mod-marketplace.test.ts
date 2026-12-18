@@ -226,13 +226,15 @@ test("trustOf caches verified results, deduplicates concurrent calls, and skips 
     assert.equal(calls, 1, "subsequent lookup hits the cache");
     await trustOf(source, "v1.0.0", "alpha", digest, 2);
     assert.equal(calls, 2, "changing attestation count invalidates the cached entry");
+    await trustOf(source, "v1.0.0", "alpha", digest);
+    assert.equal(calls, 3, "omitting attestation count bypasses the cache");
 
     fail = true;
     const otherDigest = "b".repeat(64);
     await assert.rejects(trustOf(source, "v1.0.0", "alpha", otherDigest, 1), /cannot reach the marketplace/);
     fail = false;
     await trustOf(source, "v1.0.0", "alpha", otherDigest, 1);
-    assert.equal(calls, 4, "failed lookup is not cached and retries");
+    assert.equal(calls, 5, "failed lookup is not cached and retries");
   } finally {
     clearTrustCache();
     globalThis.fetch = originalFetch;

@@ -19,7 +19,10 @@ export function clearTrustCache(): void {
 }
 
 /** What the marketplace's attestations of an archive prove, verified here and not taken from the marketplace. */
-export async function trustOf(source: ModSource, tag: string, id: string, digest: string, attestations = 1): Promise<ModTrust> {
+export async function trustOf(source: ModSource, tag: string, id: string, digest: string, attestations?: number): Promise<ModTrust> {
+  const verify = async () =>
+    (await assessTrust(await loadAttestations(source, tag, id, digest), source, tag, digest)).trust;
+  if (attestations === undefined) return verify();
   if (!attestations) return NO_TRUST;
   const key = `${proxyUrl()}\0${source.url}\0${tag}\0${id}\0${digest}\0${attestations}`;
   const cached = trustCache.get(key);
@@ -28,9 +31,7 @@ export async function trustOf(source: ModSource, tag: string, id: string, digest
     const oldest = trustCache.keys().next().value;
     if (oldest !== undefined) trustCache.delete(oldest);
   }
-  const pending = (async () =>
-    (await assessTrust(await loadAttestations(source, tag, id, digest), source, tag, digest)).trust
-  )().catch((error) => {
+  const pending = verify().catch((error) => {
     if (trustCache.get(key) === pending) trustCache.delete(key);
     throw error;
   });
