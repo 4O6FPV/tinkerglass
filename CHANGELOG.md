@@ -6,6 +6,10 @@ Newest first.
 
 ## Unreleased
 
+### Added
+
+- Web app: manual light, dark, and system theme switcher in the footer, synced across tabs and sandboxed mod panels.
+
 ### Changed
 
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.

@@ -42,7 +42,7 @@
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     /* the goggles' own palette (tinkerglass/device/lib/ui/draw.c): deep teal-black, teal accent */
     --bg: #0c1416;
     --surface: #131e21;
@@ -76,6 +76,39 @@
     --grid: rgb(95 212 196 / 0.09);
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #0c1416;
+  --surface: #131e21;
+  --surface-2: #1a2a2d;
+  --ink: #e2ecec;
+  --muted: #91a6a8;
+  --line: #223539;
+  --line-strong: #35494d;
+  --accent: #5fd4c4;
+  --accent-2: #5ab4f0;
+  --accent-ink: #062320;
+  --accent-soft: #17353a;
+  --accent-hover: #8fe6da;
+  --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
+  --ok: #86e08f;
+  --ok-soft: #14301f;
+  --warn: #f2b74f;
+  --warn-soft: #33270f;
+  --bad: #ff9470;
+  --bad-soft: #3a1f1c;
+  --update: #f28c28;
+  --update-hover: #f59b45;
+  --update-ink: #1f1100;
+  --star: #f2a23a;
+  --live-dot: #3ee08a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.35);
+  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.5), 0 20px 50px rgb(0 0 0 / 0.55);
+  --glow: 0 6px 24px rgb(95 212 196 / 0.30);
+  --hero-glow: rgb(95 212 196 / 0.20);
+  --hero-glow-2: rgb(90 180 240 / 0.14);
+  --grid: rgb(95 212 196 / 0.09);
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
