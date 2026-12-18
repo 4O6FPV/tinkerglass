@@ -1,16 +1,38 @@
 #!/system/bin/sh
-# tinkerglass N3 boot launcher (flat /vendor file). Started once per boot by /vendor/b.so inside
-# dji_sys (u:r:dji_services:s0); see docs/t1-enforcing.md. Reads the preload list from
+# tinkerglass N3 launcher (flat /vendor file), in dji_services' domain. Reads the preload list from
 # /data/tinkerglass/current/flat.index, stops the stock UI and starts dji_glasses with the flat
-# /vendor preloads. Kill switch: touch /data/local/tmp/tg/DISABLED (b.so then does nothing).
-# If the modded UI dies and nothing replaced it, the stock UI is started again.
+# /vendor preloads. If the modded UI dies and nothing replaced it, the stock UI is started again.
+#   tg_boot.sh start   a host starts the mods (host/core/src/flatsession.ts)
+#   tg_boot.sh         the boot hook, /vendor/b.so, once per boot: only when start at power-on is on
+# State in $S, written by the hosts and here:
+#   BOOT       start at power-on is on          DISABLED   the kill switch: no start at all
+#   attempts   boot starts in a row that did not run HEALTH_S seconds without trouble; at
+#              ATTEMPTS_MAX the boot start pauses until a host turns it on again
+#   last_boot  what the last boot start did, as tgd writes it (host/core/src/bootstart.ts)
+# The build fills in the two limits from contract/device.json (n3BootScript in host/cli/src/build.ts).
 S=/data/local/tmp/tg
 LOG=$S/boot.log
+HEALTH=/data/tinkerglass/run/health
+ATTEMPTS_MAX=@boot_attempts_max@
+HEALTH_S=@health_check_s@
+MODE=${1:-boot}
 log() { echo "[boot $(date +%T)] $1" >> $LOG 2>/dev/null; }
+put() { echo "$2" > $S/$1.tmp && sync && mv -f $S/$1.tmp $S/$1; }
+last_boot() { [ $MODE = boot ] && put last_boot "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1"; log "$1"; }
 mkdir -p $S 2>/dev/null
-log "start ctx=$(cat /proc/self/attr/current 2>/dev/null)"
+log "$MODE ctx=$(cat /proc/self/attr/current 2>/dev/null)"
 [ "$(cat /sys/devices/platform/soc/soc:bootmode/bootmode 2>/dev/null)" = "1" ] && { log "charger mode, skip"; exit 0; }
 [ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
+
+TRIED=0
+if [ $MODE = boot ]; then
+    [ -f $S/BOOT ] || { log "start at power-on is off, stay stock"; exit 0; }
+    if [ -e $S/attempts ]; then
+        TRIED=$(cat $S/attempts 2>/dev/null)
+        case "$TRIED" in ''|*[!0-9]*) TRIED=$ATTEMPTS_MAX ;; esac   # unreadable: paused, not started
+    fi
+    [ "$TRIED" -lt $ATTEMPTS_MAX ] || { last_boot "paused: $TRIED failed starts"; exit 0; }
+fi
 
 # One launcher at a time. The blackbox RCE executes each command twice (DUML retransmit)
 # and service retries can resend it; without this lock two launchers wait for the stock
@@ -43,6 +65,7 @@ while [ $n -lt 60 ] && ! pidof dji_glasses >/dev/null; do sleep 1; n=$((n + 1));
 pidof dji_glasses >/dev/null || { log "no stock dji_glasses after 60s, abort"; exit 0; }
 sleep 3
 [ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
+[ $MODE != boot ] || [ -f $S/BOOT ] || { log "start at power-on was turned off, stay stock"; exit 0; }
 
 P=""
 N=0
@@ -92,6 +115,8 @@ log "preloads ($N modules): $P"
 
 export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_STORAGE=/storage ANDROID_ASSETS=/system/app
 export EXTERNAL_STORAGE=/sdcard ASEC_MOUNTPOINT=/mnt/asec DOWNLOAD_CACHE=/data/cache ANDROID_BOOTLOGO=1
+# counted before anything of ours runs: a hang or a power cut from here on is a failed start
+[ $MODE != boot ] || put attempts $((TRIED + 1)) || { log "cannot count this start, stay stock"; exit 0; }
 setprop dji.glasses_service 0
 for i in 1 2 3 4 5 6 7 8 9 10; do pidof dji_glasses >/dev/null || break; pkill -x dji_glasses; sleep 0.5; done
 for i in 1 2 3 4; do pidof dji_glasses >/dev/null || break; pkill -9 -x dji_glasses; sleep 0.5; done
@@ -100,9 +125,21 @@ LD_PRELOAD="$P" TG_EXPECT=$N TG_CURRENT_DIR=/data/tinkerglass/current \
 UI=$!
 echo $UI > $S/ui.pid
 log "modded UI pid=$UI"
+# the loader's report for this UI: every module loaded
+healthy() {
+    h=" $(tail -n 1 $HEALTH 2>/dev/null) "
+    case "$h" in *" pid=$UI "*) ;; *) return 1 ;; esac
+    l=${h#* loaded=}; e=${h#* expected=}
+    [ -n "${l%% *}" ] && [ "${l%% *}" = "${e%% *}" ]
+}
+t=0
+DONE=0      # this boot start needs no verdict any more
+[ $MODE = boot ] || DONE=1
 while kill -0 $UI 2>/dev/null; do
     if [ -f $S/stop ]; then
         log "stop requested"
+        # a host's stop is no failure of the mods
+        [ $DONE = 1 ] || { put attempts $TRIED; last_boot "ok, stopped after $t s"; DONE=1; }
         kill $UI 2>/dev/null
         sleep 1
         kill -9 $UI 2>/dev/null
@@ -110,10 +147,26 @@ while kill -0 $UI 2>/dev/null; do
         reap_console_apps
         break
     fi
+    if [ $DONE = 0 ] && [ $t -ge $HEALTH_S ]; then
+        if healthy; then
+            put attempts 0
+            last_boot "ok"
+            DONE=1
+        elif [ $t -ge $((HEALTH_S + 10)) ]; then
+            log "not healthy after $t s, back to the stock UI"
+            kill -9 $UI 2>/dev/null
+            break
+        fi
+    fi
     sleep 1
+    t=$((t + 1))
 done
 wait $UI 2>/dev/null
 log "modded UI exited rc=$?"
+if [ $DONE = 0 ]; then
+    if [ $((TRIED + 1)) -ge $ATTEMPTS_MAX ]; then last_boot "failed: boot start paused after $((TRIED + 1)) failed starts"
+    else last_boot "failed after $t s"; fi
+fi
 rm -f $S/ui.pid
 reap_console_apps
 sleep 3

@@ -67,6 +67,8 @@ function fakeDevice(stockGps: Uint8Array) {
       if (cmd === "mount") return { out: `/dev/block/x /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`, code: 0 };
       const rm = /^rm -f '([^']+)'$/.exec(cmd);
       if (rm) { files.delete(rm[1]); return { out: "", code: 0 }; }
+      const exists = /^test -e '([^']+)'$/.exec(cmd);
+      if (exists) return { out: "", code: files.has(exists[1]) ? 0 : 1 };
       const gone = /^test ! -e '([^']+)'$/.exec(cmd);
       if (gone) return { out: "", code: files.has(gone[1]) ? 1 : 0 };
       return { out: "", code: 0 };
@@ -184,12 +186,16 @@ test("the flat backend installs, starts and uninstalls, with the service channel
   const service = async () => {
     opened++;
     return { close: async () => { closed++; }, run: async (cmd: string) => {
-      if (!cmd.includes("/vendor/tg_boot.sh </dev/null")) return svc(cmd);
+      if (!cmd.includes("/vendor/tg_boot.sh start </dev/null")) return svc(cmd);
       dev.files.set("/data/local/tmp/tg/ui.pid", { data: enc("42\n"), mode: "0644" });
       dev.files.set("/data/tinkerglass/run/health", { data: enc("pid=42 loaded=3 expected=3 frames=9 t=2\n"), mode: "0644" });
     } };
   };
   const backend = backendOf(fw);
+  dev.files.set("/data/local/tmp/tg/DISABLED", { data: enc(""), mode: "0644" });
+  await assert.rejects(backend.install(dev, bundle, { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: () => {}, service }), /the kill switch is on/);
+  assert.ok(!dev.files.has("/vendor/tg_loader.so"), "refused before anything was written");
+  dev.files.delete("/data/local/tmp/tg/DISABLED");
   const res = await backend.install(dev, bundle, { mods: ["analog"], bootStart: false }, {
     firmware: fw, target: "vendor", log: () => {}, service,
     step: (s) => { steps.push(s); },
@@ -199,7 +205,12 @@ test("the flat backend installs, starts and uninstalls, with the service channel
   assert.deepEqual([opened, closed], [1, 1]);
   assert.deepEqual(steps, ["check", "prepare", "upload", "commit", "start", "finish"]);
   assert.ok(dev.files.has("/vendor/tg_loader.so"));
+  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock, "DJI's library is untouched until start at power-on is turned on");
+  assert.equal((await backend.status(dev))?.armed, false);
+  await backend.setBootStart(dev, true, { log: () => {}, service });
   assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, patched);
+  assert.deepEqual([opened, closed], [2, 2]);
+  assert.ok(dev.commands.some((c) => c.includes("touch '/data/local/tmp/tg/BOOT'")));
 
   await assert.rejects(() => backend.install(dev, bundle, { mods: [], bootStart: false }, {
     firmware: fw, target: "ram", log: () => {}, service,

@@ -8,7 +8,7 @@
   import { bootStartNote, bootStartPause, lastBoot, stateUnreadable } from "#core/bootstart.ts";
   import Icon from "./Icon.svelte";
 
-  const note = bootStartNote("here");
+  const note = $derived(bootStartNote("here", app.bootRules));
   const s = $derived(app.status);
   const bs = $derived(app.bootState);
   const pause = $derived(bootStartPause(s));

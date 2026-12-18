@@ -541,7 +541,7 @@ register("uninstall", {
 });
 
 /** What boot start does by itself, for safety (the web app shows the same note, host/core). */
-const ARMED_NOTE = `armed. ${bootStartText("with ./tg boot on")}\n./tg status shows the last boot.`;
+const armedNote = (fw: FirmwareInfo) => `armed. ${bootStartText("with ./tg boot on", backendOf(fw).bootRules)}\n./tg status shows the last boot.`;
 
 register("stop", {
   summary: "stop the mods; the stock UI comes back",
@@ -615,9 +615,9 @@ register("boot", {
     const dev = await connectDevice(serial(a));
     const s = await statusOf(dev).catch(() => null);
     if (mode === "on" && s?.ram) throw new Error("a temporary install is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
-    const r = await backendOf(dev.firmware).setBootMode(dev, mode);
+    const r = await backendOf(dev.firmware).setBootMode(dev, mode, { log: progress(a, out), service: serviceChannel(a, out, deviceFirmware(dev)) });
     if (mode === "on") await usbIfWanted(dev, a, out);
-    out(mode === "on" ? ARMED_NOTE
+    out(mode === "on" ? armedNote(deviceFirmware(dev))
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
       : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
     return 0;

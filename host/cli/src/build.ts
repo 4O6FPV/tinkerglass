@@ -209,6 +209,15 @@ export function buildVersion(root: string): string {
   return `${base}-${suffix}`;
 }
 
+/** The N3's launcher with the contract's limits filled in. */
+export function n3BootScript(root: string): string {
+  return readFileSync(join(root, "device/runtime/n3boot/tg_boot.sh"), "utf8").replace(/@(\w+)@/g, (_, name: string) => {
+    const value = (device.limits as Record<string, unknown>)[name];
+    if (typeof value !== "number") throw new Error(`tg_boot.sh: no limit ${name} in contract/device.json`);
+    return String(value);
+  });
+}
+
 export async function build(
   root: string,
   opts: { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void } = {},
@@ -281,7 +290,7 @@ export async function build(
     compile("lib", "lib/b.so", [join(root, "device/runtime/n3boot/tg_boot.c")],
       { cflags: ["-nostdlib", "-ffreestanding", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"] });
     const bootSh = join(stage, "boot.sh");
-    copyFileSync(join(root, "device/runtime/n3boot/tg_boot.sh"), bootSh);
+    writeFileSync(bootSh, n3BootScript(root));
     chmodSync(bootSh, 0o755);
     files.set("boot.sh", { local: bootSh, mode: "0755", label: "exec" });
   }

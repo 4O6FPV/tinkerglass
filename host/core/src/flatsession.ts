@@ -1,10 +1,10 @@
 // Session control for the enforcing flat /vendor backend (Goggles N3): the boot launcher
 // /vendor/tg_boot.sh starts the modded UI; the host triggers it through dji_services, reads the
 // pid from /data/local/tmp/tg/ui.pid and stops it with /data/local/tmp/tg/stop.
-import type { FirmwareInfo } from "./contract.ts";
+import { device, type FirmwareInfo } from "./contract.ts";
 import { md5Hex } from "./gpshook.ts";
 import type { TgdStatus } from "./tgd.ts";
-import { shq, type Device } from "./device.ts";
+import { shOk, shq, type Device } from "./device.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
 export const FLAT_STATE_DIR = "/data/local/tmp/tg";
@@ -73,8 +73,9 @@ export async function startFlatSession(
   const pollMs = opts.pollMs ?? 250;
   let st = await flatSessionStatus(dev);
   if (st.running && st.healthy) return st;
+  await refuseKilled(dev);
   log("starting the mods through /vendor/tg_boot.sh…");
-  const cmd = `/system/bin/sh ${cfg.boot_script} </dev/null >/dev/null 2>&1 &`;
+  const cmd = `/system/bin/sh ${cfg.boot_script} start </dev/null >/dev/null 2>&1 &`;
   await runService(cmd);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
@@ -107,11 +108,33 @@ export async function stopFlatSession(dev: Device, opts: FlatSessionOpts = {}): 
   return true;
 }
 
-/** Boot kill switch (/data/local/tmp/tg/DISABLED): true disables the boot launcher, false clears it. */
-export async function setFlatBootDisabled(dev: Device, disabled: boolean): Promise<void> {
-  if (disabled) await dev.sh(`mkdir -p ${shq(FLAT_STATE_DIR)} && touch ${shq(`${FLAT_STATE_DIR}/DISABLED`)}`);
-  else await dev.sh(`rm -f ${shq(`${FLAT_STATE_DIR}/DISABLED`)}`);
+const exists = async (dev: Device, name: string) => (await dev.sh(`test -e ${shq(`${FLAT_STATE_DIR}/${name}`)}`)).code === 0;
+const read = async (dev: Device, name: string): Promise<string | null> => {
+  const r = await dev.sh(`cat ${shq(`${FLAT_STATE_DIR}/${name}`)} 2>/dev/null`);
+  return r.code === 0 ? r.out.trim() : null;
+};
+
+/** The launcher's switches (device/runtime/n3boot/tg_boot.sh): BOOT, start at power-on is on;
+ *  DISABLED, the kill switch, no start at all. */
+async function setSwitch(dev: Device, name: "BOOT" | "DISABLED", on: boolean): Promise<void> {
+  const path = shq(`${FLAT_STATE_DIR}/${name}`);
+  await shOk(dev, on ? `umask 022; mkdir -p ${shq(FLAT_STATE_DIR)} && touch ${path} && sync` : `rm -f ${path} && sync`);
 }
+/** Throws while the kill switch is on: the launcher would do nothing, without a word. */
+export async function refuseKilled(dev: Device): Promise<void> {
+  if (await exists(dev, "DISABLED")) throw new Error("the kill switch is on (start at power-on is set to never): turn it off first");
+}
+export const setFlatKillSwitch = (dev: Device, on: boolean) => setSwitch(dev, "DISABLED", on);
+
+/** Start at power-on. Turning it on forgets the failed starts, so it also ends a pause. */
+export async function setFlatBootStart(dev: Device, on: boolean): Promise<void> {
+  if (on) await shOk(dev, `rm -f ${shq(`${FLAT_STATE_DIR}/attempts`)}`);
+  await setSwitch(dev, "BOOT", on);
+}
+
+/** Forget everything the launcher keeps (an uninstall). */
+export const clearFlatBootState = (dev: Device) =>
+  dev.sh(`rm -f ${["BOOT", "DISABLED", "attempts", "last_boot"].map((n) => shq(`${FLAT_STATE_DIR}/${n}`)).join(" ")}`);
 
 export interface FlatIndexInfo {
   version: string;
@@ -153,7 +176,8 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
   let gpsPatched = false;
   try { gpsPatched = md5Hex(await dev.pull(cfg.gps_lib)) === cfg.gps_md5_patched.toLowerCase(); }
   catch { gpsPatched = false; }
-  const disabled = (await dev.sh(`test -e ${shq(`${FLAT_STATE_DIR}/DISABLED`)}`)).code === 0;
+  const disabled = await exists(dev, "DISABLED"), armed = await exists(dev, "BOOT");
+  const tried = await read(dev, "attempts"), max = device.limits.boot_attempts_max;
   const crash = await dev.sh(`cat ${shq("/data/tinkerglass/run/crash")} 2>/dev/null`).catch(() => ({ out: "", code: 1 }));
   const lastCrash = crash.code === 0 && crash.out.trim() ? crash.out.trim().split("\n")[0] : null;
   return {
@@ -164,14 +188,14 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
     dir: cfg.data_current,
     mods: info.mods,
     other_versions: [],
-    boot_start_installed: gpsPatched,
+    boot_start_installed: true,   // the launcher is; its hook comes when start at power-on is turned on
     boot_trigger: gpsPatched,
-    armed: gpsPatched && !disabled,
+    armed,
     disabled,
-    attempts: 0,
-    attempts_max: 0,
+    attempts: tried === null ? 0 : /^\d+$/.test(tried) ? Number(tried) : max,   // as the launcher reads it
+    attempts_max: max,
     build: { current: info.version, installed: null },
-    last_boot: null,
+    last_boot: await read(dev, "last_boot"),
     last_crash: lastCrash,
     session: {
       running: session.running,

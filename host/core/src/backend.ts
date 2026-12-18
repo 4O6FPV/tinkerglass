@@ -4,6 +4,7 @@
 //   flat (Goggles N3)      flatbackend.ts: flat files in /vendor, SELinux stays enforcing
 // Hosts (`tg`, the web app) call these operations and ask what a backend `can` do; only backends
 // look at the layout (host/core/test/backend.test.ts checks that).
+import type { BootRules } from "./bootstart.ts";
 import type { Bundle } from "./bundle.ts";
 import type { FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
@@ -26,6 +27,7 @@ export interface HostOpts {
   service?: () => Promise<ServiceChannel>;
 }
 
+export type BootOpts = { log: (s: string) => void } & HostOpts;
 export type UsbModeOpts = SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> };
 
 export interface Backend {
@@ -35,6 +37,8 @@ export interface Backend {
     /** the tinkerglass USB mode (control link, video) */
     readonly usbMode: boolean;
   };
+  /** when start at power-on skips a boot or turns itself off */
+  readonly bootRules: BootRules;
   /** null when tinkerglass is not installed */
   status(dev: Device): Promise<TgdStatus | null>;
   installedMods(dev: Device): Promise<InstalledMods | null>;
@@ -49,8 +53,8 @@ export interface Backend {
   stop(dev: Device, log: (s: string) => void): Promise<TgdResult>;
   enterUsbMode(dev: Device, o: UsbModeOpts): Promise<Device>;
   maybeEnterUsbMode(dev: Device, o: UsbModeOpts): Promise<Device>;
-  setBootStart(dev: Device, on: boolean): Promise<Record<string, unknown>>;
-  setBootMode(dev: Device, mode: BootMode): Promise<Record<string, unknown>>;
+  setBootStart(dev: Device, on: boolean, o: BootOpts): Promise<Record<string, unknown>>;
+  setBootMode(dev: Device, mode: BootMode, o: BootOpts): Promise<Record<string, unknown>>;
   setSafeMode(dev: Device, on: boolean): Promise<Record<string, unknown>>;
   getConfig(dev: Device, mod: string): Promise<Record<string, string>>;
   setConfig(dev: Device, mod: string, values: Record<string, string>): Promise<ConfigResult>;
@@ -58,6 +62,7 @@ export interface Backend {
 
 const versionedBackend: Backend = {
   can: { ramInstall: true, usbMode: true },
+  bootRules: "tgd",
   status,
   installedMods: readInstalledMods,
   log,
@@ -66,7 +71,9 @@ const versionedBackend: Backend = {
   start: startSession,
   reload: reloadSession,
   stop: (dev) => tgd(dev, "stop"),
-  enterUsbMode, maybeEnterUsbMode, setBootStart, setBootMode, setSafeMode, getConfig, setConfig,
+  setBootStart: (dev, on) => setBootStart(dev, on),
+  setBootMode: (dev, mode) => setBootMode(dev, mode),
+  enterUsbMode, maybeEnterUsbMode, setSafeMode, getConfig, setConfig,
 };
 
 /** The backend for this firmware; the versioned one while the firmware is not known. */

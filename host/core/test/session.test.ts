@@ -60,6 +60,10 @@ test("boot start note: one text for tg and the app, numbers from the contract", 
   const text = bootStartText("with ./tg boot on");
   for (const s of [...n.oneBoot.items, n.untilOn.items[1], n.untilOn.items[2]]) assert.ok(text.includes(s), s);
   assert.match(text, /with \.\/tg boot on/);
+  // the N3's launcher has no BACK bypass and no trigger in /cache: they are not promised
+  const n3 = bootStartText("here", "launcher");
+  assert.doesNotMatch(n3, /BACK|cache/);
+  assert.match(n3, /two starts in a row/);
 });
 
 test("boot start state: off, on, paused (ladder, firmware update, wiped hook), unavailable, unknown", () => {

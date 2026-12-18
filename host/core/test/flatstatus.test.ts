@@ -1,7 +1,7 @@
 // tgd-shaped status adapter for the flat /vendor backend (Goggles N3).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firmwareInfo } from "../src/contract.ts";
+import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { flatTgdStatus, parseFlatIndex } from "../src/flatsession.ts";
 import { AdbGoggles } from "../src/goggles.ts";
@@ -64,9 +64,16 @@ test("flatTgdStatus builds tgd-shaped status from flat.index, health and gps che
   const fw = firmwareInfo("01.00.0900", "zv300");
   const patchedMd5 = md5Hex(new TextEncoder().encode("PATCHED-GPS"));
   const f = { ...fw, flat: { ...fw.flat!, gps_md5_patched: patchedMd5 } };
-  const { dev } = fakeDevice(true, true, false);
+  const { dev, files } = fakeDevice(true, true, false);
   dev.firmware = f;
+  const off = await flatTgdStatus(dev, f);
+  assert.deepEqual([off!.armed, off!.boot_trigger, off!.attempts], [false, true, 0], "the hook alone does not turn start at power-on on");
+  const state = (name: string, text: string) => files.set(`/data/local/tmp/tg/${name}`, new TextEncoder().encode(text));
+  state("BOOT", ""); state("attempts", "1\n"); state("last_boot", "2026-12-18T18:00:00Z failed after 4 s\n");
   const s = await flatTgdStatus(dev, f);
+  assert.deepEqual([s!.attempts, s!.attempts_max, s!.last_boot], [1, device.limits.boot_attempts_max, "2026-12-18T18:00:00Z failed after 4 s"]);
+  state("attempts", "garbage");
+  assert.equal((await flatTgdStatus(dev, f))!.attempts, device.limits.boot_attempts_max, "unreadable: paused");
   assert.ok(s);
   assert.equal(s!.installed, true);
   assert.equal(s!.version, "0.5.0-dev-abc");
@@ -88,7 +95,7 @@ test("flatTgdStatus reports disabled/uninstalled and ignores non-flat firmware",
     const { dev } = fakeDevice(false, false, true);
     const s = await flatTgdStatus(dev, fw);
     assert.ok(s);
-    assert.equal(s!.armed, false);          // gps not patched
+    assert.equal(s!.armed, false);
     assert.equal(s!.disabled, true);
     assert.equal(s!.session.running, false);
   }

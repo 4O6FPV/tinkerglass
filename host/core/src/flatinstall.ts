@@ -59,23 +59,25 @@ export async function installFlat(
   await pushVendorFiles(dev, fw, flat.vendor.map((f) => ({ dest: f.dest, data: f.data, mode: f.mode })), runService, log);
 
   // 3. boot hook in the user's own gps.default.so
-  let gpsPatched = false;
-  if (opts.bootHook !== false) {
-    const cur = await dev.pull(cfg.gps_lib);
-    const md5 = md5Hex(cur);
-    if (md5 === cfg.gps_md5_patched.toLowerCase()) {
-      log("gps.default.so boot hook already present");
-      gpsPatched = true;
-    } else {
-      const patched = patchGpsHook(cur, cfg, "add");
-      await shOk(dev, `umask 022; mkdir -p ${shq(cfg.backup_dir)}`);
-      await dev.push(`${cfg.backup_dir}/gps.default.so`, cur, 0o644);
-      log("installing the gps.default.so boot hook (original kept in backup_dir)");
-      await pushVendorFiles(dev, fw, [{ dest: cfg.gps_lib, data: patched, mode: "0644" }], runService, log, { existing: true });
-      gpsPatched = true;
-    }
+  if (opts.bootHook !== false) await installBootHook(dev, fw, runService, log);
+  return { plan, flat, gpsPatched: opts.bootHook !== false };
+}
+
+/** Make DJI's gps.default.so load /vendor/b.so at boot, unless it does already. Refuses a file
+ *  that is not the one known for this firmware; the original is kept in backup_dir. */
+export async function installBootHook(dev: Device, fw: FirmwareInfo, runService: ServiceRunner, log: (s: string) => void = () => {}): Promise<void> {
+  const cfg = fw.flat;
+  if (!cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
+  const cur = await dev.pull(cfg.gps_lib);
+  if (md5Hex(cur) === cfg.gps_md5_patched.toLowerCase()) {
+    log("gps.default.so boot hook already present");
+    return;
   }
-  return { plan, flat, gpsPatched };
+  const patched = patchGpsHook(cur, cfg, "add");
+  await shOk(dev, `umask 022; mkdir -p ${shq(cfg.backup_dir)}`);
+  await dev.push(`${cfg.backup_dir}/gps.default.so`, cur, 0o644);
+  log("installing the gps.default.so boot hook (original kept in backup_dir)");
+  await pushVendorFiles(dev, fw, [{ dest: cfg.gps_lib, data: patched, mode: "0644" }], runService, log, { existing: true });
 }
 
 export interface FlatUninstallOpts {

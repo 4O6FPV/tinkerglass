@@ -179,6 +179,7 @@ class App {
 
   /** What these goggles' backend does; the Goggles 3's while none are connected. */
   get can() { return backendOf(this.fw).can; }
+  get bootRules() { return backendOf(this.fw).bootRules; }
 
   /** Sessions run as at boot, exactly as from ./tg (same core code). */
   private session(): SessionOpts & HostOpts {
@@ -998,7 +999,7 @@ class App {
       if (this.error) throw new Error(this.error);
     }
     await this.withAdb(async (dev) => {
-      await backendOf(dev.firmware).setBootStart(dev, on);
+      await backendOf(dev.firmware).setBootStart(dev, on, this.session());
       this.status = await new AdbGoggles(dev).status();
     });
   });

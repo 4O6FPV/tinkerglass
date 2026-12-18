@@ -22,6 +22,9 @@ Newest first.
   execute programs in `/vendor`, and the log files are read directly.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
+- Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
+  the Goggles 3 has: two in a row pause it and the stock menu stays. DJI's `gps.default.so` is patched
+  only when it is first turned on. "Off" no longer also blocks starting the mods by hand.
 - Background runs on the Goggles N3.
 - Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
   platform, and mod image units may set `cflags` and `ldflags`.

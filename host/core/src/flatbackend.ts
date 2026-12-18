@@ -1,12 +1,12 @@
 // The backend of the Goggles N3 (see backend.ts): SELinux stays enforcing there, so files go flat
 // into /vendor through dji_services, the rest to /data/tinkerglass/current, and a launcher starts
 // the mods. tgd is used for the mods' settings only, so that they keep their one writer.
-import type { Backend, HostOpts } from "./backend.ts";
+import type { Backend, BootOpts, HostOpts } from "./backend.ts";
 import { device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { shq, shOk, type Device } from "./device.ts";
 import { flatBinName } from "./flat.ts";
-import { installFlat, uninstallFlat } from "./flatinstall.ts";
-import { flatTgdStatus, setFlatBootDisabled, startFlatSession, stopFlatSession } from "./flatsession.ts";
+import { installBootHook, installFlat, uninstallFlat } from "./flatinstall.ts";
+import { clearFlatBootState, flatTgdStatus, refuseKilled, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "./flatsession.ts";
 import { readInstalledModsFrom } from "./mod/installed.ts";
 import { makePlan } from "./plan.ts";
 import { requireInstallable } from "./selinux.ts";
@@ -36,9 +36,16 @@ async function config(dev: Device, args: string): Promise<Record<string, unknown
   return tgdOk(dev, `config ${args}`, `${renew}; TG_CURRENT_DIR=${cfg.data_current} ${copy}`);
 }
 
-async function bootStart(dev: Device, on: boolean) {
+/** The hook in DJI's library goes in when start at power-on is first turned on, and stays: off is
+ *  the launcher's switch alone, which writes nothing to /vendor. */
+async function bootStart(dev: Device, on: boolean, o: BootOpts) {
   requireInstallable(dev);
-  await setFlatBootDisabled(dev, !on);
+  const { fw } = layout(dev);
+  if (on && !(await flatTgdStatus(dev, fw))) throw new Error("tinkerglass is not installed");
+  if (on && !fw.bootStart) throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
+  if (on && !(await flatTgdStatus(dev, fw))?.boot_trigger)
+    await withService(o, "turning on start at power-on", (run) => installBootHook(dev, fw, run, o.log));
+  await setFlatBootStart(dev, on);
   return { ok: true, boot: on ? "armed" : "off" };
 }
 
@@ -51,12 +58,14 @@ const start: Backend["start"] = async (dev, o) => {
 
 const setSafeMode: Backend["setSafeMode"] = async (dev, on) => {
   requireInstallable(dev);
+  await setFlatKillSwitch(dev, on);
   if (on) await stopFlatSession(dev);
-  return bootStart(dev, !on);
+  return { ok: true, safe: on };
 };
 
 export const flatBackend: Backend = {
   can: { ramInstall: false, usbMode: false },
+  bootRules: "launcher",
 
   status: (dev) => flatTgdStatus(dev, layout(dev).fw),
   installedMods: (dev) => readInstalledModsFrom(() => flatBackend.status(dev),
@@ -75,15 +84,21 @@ export const flatBackend: Backend = {
     if (opts.target === "ram") throw new Error("a RAM install is not supported on this firmware: it installs flat into /vendor");
     requireInstallable(dev);
     await opts.preflight?.();
+    await refuseKilled(dev);   // the start after the install would be refused
     return withService(opts, "installing", async (run) => {
       opts.step?.("prepare");
       opts.step?.("upload");
       log("installing flat into /vendor and /data (enforcing backend)…");
-      const res = await installFlat(dev, bundle, selection, fw, run, { log });
+      const boot = sel.bootStart && fw.bootStart;
+      if (!boot) await setFlatBootStart(dev, false);   // before our launcher can be there at a power-on
+      const res = await installFlat(dev, bundle, selection, fw, run, { log, bootHook: boot });
       opts.step?.("commit");
       opts.step?.("start");
       await startFlatSession(dev, fw, run, { log, timeoutMs: opts.healthTimeoutMs ?? SESSION_TIMEOUT_MS });
       opts.step?.("finish");
+      const arm = boot && (opts.bootStartWanted?.() ?? true);
+      await setFlatBootStart(dev, arm);
+      log(arm ? "start at power-on is on" : "start at power-on is off");
       log("flat install finished");
       return { ok: true, plan: res.plan, status: null, rolledBack: false };
     });
@@ -95,6 +110,7 @@ export const flatBackend: Backend = {
     return withService(opts, "uninstalling", async (run) => {
       log(purge ? "removing the flat /vendor files, the boot hook and data…" : "removing the flat /vendor files and the boot hook (data is kept)…");
       const r = await uninstallFlat(dev, fw, run, { log });
+      await clearFlatBootState(dev);
       if (purge) await dev.sh(`rm -rf ${shq(cfg.data_current)}`);
       log(`removed ${r.removed.length} flat file(s)${r.gpsRestored ? ", gps.default.so restored" : ""}; the stock UI is running`);
       return { left: null };
@@ -112,7 +128,12 @@ export const flatBackend: Backend = {
   maybeEnterUsbMode: async (dev) => dev,
 
   setBootStart: bootStart,
-  setBootMode: (dev, mode) => mode === "never" ? setSafeMode(dev, true) : bootStart(dev, mode === "on"),
+  async setBootMode(dev, mode, o) {
+    if (mode === "never") return setSafeMode(dev, true);
+    const r = await bootStart(dev, mode === "on", o);
+    await setFlatKillSwitch(dev, false);   // last: nothing starts while the rest is not settled
+    return r;
+  },
   setSafeMode,
 
   getConfig: async (dev, mod) => (await config(dev, `get ${shq(mod)}`)).config as Record<string, string>,
