@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blackboxCommandFrame, DUML_PORTS, frame, makePkt } from "../src/duml.ts";
-import { firmware } from "../src/contract.ts";
+import { device, firmware } from "../src/contract.ts";
 import { enableAdb, resolvePipes } from "../src/usb.ts";
 
 type If = { n: number; cls: [number, number, number]; eps: [number, "in" | "out"][] };
@@ -111,6 +111,7 @@ function fakeUsbSession(handshakeXml: string, n3: (cmd: string) => N3Answer = (c
     },
   } as unknown as USBDevice;
   const usb = {
+    async getDevices() { return gone ? [] : [dev]; },
     addEventListener(type: string, fn: (e: USBConnectionEvent) => void) { if (type === "disconnect") listeners.add(fn); },
     removeEventListener(type: string, fn: (e: USBConnectionEvent) => void) { if (type === "disconnect") listeners.delete(fn); },
   } as unknown as USB;
@@ -188,6 +189,16 @@ test("enableAdb on the N3 reports a command that did not run, and closes the dev
 
 test("enableAdb on the N3: no reply and no disconnect is not a switch", async () => {
   const { usb, dev, state } = fakeUsbSession(N3_XML, (cmd) => cmd.startsWith("test -f") ? 0x00 : null);
-  await assert.rejects(enableAdb(usb, { log: () => {}, pick: async () => dev, confirmFirmware: async () => true }), /did not switch to ADB/);
+  await assert.rejects(enableAdb(usb, { log: () => {}, pick: async () => dev, confirmFirmware: async () => true, switchMs: 200 }), /did not switch to ADB/);
   assert.equal(state.closed, 1);
+});
+
+test("enableAdb on the N3: a late switch counts, also when only the new device is seen", async () => {
+  const { usb, dev, sent } = fakeUsbSession(N3_XML, (cmd) => cmd.startsWith("test -f") ? 0x00 : null);
+  const adb = { vendorId: device.usb.vid, configurations: [{ interfaces: [{ alternates: [{ interfaceClass: 0xff, interfaceSubclass: 0x42, interfaceProtocol: 1 }] }] }] };
+  const late = Date.now() + 14_500;       // 2.5 s after the 12 s the command may take
+  Object.assign(usb, { getDevices: async () => Date.now() < late ? [dev] : [dev, adb] });
+  const r = await enableAdb(usb, { log: () => {}, pick: async () => dev, confirmFirmware: async () => true });
+  assert.equal(r.cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
+  assert.equal(n3Commands(sent).filter((c) => c === ADB_COMMAND).length, 1, "never resent");
 });
