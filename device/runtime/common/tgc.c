@@ -247,15 +247,19 @@ int tgc_tmp_dir(char *out, size_t n) {
     if (!now[0]) return 0;                   /* no boot id: nothing to compare, nothing removed */
     int fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
-    while (flock(fd, LOCK_EX) < 0 && errno == EINTR) {}
-    if (tgc_read(mark, was, sizeof was) < 0 || strcmp(was, now)) {
+    int rc;
+    while ((rc = flock(fd, LOCK_EX)) < 0 && errno == EINTR) {}
+    if (!rc && (tgc_read(mark, was, sizeof was) < 0 || strcmp(was, now))) {
         ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
         exe[k > 0 ? k : 0] = 0;
         if (empty_but(out, exe) < 0) tgc_log('W', "tgc", "%s: not everything of the last boot could be removed", out);
-        tgc_write_str(mark, now);
+        /* without the marker the next of our programs would empty it again, this boot */
+        if (tgc_write_str(mark, now) < 0) rc = -1;
     }
+    int e = errno;
     close(fd);
-    return 0;
+    errno = e;
+    return rc;
 }
 
 int tgc_session_running(void) {

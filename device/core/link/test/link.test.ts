@@ -6,7 +6,7 @@
 // Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux and a C compiler (mkfifo, /proc; skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
+import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
@@ -758,6 +758,24 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     writeFileSync(join(tmp, "later"), "written after the server started");
     await run("boot-B");
     assert.ok(existsSync(join(tmp, "later")), "once per boot");
+  });
+
+  test("a temp folder whose boot marker cannot be written is an error", async (t) => {
+    if (process.getuid?.() === 0) return t.skip("root ignores the directory permissions that make the write fail");
+    const r = makeRoot();
+    const tmp = join(r.dir, "data/tinkerglass/tmp");
+    mkdirSync(tmp, { recursive: true });
+    writeFileSync(join(tmp, ".lock"), "");
+    writeFileSync(join(tmp, ".boot"), "boot-A\n");
+    chmodSync(tmp, 0o555);
+    try {
+      const { p, link } = await serverLink(r, LINK, { TG_TEST_BOOT_ID: "boot-B" });
+      await link.hello(Role.CLI, "tg test", 4000);
+      await link.close();
+      await exited(p);
+    } finally { chmodSync(tmp, 0o755); }
+    assert.equal(readFileSync(join(tmp, ".boot"), "utf8"), "boot-A\n");
+    assert.ok(linkLines(r).some((l) => /temp folder .*: Permission denied$/.test(l)), linkLines(r).join("\n"));
   });
 
   for (const version of ["0.1.1", "0.3.0"] as const) {
