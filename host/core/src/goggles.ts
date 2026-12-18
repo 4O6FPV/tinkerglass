@@ -11,6 +11,8 @@ export interface SetResult {
   config: Record<string, string>;
   /** a changed setting is not live: the UI shows it after a reload */
   reload: boolean;
+  /** the goggles started that reload (asked for with `apply`; false when the request failed) */
+  reloading: boolean;
 }
 
 export interface Goggles {
@@ -68,7 +70,7 @@ export class LinkGoggles implements Goggles {
 
   async setConfig(mod: string, values: Record<string, string>, apply = true): Promise<SetResult> {
     const r = await this.link.setConfig(mod, values, apply);
-    return { config: { ...(await this.getConfig(mod)), ...settings(r.values) }, reload: r.reloadNeeded };
+    return { config: { ...(await this.getConfig(mod)), ...settings(r.values) }, reload: r.reloadNeeded, reloading: r.reloading };
   }
 
   readFile(path: string, limit?: number) { return this.link.readWhole(path, limit); }
