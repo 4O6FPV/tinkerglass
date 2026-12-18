@@ -1,6 +1,6 @@
 import type { Bundle } from "#core/bundle.ts";
 import { device } from "#core/contract.ts";
-import type { Manifest } from "#core/mod/manifest.ts";
+import { modMaturity, type Manifest } from "#core/mod/manifest.ts";
 import type { InstalledMods } from "#core/mod/installed.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
@@ -26,25 +26,44 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
   /** alpha releases are listed (Developer mode or a PR preview); otherwise only installed ones and migration targets are */
   showAlpha: boolean; allowUntrusted: boolean;
   listKnownMods: () => Promise<(KnownMod & { trust?: ModTrust })[]>; loadBundle: () => Promise<Bundle>;
+  /** The installed set; null: confirmed that nothing is installed. A rejection means the state is unknown, not empty. */
   installedSnapshot: () => Promise<InstalledMods | null>; currentBundle: () => Bundle | null;
 }): Promise<ModDetails> {
   checkTarget(target);
   if (target.kind === "remote") {
     const mods = await deps.listKnownMods();
-    const snapshot = await deps.installedSnapshot().catch(() => null);
     const sdk = deps.currentBundle()?.meta.sdk ?? device.sdk;
-    // the alpha policy sees every repository, as the catalogue does: a stable release elsewhere can outrank a migration alpha
-    const releases = visibleReleases(
-      mods, snapshot?.mods ?? [], migrationIds(snapshot?.mods ?? [], deps.allowUntrusted, deps.locals),
-      (item) => deps.allowUntrusted || isTrusted(item.trust ?? NO_TRUST), deps.showAlpha, deps.platform, deps.firmware, true, sdk,
-    ).filter((item) => item.source.url === target.source && (!target.id || item.id === target.id));
-    if (!releases.length) throw new Error("This repository is not in the marketplace catalog.");
-    const compatible = compatibleReleases(releases, deps.platform, deps.firmware, true, sdk);
+    const scoped = mods.filter((item) => item.source.url === target.source && (!target.id || item.id === target.id));
     const matches = (item: KnownMod) => (!target.tag || item.tag === target.tag) &&
       (!target.sha256 || item.sha256 === target.sha256);
-    const mod = compatible.find(matches) ?? (target.tag || target.sha256 ? releases.find(matches) : undefined);
-    if (!mod) throw new Error(target.tag ? "This release is not in the marketplace catalog." : "No compatible release is available.");
-    const installedVariants = (snapshot?.mods ?? []).flatMap((item) => item.id === mod.id && item.release?.identity.source === mod.source.url
+    const explicit = !!(target.tag || target.sha256);
+    // what no installed state can change is rejected before the goggles are asked
+    if (!scoped.length) throw new Error("This repository is not in the marketplace catalog.");
+    if (explicit ? !scoped.some(matches) : !compatibleReleases(scoped, deps.platform, deps.firmware, true, sdk).length)
+      throw new Error(explicit ? "This release is not in the marketplace catalog." : "No compatible release is available.");
+    let installed: InstalledMods["mods"] = [], unavailable: unknown;
+    try { installed = (await deps.installedSnapshot())?.mods ?? []; } catch (error) { unavailable = error ?? new Error("unknown error"); }
+    let releases: typeof scoped, compatible: typeof scoped, mod: typeof scoped[number];
+    try {
+      // the alpha policy sees every repository, as the catalogue does: a stable release elsewhere can outrank a migration alpha
+      releases = visibleReleases(
+        mods, installed, migrationIds(installed, deps.allowUntrusted, deps.locals),
+        (item) => deps.allowUntrusted || isTrusted(item.trust ?? NO_TRUST), deps.showAlpha, deps.platform, deps.firmware, true, sdk,
+      ).filter((item) => scoped.includes(item));
+      if (!releases.length) throw new Error("This repository is not in the marketplace catalog.");
+      compatible = compatibleReleases(releases, deps.platform, deps.firmware, true, sdk);
+      const found = compatible.find(matches) ?? (explicit ? releases.find(matches) : undefined);
+      if (!found) throw new Error(explicit ? "This release is not in the marketplace catalog." : "No compatible release is available.");
+      mod = found;
+    } catch (error) {
+      // alpha releases are hidden unless installed or migrating: with the installed set unknown, that is not why this one is missing
+      if (unavailable !== undefined && scoped.some((item) => modMaturity(item.manifest) === "alpha"))
+        throw new Error(`The installed mods could not be read (${unavailable instanceof Error ? unavailable.message : String(unavailable)}), ` +
+          "and an alpha release opens only in Developer mode, in a pull-request preview, or while it is installed or being migrated. " +
+          "Reconnect the goggles in the app and retry.", { cause: error });
+      throw error;
+    }
+    const installedVariants = installed.flatMap((item) => item.id === mod.id && item.release?.identity.source === mod.source.url
       ? [modVariantKey(item.release.identity)] : []);
     return { manifest: mod.manifest, origin: "Remote", installedVariants, source: mod.source, tag: mod.tag, id: mod.id, digest: mod.sha256,
       stars: mod.stars, downloads: mod.downloads, attestations: mod.attestations, yanked: mod.yanked,

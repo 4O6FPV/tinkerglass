@@ -630,6 +630,31 @@ class App {
     if (await this.tinkerglassDevice()) await this.releaseAdb();
   }
 
+  private detailReaders = 0;
+  private detailAdb = false;
+
+  /**
+   * The installed set for a mod details page. ADB taken for this read (no way to the goggles was up) goes back to the
+   * control link once no details read is left, whether the read succeeded, failed, or was cancelled by `signal`
+   * (the page was left or reloaded; a connection already under way is released when it completes).
+   */
+  async detailSnapshot(signal?: AbortSignal): Promise<InstalledMods | null> {
+    this.detailReaders++;
+    try {
+      signal?.throwIfAborted();
+      const held = this.marketplaceAdb;
+      await this.ensureGoggles();
+      if (!held && this.marketplaceAdb) this.detailAdb = true;
+      signal?.throwIfAborted();
+      return await this.installedSnapshot();
+    } finally {
+      if (--this.detailReaders === 0 && this.detailAdb) {
+        this.detailAdb = false;
+        await this.releaseMarketplace();
+      }
+    }
+  }
+
   async installedSnapshot(): Promise<InstalledMods | null> {
     await this.ensureGoggles();
     const goggles = this.g;

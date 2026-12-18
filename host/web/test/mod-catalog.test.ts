@@ -267,6 +267,56 @@ test("detail version lists keep installed releases that are yanked or incompatib
     [incompat.tag, stable.tag]);
 });
 
+test("details do not ask the goggles about requests no installed state can change, and tell an unreadable state from an empty one", async () => {
+  const { source, release } = alphaFixture();
+  const alpha = release("alpha", "1.0.0"), stable = release("beta", "1.0.0", {}, "stable");
+  const installedAlpha = { dir: "t", version: "1", mods: [{ id: "alpha", version: "1.0.0", release: {
+    identity: { schema: 1, source: source.url, tag: alpha.tag, sha256: alpha.sha256, releaseId: 1, assetId: 2 }, manifest: alpha.manifest, files: [] } }] } as unknown as InstalledMods;
+  let reads = 0, state: "empty" | "down" | "installed" = "down";
+  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false,
+    currentBundle: () => null, listKnownMods: async () => [alpha, stable],
+    installedSnapshot: async () => {
+      reads++;
+      if (state === "down") throw new Error("goggles disconnected");
+      return state === "installed" ? installedAlpha : null;
+    },
+    loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
+  const exact = { kind: "remote" as const, source: source.url, id: "alpha", tag: alpha.tag, sha256: alpha.sha256 };
+  // rejected before the read
+  await assert.rejects(loadModDetails({ kind: "remote", source: "https://github.com/nobody/nothing" }, deps), /not in the marketplace catalog/);
+  await assert.rejects(loadModDetails({ ...exact, tag: "v9.9.9" }, deps), /release is not in the marketplace/);
+  await assert.rejects(loadModDetails({ kind: "remote", source: source.url, id: "alpha", sha256: "e".repeat(64) }, deps), /release is not in the marketplace/);
+  await assert.rejects(loadModDetails({ kind: "remote", source: source.url }, { ...deps, firmware: "9.9.9",
+    listKnownMods: async () => [{ ...alpha, manifest: manifest("alpha", "1.0.0", { maturity: "alpha", platforms: { zv902: "^2.0.0" } }) }] }), /No compatible release/);
+  assert.equal(reads, 0, "no read for a request that cannot succeed");
+  // unknown state is not an empty one
+  await assert.rejects(loadModDetails(exact, deps), (error: Error) =>
+    /could not be read \(goggles disconnected\)/.test(error.message) && /Reconnect the goggles/.test(error.message) && !/not in the marketplace catalog/.test(error.message));
+  assert.equal(reads, 1);
+  await assert.rejects(loadModDetails({ kind: "remote", source: source.url, id: "alpha" }, deps), /could not be read/);
+  // a confirmed empty state still hides the alpha, with the catalogue's message
+  state = "empty";
+  await assert.rejects(loadModDetails(exact, deps), /not in the marketplace catalog/);
+  // a successful retry restores the installed exception
+  state = "down";
+  await assert.rejects(loadModDetails(exact, deps), /could not be read/);
+  state = "installed";
+  const retried = await loadModDetails(exact, deps);
+  assert.equal(retried.digest, alpha.sha256);
+  assert.deepEqual(retried.installedVariants, [modVariantKey(alpha)]);
+  // a release that needs no installed state opens even when it cannot be read
+  state = "down";
+  const open = await loadModDetails({ kind: "remote", source: source.url, id: "beta" }, deps);
+  assert.equal(open.id, "beta");
+  assert.deepEqual(open.installedVariants, []);
+  // the installed-only route reads the state itself and reports its failure as it is
+  await assert.rejects(loadModDetails({ kind: "installed", id: "alpha" }, deps), /goggles disconnected/);
+  state = "installed";
+  assert.equal((await loadModDetails({ kind: "installed", id: "alpha" }, deps)).tag, alpha.tag);
+  state = "empty";
+  await assert.rejects(loadModDetails({ kind: "installed", id: "alpha" }, deps), /not installed/);
+});
+
 test("the migration preference spans repositories in catalog and detail pages", async () => {
   const { release, legacy } = alphaFixture();
   const other = modSource("https://github.com/tinkerglass-org/elsewhere");

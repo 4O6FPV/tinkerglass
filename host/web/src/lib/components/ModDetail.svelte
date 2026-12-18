@@ -41,6 +41,7 @@
     const showAlpha = app.devMode || PREVIEW_PR !== undefined;
     const allowUntrusted = app.allowUntrusted;
     let active = true;
+    const reads = new AbortController();
     loading = true;
     error = "";
     detail = null;
@@ -52,7 +53,7 @@
       firmware: app.fw?.version ?? "",
       listKnownMods,
       loadBundle: () => app.loadBundle(),
-      installedSnapshot: () => app.installedSnapshot(),
+      installedSnapshot: () => app.detailSnapshot(reads.signal),
       currentBundle: () => app.bundle,
     }))
       .then(
@@ -73,6 +74,7 @@
       });
     return () => {
       active = false;
+      reads.abort();
     };
   });
 </script>
