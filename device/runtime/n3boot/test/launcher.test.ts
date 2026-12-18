@@ -40,7 +40,7 @@ function goggles(name: string, ui: "healthy" | "silent" | "crash" | "init" | "no
     silent: "exec sleep 30\n",
     crash: `echo done > ${data}/run/breadcrumb\necho "sig=11 pc=0x1 addr=0x0 lib=/vendor/tg_fpv.so" > ${data}/run/crash\nexit 1\n`,
     init: `echo "init /vendor/tg_core_menu.so" > ${data}/run/breadcrumb\nkill -9 $$\n`,
-    noisy: `echo "pid=$$ loaded=1 expected=1 frames=3 t=1" > ${data}/run/health\necho chatter\nhead -c 100000 /dev/zero | tr '\\0' x >&2\nexec sleep 30\n`,
+    noisy: `echo "pid=$$ loaded=1 expected=1 frames=3 t=1" > ${data}/run/health\necho chatter\nsleep 0.5\nhead -c 100000 /dev/zero | tr '\\0' x >&2\necho done > ${root}/noise\nexec sleep 30\n`,
   }[ui]);
   const script = join(root, "boot.sh");
   put(script, SCRIPT.replace(/^ATTEMPTS_MAX=.*$/m, "ATTEMPTS_MAX=2").replace(/^HEALTH_S=.*$/m, `HEALTH_S=${HEALTH_S}`)
@@ -196,7 +196,8 @@ test("the logs on flash stay small, and the UI's stdout is not kept", async () =
   g.set("boot.log", "an old line\n".repeat(20_000));
   const ended = g.start("start");
   await until("the UI", () => g.starts() === 1);
-  await until("the log to be cut", () => readFileSync(join(g.state, "ui.log")).length < 65_536 && Date.now() > 0 && g.file("ui.pid") !== null && !g.file("ui.log")!.includes("chatter"));
+  // only after all of it was written: before that the log is small by itself
+  await until("the log to be cut", () => existsSync(join(g.root, "noise")) && readFileSync(join(g.state, "ui.log")).length <= 65_536);
   g.set("stop");
   await ended;
   assert.ok(readFileSync(join(g.state, "ui.log")).length <= 65_536);
