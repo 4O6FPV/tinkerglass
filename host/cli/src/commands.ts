@@ -70,12 +70,13 @@ const progress = (a: Args, out: Out) =>
 /** Read once when the connection opened (connectDevice). */
 const deviceFirmware = (dev: Device): FirmwareInfo => (dev as AdbDevice).firmware;
 
-async function loadBundle(a: Args, out: Out, includeLocalMods: boolean, namedLocalMods: boolean): Promise<Bundle> {
+async function loadBundle(a: Args, out: Out, platform: string, includeLocalMods: boolean, namedLocalMods: boolean): Promise<Bundle> {
   const file = flagStr(a, "bundle");
   if (file) return readBundle(new Uint8Array(readFileSync(file)), "local");
   // every built file only with --verbose; otherwise what changed in the tree and a summary
   const verbose = a.flags.has("verbose");
   const r = await build(ROOT, {
+    platform,
     coreOnly: !includeLocalMods,
     experimental: a.flags.has("experimental") || namedLocalMods,
     log: a.json ? undefined : (s) => { if (verbose || s.startsWith("updated ")) out(s); },
@@ -408,8 +409,8 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const pr = flagStr(a, "pr");
   if (pr !== undefined) return withPrBundle(a, out, pr, () => installCmd(a, out, target));
   const dev = await connectDevice(serial(a));
-  const bundle = await loadBundle(a, out, hasLocalMods, localNames.length > 0);
   const fw = deviceFirmware(dev);
+  const bundle = await loadBundle(a, out, fw.platform, hasLocalMods, localNames.length > 0);
   if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${fw.latest ? `; only ${fw.latest} is supported` : ` on ${fw.platform}`}`);
   const installedSnapshot = await installedModsOf(dev);
   if (target === "vendor" && installedSnapshot?.ram)
@@ -952,7 +953,7 @@ async function withPrBundle(a: Args, out: Out, pr: string, run: () => Promise<nu
   const repo = flagStr(a, "repo") ? ["-R", flagStr(a, "repo")!] : [];
   const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"]).toString().trim();
   out(`PR #${pr} (${sha.slice(0, 8)}): downloading its CI bundle…`);
-  const zip = ciBundle(sha, repo);
+  const zip = ciBundle(sha, repo, deviceFirmware(await connectDevice(serial(a))).platform);
   try {
     a.flags.delete("pr");
     a.flags.set("bundle", zip);

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { BUNDLE_SCHEMA, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
+import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
@@ -218,10 +218,28 @@ export function n3BootScript(root: string): string {
   });
 }
 
-export async function build(
-  root: string,
-  opts: { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void } = {},
-): Promise<BuildResult> {
+/** Build for `platform` (default: the target platform). The generated headers are left as committed,
+ *  for the Goggles 3, also after a build for other goggles. */
+export async function build(root: string, opts: BuildOpts & { platform?: string } = {}): Promise<BuildResult> {
+  const before = process.env.TG_PLATFORM;
+  const target = (id: string | undefined) => { if (id === undefined) delete process.env.TG_PLATFORM; else process.env.TG_PLATFORM = id; };
+  if (opts.platform) target(opts.platform);
+  try {
+    const other = targetPlatform() !== device.platform;
+    try { return await buildTarget(root, opts); }
+    finally {
+      if (other) {
+        target(undefined);
+        gen(root, false);
+        for (const mod of selectBuildMods(root, opts)) genMod(mod.dir, mod.manifest.id, false);
+      }
+    }
+  } finally { target(before); }
+}
+
+type BuildOpts = { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void };
+
+async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
   const mods = selectBuildMods(root, opts);
   // Generated contract header and platform protobuf code must be current.
@@ -434,7 +452,7 @@ export async function build(
     }
   }
   const zip = writeBundle(meta, data);
-  const zipPath = join(out, `tinkerglass-${version}.zip`);
+  const zipPath = join(out, bundleFileName(targetPlatform(), version));
   writeFileSync(zipPath, zip);
   writeFileSync(join(out, "bundle.json"), JSON.stringify(meta, null, 2) + "\n");
   return {

@@ -1,5 +1,6 @@
 // Bundle: one zip with bundle.json and files/<install path>. The official
 // release, PR builds and local builds all use it. Works in Node and browsers.
+import { device, platformName } from "./contract.ts";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { valid } from "semver";
 import { validateManifest, type Manifest } from "./mod/manifest.ts";
@@ -81,4 +82,16 @@ export async function readBundle(zip: Uint8Array, source: Source): Promise<Bundl
   for (const name of Object.keys(raw))
     if (name.startsWith("files/") && !name.endsWith("/") && !seen.has(name.slice(6))) throw new Error(`unlisted file ${name}`);
   return { meta, files, source };
+}
+
+/** The file name of a platform's bundle in the site (static/bundle) and, with the version, in out/:
+ *  the Goggles 3's has no suffix. */
+export const bundleFileName = (platform: string, version?: string): string =>
+  `tinkerglass${version ? `-${version}` : ""}${platform === device.platform ? "" : `-${platform}`}.zip`;
+
+/** Refuses a bundle built for other goggles: its native code has their paths and symbols in it.
+ *  A bundle from before bundles named their platform passes; its files decide then. */
+export function requireBundleFor(bundle: Bundle, platform: string): void {
+  if (bundle.meta.platform && bundle.meta.platform !== platform)
+    throw new Error(`this tinkerglass build is for ${platformName(bundle.meta.platform)}, the goggles are ${platformName(platform)}`);
 }

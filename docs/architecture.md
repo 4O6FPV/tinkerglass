@@ -706,8 +706,10 @@ the video plane is not captured.
 ### Web app: offline, one version at a time
 
 The web app is a static site (SvelteKit, every page prerendered; `/app` runs in the browser
-only) with the mod bundle of the same build in it (`static/bundle/tinkerglass.zip`, copied in by
-`tg web` and CI). Rule: **the app and the bundle are one pair from one deploy**; a page never
+only) with the mod bundles of the same build in it, one for each goggles model
+(`static/bundle/tinkerglass.zip` for the Goggles 3, `tinkerglass-zv300.zip` for the N3; copied in by
+`tg web` and CI). The app loads the one for the connected goggles, and every plan refuses a bundle
+built for another model. Rule: **the app and the bundle are one pair from one deploy**; a page never
 installs a bundle of another deploy, and a new app never meets an old bundle.
 
 | Part | Where | Does |

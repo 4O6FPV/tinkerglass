@@ -26,6 +26,9 @@ Newest first.
   the Goggles 3 has: two in a row pause it and the stock menu stays. DJI's `gps.default.so` is patched
   only when it is first turned on. "Off" no longer also blocks starting the mods by hand.
 - Background runs on the Goggles N3.
+- The site, CI and releases carry a build for each goggles model, the app loads the one for the connected
+  goggles, and a build for another model is refused before anything is written. `tg install` builds for
+  the goggles that are connected.
 - Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
   platform, and mod image units may set `cflags` and `ldflags`.
 

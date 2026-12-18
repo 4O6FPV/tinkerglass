@@ -9,8 +9,8 @@
 // during those). Without the link (stock USB mode, a RAM try, mods stopped) ADB does it all.
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
-import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
+import { requireBundleFor, readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
+import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
@@ -33,7 +33,7 @@ import { blackboxLinkOn, enableAdb, UsbClaimError } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/n3service.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
-import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
+import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
 import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
@@ -214,17 +214,27 @@ class App {
     }
   }
 
+  private bundlePlatform: string | null = null;
+
+  /** This site's build for the connected goggles (the Goggles 3's while none are connected). */
   async loadBundle(): Promise<Bundle> {
-    if (this.bundle) return this.bundle;
-    // the bundle is copied into static/ at build time (./tg web, CI), so it is not a typed asset
-    const r = await fetch((asset as (p: string) => string)(BUNDLE_PATH));
-    if (!r.ok) throw new Error("this site has no mod bundle (run ./tg web, or the release build)");
+    const platform = this.fw?.platform ?? targetPlatform();
+    if (this.bundle && this.bundlePlatform === platform) return this.bundle;
+    this.bundle = null;
+    // the bundles are copied into static/ at build time (./tg web, CI), so they are not typed assets
+    const site = BUNDLES[platform];
+    const r = site && await fetch((asset as (p: string) => string)(site.path));
+    if (!r?.ok) throw new Error(`this site has no tinkerglass build for ${platformName(platform)} (run ./tg web --platform=${platform}, or use the release build)`);
     const zip = new Uint8Array(await r.arrayBuffer());
     // app and bundle are one pair: never install a bundle of another deploy with this code
-    if (BUNDLE_SHA256 && (await sha256Hex(zip)) !== BUNDLE_SHA256)
+    if (site.sha256 && (await sha256Hex(zip)) !== site.sha256)
       throw new Error("this page and the mod bundle on the server are from different versions of the site (it was just updated): reload the page");
-    this.bundle = await readBundle(zip, SOURCE);
-    return this.bundle;
+    const bundle = await readBundle(zip, SOURCE);
+    requireBundleFor(bundle, platform);
+    if (platform !== (this.fw?.platform ?? targetPlatform())) return this.loadBundle();   // other goggles meanwhile
+    this.bundlePlatform = platform;
+    this.bundle = bundle;
+    return bundle;
   }
 
   /** Run one operation: `busy` names it (an update waits for it, see UpdateNotice), errors
@@ -458,7 +468,8 @@ class App {
     this.noteSelinux(dev);
     connection.connected = true;
     this.startHealth();
-    if (!this.fw?.version) this.setFw(dev.firmware ?? null);
+    // also when the last connection was to other goggles
+    if (!this.fw?.version || (dev.firmware && dev.firmware.platform !== this.fw.platform)) this.setFw(dev.firmware ?? null);
     this.status = await this.g.status();
     // independent reads, at once (one ADB connection carries several shells)
     const [legacy] = await Promise.all([detectLegacy(dev), this.loadBundle()]);

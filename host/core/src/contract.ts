@@ -72,6 +72,9 @@ export function targetPlatform(): string {
   return id;
 }
 
+/** "DJI Goggles 3" for "zv902"; the id itself when the contract has no name. */
+export const platformName = (id: string): string => platforms[id]?.name ?? id;
+
 const platformPatterns = KNOWN_PLATFORMS.map((id) => ({
   id,
   re: new RegExp(`(?:^|[^a-z0-9])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`),

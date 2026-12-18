@@ -1,6 +1,6 @@
 // Install planner: bundle + selection → the staging tree, the device index and
 // the generated menu file. Pure (no device access), shared by web and CLI.
-import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
+import { requireBundleFor, sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
 import { device, targetPlatform } from "./contract.ts";
 import { dirName, isAlpha, isCore, modMaturity, modRoot, preloadPath, supportsFirmware, supportsPlatform } from "./mod/manifest.ts";
 import { satisfies, valid } from "semver";
@@ -187,6 +187,7 @@ export function settingsText(mods: BundleMod[]): string {
 }
 
 export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = targetPlatform()): Promise<Plan> {
+  requireBundleFor(bundle, platform);
   const { mods, warnings } = resolveSelection(bundle, sel.mods, firmware, platform);
   /* the boot rc is part of every version; it only runs when init parses it
    * after the trigger set ctl.loadrc, and `tgd arm` is what plants that */

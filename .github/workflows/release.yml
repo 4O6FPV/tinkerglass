@@ -25,18 +25,17 @@ jobs:
       - run: pnpm test
       - name: Version matches the tag
         run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
-      - run: ./tg dev build --core-only --no-cache
+      - run: ./tg dev build --core-only --no-cache && ./tg dev build --core-only --no-cache --platform=zv300
       # the zip's name and its bundle.json (what the app and the goggles read) carry the tag's version
       - name: Bundle version matches the tag
         run: |
           want="${GITHUB_REF_NAME#v}"
-          zip="$(ls out/tinkerglass-*.zip)"
-          got="$(unzip -p "$zip" bundle.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
-          if [ "$zip" != "out/tinkerglass-$want.zip" ] || [ "$got" != "$want" ]; then
-            echo "::error::bundle $zip has version $got, the tag wants $want"; exit 1
-          fi
-      # the site embeds the plain device bundle; the release zip then adds the site, a local server and a README to it
-      - run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)" && node host/release/pack-release.mjs out/tinkerglass-*.zip
+          for zip in "out/tinkerglass-$want.zip" "out/tinkerglass-$want-zv300.zip"; do
+            got="$(unzip -p "$zip" bundle.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+            if [ "$got" != "$want" ]; then echo "::error::bundle $zip has version $got, the tag wants $want"; exit 1; fi
+          done
+      # the site embeds the plain device bundles; the Goggles 3's release zip then adds the site, a local server and a README to it
+      - run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip | paste -sd, -)" && node host/release/pack-release.mjs "out/tinkerglass-${GITHUB_REF_NAME#v}.zip"
         env:
           VITE_TG_MOD_PROXY: ${{ vars.MOD_PROXY_URL }}
       # Build provenance: links each release file to this commit and workflow run; anyone can check
