@@ -13,7 +13,14 @@ Newest first.
   `/data/tinkerglass/current`, and boot start patches the unit's own `gps.default.so` with a
   `DT_NEEDED` entry for `/vendor/b.so`, gated on the firmware md5. Install, uninstall, status, session
   start/stop and the CLI and web runner paths use this backend; the Goggles 3 path is unchanged.
-- Root ADB on Goggles N3 through the `dji_blackbox` DUML command.
+- Root ADB on Goggles N3 through the `dji_blackbox` DUML command. `tg` and the app write the
+  `/data/dji/boot-adb.sh` it runs when there is none (whole or not at all; an existing one is never
+  changed) and report a command that did not run.
+- The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
+  update keeps them and the plan shows what it removes. "Try until restart" is not offered there.
+- `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
+  controller on USB no longer gets in the way.
+- Background runs on the Goggles N3.
 - Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
   platform, and mod image units may set `cflags` and `ldflags`.
 
