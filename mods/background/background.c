@@ -43,6 +43,8 @@
 
 #include "choice.h"
 #include "tg.h"
+#include "tg_sym.h"
+#include "tg_background_contract.h"
 
 TG_MOD("background");
 
@@ -238,8 +240,11 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
     g_choice = decide();
     g_stamp = mine_stamp();
     log_choice(g_choice);
-    g_get_bitmap = (get_bitmap_fn)dlsym(RTLD_DEFAULT, "ZV902Resources_GetBackgroundExternalBitmap");
-    g_reload = (reload_fn)dlsym(RTLD_DEFAULT, "DuBitmapExternBitmap_Reload");
+    /* tg_sym also finds RTLD_LOCAL libraries (the N3's UI library); on the Goggles 3
+     * it answers through dlsym first, as before. The getter's name is per-platform
+     * (contract.json); without it there is no live refresh, only the next UI start. */
+    g_get_bitmap = (get_bitmap_fn)tg_sym(TG_LIVE_GET_BITMAP);
+    g_reload = (reload_fn)tg_sym(TG_LIVE_RELOAD);
     if (!g_get_bitmap) g_reload = NULL;
     g_display = H->service_get(TG_SERVICE_DISPLAY, 2);
     if (!g_reload || !g_display)
