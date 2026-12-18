@@ -6,8 +6,13 @@ Newest first.
 
 ## Unreleased
 
+### Added
+
+- Web app: manual light, dark, and system theme switcher in the footer, synced across tabs and sandboxed mod panels.
+
 ### Changed
 
+- Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 
 ### Fixed
@@ -44,6 +49,8 @@ Newest first.
 - The Home header shows the build version first (`v0.5.0-dev-f4b441e  ·  Up 17m  ·  Data 10% used`).
 - `tg_ui`'s header status may use the space a short title leaves free, not only half the pane width,
   so the storage text is no longer cut off.
+- A rail tab with a status dot draws the dot at the tab's right edge, after the value, not before
+  it; the value sits 4 px lower, nearer the label's baseline.
 
 ### core.settings 1.5.0
 
@@ -58,6 +65,13 @@ Newest first.
 
 - Syncs `<run>/ui/palette` via `tg_ui_load_palette`, coloring the console live and restoring the
   original palette when removed.
+
+### Web app
+
+- Repositories that share a mod ID share one mod card, with a repository dropdown above the version
+  dropdown. Cards name the owner of mods outside tinkerglass-org, mark untrusted releases, warn when
+  a release replaces an installed mod from another repository, and list untrusted mods last under
+  their own heading.
 
 ## 0.4.0 - 2026-12-14
 
