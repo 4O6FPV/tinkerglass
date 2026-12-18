@@ -1,10 +1,18 @@
 <script lang="ts">
   // The goggles run a tinkerglass whose control protocol is older than this app's: nothing else
   // is offered until it is updated (over ADB, which every version keeps on).
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import Icon from "./Icon.svelte";
 
-  const update = () => app.install(app.update?.selection ?? app.selection(), { ram: false });
+  // installed mods are updated from a reviewed marketplace plan, as on the overview
+  const update = () => {
+    if ((app.status?.mods ?? []).some((m) => m.kind !== "core")) {
+      app.screen = "marketplace";
+      void goto(resolve("/app/install"));
+    } else void app.install(app.update?.selection ?? app.selection(), { ram: false });
+  };
 </script>
 
 <div class="note warn">
