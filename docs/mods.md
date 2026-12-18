@@ -447,7 +447,9 @@ device-native mod code runs with device privileges.
   lists and offers them (marketplace and bundled mods, and their detail pages) only with it on or
   in a pull-request preview. Exceptions: installed releases stay listed and inspectable, and a
   legacy or locally-installed mod that must migrate to a marketplace release keeps its trusted,
-  compatible, non-yanked alpha releases, unless a compatible non-alpha release exists. End-of-life
+  compatible, non-yanked alpha releases, unless a compatible non-alpha release exists (in any
+  repository). Local checkouts on a development server (`tg web`) are listed and open regardless
+  of maturity. End-of-life
   mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.

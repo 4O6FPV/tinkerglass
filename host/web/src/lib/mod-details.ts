@@ -5,6 +5,7 @@ import type { InstalledMods } from "#core/mod/installed.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
 import { isTrusted, NO_TRUST, type ModTrust } from "#core/mod/trust.ts";
+import { rcompare } from "semver";
 import { compatibleReleases, migrationIds, modVariantKey, visibleReleases } from "#web/mod-catalog.ts";
 
 export type ModDetailsTarget =
@@ -32,10 +33,11 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
     const mods = await deps.listKnownMods();
     const snapshot = await deps.installedSnapshot().catch(() => null);
     const sdk = deps.currentBundle()?.meta.sdk ?? device.sdk;
+    // the alpha policy sees every repository, as the catalogue does: a stable release elsewhere can outrank a migration alpha
     const releases = visibleReleases(
-      mods.filter((item) => item.source.url === target.source && (!target.id || item.id === target.id)),
-      snapshot?.mods ?? [], migrationIds(snapshot?.mods ?? [], deps.allowUntrusted, deps.locals),
-      (item) => deps.allowUntrusted || isTrusted(item.trust ?? NO_TRUST), deps.showAlpha, deps.platform, deps.firmware, true, sdk);
+      mods, snapshot?.mods ?? [], migrationIds(snapshot?.mods ?? [], deps.allowUntrusted, deps.locals),
+      (item) => deps.allowUntrusted || isTrusted(item.trust ?? NO_TRUST), deps.showAlpha, deps.platform, deps.firmware, true, sdk,
+    ).filter((item) => item.source.url === target.source && (!target.id || item.id === target.id));
     if (!releases.length) throw new Error("This repository is not in the marketplace catalog.");
     const compatible = compatibleReleases(releases, deps.platform, deps.firmware, true, sdk);
     const matches = (item: KnownMod) => (!target.tag || item.tag === target.tag) &&
@@ -47,7 +49,9 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
     return { manifest: mod.manifest, origin: "Remote", installedVariants, source: mod.source, tag: mod.tag, id: mod.id, digest: mod.sha256,
       stars: mod.stars, downloads: mod.downloads, attestations: mod.attestations, yanked: mod.yanked,
       ...(mod.trust ? { trust: mod.trust } : {}),
-      versions: compatible.filter((item) => item.id === mod.id)
+      versions: [...new Set([...compatible, ...releases.filter((item) => installedVariants.includes(modVariantKey(item)))])]
+        .filter((item) => item.id === mod.id)
+        .sort((a, b) => rcompare(a.version, b.version) || a.tag.localeCompare(b.tag))
         .map(({ tag, version, sha256 }) => ({ tag, version, sha256 })) };
   }
   if (target.kind === "local") {
