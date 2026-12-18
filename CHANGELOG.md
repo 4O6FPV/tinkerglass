@@ -9,10 +9,12 @@ Newest first.
 ### Goggles N3
 
 - Goggles N3 (`zv300`, firmware `01.00.0900`) core support on the enforcing flat backend: executables
-  are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives in
-  `/data/tinkerglass/current`, and boot start patches the unit's own `gps.default.so` with a
-  `DT_NEEDED` entry for `/vendor/b.so`, gated on the firmware md5. Install, uninstall, status, session
-  start/stop and the CLI and web runner paths use this backend; the Goggles 3 path is unchanged.
+  and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
+  in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
+  `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
+  `/vendor/tg_bootstrap.so` preloaded, which runs `/vendor/tg_boot.sh`. DJI's libraries stay
+  untouched. Install, uninstall, status, session start/stop and the CLI and web runner paths use this
+  backend; the Goggles 3 path is unchanged.
 - Root ADB on Goggles N3 through the `dji_blackbox` DUML command. `tg` and the app write the
   `/data/dji/boot-adb.sh` it runs when there is none (whole or not at all; an existing one is never
   changed) and report a command that did not run.
@@ -23,8 +25,10 @@ Newest first.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
 - Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
-  the Goggles 3 has: two in a row pause it and the stock menu stays. DJI's `gps.default.so` is patched
-  only when it is first turned on. "Off" no longer also blocks starting the mods by hand.
+  the Goggles 3 has: two in a row pause it and the stock menu stays. Turning it on plants the same
+  `/cache/upgrade_test` trigger the Goggles 3 uses; turning it off or pausing removes it, and a saved
+  command of DJI's is never overwritten or removed. No stock library is patched. "Off" no longer also
+  blocks starting the mods by hand.
 - The Goggles N3 starts no mods at power-on after a firmware change until the next install, names the mod
   a crash points at (`tg status`, the app), and no longer writes the stock menu's output to flash without
   end. `tg logs --since=session` works there.

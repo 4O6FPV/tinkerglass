@@ -6,12 +6,11 @@ import { chmodSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, 
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { BUILD_ID_SH } from "../../core/src/contract.ts";
+import { BUILD_ID_SH, firmwareInfo, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import device from "../../../contract/device.json" with { type: "json" };
-import { targetPlatform } from "../../core/src/contract.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -210,14 +209,48 @@ export function buildVersion(root: string): string {
   return `${base}-${suffix}`;
 }
 
-/** The N3's launcher with the contract's limits and the firmware's identity filled in. */
+const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** The N3's launcher with the contract's limits, trigger and firmware identity filled in. */
 export function n3BootScript(root: string): string {
+  const fw = firmwareInfo(null, "zv300"), cfg = fw.flat;
+  if (!cfg) throw new Error("contract/firmware.json: zv300 has no install_flat config");
+  const payload = `/system/bin/setprop ctl.loadrc ${cfg.boot_rc}; /system/bin/setprop ${device.init.boot_trigger_property} 1; : ${device.init.payload_marker}`;
+  const strings: Record<string, string> = {
+    boot_rc: cfg.boot_rc,
+    boot_so: cfg.boot_so,
+    boot_script: cfg.boot_script,
+    trigger_property: device.init.boot_trigger_property,
+    payload_marker: device.init.payload_marker,
+    payload,
+    cache_dir: device.paths.cache_dir,
+    cache_tag: device.files.cache_tag,
+    cache_block: device.files.cache_block,
+    cache_tag_key: device.init.cache_tag_key,
+  };
   return readFileSync(join(root, "device/runtime/n3boot/tg_boot.sh"), "utf8").replace(/@(\w+)@/g, (_, name: string) => {
     if (name === "build_id") return BUILD_ID_SH;
+    if (Object.hasOwn(strings, name)) return shellQuote(strings[name]);
     const value = (device.limits as Record<string, unknown>)[name];
-    if (typeof value !== "number") throw new Error(`tg_boot.sh: no limit ${name} in contract/device.json`);
+    if (typeof value !== "number") throw new Error(`tg_boot.sh: no value ${name} in contract/device.json`);
     return String(value);
   });
+}
+
+/** boot.n3.rc repeats the N3 flat boot file paths and trigger property; fail the build on drift. */
+export function checkN3BootRc(rc: string, cfg: FlatInstallConfig | null = firmwareInfo(null, "zv300").flat): void {
+  if (!cfg) throw new Error("contract/firmware.json: zv300 has no install_flat config");
+  const want = [
+    `on property:${device.init.boot_trigger_property}=1\n`,
+    "start tinkerglass_boot\n",
+    "service tinkerglass_boot /system/bin/dji_glasses\n",
+    "setenv PATH /system/bin:/system/xbin:/vendor/bin\n",
+    `setenv LD_PRELOAD ${cfg.boot_so}\n`,
+    "setenv TG_TG_BOOT 1\n",
+    `setenv TG_TG_SCRIPT ${cfg.boot_script}\n`,
+  ];
+  const missing = want.filter((w) => !rc.includes(w));
+  if (missing.length) throw new Error(`device/runtime/boot/boot.n3.rc does not match contract: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
 }
 
 /** Build for `platform` (default: the target platform). The generated headers are left as committed,
@@ -305,18 +338,20 @@ async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> 
   compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")], { libs: ["dl"] });
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
-  if (targetPlatform() === "zv300") {
-    // Enforcing N3 flat boot assets (docs/t1-enforcing.md): /vendor/b.so starter + /vendor/tg_boot.sh
-    compile("lib", "lib/b.so", [join(root, "device/runtime/n3boot/tg_boot.c")],
-      { cflags: ["-nostdlib", "-ffreestanding", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"] });
+  const n3 = targetPlatform() === "zv300";
+  if (n3) {
+    // Enforcing N3 flat boot assets (docs/t1-enforcing.md): /vendor/tg_bootstrap.so + /vendor/tg_boot.sh
+    compile("lib", "lib/bootstrap.so", [join(root, "device/runtime/n3boot/bootstrap.c")]);
     const bootSh = join(stage, "boot.sh");
     writeFileSync(bootSh, n3BootScript(root));
     chmodSync(bootSh, 0o755);
     files.set("boot.sh", { local: bootSh, mode: "0755", label: "exec" });
   }
   const rcRel = device.files.boot_rc;
-  checkBootRc(readFileSync(join(root, "device/runtime/boot/boot.rc"), "utf8"));
-  copyFileSync(join(root, "device/runtime/boot/boot.rc"), join(stage, rcRel));
+  const rcSrc = join(root, n3 ? "device/runtime/boot/boot.n3.rc" : "device/runtime/boot/boot.rc");
+  const rcText = readFileSync(rcSrc, "utf8");
+  if (n3) checkN3BootRc(rcText); else checkBootRc(rcText);
+  copyFileSync(rcSrc, join(stage, rcRel));
   files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime, with their licence
   for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || n === "OFL.txt").sort()) {

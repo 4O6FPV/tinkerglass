@@ -35,20 +35,15 @@
       "latest": null,
       "install": "vendor_flat",
       "session": "vendor_hook",
-      "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries and boot launcher as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current; session vendor_hook = boot-time /vendor launcher instead of tgd start. See docs/t1-enforcing.md.",
+      "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current; session vendor_hook = boot-time /vendor launcher instead of tgd start. Boot start uses the same /cache/upgrade_test saved-command trigger as the Goggles 3 to load /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which runs /vendor/tg_boot.sh. No stock library is patched. See docs/t1-enforcing.md.",
       "install_flat": {
         "vendor_prefix": "/vendor/tg_",
         "loader": "/vendor/tg_loader.so",
-        "boot_so": "/vendor/b.so",
+        "boot_so": "/vendor/tg_bootstrap.so",
         "boot_script": "/vendor/tg_boot.sh",
-        "gps_lib": "/vendor/lib64/gps.default.so",
+        "boot_rc": "/vendor/tg_boot.rc",
         "stage_dir": "/data/dji",
-        "data_current": "/data/tinkerglass/current",
-        "backup_dir": "/data/tinkerglass/orig",
-        "gps_md5_stock": "3d16501de7a4ed0d7232eb4611dccd03",
-        "gps_md5_patched": "18512db0aee96d3ad6d94292423e35f3",
-        "gps_soname": "gps.default.so",
-        "gps_needed": "/vendor/b.so"
+        "data_current": "/data/tinkerglass/current"
       },
       "$comment_selinux": "No physical selinux_state address is known for zv300 yet, so SELinux stays enforcing and requirePermissive refuses installs and starts.",
       "selinux_state": [],
@@ -76,7 +71,7 @@
           "build": "10.00.59.41",
           "incremental": "29024",
           "boot_start": true,
-          "boot_start_note": "dji_sys loads gps.default.so at boot; a patched copy (checked against this firmware's md5) also loads /vendor/b.so, which runs /vendor/tg_boot.sh. The launcher starts the mods only while start at power-on is on, which it is not after an install."
+          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which runs /vendor/tg_boot.sh. The launcher starts the mods only while start at power-on is on, which it is not after an install."
         }
       }
     }

@@ -28,7 +28,7 @@ const entry = async (path: string, data: string, label: FileEntry["label"], mode
 async function platformBundle(): Promise<Bundle> {
   const data: [string, FileEntry["label"], FileEntry["mode"]][] = [
     ["bin/tgd", "exec", "0755"], ["bin/tg-usbd", "exec", "0755"], ["lib/loader.so", "lib", "0644"],
-    ["lib/b.so", "lib", "0644"], ["boot.sh", "exec", "0755"], ["boot.rc", "file", "0644"],
+    ["lib/bootstrap.so", "lib", "0644"], ["boot.sh", "exec", "0755"], ["boot.rc", "file", "0644"],
   ];
   const files = await Promise.all(data.map(([path, label, mode]) => entry(path, path, label, mode)));
   return { source: "local", files: new Map(data.map(([path]) => [path, enc(path)])),

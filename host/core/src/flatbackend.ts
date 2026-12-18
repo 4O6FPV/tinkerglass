@@ -5,7 +5,7 @@ import type { Backend, BootOpts, HostOpts } from "./backend.ts";
 import { device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { shq, shOk, type Device } from "./device.ts";
 import { flatBinName } from "./flat.ts";
-import { installBootHook, installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
+import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { FLAT_STATE_DIR, clearFlatBootState, flatTgdStatus, refuseKilled, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "./flatsession.ts";
 import { readInstalledModsFrom } from "./mod/installed.ts";
 import { makePlan } from "./plan.ts";
@@ -37,16 +37,15 @@ async function config(dev: Device, args: string): Promise<Record<string, unknown
   return tgdOk(dev, `config ${args}`, `${renew}; TG_CURRENT_DIR=${cfg.data_current} ${copy}`);
 }
 
-/** The hook in DJI's library goes in when start at power-on is first turned on, and stays: off is
- *  the launcher's switch alone, which writes nothing to /vendor. */
+/** Start at power-on is the /cache sentinel command (arm/disarm) and the launcher's switch: on
+ *  plants the trigger for the next boot, off removes it. */
 async function bootStart(dev: Device, on: boolean, o: BootOpts) {
   requireInstallable(dev);
   const { fw } = layout(dev);
   if (on && !(await flatTgdStatus(dev, fw))) throw new Error("tinkerglass is not installed");
   if (on && !fw.bootStart) throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
-  if (on && !(await flatTgdStatus(dev, fw))?.boot_trigger)
-    await withService(o, "turning on start at power-on", (run) => installBootHook(dev, fw, run, o.log));
-  await setFlatBootStart(dev, on);
+  await withService(o, on ? "turning on start at power-on" : "turning off start at power-on",
+    (run) => setFlatBootStart(dev, fw, on, run, o.log));
   return { ok: true, boot: on ? "armed" : "off" };
 }
 
@@ -121,8 +120,8 @@ export const flatBackend: Backend = {
       // the new version runs: nothing from here on undoes the install
       await sweepFlat(dev, fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
       let boot = sel.bootStart && fw.bootStart && (opts.bootStartWanted?.() ?? true);
-      if (boot) await installBootHook(dev, fw, run, log).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
-      await setFlatBootStart(dev, boot);
+      if (boot) await setFlatBootStart(dev, fw, true, run, log).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
+      if (!boot) await setFlatBootStart(dev, fw, false, run, log);
       log(boot ? "start at power-on is on" : "start at power-on is off");
       log("flat install finished");
       return { ok: true, plan, status: await flatBackend.status(dev), rolledBack: false };
@@ -137,7 +136,7 @@ export const flatBackend: Backend = {
       const r = await uninstallFlat(dev, fw, run, { log });
       await clearFlatBootState(dev);
       if (purge) for (const dir of [device.paths.data_root, FLAT_STATE_DIR]) await shOk(dev, `rm -rf ${shq(dir)}`);
-      log(`removed ${r.removed.length} flat file(s)${r.gpsRestored ? ", gps.default.so restored" : ""}; the stock UI is running. Switch the goggles off and on once: until then DJI's system still has our boot file loaded`);
+      log(`removed ${r.removed.length} flat file(s); the stock UI is running`);
       return { left: null };
     });
   },

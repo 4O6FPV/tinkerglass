@@ -1,5 +1,5 @@
 // Flat /vendor install plan for firmware whose selinux policy stays enforcing (Goggles N3, zv300):
-// preload libraries and the boot launcher live as flat files in /vendor (existing files only, no new
+// preload libraries and the boot files (rc, starter, launcher) live as flat files in /vendor (no new
 // dirs), everything else under /data/tinkerglass/current. Pure (no device access). See docs/t1-enforcing.md.
 import { sha256Hex } from "./bundle.ts";
 import { device, type FlatInstallConfig, type FirmwareInfo } from "./contract.ts";
@@ -81,7 +81,7 @@ export interface FlatIndexFile { dest: string; mode: string; hash: string; size:
  *  its /vendor file, so `find` gets there from the bundle path; `files` lists the others. */
 export function flatIndexFiles(text: string, cfg: FlatInstallConfig): { files: Map<string, FlatIndexFile>; all: FlatIndexFile[]; find: (path: string) => FlatIndexFile | undefined } {
   const lines = text.split("\n").map((line) => line.split(" "));
-  const source = new Map([[cfg.boot_so, "lib/b.so"], [cfg.boot_script, "boot.sh"]]);
+  const source = new Map([[cfg.boot_so, "lib/bootstrap.so"], [cfg.boot_script, "boot.sh"], [cfg.boot_rc, device.files.boot_rc]]);
   for (const f of lines) if (f[0] === "preload" && f.length === 3) source.set(f[1], f[2]);
   const files = new Map<string, FlatIndexFile>(), vendor = new Map<string, FlatIndexFile>();
   const safe = (path: string) => /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) && !path.split("/").some((part) => part === "." || part === "..");
@@ -119,10 +119,11 @@ function rewriteMenuRuns(data: Uint8Array, vendorBySrc: Map<string, string>): Ui
 }
 
 /** Build the flat plan from a normal (versioned) Plan. Requires a firmware with `install_flat`. */
-/** Flat /vendor device path for a non-preload bundle asset: boot starter and boot script. */
-export function flatAssetDest(path: string, cfg: Pick<FlatInstallConfig, "boot_so" | "boot_script">): string | null {
-  if (path === "lib/b.so") return cfg.boot_so;
+/** Flat /vendor device path for a non-preload bundle asset: boot starter, boot script and boot rc. */
+export function flatAssetDest(path: string, cfg: Pick<FlatInstallConfig, "boot_so" | "boot_script" | "boot_rc">): string | null {
+  if (path === "lib/bootstrap.so") return cfg.boot_so;
   if (path === "boot.sh") return cfg.boot_script;
+  if (path === device.files.boot_rc) return cfg.boot_rc;
   return null;
 }
 
@@ -132,7 +133,7 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
     throw new Error(`${fw.platform} firmware ${fw.version ?? "unknown"} does not use the flat /vendor layout`);
   if (!cfg.vendor_prefix.startsWith("/vendor/") || cfg.vendor_prefix.slice("/vendor/".length).includes("/"))
     throw new Error(`flat vendor_prefix must name files directly in /vendor: ${cfg.vendor_prefix}`);
-  for (const need of ["lib/b.so", "boot.sh"]) {
+  for (const need of ["lib/bootstrap.so", "boot.sh", device.files.boot_rc]) {
     if (!plan.files.some((f) => f.path === need))
       throw new Error(`flat /vendor plan needs ${need} in the bundle; build with --platform=${fw.platform} (a zv902 bundle has no N3 boot assets)`);
   }
@@ -203,7 +204,7 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
 
 function flatIndex(plan: Plan, cfg: FlatInstallConfig, files: FlatStageFile[], preload: { src: string; dest: string }[]): string {
   const lines = ["tinkerglass-flat 1", `version ${plan.version}`, `id ${plan.id}`, "layout vendor_flat",
-    `data ${cfg.data_current}`, `boot_so ${cfg.boot_so}`, `boot_script ${cfg.boot_script}`, `gps_lib ${cfg.gps_lib}`];
+    `data ${cfg.data_current}`, `boot_so ${cfg.boot_so}`, `boot_script ${cfg.boot_script}`, `boot_rc ${cfg.boot_rc}`];
   for (const f of files) lines.push(`file ${f.kind} ${f.dest} ${f.mode} ${f.sha256} ${f.data.length}`);
   for (const p of preload) lines.push(`preload ${p.dest} ${p.src}`);
   for (const m of plan.mods) lines.push(`mod ${m.manifest.id} ${m.manifest.version} ${m.manifest.id.startsWith("core.") ? "core" : "mod"}`);

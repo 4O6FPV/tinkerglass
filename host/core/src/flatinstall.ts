@@ -8,10 +8,9 @@ import { sha256Hex, type Bundle } from "./bundle.ts";
 import { BUILD_ID_SH, device, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { shOk, shq, type Device } from "./device.ts";
 import { flatIndexFiles, makeFlatPlan, type FlatPlan } from "./flat.ts";
-import { md5Hex, patchGpsHook } from "./gpshook.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
-import { BUILD_FILE, flatSessionStatus, LAST_CRASH_FILE, stopFlatSession } from "./flatsession.ts";
+import { BUILD_FILE, disarmFlatTrigger, flatSessionStatus, LAST_CRASH_FILE, stopFlatSession } from "./flatsession.ts";
 
 type Log = (s: string) => void;
 
@@ -63,9 +62,8 @@ export async function readFlatSnapshot(dev: Device, fw: FirmwareInfo, log: Log =
 }
 
 /** The /vendor files that already are as `files` wants them, by what is really there: an install may
- *  have been cut off anywhere, between a file and its mode too. Leaving them alone matters for b.so:
- *  dji_sys has it mapped since power-on, and while a replaced file is in use /vendor can't be made
- *  read-only again. */
+ *  have been cut off anywhere, between a file and its mode too. Leaving them alone avoids rewriting
+ *  a boot file that a running service may have mapped or opened. */
 async function unchangedVendorFiles(dev: Device, files: FlatFile[]): Promise<Set<string>> {
   const wanted = files.filter(inVendor), same = new Set<string>();
   if (!wanted.length) return same;
@@ -131,7 +129,7 @@ export async function rollbackFlat(dev: Device, fw: FirmwareInfo, previous: Flat
 }
 
 /** Our files in /vendor that `keep` does not name, a cut-off push's temporary ones included. The
- *  prefix is ours alone; /vendor/b.so is not among them, DJI's library may need it. */
+ *  prefix and the tg_ names are ours alone. */
 async function strayVendorFiles(dev: Device, cfg: FlatInstallConfig, keep: Set<string>): Promise<string[]> {
   const prefix = cfg.vendor_prefix.slice("/vendor/".length);
   return (await shOk(dev, "ls -a /vendor")).split(/\s+/)
@@ -154,58 +152,25 @@ export async function sweepFlat(dev: Device, fw: FirmwareInfo, runService: Servi
   for (let i = 0; i < data.length; i += 50) await shOk(dev, `rm -f ${data.slice(i, i + 50).map(shq).join(" ")}`);
 }
 
-/** Make DJI's gps.default.so load /vendor/b.so at boot, unless it does already. Refuses a file
- *  that is not the one known for this firmware; the original is kept in backup_dir. */
-export async function installBootHook(dev: Device, fw: FirmwareInfo, runService: ServiceRunner, log: (s: string) => void = () => {}): Promise<void> {
-  const cfg = fw.flat;
-  if (!cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
-  const cur = await dev.pull(cfg.gps_lib);
-  if (md5Hex(cur) === cfg.gps_md5_patched.toLowerCase()) {
-    log("gps.default.so boot hook already present");
-    return;
-  }
-  const patched = patchGpsHook(cur, cfg, "add");
-  await shOk(dev, `umask 022; mkdir -p ${shq(cfg.backup_dir)}`);
-  await dev.push(`${cfg.backup_dir}/gps.default.so`, cur, 0o644);
-  log("installing the gps.default.so boot hook (original kept in backup_dir)");
-  await pushVendorFiles(dev, fw, [{ dest: cfg.gps_lib, data: patched, mode: "0644" }], runService, log, { existing: true });
-}
-
 export interface FlatUninstallResult {
   removed: string[];
-  gpsRestored: boolean;
 }
 
-/** Put DJI's own gps.default.so back, from the backup or by undoing the patch; both are checked
- *  against the stock file's md5. Throws when that can't be done: /vendor/b.so must stay then. */
-async function restoreGps(dev: Device, fw: FirmwareInfo, run: ServiceRunner, log: Log): Promise<boolean> {
-  const cfg = layout(fw), stock = cfg.gps_md5_stock.toLowerCase();
-  const cur = await dev.pull(cfg.gps_lib), md5 = md5Hex(cur);
-  if (md5 === stock) return false;
-  if (md5 !== cfg.gps_md5_patched.toLowerCase())
-    throw new Error(`gps.default.so on the device is neither stock nor the patched file (md5 ${md5}); not touching it`);
-  const backup = await dev.pull(`${cfg.backup_dir}/gps.default.so`).catch(() => null);
-  const original = backup && md5Hex(backup) === stock ? backup : patchGpsHook(cur, cfg, "remove");
-  log("restoring the original gps.default.so");
-  await pushVendorFiles(dev, fw, [{ dest: cfg.gps_lib, data: original, mode: "0644" }], run, log, { existing: true });
-  return true;
-}
-
-/** Remove every file of ours from /vendor and the programs under /data, DJI's library first: it must
- *  never name a file that is gone. Settings and the mods' data stay. */
+/** Remove every file of ours from /vendor and the programs under /data. The /cache boot trigger
+ *  goes first so the next boot does not try to load files that are gone. Settings and the mods'
+ *  data stay. */
 export async function uninstallFlat(dev: Device, fw: FirmwareInfo, runService: ServiceRunner, opts: { log?: Log } = {}): Promise<FlatUninstallResult> {
   const log = opts.log ?? (() => {}), cfg = layout(fw);
   if ((await flatSessionStatus(dev)).running) {
     log("stopping the running modded UI before uninstalling…");
     await stopFlatSession(dev, { log });
   }
-  const gpsRestored = await restoreGps(dev, fw, runService, log);
+  await disarmFlatTrigger(dev, fw, runService, log);
   await shOk(dev, `rm -f ${shq(indexPath(cfg))} && sync`);
   const removed = await strayVendorFiles(dev, cfg, new Set());
-  if ((await dev.sh(`test -e ${shq(cfg.boot_so)}`)).code === 0) removed.push(cfg.boot_so);
   await removeVendorFiles(dev, fw, removed, runService, log);
   await shOk(dev, `rm -rf ${shq(cfg.data_current)}`);
   // the UI's own files: this shell may not remove its sockets, the UI's domain may
   await runService(`rm -rf ${shq(device.paths.run)}`);
-  return { removed, gpsRestored };
+  return { removed };
 }

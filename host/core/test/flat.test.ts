@@ -26,7 +26,7 @@ async function fixture(extra: { path: string; data: string; label: FileEntry["la
       files: [
         await entry("bin/tgd", "tgd", "exec", "0755"),
         await entry("lib/loader.so", "loader", "lib"),
-        await entry("lib/b.so", "bso", "lib"),
+        await entry("lib/bootstrap.so", "bso", "lib"),
         await entry("boot.sh", "#!/system/bin/sh\n", "exec", "0755"),
         await entry("boot.rc", "boot rc", "file"),
         ...(await Promise.all(extra.map((e) => entry(e.path, e.data, e.label, e.mode)))),
@@ -58,8 +58,8 @@ test("flat plan maps preload libraries to /vendor and the rest to /data", async 
   const flat = await makeFlatPlan(plan, fw);
   const vendorDest = flat.vendor.map((f) => f.dest).sort();
   // executables as well as libraries: dji_services may only execute vendor_file files on N3
-  assert.deepEqual(vendorDest, ["/vendor/b.so", "/vendor/tg_analog.so", "/vendor/tg_boot.sh", "/vendor/tg_core_display.so",
-    "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
+  assert.deepEqual(vendorDest, ["/vendor/tg_analog.so", "/vendor/tg_boot.rc", "/vendor/tg_boot.sh", "/vendor/tg_bootstrap.so",
+    "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
   for (const f of flat.vendor) assert.equal(f.dest.split("/").length, 3, `${f.dest} must be a flat /vendor file`);
   assert.equal(new Set(vendorDest).size, vendorDest.length);
   const dataDest = flat.data.map((f) => f.dest);
@@ -94,13 +94,16 @@ test("requireInstallable accepts only permissive or flat-layout firmware", () =>
   assert.throws(() => requireInstallable(dev(g3, false)), /SELinux stays enforcing/);
 });
 
-test("flat plan maps the boot starter and launcher to /vendor", async () => {
+test("flat plan maps the boot starter, launcher and rc to /vendor", async () => {
   const bundle = await fixture();
   const plan = await makePlan(bundle, { mods: [], bootStart: false }, "01.00.0900", "zv300");
   const flat = await makeFlatPlan(plan, firmwareInfo("01.00.0900", "zv300"));
   const vendorDest = flat.vendor.map((f) => f.dest).sort();
-  assert.deepEqual(vendorDest, ["/vendor/b.so", "/vendor/tg_boot.sh", "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so",
-    "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
+  assert.deepEqual(vendorDest, ["/vendor/tg_boot.rc", "/vendor/tg_boot.sh", "/vendor/tg_bootstrap.so",
+    "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
   assert.equal(flat.vendor.find((f) => f.dest === "/vendor/tg_boot.sh")!.mode, "0755");
+  assert.equal(flat.vendor.find((f) => f.dest === "/vendor/tg_boot.rc")!.mode, "0644");
   assert.ok(flat.index.includes("file vendor /vendor/tg_boot.sh 0755"));
+  assert.ok(flat.index.includes("file vendor /vendor/tg_boot.rc 0644"));
+  assert.ok(flat.index.includes("boot_rc /vendor/tg_boot.rc"));
 });

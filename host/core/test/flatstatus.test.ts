@@ -3,18 +3,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
-import { flatTgdStatus, parseFlatIndex } from "../src/flatsession.ts";
+import { bootTriggerPayload, flatTgdStatus, parseFlatIndex } from "../src/flatsession.ts";
 import { AdbGoggles } from "../src/goggles.ts";
-import { md5Hex } from "../src/gpshook.ts";
 
 const INDEX = `tinkerglass-flat 1
 version 0.5.0-dev-abc
 id deadbeef
 layout vendor_flat
 data /data/tinkerglass/current
-boot_so /vendor/b.so
+boot_so /vendor/tg_bootstrap.so
 boot_script /vendor/tg_boot.sh
-gps_lib /vendor/lib64/gps.default.so
+boot_rc /vendor/tg_boot.rc
 file data /data/tinkerglass/current/menu 0644 aaa 10
 file vendor /vendor/tg_loader.so 0644 bbb 100
 file vendor /vendor/tg_analog.so 0644 ccc 200
@@ -24,18 +23,31 @@ mod core.menu 1.0.0
 mod analog 0.6.0
 `;
 
-function fakeDevice(patched = true, running = false, disabled = false) {
+function triggerText(fw: ReturnType<typeof firmwareInfo>, payload = bootTriggerPayload(fw.flat!)): [string, string] {
+  return [`upgrade_tag:${device.init.cache_tag_key}\nvalue:0x${payload.length.toString(16)}\n`, payload];
+}
+
+function fakeDevice(trigger = true, running = false, disabled = false) {
+  const fw = firmwareInfo("01.00.0900", "zv300");
   const files = new Map<string, Uint8Array>();
   files.set("/data/tinkerglass/current/flat.index", new TextEncoder().encode(INDEX));
-  files.set("/vendor/lib64/gps.default.so", new TextEncoder().encode(patched ? "PATCHED-GPS" : "STOCK-GPS"));
+  if (trigger) {
+    const [tag, block] = triggerText(fw);
+    files.set("/cache/upgrade_test/upgrade_info", new TextEncoder().encode(tag));
+    files.set("/cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD", new TextEncoder().encode(block));
+  }
   if (running) files.set("/data/local/tmp/tg/ui.pid", new TextEncoder().encode("77\n"));
   if (running) files.set("/data/tinkerglass/run/health", new TextEncoder().encode("pid=77 loaded=2 expected=2 frames=9 t=3\n"));
   const pids = new Set<number>(running ? [77] : []);
   const dev: Device = {
     label: "fake-n3",
     async sh(cmd: string): Promise<ShellResult> {
-      const cat = /^cat '([^']+)' 2>\/dev\/null$/.exec(cmd);
-      if (cat) { const d = files.get(cat[1]); return { out: d ? new TextDecoder().decode(d) : "", code: d ? 0 : 1 }; }
+      const cat = /^cat '([^']+)' 2>(?:\/dev\/null|&1)$/.exec(cmd);
+      if (cat) {
+        const d = files.get(cat[1]);
+        if (d) return { out: new TextDecoder().decode(d), code: 0 };
+        return { out: cmd.endsWith("2>&1") ? "cat: No such file or directory\n" : "", code: 1 };
+      }
       if (cmd === "cat '/data/tinkerglass/run/crash' 2>/dev/null") return { out: "", code: 1 };
       const ex = /^test -e '([^']+)'$/.exec(cmd);
       if (ex) { const p = ex[1] === "/data/local/tmp/tg/DISABLED" ? disabled : files.has(ex[1]); return { out: "", code: p ? 0 : 1 }; }
@@ -60,14 +72,12 @@ test("parseFlatIndex reads version, id, mods and preloads", () => {
   assert.equal(parseFlatIndex("not an index"), null);
 });
 
-test("flatTgdStatus builds tgd-shaped status from flat.index, health and gps checksum", async () => {
-  const fw = firmwareInfo("01.00.0900", "zv300");
-  const patchedMd5 = md5Hex(new TextEncoder().encode("PATCHED-GPS"));
-  const f = { ...fw, flat: { ...fw.flat!, gps_md5_patched: patchedMd5 } };
+test("flatTgdStatus builds tgd-shaped status from flat.index, health and the boot trigger", async () => {
+  const f = firmwareInfo("01.00.0900", "zv300");
   const { dev, files } = fakeDevice(true, true, false);
   dev.firmware = f;
   const off = await flatTgdStatus(dev, f);
-  assert.deepEqual([off!.armed, off!.boot_trigger, off!.attempts], [false, true, 0], "the hook alone does not turn start at power-on on");
+  assert.deepEqual([off!.armed, off!.boot_trigger, off!.attempts], [false, true, 0], "a planted trigger alone does not turn start at power-on on");
   const state = (name: string, text: string) => files.set(`/data/local/tmp/tg/${name}`, new TextEncoder().encode(text));
   state("BOOT", ""); state("attempts", "1\n"); state("last_boot", "2026-12-18T18:00:00Z failed after 4 s\n");
   const s = await flatTgdStatus(dev, f);
@@ -92,12 +102,20 @@ test("flatTgdStatus builds tgd-shaped status from flat.index, health and gps che
 test("flatTgdStatus reports disabled/uninstalled and ignores non-flat firmware", async () => {
   const fw = firmwareInfo("01.00.0900", "zv300");
   {
-    const { dev } = fakeDevice(false, false, true);
+    const { dev, files } = fakeDevice(false, false, true);
     const s = await flatTgdStatus(dev, fw);
     assert.ok(s);
     assert.equal(s!.armed, false);
     assert.equal(s!.disabled, true);
     assert.equal(s!.session.running, false);
+    assert.equal(s!.boot_trigger, false, "no trigger files");
+    // a damaged/old trigger is not planted
+    files.set("/cache/upgrade_test/upgrade_info", new TextEncoder().encode("upgrade_tag:client_saved_cmd_size\nvalue:0x1\n"));
+    files.set("/cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD", new TextEncoder().encode("old"));
+    assert.equal((await flatTgdStatus(dev, fw))!.boot_trigger, false);
+    // an unreadable /cache reports unknown, not absent
+    dev.sh = async (cmd) => cmd.startsWith("cat '/cache/") ? { out: "cat: Permission denied\n", code: 1 } : { out: "", code: cmd.includes("mount") ? 0 : 1 };
+    assert.equal((await flatTgdStatus(dev, fw))!.boot_trigger, null);
   }
   {
     const { dev, files } = fakeDevice();

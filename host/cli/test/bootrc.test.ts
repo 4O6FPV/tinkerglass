@@ -5,9 +5,10 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import device from "../../../contract/device.json" with { type: "json" };
-import { checkBootRc } from "../src/build.ts";
+import { checkBootRc, checkN3BootRc } from "../src/build.ts";
 
 const rc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../device/runtime/boot/boot.rc"), "utf8");
+const n3rc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../device/runtime/boot/boot.n3.rc"), "utf8");
 
 test("boot.rc matches contract usb.*", () => {
   assert.doesNotThrow(() => checkBootRc(rc));
@@ -15,6 +16,12 @@ test("boot.rc matches contract usb.*", () => {
 
 test("a renamed function in boot.rc fails the check", () => {
   assert.throws(() => checkBootRc(rc.replaceAll("tgc1", "tgx1")), /tgc1/);
+});
+
+test("boot.n3.rc matches the N3 contract boot files and trigger property", () => {
+  assert.doesNotThrow(() => checkN3BootRc(n3rc));
+  assert.throws(() => checkN3BootRc(n3rc.replaceAll("/vendor/tg_bootstrap.so", "/vendor/other.so")), /tg_bootstrap/);
+  assert.throws(() => checkN3BootRc(n3rc.replaceAll("dji.tinkerglass.boot", "dji.other.boot")), /dji\.tinkerglass\.boot/);
 });
 
 /** The interface number each linked function gets: links in f-order, interfaces counted per function. */
