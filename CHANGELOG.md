@@ -6,6 +6,10 @@ Newest first.
 
 ## Unreleased
 
+### Changed
+
+- Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
+
 ### Fixed
 
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,

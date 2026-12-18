@@ -95,6 +95,32 @@
       sdk,
     ),
   );
+  const choicesByMod = $derived.by(() => {
+    const map = new Map<string, CatalogMod[]>();
+    for (const choice of choices) {
+      const key = modSelectionKey(choice);
+      const list = map.get(key);
+      if (list) list.push(choice);
+      else map.set(key, [choice]);
+    }
+    return map;
+  });
+  const installedBySourceKey = $derived.by(() => {
+    const map = new Map<string, InstalledMod>();
+    for (const mod of installed) {
+      if (mod.release) map.set(`${mod.release.identity.source}\0${mod.id}`, mod);
+    }
+    return map;
+  });
+  const installedReleaseKeys = $derived(
+    new Set(
+      installed.flatMap((mod) =>
+        mod.release
+          ? [`${mod.release.identity.source}\0${mod.id}\0${modVariantKey(mod.release.identity)}`]
+          : [],
+      ),
+    ),
+  );
   const installedVariants = $derived(
     Object.fromEntries(
       choices
@@ -103,9 +129,7 @@
     ),
   );
   function versionsFor(mod: KnownMod) {
-    return choices.filter(
-      (choice) => choice.source.url === mod.source.url && choice.id === mod.id,
-    );
+    return choicesByMod.get(modSelectionKey(mod)) ?? [];
   }
   // a local build counts as chosen when picked, or when it is installed and nothing else replaces it
   function localActive(id: string): boolean {
@@ -191,11 +215,7 @@
   });
   function previousOf(item: ListedMod) {
     return item.kind === "remote"
-      ? installed.find(
-          (mod) =>
-            mod.id === item.mod.id &&
-            mod.release?.identity.source === item.mod.source.url,
-        )
+      ? installedBySourceKey.get(modSelectionKey(item.mod))
       : undefined;
   }
   // updates not chosen yet: one release each, only where the update is unambiguous
@@ -555,13 +575,10 @@
           />
         {:else}
           {@const key = modSelectionKey(item.mod)}
-          {@const previous = installed.find(
-            (mod) =>
-              mod.id === item.mod.id &&
-              mod.release?.identity.source === item.mod.source.url,
-          )}
+          {@const versions = versionsFor(item.mod)}
+          {@const previous = installedBySourceKey.get(key)}
           {@const updates = previous
-            ? availableUpdates(previous, versionsFor(item.mod))
+            ? availableUpdates(previous, versions)
             : []}
           {@const localSelected = !!item.local && localActive(item.mod.id)}
           {@const isSelected = itemSelected(item)}
@@ -576,9 +593,11 @@
             trust={item.mod.trust}
             migration={migration(item, isSelected)}
             versions={versionOptions(
-              versionsFor(item.mod),
+              versions,
               (release) =>
-                isInstalledRelease({ ...item.mod, ...release }, installed),
+                installedReleaseKeys.has(
+                  `${item.mod.source.url}\0${item.mod.id}\0${modVariantKey(release)}`,
+                ),
               item.local,
             )}
             versionValue={localSelected
@@ -589,7 +608,7 @@
                 if (item.local && !localSelected) onselectLocal?.(item.mod.id);
                 return;
               }
-              const mod = versionsFor(item.mod).find(
+              const mod = versions.find(
                 (choice) => modVariantKey(choice) === variant,
               );
               if (mod) chooseVersion(mod);
