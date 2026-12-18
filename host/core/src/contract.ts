@@ -137,6 +137,10 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
 export const devPath = (dir: keyof typeof device.paths, name?: string) =>
   name ? `${device.paths[dir]}/${name}` : device.paths[dir];
 
+/** The running firmware's identity as a shell word in double quotes, as tgd_build_id has it. An install
+ *  keeps it in state/build; the N3's launcher starts nothing at power-on on another one. */
+export const BUILD_ID_SH = device.init.build_properties.map((p) => `$(getprop ${p})`).join("|");
+
 export const TGD = `${device.paths.current}/${device.files.tgd}`;
 
 /** The command for an interactive root shell (web terminal, `tg dev shell` without a command).

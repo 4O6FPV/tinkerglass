@@ -9,17 +9,27 @@
 #   attempts   boot starts in a row that did not run HEALTH_S seconds without trouble; at
 #              ATTEMPTS_MAX the boot start pauses until a host turns it on again
 #   last_boot  what the last boot start did, as tgd writes it (host/core/src/bootstart.ts)
-# The build fills in the two limits from contract/device.json (n3BootScript in host/cli/src/build.ts).
+# In $STATE, as on the Goggles 3: build, the firmware the hosts installed on; last_crash, what died and
+# which mod it was most likely, until a start stays healthy.
+# The build fills in the limits and the firmware's identity from contract/device.json (n3BootScript in
+# host/cli/src/build.ts).
 S=/data/local/tmp/tg
 LOG=$S/boot.log
-HEALTH=/data/tinkerglass/run/health
+RUN=/data/tinkerglass/run
+STATE=/data/tinkerglass/state
+HEALTH=$RUN/health
+INDEX=/data/tinkerglass/current/flat.index
+BUILD="@build_id@"
+LOG_MAX=65536       # /data is flash: neither log grows beyond this
 ATTEMPTS_MAX=@boot_attempts_max@
 HEALTH_S=@health_check_s@
 MODE=${1:-boot}
 log() { echo "[boot $(date +%T)] $1" >> $LOG 2>/dev/null; }
 put() { echo "$2" > $S/$1.tmp && sync && mv -f $S/$1.tmp $S/$1; }
 last_boot() { [ $MODE = boot ] && put last_boot "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1"; log "$1"; }
+size() { n=$(wc -c 2>/dev/null < $1); echo ${n:-0}; }
 mkdir -p $S 2>/dev/null
+[ ! -f $LOG ] || [ $(size $LOG) -le $LOG_MAX ] || { tail -n 200 $LOG > $LOG.tmp && mv -f $LOG.tmp $LOG; }
 log "$MODE ctx=$(cat /proc/self/attr/current 2>/dev/null)"
 [ "$(cat /sys/devices/platform/soc/soc:bootmode/bootmode 2>/dev/null)" = "1" ] && { log "charger mode, skip"; exit 0; }
 [ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
@@ -27,6 +37,11 @@ log "$MODE ctx=$(cat /proc/self/attr/current 2>/dev/null)"
 TRIED=0
 if [ $MODE = boot ]; then
     [ -f $S/BOOT ] || { log "start at power-on is off, stay stock"; exit 0; }
+    if [ "$(cat $STATE/build 2>/dev/null)" != "$BUILD" ]; then
+        rm -f $S/BOOT       # until a host installs on this firmware
+        last_boot "skipped: firmware build changed since install"
+        exit 0
+    fi
     if [ -e $S/attempts ]; then
         TRIED=$(cat $S/attempts 2>/dev/null)
         case "$TRIED" in ''|*[!0-9]*) TRIED=$ATTEMPTS_MAX ;; esac   # unreadable: paused, not started
@@ -56,7 +71,6 @@ take_lock() {
 take_lock || { log "another launcher holds $LOCK, exit"; exit 0; }
 trap 'rm -rf "$LOCK" 2>/dev/null' 0
 
-INDEX=/data/tinkerglass/current/flat.index
 [ -f "$INDEX" ] || { log "no flat.index, stay stock"; exit 0; }
 if [ -f $S/ui.pid ] && kill -0 "$(cat $S/ui.pid 2>/dev/null)" 2>/dev/null; then
     log "modded UI already running (pid $(cat $S/ui.pid))"
@@ -125,8 +139,11 @@ export EXTERNAL_STORAGE=/sdcard ASEC_MOUNTPOINT=/mnt/asec DOWNLOAD_CACHE=/data/c
 setprop dji.glasses_service 0
 for i in 1 2 3 4 5 6 7 8 9 10; do pidof dji_glasses >/dev/null || break; pkill -x dji_glasses; sleep 0.5; done
 for i in 1 2 3 4; do pidof dji_glasses >/dev/null || break; pkill -9 -x dji_glasses; sleep 0.5; done
+rm -f $HEALTH $RUN/breadcrumb $RUN/crash
+# the UI prints its frame rates on stdout for as long as it runs; what matters comes on stderr
+: > $S/ui.log
 LD_PRELOAD="$P" TG_EXPECT=$N TG_CURRENT_DIR=/data/tinkerglass/current \
-    /system/bin/dji_glasses -g -f > $S/ui.log 2>&1 < /dev/null &
+    /system/bin/dji_glasses -g -f > /dev/null 2>> $S/ui.log < /dev/null &
 UI=$!
 echo $UI > $S/ui.pid
 log "modded UI pid=$UI"
@@ -137,12 +154,37 @@ healthy() {
     l=${h#* loaded=}; e=${h#* expected=}
     [ -n "${l%% *}" ] && [ "${l%% *}" = "${e%% *}" ]
 }
+# The most likely culprit, as tgd names it: the module being initialised, else the library of the crash
+record_crash() {
+    lib="" detail="" who=unknown
+    bc=$(cat $RUN/breadcrumb 2>/dev/null)
+    cr=$(head -n 1 $RUN/crash 2>/dev/null)
+    case "$bc" in
+        "init "*) lib=${bc#init }; detail="died during init of $lib" ;;
+        *) [ -z "$cr" ] || { lib=${cr#* lib=}; detail=$cr; } ;;
+    esac
+    [ ! -f "$INDEX" ] || while read -r tag dest src; do
+        [ "$tag" = preload ] && [ "$dest" = "$lib" ] || continue
+        case "$src" in
+            mods/*) who=${src#mods/}; who=${who%%/*} ;;
+            core/*) who=${src#core/}; who=core.${who%.so} ;;
+            *) who=loader ;;
+        esac
+    done < "$INDEX"
+    line="dji_glasses $1; suspect=$who${detail:+; $detail}"
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $line" > $STATE/last_crash.tmp && mv -f $STATE/last_crash.tmp $STATE/last_crash
+    log "$line"
+}
 t=0
+STOPPED=0
+WHY=""
+CHECKED=0   # the health check was made
 DONE=0      # this boot start needs no verdict any more
 [ $MODE = boot ] || DONE=1
 while kill -0 $UI 2>/dev/null; do
     if [ -f $S/stop ]; then
         log "stop requested"
+        STOPPED=1
         # a host's stop is no failure of the mods
         [ $DONE = 1 ] || { put attempts $TRIED; last_boot "ok, stopped after $t s"; DONE=1; }
         kill $UI 2>/dev/null
@@ -152,22 +194,29 @@ while kill -0 $UI 2>/dev/null; do
         reap_console_apps
         break
     fi
-    if [ $DONE = 0 ] && [ $t -ge $HEALTH_S ]; then
+    if [ $CHECKED = 0 ] && [ $t -ge $HEALTH_S ]; then
         if healthy; then
-            put attempts 0
-            last_boot "ok"
-            DONE=1
+            CHECKED=1
+            rm -f $STATE/last_crash
+            [ $DONE = 1 ] || { put attempts 0; last_boot "ok"; DONE=1; }
         elif [ $t -ge $((HEALTH_S + 10)) ]; then
-            log "not healthy after $t s, back to the stock UI"
-            kill -9 $UI 2>/dev/null
-            break
+            CHECKED=1       # a host's start: the host decides
+            if [ $DONE = 0 ]; then
+                WHY="not healthy after $t s"
+                log "$WHY, back to the stock UI"
+                kill -9 $UI 2>/dev/null
+                break
+            fi
         fi
     fi
+    [ $((t % 60)) != 0 ] || [ $(size $S/ui.log) -le $LOG_MAX ] || : > $S/ui.log
     sleep 1
     t=$((t + 1))
 done
 wait $UI 2>/dev/null
-log "modded UI exited rc=$?"
+RC=$?
+log "modded UI exited rc=$RC"
+[ -n "$WHY" ] || { [ $RC -gt 128 ] && WHY="killed by signal $((RC - 128))" || WHY="exited with $RC"; }
 if [ $DONE = 0 ]; then
     if [ $((TRIED + 1)) -ge $ATTEMPTS_MAX ]; then last_boot "failed: boot start paused after $((TRIED + 1)) failed starts"
     else last_boot "failed after $t s"; fi
@@ -175,6 +224,8 @@ fi
 rm -f $S/ui.pid
 reap_console_apps
 sleep 3
+# only now: goggles that are being switched off end the UI too, and are off by this time
+[ $STOPPED = 1 ] || record_crash "$WHY"
 if ! pidof dji_glasses >/dev/null; then
     log "no UI running, restoring stock"
     setprop dji.glasses_service 1

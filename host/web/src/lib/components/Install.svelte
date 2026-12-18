@@ -71,8 +71,8 @@
   {#if enforcing}
     <div class="note plain">
       <Icon name="info" />
-      <strong>Enforcing firmware: flat /vendor install.</strong>
-      <span>Preload libraries and the boot launcher go flat into /vendor (via the dji_services channel), the rest into /data/tinkerglass/current. Experimental; the "try" mode is not available.</span>
+      <strong>Support for these goggles is experimental.</strong>
+      <span>There is no "Try" on them: an install stays until you uninstall it. If the new version does not start, the previous one comes back by itself.</span>
     </div>
   {/if}
   {#if !reinstall}

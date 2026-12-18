@@ -287,7 +287,9 @@ async function sinceMs(dev: Device, v: string | undefined, now: number): Promise
     const log = (await logOf(dev, 2000)).split("\n");
     const pid = log.findLast((l) => / tgd\[\d+\] (start|boot): /.test(l))?.match(/ tgd\[(\d+)\]/)?.[1];
     const first = pid ? log.find((l) => l.includes(` tgd[${pid}] `)) : undefined;
-    const t = first ? Date.parse(first.slice(0, 24)) : NaN;
+    // the N3 has no tgd session: its loader's first line
+    const start = first ?? log.findLast((l) => / loader\[\d+\] SDK /.test(l));
+    const t = start ? Date.parse(start.slice(0, 24)) : NaN;
     if (Number.isNaN(t)) throw new Error("--since=session: no session start in the log");
     return t;
   }

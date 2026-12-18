@@ -5,13 +5,13 @@
 // - files that belong to neither are removed only once the new version runs (sweepFlat).
 // Data files are written as su, /vendor through dji_services (vendorpush.ts).
 import { sha256Hex, type Bundle } from "./bundle.ts";
-import { device, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
+import { BUILD_ID_SH, device, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { shOk, shq, type Device } from "./device.ts";
 import { flatIndexFiles, makeFlatPlan, type FlatPlan } from "./flat.ts";
 import { md5Hex, patchGpsHook } from "./gpshook.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
-import { flatSessionStatus, stopFlatSession } from "./flatsession.ts";
+import { BUILD_FILE, flatSessionStatus, LAST_CRASH_FILE, stopFlatSession } from "./flatsession.ts";
 
 type Log = (s: string) => void;
 
@@ -70,8 +70,9 @@ async function writeFlat(
   progress: (done: number, total: number) => void = () => {},
 ): Promise<void> {
   const cfg = layout(fw), index = shq(indexPath(cfg));
-  await shOk(dev, `rm -f ${index} && sync`);
+  await shOk(dev, `rm -f ${index} ${shq(LAST_CRASH_FILE)} && sync`);
   const all = new Set(dirs);
+  all.add(BUILD_FILE.replace(/\/[^/]+$/, ""));
   for (const f of version.files) if (!inVendor(f)) all.add(f.dest.replace(/\/[^/]+$/, ""));
   all.add(cfg.data_current);
   await shOk(dev, `umask 022; mkdir -p ${[...all].map(shq).join(" ")}`);
@@ -82,6 +83,7 @@ async function writeFlat(
   for (const f of todo) if (!inVendor(f)) { await dev.push(f.dest, f.data, Number.parseInt(f.mode, 8)); wrote(f); }
   const vendor = todo.filter(inVendor);
   await pushVendorFiles(dev, fw, vendor, run, log, { pushed: (i) => wrote(vendor[i]) });
+  await shOk(dev, `umask 022; echo "${BUILD_ID_SH}" > ${shq(BUILD_FILE)}`);
   await dev.push(`${indexPath(cfg)}.new`, version.index, 0o644);
   await shOk(dev, `sync && mv -f ${shq(`${indexPath(cfg)}.new`)} ${index} && sync`);
 }

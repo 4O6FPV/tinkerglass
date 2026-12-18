@@ -1,7 +1,7 @@
 // Session control for the enforcing flat /vendor backend (Goggles N3): the boot launcher
 // /vendor/tg_boot.sh starts the modded UI; the host triggers it through dji_services, reads the
 // pid from /data/local/tmp/tg/ui.pid and stops it with /data/local/tmp/tg/stop.
-import { device, type FirmwareInfo } from "./contract.ts";
+import { BUILD_ID_SH, device, devPath, type FirmwareInfo } from "./contract.ts";
 import { md5Hex } from "./gpshook.ts";
 import type { TgdStatus } from "./tgd.ts";
 import { shOk, shq, type Device } from "./device.ts";
@@ -21,6 +21,10 @@ export interface FlatSessionStatus {
 
 const HEALTH_PATH = "/data/tinkerglass/run/health";
 const LAUNCHER_END_MS = 30000;
+
+/** The firmware an install was made on (BUILD_ID_SH). */
+export const BUILD_FILE = devPath("state", device.files.build);
+export const LAST_CRASH_FILE = devPath("state", device.files.last_crash);
 
 export interface FlatSessionOpts {
   timeoutMs?: number;
@@ -134,10 +138,11 @@ export async function stopFlatSession(dev: Device, opts: FlatSessionOpts = {}): 
 }
 
 const exists = async (dev: Device, name: string) => (await dev.sh(`test -e ${shq(`${FLAT_STATE_DIR}/${name}`)}`)).code === 0;
-const read = async (dev: Device, name: string): Promise<string | null> => {
-  const r = await dev.sh(`cat ${shq(`${FLAT_STATE_DIR}/${name}`)} 2>/dev/null`);
+const readFile = async (dev: Device, path: string): Promise<string | null> => {
+  const r = await dev.sh(`cat ${shq(path)} 2>/dev/null`);
   return r.code === 0 ? r.out.trim() : null;
 };
+const read = (dev: Device, name: string) => readFile(dev, `${FLAT_STATE_DIR}/${name}`);
 
 /** The launcher's switches (device/runtime/n3boot/tg_boot.sh): BOOT, start at power-on is on;
  *  DISABLED, the kill switch, no start at all. */
@@ -151,15 +156,22 @@ export async function refuseKilled(dev: Device): Promise<void> {
 }
 export const setFlatKillSwitch = (dev: Device, on: boolean) => setSwitch(dev, "DISABLED", on);
 
+async function builds(dev: Device): Promise<{ current: string; installed: string | null }> {
+  return { current: (await dev.sh(`echo "${BUILD_ID_SH}"`)).out.trim(), installed: await readFile(dev, BUILD_FILE) };
+}
+
 /** Start at power-on. Turning it on forgets the failed starts, so it also ends a pause. */
 export async function setFlatBootStart(dev: Device, on: boolean): Promise<void> {
+  const build = on ? await builds(dev) : null;
+  if (build?.installed && build.current !== build.installed)
+    throw new Error("the goggles' firmware changed since the install: install again, then turn start at power-on on");
   if (on) await shOk(dev, `rm -f ${shq(`${FLAT_STATE_DIR}/attempts`)}`);
   await setSwitch(dev, "BOOT", on);
 }
 
 /** Forget everything the launcher keeps (an uninstall). */
 export const clearFlatBootState = (dev: Device) =>
-  dev.sh(`rm -f ${["BOOT", "DISABLED", "attempts", "last_boot"].map((n) => shq(`${FLAT_STATE_DIR}/${n}`)).join(" ")}`);
+  dev.sh(`rm -f ${[...["BOOT", "DISABLED", "attempts", "last_boot"].map((n) => `${FLAT_STATE_DIR}/${n}`), BUILD_FILE, LAST_CRASH_FILE].map(shq).join(" ")}`);
 
 export interface FlatIndexInfo {
   version: string;
@@ -203,8 +215,6 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
   catch { gpsPatched = false; }
   const disabled = await exists(dev, "DISABLED"), armed = await exists(dev, "BOOT");
   const tried = await read(dev, "attempts"), max = device.limits.boot_attempts_max;
-  const crash = await dev.sh(`cat ${shq("/data/tinkerglass/run/crash")} 2>/dev/null`).catch(() => ({ out: "", code: 1 }));
-  const lastCrash = crash.code === 0 && crash.out.trim() ? crash.out.trim().split("\n")[0] : null;
   return {
     ok: true,
     tgd: "flat",
@@ -219,9 +229,9 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
     disabled,
     attempts: tried === null ? 0 : /^\d+$/.test(tried) ? Number(tried) : max,   // as the launcher reads it
     attempts_max: max,
-    build: { current: info.version, installed: null },
+    build: await builds(dev),
     last_boot: await read(dev, "last_boot"),
-    last_crash: lastCrash,
+    last_crash: (await readFile(dev, LAST_CRASH_FILE))?.split("\n")[0] || null,
     session: {
       running: session.running,
       info: session.running ? `pid=${session.pid} loaded=${session.loaded}/${session.expected} frames=${session.frames} healthy=${session.healthy ? 1 : 0}` : null,

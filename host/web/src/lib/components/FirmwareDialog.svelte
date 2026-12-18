@@ -2,6 +2,7 @@
   // The explicit "yes" for an untested firmware: at connect (before ADB is enabled over DUML)
   // or, when the connection came without that question, before the first install.
   import { app } from "#web/app.svelte.ts";
+  import { platformName } from "#core/contract.ts";
   import Icon from "./Icon.svelte";
   const q = $derived(app.fwQuestion!);
 </script>
@@ -19,7 +20,7 @@
         <p><strong>The safe choice:</strong> update the goggles to {q.fw.latest} with DJI Fly, then come back.</p>
       {:else}
         <p>
-          tinkerglass has no tested firmware on <strong>{q.fw.platform}</strong> yet. Mods can crash the
+          tinkerglass has no fully tested firmware for the <strong>{platformName(q.fw.platform)}</strong> yet. Mods can crash the
           goggles' menu (it comes back by itself), and parts may not work.
         </p>
       {/if}

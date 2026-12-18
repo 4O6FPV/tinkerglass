@@ -62,7 +62,7 @@ function fakeDevice(stockGps: Uint8Array, opts: { starts?: (version: string) => 
   const files = new Map<string, Entry>([[GPS, { data: stockGps, mode: "0644" }]]);
   const commands: string[] = [];
   let rw = false, changes = 0;
-  const state = { cutAfter: Infinity };
+  const state = { cutAfter: Infinity, firmware: "build-1" };
   const change = (fn: () => void) => { if (changes++ >= state.cutAfter) throw new Error("the cable was pulled"); fn(); };
   const text = (path: string) => { const e = files.get(path); return e ? new TextDecoder().decode(e.data) : null; };
   const put = (path: string, data: Uint8Array | string, mode = "0644") => { files.set(path, { data: typeof data === "string" ? enc(data) : new Uint8Array(data), mode }); };
@@ -90,6 +90,8 @@ function fakeDevice(stockGps: Uint8Array, opts: { starts?: (version: string) => 
       if (/^rm -f '/.test(cmd)) { change(() => { for (const f of quoted(cmd)) files.delete(f); }); return ok(); }
       if ((m = /^sync && mv -f '([^']+)' '([^']+)' && sync$/.exec(cmd))) { change(() => { files.set(m![2], files.get(m![1])!); files.delete(m![1]); }); return ok(); }
       if ((m = /^umask 022; mkdir -p '[^']+' && touch '([^']+)' && sync$/.exec(cmd))) { change(() => put(m![1], "")); return ok(); }
+      if ((m = /^umask 022; echo "\$\(getprop .*\)" > '([^']+)'$/.exec(cmd))) { change(() => put(m![1], "build-1\n")); return ok(); }
+      if (/^echo "\$\(getprop /.test(cmd)) return ok(`${state.firmware}\n`);
       if ((m = /^touch '([^']+)'$/.exec(cmd))) { if (m[1] === `${STATE}/stop`) files.delete(`${STATE}/ui.pid`); return ok(); }
       if (/^test -d \/proc\//.test(cmd)) return ok("", files.has(`${STATE}/ui.pid`) ? 0 : 1);
       return ok();
@@ -107,7 +109,8 @@ function fakeDevice(stockGps: Uint8Array, opts: { starts?: (version: string) => 
     if (rm) { change(() => files.delete(rm[1])); return; }
     if (cmd.includes("/vendor/tg_boot.sh start </dev/null")) {
       const version = /^version (.*)$/m.exec(text(`${CURRENT}/flat.index`) ?? "")?.[1];
-      if (files.has(LOCK) || !version || opts.starts?.(version) === false) return;
+      if (files.has(LOCK) || !version) return;
+      if (opts.starts?.(version) === false) { put("/data/tinkerglass/state/last_crash", "2026-12-18T20:00:00Z dji_glasses exited with 1; suspect=analog; sig=11\n"); return; }
       put(LOCK, "");
       put(`${STATE}/ui.pid`, "42\n");
       put("/data/tinkerglass/run/health", "pid=42 loaded=3 expected=3 frames=9 t=2\n");
@@ -175,6 +178,19 @@ test("start at power-on patches DJI's library once, keeps the original, and surv
   assert.deepEqual([g.dev.files.get(GPS)!.data, (await N3.status(g.dev))?.armed], [PATCHED, false], "off writes nothing to /vendor");
 });
 
+test("an install remembers its firmware; on another one start at power-on can't be turned on", async () => {
+  const g = goggles(), boot = { log: () => {}, service: g.service };
+  await install(g, "0.1.0", []);
+  assert.deepEqual((await N3.status(g.dev))?.build, { current: "build-1", installed: "build-1" });
+  g.state.firmware = "build-2";
+  await assert.rejects(N3.setBootStart(g.dev, true, boot), /firmware changed since the install: install again/);
+  assert.equal((await N3.status(g.dev))?.armed, false);
+  await N3.setBootStart(g.dev, false, boot);
+  g.state.firmware = "build-1";
+  await N3.setBootStart(g.dev, true, boot);
+  assert.equal((await N3.status(g.dev))?.armed, true);
+});
+
 test("a library of DJI's that is not the known one is never touched", async () => {
   const g = goggles();
   await install(g, "0.1.0", []);
@@ -209,7 +225,8 @@ test("a version that does not start is replaced by the previous one", async () =
   const before = g.programs();
   const res = await install(g, "0.2.0", [], true);
   assert.deepEqual([res.ok, res.rolledBack, res.rollbackError], [false, true, undefined]);
-  assert.match(res.error!, /^the new version did not start: /);
+  assert.match(res.error!, /^the new version did not start \(suspect: analog\): /);
+  assert.equal(res.suspect, "analog");
   assert.deepEqual([res.status?.version, res.status?.session.running, res.status?.armed], ["0.1.0", true, true]);
   assert.deepEqual(g.programs(), before);
 });

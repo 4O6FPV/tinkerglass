@@ -25,6 +25,9 @@ Newest first.
 - Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
   the Goggles 3 has: two in a row pause it and the stock menu stays. DJI's `gps.default.so` is patched
   only when it is first turned on. "Off" no longer also blocks starting the mods by hand.
+- The Goggles N3 starts no mods at power-on after a firmware change until the next install, names the mod
+  a crash points at (`tg status`, the app), and no longer writes the stock menu's output to flash without
+  end. `tg logs --since=session` works there.
 - Background runs on the Goggles N3.
 - An install on the Goggles N3 that is cut short leaves the stock menu instead of a mix of two versions, and
   a version that does not start is replaced by the previous one. Updates remove the files of earlier

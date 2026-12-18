@@ -6,6 +6,7 @@ import { chmodSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, 
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
+import { BUILD_ID_SH } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
@@ -209,9 +210,10 @@ export function buildVersion(root: string): string {
   return `${base}-${suffix}`;
 }
 
-/** The N3's launcher with the contract's limits filled in. */
+/** The N3's launcher with the contract's limits and the firmware's identity filled in. */
 export function n3BootScript(root: string): string {
   return readFileSync(join(root, "device/runtime/n3boot/tg_boot.sh"), "utf8").replace(/@(\w+)@/g, (_, name: string) => {
+    if (name === "build_id") return BUILD_ID_SH;
     const value = (device.limits as Record<string, unknown>)[name];
     if (typeof value !== "number") throw new Error(`tg_boot.sh: no limit ${name} in contract/device.json`);
     return String(value);

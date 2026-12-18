@@ -10,7 +10,7 @@ import { clearFlatBootState, flatTgdStatus, refuseKilled, setFlatBootStart, setF
 import { readInstalledModsFrom } from "./mod/installed.ts";
 import { makePlan } from "./plan.ts";
 import { requireInstallable } from "./selinux.ts";
-import { tgdOk } from "./tgd.ts";
+import { suspect, tgdOk } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
 const SESSION_TIMEOUT_MS = 20000;
@@ -100,11 +100,12 @@ export const flatBackend: Backend = {
         opts.step?.("start");
         await start();
       } catch (e) {
-        const why = `the new version ${written ? "did not start" : "could not be written"}: ${message(e)}`;
+        const who = written ? suspect(await flatBackend.status(dev).catch(() => null)) : null;
+        const why = `the new version ${written ? "did not start" : "could not be written"}${who && who !== "unknown" ? ` (suspect: ${who})` : ""}: ${message(e)}`;
         log(why);
         if (!previous) {
           await stopFlatSession(dev, { log }).catch(() => {});
-          return { ok: false, plan, status: await flatBackend.status(dev).catch(() => null), rolledBack: false, error: why };
+          return { ok: false, plan, status: await flatBackend.status(dev).catch(() => null), rolledBack: false, error: why, ...(written ? { suspect: who } : {}) };
         }
         let rolledBack = false, rollbackError: string | undefined;
         try {
@@ -114,7 +115,7 @@ export const flatBackend: Backend = {
           await start();
         } catch (f) { log(rollbackError = `${rolledBack ? "the previous version is back, but did not start" : "returning to the previous version failed"}: ${message(f)}`); }
         return { ok: false, plan, status: await flatBackend.status(dev).catch(() => null), rolledBack, rollbackError,
-          error: rollbackError ? `${why}; ${rollbackError}` : why };
+          error: rollbackError ? `${why}; ${rollbackError}` : why, ...(written ? { suspect: who } : {}) };
       }
       opts.step?.("finish");
       // the new version runs: nothing from here on undoes the install
