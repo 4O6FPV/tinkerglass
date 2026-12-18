@@ -8,7 +8,7 @@ import { readBundle, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
 import { device, devPath, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
-import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
+import { bootStartChecking, failedStarts, bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { backendOf, installedModsOf, logOf, statusOf, type ServiceChannel } from "../../core/src/backend.ts";
 import { BOOT_MODES, type BootMode } from "../../core/src/install.ts";
@@ -101,7 +101,7 @@ function describe(s: TgdStatus | null): string {
     `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
     stateUnreadable(s) ? `boot start: unknown (${stateUnreadable(s)})` :
     s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
-    `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
+    `boot start: ${s.armed ? `armed (${failedStarts(s)}/${s.attempts_max} failed starts${bootStartChecking(s) ? ", this one still being checked" : ""})${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
       `${s.ram && s.armed ? " (from the /vendor install; the temporary install has no boot rc)" : ""}`,
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (temporary install: a restart brings back what is on /vendor)" : ""}`,
     `/vendor: ${s.vendor_ro === null ? "unknown" : s.vendor_ro ? "read-only" : "READ-WRITE"}`,

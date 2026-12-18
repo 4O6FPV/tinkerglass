@@ -54,11 +54,19 @@ export function stateUnreadable(s: TgdStatus | null): string | null {
   return s?.tree?.startsWith("cannot stat") ? s.tree : null;
 }
 
+/** The running session is a boot start without a verdict yet. It is in `attempts` already: a start is
+ *  counted before it runs, so that a power cut counts too. */
+export const bootStartChecking = (s: TgdStatus | null): boolean =>
+  !!s && s.attempts > 0 && s.session.running && /\bchecking=1\b|\bmode=boot\b.*\bhealthy=0\b/.test(s.session.info ?? "");
+
+/** Boot starts in a row that did fail. */
+export const failedStarts = (s: TgdStatus): number => s.attempts - (bootStartChecking(s) ? 1 : 0);
+
 /** Why an armed boot start does nothing until it is switched on again; null when it will run. */
 export function bootStartPause(s: TgdStatus | null): string | null {
   if (!s?.armed) return null;
-  if (s.attempts >= s.attempts_max)
-    return `${count(s.attempts)} starts in a row didn't run ${device.limits.health_check_s} s without trouble`;
+  if (failedStarts(s) >= s.attempts_max)
+    return `${count(failedStarts(s))} starts in a row didn't run ${device.limits.health_check_s} s without trouble`;
   if (s.build.installed && s.build.current !== s.build.installed) return "the goggles' firmware changed since the install";
   if (s.boot_trigger === false) return "the boot hook is missing (DJI cleared the cache or updated the goggles)";
   return null;

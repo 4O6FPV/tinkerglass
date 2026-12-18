@@ -136,6 +136,7 @@ export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_STORAGE=/storage ANDROID_
 export EXTERNAL_STORAGE=/sdcard ASEC_MOUNTPOINT=/mnt/asec DOWNLOAD_CACHE=/data/cache ANDROID_BOOTLOGO=1
 # counted before anything of ours runs: a hang or a power cut from here on is a failed start
 [ $MODE != boot ] || put attempts $((TRIED + 1)) || { log "cannot count this start, stay stock"; exit 0; }
+[ $MODE != boot ] || echo 1 > "$LOCK/checking"      # for the hosts: that count has no verdict yet
 setprop dji.glasses_service 0
 for i in 1 2 3 4 5 6 7 8 9 10; do pidof dji_glasses >/dev/null || break; pkill -x dji_glasses; sleep 0.5; done
 for i in 1 2 3 4; do pidof dji_glasses >/dev/null || break; pkill -9 -x dji_glasses; sleep 0.5; done
@@ -186,7 +187,7 @@ while kill -0 $UI 2>/dev/null; do
         log "stop requested"
         STOPPED=1
         # a host's stop is no failure of the mods
-        [ $DONE = 1 ] || { put attempts $TRIED; last_boot "ok, stopped after $t s"; DONE=1; }
+        [ $DONE = 1 ] || { put attempts $TRIED; last_boot "ok, stopped after $t s"; rm -f "$LOCK/checking"; DONE=1; }
         kill $UI 2>/dev/null
         sleep 1
         kill -9 $UI 2>/dev/null
@@ -198,7 +199,7 @@ while kill -0 $UI 2>/dev/null; do
         if healthy; then
             CHECKED=1
             rm -f $STATE/last_crash
-            [ $DONE = 1 ] || { put attempts 0; last_boot "ok"; DONE=1; }
+            [ $DONE = 1 ] || { put attempts 0; last_boot "ok"; rm -f "$LOCK/checking"; DONE=1; }
         elif [ $t -ge $((HEALTH_S + 10)) ]; then
             CHECKED=1       # a host's start: the host decides
             if [ $DONE = 0 ]; then

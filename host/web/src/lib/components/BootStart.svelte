@@ -5,7 +5,8 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
-  import { bootStartNote, bootStartPause, lastBoot, stateUnreadable } from "#core/bootstart.ts";
+  import { bootStartChecking, failedStarts, bootStartNote, bootStartPause, lastBoot, stateUnreadable } from "#core/bootstart.ts";
+  import { device } from "#core/contract.ts";
   import Icon from "./Icon.svelte";
 
   const note = $derived(bootStartNote("here", app.bootRules));
@@ -73,8 +74,11 @@
         {#if lb}
           <div><span class="k">Last boot</span><span class="v"><span class="pill {lb.tone}">{lb.text}</span>{#if lb.at}<span class="small muted">{fmt(lb.at)}</span>{/if}</span></div>
         {/if}
-        {#if s?.armed && s.attempts > 0}
-          <div><span class="k">Failed starts</span><span class="v"><strong>{s.attempts}</strong><span class="small muted">of {s.attempts_max} before it pauses</span></span></div>
+        {#if s?.armed && bootStartChecking(s)}
+          <div><span class="k">This start</span><span class="v"><span class="small muted">being checked: it counts as fine after {device.limits.health_check_s} s</span></span></div>
+        {/if}
+        {#if s?.armed && failedStarts(s) > 0}
+          <div><span class="k">Failed starts</span><span class="v"><strong>{failedStarts(s)}</strong><span class="small muted">of {s.attempts_max} before it pauses</span></span></div>
         {/if}
       </div>
     {/if}

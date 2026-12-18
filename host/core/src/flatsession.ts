@@ -214,7 +214,7 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
   try { gpsPatched = md5Hex(await dev.pull(cfg.gps_lib)) === cfg.gps_md5_patched.toLowerCase(); }
   catch { gpsPatched = false; }
   const disabled = await exists(dev, "DISABLED"), armed = await exists(dev, "BOOT");
-  const mounts = await dev.sh("mount");
+  const mounts = await dev.sh("mount"), checking = session.running && await exists(dev, "launch.lock/checking");
   const tried = await read(dev, "attempts"), max = device.limits.boot_attempts_max;
   return {
     ok: true,
@@ -235,7 +235,7 @@ export async function flatTgdStatus(dev: Device, fw: FirmwareInfo): Promise<TgdS
     last_crash: (await readFile(dev, LAST_CRASH_FILE))?.split("\n")[0] || null,
     session: {
       running: session.running,
-      info: session.running ? `pid=${session.pid} loaded=${session.loaded}/${session.expected} frames=${session.frames} healthy=${session.healthy ? 1 : 0}` : null,
+      info: session.running ? `pid=${session.pid} loaded=${session.loaded}/${session.expected} frames=${session.frames} healthy=${session.healthy ? 1 : 0}${checking ? " checking=1" : ""}` : null,
       health: session.healthy ? "ok" : null,
     },
     stock_ui: (await dev.sh("getprop init.svc.dji_glasses")).out.trim(),

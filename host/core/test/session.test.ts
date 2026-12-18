@@ -1,7 +1,7 @@
 // Session progress and boot start, as the CLI and the web app show them (pure parts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bootStartNote, bootStartPause, bootStartState, bootStartText, lastBoot, stateUnreadable } from "../src/bootstart.ts";
+import { failedStarts, bootStartNote, bootStartPause, bootStartState, bootStartText, lastBoot, stateUnreadable } from "../src/bootstart.ts";
 import { device } from "../src/contract.ts";
 import { usbSwitchWanted } from "../src/install.ts";
 import type { TgdStatus } from "../src/tgd.ts";
@@ -80,6 +80,18 @@ test("boot start state: off, on, paused (ladder, firmware update, wiped hook), u
   assert.equal(stateUnreadable(st({ tree: denied })), denied);
   assert.equal(stateUnreadable(st({ tree: "/data/tinkerglass/run missing" })), null);
   assert.equal(bootStartState(st({ armed: true, tree: "/data/tinkerglass/run has mode 755, not 775" }), true), "on");
+});
+
+test("a boot start that is still being checked is not a failed one, on either goggles", () => {
+  const g3 = "mode=boot tgd=1 ui=50 started=1000 healthy=0 dir=v1", n3 = "pid=50 loaded=3/3 frames=8 healthy=1 checking=1";
+  for (const info of [g3, n3]) {
+    assert.equal(failedStarts(st({ armed: true, attempts: 1, info })), 0);
+    const second = st({ armed: true, attempts: 2, info });
+    assert.deepEqual([failedStarts(second), bootStartState(second, true)], [1, "on"], "not paused while the last try runs");
+    assert.equal(bootStartState(st({ armed: true, attempts: 2, info, running: false }), true), "paused");
+  }
+  const byHand = st({ armed: true, attempts: 2, info: "mode=start tgd=1 ui=50 started=1000 healthy=0 dir=v1" });
+  assert.equal(bootStartState(byHand, true), "paused", "a start by hand ends no pause");
 });
 
 test("last boot, readable", () => {

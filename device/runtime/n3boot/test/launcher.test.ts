@@ -102,8 +102,8 @@ test("a healthy boot start clears the failed starts", async () => {
   const g = goggles("healthy", "healthy");
   g.set("BOOT"); g.set("attempts", "1\n");
   const ended = g.start();
-  await until("the count", () => g.file("attempts") === "2");
-  await until("the verdict", () => /Z ok$/.test(g.file("last_boot") ?? ""));
+  await until("the count", () => g.file("attempts") === "2" && g.file("launch.lock/checking") === "1");
+  await until("the verdict", () => /Z ok$/.test(g.file("last_boot") ?? "") && g.file("launch.lock/checking") === null);
   assert.equal(g.file("attempts"), "0");
   g.set("stop");
   await ended;
