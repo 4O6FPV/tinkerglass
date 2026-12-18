@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { createServer, type ViteDevServer } from "vite";
-import { killAll, tmpDir } from "../../leftovers.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { killAll, leftovers, reap, tmpDir } from "../../leftovers.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const ui = fileURLToPath(new URL("./catalog-ui/", import.meta.url));
@@ -33,7 +34,8 @@ class Page {
       else waiting.resolve(message.result);
     });
   }
-  static async open(endpoint: string, url: string): Promise<{ page: Page; close: () => void }> {
+  /** `shutdown` asks the browser to quit (Browser.close) and drops the connection */
+  static async open(endpoint: string, url: string): Promise<{ page: Page; shutdown: () => Promise<void> }> {
     const socket = new WebSocket(endpoint);
     await new Promise((resolve, reject) => {
       socket.addEventListener("open", resolve, { once: true });
@@ -46,7 +48,11 @@ class Page {
     page.pending = browser.pending;
     await page.send("Runtime.enable");
     await page.send("Page.navigate", { url });
-    return { page, close: () => socket.close() };
+    const shutdown = async () => {
+      if (socket.readyState === WebSocket.OPEN) await Promise.race([browser.send("Browser.close").catch(() => {}), delay(2000)]);
+      socket.close();
+    };
+    return { page, shutdown };
   }
   send(method: string, params: object = {}): Promise<unknown> {
     const id = ++this.id;
@@ -78,7 +84,7 @@ const CARD = `document.querySelector('li[data-card="remote%3Aalpha"]')`;
 
 async function withCatalog(scenario: string, body: (page: Page) => Promise<void>) {
   const profile = tmpDir("tg-catalog-browser-");
-  let server: ViteDevServer | undefined, browser: ChildProcess | undefined, closePage: (() => void) | undefined;
+  let server: ViteDevServer | undefined, browser: ChildProcess | undefined, shutdown: (() => Promise<void>) | undefined;
   try {
     server = await createServer({
       configFile: false, root: ui, logLevel: "silent", cacheDir: `${profile}/vite`,
@@ -96,7 +102,7 @@ async function withCatalog(scenario: string, body: (page: Page) => Promise<void>
     await server.listen();
     const address = server.httpServer!.address();
     assert.ok(address && typeof address !== "string");
-    browser = spawn(chrome!, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-breakpad", "--no-first-run", "--remote-debugging-port=0",
+    browser = spawn(chrome!, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-breakpad", "--disable-crash-reporter", "--no-first-run", "--remote-debugging-port=0",
       `--user-data-dir=${profile}/chrome`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
     const endpoint = await new Promise<string>((resolve, reject) => {
       let log = "";
@@ -107,15 +113,32 @@ async function withCatalog(scenario: string, body: (page: Page) => Promise<void>
       });
       browser!.once("exit", () => reject(new Error(`the browser exited: ${log.slice(-300)}`)));
     });
-    const { page, close } = await Page.open(endpoint, `http://127.0.0.1:${address.port}/?scenario=${scenario}`);
-    closePage = close;
+    const opened = await Page.open(endpoint, `http://127.0.0.1:${address.port}/?scenario=${scenario}`);
+    const page = opened.page;
+    shutdown = opened.shutdown;
     await body(page);
     assert.deepEqual(page.exceptions, [], "the page threw");
   } finally {
-    closePage?.();
-    await killAll([browser]);
+    await stopBrowser(browser, shutdown);
     await server?.close();
   }
+}
+
+/** Quits the browser and everything it started. A browser leaves helpers behind when it is killed (Chromium's
+ *  crashpad handlers outlive it, and the leftovers check at exit fails the file for them), so: ask it to quit,
+ *  wait for it, kill it if it will not, then end what is still running of this process's (leftovers.ts) and wait
+ *  until nothing is. */
+async function stopBrowser(browser: ChildProcess | undefined, shutdown: (() => Promise<void>) | undefined) {
+  if (browser && browser.exitCode === null && browser.signalCode === null) {
+    const exited = new Promise((resolve) => browser.once("exit", resolve));
+    await shutdown?.().catch(() => {});
+    if (await Promise.race([exited, delay(5000, false)]) === false) await killAll([browser]);
+  }
+  for (let i = 0; i < 100 && leftovers().length; i++) {
+    reap();
+    await delay(50);
+  }
+  assert.deepEqual(leftovers(), [], "processes of the browser are still running");
 }
 
 const card = (page: Page) => page.eval<Card>(`(() => {
