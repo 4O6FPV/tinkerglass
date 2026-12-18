@@ -90,8 +90,14 @@ jobs:
         if: inputs.mod-proxy != ''
         env:
           MOD_PROXY: ${{ inputs.mod-proxy }}
-        # the release is published already; a proxy that is down only delays caching it
         run: |
-          curl -fsS --max-time 30 --retry 3 --retry-all-errors -X POST \
-            "${MOD_PROXY%/}/repos/github.com/$GITHUB_REPOSITORY/-/releases/$GITHUB_REF_NAME" \
-            || echo "::warning::mod proxy did not accept the release"
+          body=$(mktemp)
+          rc=0
+          code=$(curl -sS --fail-with-body --max-time 30 --retry 3 --retry-all-errors -X POST \
+            -o "$body" -w '%{http_code}' \
+            "${MOD_PROXY%/}/repos/github.com/$GITHUB_REPOSITORY/-/releases/$GITHUB_REF_NAME") || rc=$?
+          cat "$body"
+          printf '\nmod proxy: HTTP %s\n' "$code"
+          rm -f "$body"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          case "$code" in 2??) ;; *) exit 1 ;; esac
