@@ -12,11 +12,11 @@ tinkerglass.control.v1.Setting.key max_size:40
 tinkerglass.control.v1.Setting.value max_size:96
 tinkerglass.control.v1.GetConfig.mod max_size:64
 tinkerglass.control.v1.ModConfig.mod max_size:64
-tinkerglass.control.v1.ModConfig.values max_count:16
+tinkerglass.control.v1.ModConfig.values max_count:32
 tinkerglass.control.v1.Config.mods max_count:12
 tinkerglass.control.v1.SetConfig.mod max_size:64
-tinkerglass.control.v1.SetConfig.values max_count:16
-tinkerglass.control.v1.ConfigSet.values max_count:16
+tinkerglass.control.v1.SetConfig.values max_count:32
+tinkerglass.control.v1.ConfigSet.values max_count:32
 tinkerglass.control.v1.ReadFile.path max_size:256
 tinkerglass.control.v1.FileData.data max_size:12288
 tinkerglass.control.v1.WriteFile.path max_size:256

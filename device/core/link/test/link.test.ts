@@ -327,6 +327,20 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l2.close();
   });
 
+  test("settings: all that a manifest allows, read and written in one request", async () => {
+    const r = makeRoot();
+    const keys = Array.from({ length: device.limits.settings_fields }, (_, i) => `k${String(i + 1).padStart(2, "0")}`);
+    writeFileSync(join(r.version, "settings"), [...SETTINGS, "mod\tmany\tMany", ...keys.map((k) => `bool\tmany\t${k}\t0\t${k}`)].join("\n") + "\n");
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.CLI, "test", 4000);
+    const all = (v: string) => Object.fromEntries(keys.map((k) => [k, v]));
+    assert.deepEqual(settings((await l.getConfig("many")).mods[0].values), all("0"));
+    assert.deepEqual(settings((await l.setConfig("many", all("1"), false)).values), all("1"));
+    assert.deepEqual(settings((await l.getConfig("many")).mods[0].values), all("1"));
+    await l.close();
+  });
+
   test("settings: defaults from the schema, values checked, merged key by key, other lines kept", async () => {
     const r = makeRoot();
     await holdSession(r);                          // a reload needs a session to do it
