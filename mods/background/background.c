@@ -48,7 +48,8 @@
 
 TG_MOD("background");
 
-#define PICTURE "background_disconnect.jpg"
+/* the file the stock UI reads for the home background: per platform (contract.json) */
+#define PICTURE TG_STOCK_PICTURE
 
 static const tg_host *H;
 static char g_dir[256], g_conf[256], g_files[256];

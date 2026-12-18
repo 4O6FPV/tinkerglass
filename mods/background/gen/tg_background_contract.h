@@ -2,7 +2,9 @@
 #ifndef TG_BACKGROUND_CONTRACT_H
 #define TG_BACKGROUND_CONTRACT_H
 
-#define TG_LIVE_GET_BITMAP "ZV300Resources_GetBackgroundExternalBitmap"
+#define TG_STOCK_PICTURE "background_disconnect.jpg"
+
+#define TG_LIVE_GET_BITMAP "ZV902Resources_GetBackgroundExternalBitmap"
 #define TG_LIVE_RELOAD "DuBitmapExternBitmap_Reload"
 
 #endif /* TG_BACKGROUND_CONTRACT_H */
