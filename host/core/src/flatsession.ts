@@ -65,7 +65,8 @@ export async function flatSessionStatus(dev: Device): Promise<FlatSessionStatus>
   const empty: FlatSessionStatus = { running: false, pid: null, loaded: null, expected: null, frames: null, healthy: false };
   const r = await dev.sh(`cat ${shq(`${FLAT_STATE_DIR}/ui.pid`)} 2>/dev/null`);
   const pid = Number.parseInt(r.out.trim(), 10);
-  if (!Number.isInteger(pid) || pid <= 0 || await lockIsStale(dev)) return empty;
+  // a launcher holds its lock as long as its UI runs: after a restart ui.pid may be left without it
+  if (!Number.isInteger(pid) || pid <= 0 || !(await exists(dev, "launch.lock")) || await lockIsStale(dev)) return empty;
   let alive = (await dev.sh(`test -d /proc/${pid}`)).code === 0;
   if (!alive) {
     // Enforcing N3: the su shell cannot read /proc of dji_services processes, but the

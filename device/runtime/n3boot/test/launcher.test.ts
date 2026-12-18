@@ -206,6 +206,17 @@ test("the logs on flash stay small, and the UI's stdout is not kept", async () =
   assert.match(g.file("boot.log")!, /modded UI pid=/);
 });
 
+test("a pid left by a restart is not our UI, even when the stock UI has it now", async () => {
+  const g = goggles("restart", "healthy");
+  g.set("ui.pid", `${process.pid}\n`);                 // in use, by someone else
+  g.set("ui.boot", "another boot\n");
+  const ended = g.start("start");
+  await until("the UI", () => g.starts() === 1);
+  assert.notEqual(g.file("ui.pid"), String(process.pid));
+  g.set("stop");
+  await ended;
+});
+
 test("an unreadable count means paused", () => {
   const g = goggles("garbage", "healthy");
   g.set("BOOT"); g.set("attempts", "x\n");

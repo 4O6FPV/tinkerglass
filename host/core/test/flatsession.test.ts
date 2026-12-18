@@ -27,7 +27,7 @@ function fakeDevice() {
       if (touch) { files.set(touch[2], ""); return { out: "", code: 0 }; }
       const rm = /^rm -f '([^']+)'(?: && sync)?$/.exec(cmd);
       if (rm) { files.delete(rm[1]); return { out: "", code: 0 }; }
-      if (/^touch '([^']+)'$/.test(cmd)) { files.set("/data/local/tmp/tg/stop", ""); if (procPids.has(42)) procPids.delete(42); files.delete("/data/local/tmp/tg/ui.pid"); return { out: "", code: 0 }; }
+      if (/^touch '([^']+)'$/.test(cmd)) { files.set("/data/local/tmp/tg/stop", ""); if (procPids.has(42)) procPids.delete(42); files.delete("/data/local/tmp/tg/ui.pid"); files.delete("/data/local/tmp/tg/launch.lock"); return { out: "", code: 0 }; }
       return { out: "", code: 0 };
     },
     async push() {},
@@ -37,6 +37,7 @@ function fakeDevice() {
     commands.push(`SVC ${cmd}`);
     if (cmd.includes("tg_boot.sh")) {
       procPids.add(42);
+      files.set("/data/local/tmp/tg/launch.lock", "");
       files.set("/data/local/tmp/tg/ui.pid", "42\n");
       files.set("/data/tinkerglass/run/health", "pid=42 loaded=3 expected=3 frames=12 t=2\n");
     }
@@ -86,6 +87,11 @@ test("a start waits for the last launcher to end; one that ended with the power 
   assert.equal((await flatSessionStatus(dev)).running, true);
   dev.files.set(BOOT_ID, "boot-2\n");
   assert.equal((await flatSessionStatus(dev)).running, false, "not running after a power-on");
+  // an orderly restart: the launcher removed its lock, ui.pid and the health report are left
+  const left = new Map(dev.files);
+  dev.files.delete(LOCK); dev.files.delete(`${LOCK}/boot`);
+  assert.equal((await flatSessionStatus(dev)).running, false, "not running after a restart");
+  for (const [f, t] of left) dev.files.set(f, t);
   const began = Date.now();
   await startFlatSession(dev, fw, async (cmd) => { dev.files.set(`${LOCK}/boot`, "boot-2\n"); await runService(cmd); }, { pollMs: 1, timeoutMs: 100 });
   assert.ok(Date.now() - began < 2000);

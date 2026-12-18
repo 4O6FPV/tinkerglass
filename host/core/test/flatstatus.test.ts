@@ -29,6 +29,7 @@ function fakeDevice(patched = true, running = false, disabled = false) {
   files.set("/data/tinkerglass/current/flat.index", new TextEncoder().encode(INDEX));
   files.set("/vendor/lib64/gps.default.so", new TextEncoder().encode(patched ? "PATCHED-GPS" : "STOCK-GPS"));
   if (running) files.set("/data/local/tmp/tg/ui.pid", new TextEncoder().encode("77\n"));
+  if (running) files.set("/data/local/tmp/tg/launch.lock", new Uint8Array());
   if (running) files.set("/data/tinkerglass/run/health", new TextEncoder().encode("pid=77 loaded=2 expected=2 frames=9 t=3\n"));
   const pids = new Set<number>(running ? [77] : []);
   const dev: Device = {

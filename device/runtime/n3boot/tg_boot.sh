@@ -72,6 +72,8 @@ take_lock || { log "another launcher holds $LOCK, exit"; exit 0; }
 trap 'rm -rf "$LOCK" 2>/dev/null' 0
 
 [ -f "$INDEX" ] || { log "no flat.index, stay stock"; exit 0; }
+# ui.pid outlives a restart of the goggles, and the stock UI often gets the same pid then
+[ "$(cat $S/ui.boot 2>/dev/null)" = "$BOOT_ID" ] || rm -f $S/ui.pid
 if [ -f $S/ui.pid ] && kill -0 "$(cat $S/ui.pid 2>/dev/null)" 2>/dev/null; then
     log "modded UI already running (pid $(cat $S/ui.pid))"
     exit 0
@@ -146,6 +148,7 @@ rm -f $HEALTH $RUN/breadcrumb $RUN/crash
 LD_PRELOAD="$P" TG_EXPECT=$N TG_CURRENT_DIR=/data/tinkerglass/current \
     /system/bin/dji_glasses -g -f > /dev/null 2>> $S/ui.log < /dev/null &
 UI=$!
+echo "$BOOT_ID" > $S/ui.boot
 echo $UI > $S/ui.pid
 log "modded UI pid=$UI"
 # the loader's report for this UI: every module loaded
