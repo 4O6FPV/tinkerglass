@@ -51,10 +51,13 @@ Mods are small add-ons that extend the goggles with new features, such as screen
 - **[`tinkerglass-mod` topic](https://github.com/topics/tinkerglass-mod):** mods on GitHub. Tag your repository with it to be found.
 - **[`mods/`](mods/):** mods whose sources live in this repository. See [Writing a mod](docs/mods.md).
 
+These instructions apply only to web-app builds that include the marketplace. The production
+web app may not include it yet.
+
 Install trusted mods from the catalog in the web app: connect the goggles, select a mod, then
-**Preview** and **Install**. To install a mod from a repository URL, turn on Developer mode and
-then **Show and install untrusted mods** (this page session only); that is also how untrusted
-mods, ZIP files and local checkouts are added.
+**Preview** and **Install**. In the web app, to install a mod from a repository URL, turn on
+Developer mode and then **Show and install untrusted mods** (this page session only); that is
+also how untrusted mods, ZIP files and local checkouts are added.
 
 A mod is trusted when a verified attestation shows it was built in the `tinkerglass-org`
 organization or attested by a maintainer. Trust does not guarantee that a mod is safe.
@@ -66,7 +69,7 @@ monitoring).
 
 1. Power on the goggles (firmware `01.00.1600`) and connect them over USB.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `./tg web` locally).
-3. Click **Connect**, preview desired releases, then **Install** (or **Try** for a RAM-only session). The web app uses a configured mod proxy.
+3. Click **Connect**, then **Install** (or **Try** for a RAM-only session). In web-app builds that include the marketplace, select mods and **Preview** them first (see [Mods](#mods)). The web app uses a configured mod proxy.
 
 On Windows, the goggles' *BULK Interface (Interface 4)* needs the WinUSB driver once ([Zadig](https://zadig.akeo.ie)).
 iPhone and iPad can't connect: iOS has no WebUSB.
