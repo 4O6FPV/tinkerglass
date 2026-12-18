@@ -79,7 +79,7 @@ export interface FlatIndexFile { dest: string; mode: string; hash: string; size:
 
 /** The installed files of a flat.index by their path in the bundle. An executable's entry names only
  *  its /vendor file, so `find` gets there from the bundle path; `files` lists the others. */
-export function flatIndexFiles(text: string, cfg: FlatInstallConfig): { files: Map<string, FlatIndexFile>; find: (path: string) => FlatIndexFile | undefined } {
+export function flatIndexFiles(text: string, cfg: FlatInstallConfig): { files: Map<string, FlatIndexFile>; all: FlatIndexFile[]; find: (path: string) => FlatIndexFile | undefined } {
   const lines = text.split("\n").map((line) => line.split(" "));
   const source = new Map([[cfg.boot_so, "lib/b.so"], [cfg.boot_script, "boot.sh"]]);
   for (const f of lines) if (f[0] === "preload" && f.length === 3) source.set(f[1], f[2]);
@@ -100,7 +100,7 @@ export function flatIndexFiles(text: string, cfg: FlatInstallConfig): { files: M
     if (path !== undefined) files.set(path, entry);
     else vendor.set(dest, entry);
   }
-  return { files, find: (path) => files.get(path) ?? vendor.get(flatBinName(path, cfg) ?? "") };
+  return { files, all: [...files.values(), ...vendor.values()], find: (path) => files.get(path) ?? vendor.get(flatBinName(path, cfg) ?? "") };
 }
 
 /** menu file runs whose program moved to flat /vendor become absolute /vendor/... paths. */

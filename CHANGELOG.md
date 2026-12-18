@@ -26,6 +26,10 @@ Newest first.
   the Goggles 3 has: two in a row pause it and the stock menu stays. DJI's `gps.default.so` is patched
   only when it is first turned on. "Off" no longer also blocks starting the mods by hand.
 - Background runs on the Goggles N3.
+- An install on the Goggles N3 that is cut short leaves the stock menu instead of a mix of two versions, and
+  a version that does not start is replaced by the previous one. Updates remove the files of earlier
+  versions and dropped mods. Uninstalling removes everything of ours, always puts DJI's library back
+  first, and no longer still shows as installed; `--purge` also removes settings and data.
 - The site, CI and releases carry a build for each goggles model, the app loads the one for the connected
   goggles, and a build for another model is refused before anything is written. `tg install` builds for
   the goggles that are connected.

@@ -1,10 +1,10 @@
-// installFlat pipeline tests: data files, flat /vendor push and gps.default.so boot hook.
+// The Goggles N3's install, through its backend: what it writes, the boot hook in gps.default.so, a
+// return to the previous version, an install cut short anywhere, and the uninstall.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo, type FirmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
-import { installFlat, uninstallFlat } from "../src/flatinstall.ts";
 import { backendOf } from "../src/backend.ts";
 import { md5Hex, swapGpsHook, type GpsPatchConfig } from "../src/gpshook.ts";
 import { validateManifest, type Manifest } from "../src/mod/manifest.ts";
@@ -27,15 +27,16 @@ function syntheticElf(): Uint8Array {
   return b;
 }
 
-async function fixture() {
+async function fixture(version = "0.1.0") {
   const files = new Map<string, Uint8Array>();
   const entry = async (path: string, data: string, label: FileEntry["label"], mode: FileEntry["mode"] = "0644") => {
-    files.set(path, enc(data));
-    return { path, sha256: await sha256Hex(enc(data)), size: enc(data).length, mode, label } satisfies FileEntry;
+    const bytes = enc(`${data} ${version}`);
+    files.set(path, bytes);
+    return { path, sha256: await sha256Hex(bytes), size: bytes.length, mode, label } satisfies FileEntry;
   };
   const core = (id: string): Manifest => validateManifest({ schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } } });
   const meta: BundleMeta = {
-    schema: 2, name: "tinkerglass", version: "0.1.0", sdk: device.sdk,
+    schema: 2, name: "tinkerglass", version, sdk: device.sdk,
     runtime: { files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
       await entry("lib/b.so", "bso", "lib"), await entry("boot.sh", "#!/system/bin/sh\n", "exec", "0755")] },
     mods: [
@@ -53,50 +54,71 @@ async function fixture() {
   return readBundle(writeBundle(meta, files), "local");
 }
 
-function fakeDevice(stockGps: Uint8Array) {
-  const files = new Map<string, Entry>();
-  files.set("/vendor/lib64/gps.default.so", { data: stockGps, mode: "0644" });
-  let rw = false;
+const STATE = "/data/local/tmp/tg", CURRENT = "/data/tinkerglass/current", GPS = "/vendor/lib64/gps.default.so";
+
+/** An N3 as files. `cutAfter`: the cable is pulled after that many changes to the files; `starts`:
+ *  whether the launcher brings the installed version up healthy. */
+function fakeDevice(stockGps: Uint8Array, opts: { starts?: (version: string) => boolean } = {}) {
+  const files = new Map<string, Entry>([[GPS, { data: stockGps, mode: "0644" }]]);
   const commands: string[] = [];
+  let rw = false, changes = 0;
+  const state = { cutAfter: Infinity };
+  const change = (fn: () => void) => { if (changes++ >= state.cutAfter) throw new Error("the cable was pulled"); fn(); };
+  const text = (path: string) => { const e = files.get(path); return e ? new TextDecoder().decode(e.data) : null; };
+  const put = (path: string, data: Uint8Array | string, mode = "0644") => { files.set(path, { data: typeof data === "string" ? enc(data) : new Uint8Array(data), mode }); };
+  const quoted = (s: string) => [...s.matchAll(/'([^']+)'/g)].map((m) => m[1]);
   const dev: Device & { files: Map<string, Entry>; commands: string[] } = {
     label: "fake-n3", files, commands,
     async sh(cmd: string): Promise<ShellResult> {
+      if (changes > state.cutAfter) throw new Error("the cable was pulled");
       commands.push(cmd);
-      if (cmd === "mount -o remount,rw /vendor") { rw = true; return { out: "", code: 0 }; }
-      if (cmd === "mount -o remount,ro /vendor") { rw = false; return { out: "", code: 0 }; }
-      if (cmd === "mount") return { out: `/dev/block/x /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`, code: 0 };
-      const rm = /^rm -f '([^']+)'$/.exec(cmd);
-      if (rm) { files.delete(rm[1]); return { out: "", code: 0 }; }
-      const exists = /^test -e '([^']+)'$/.exec(cmd);
-      if (exists) return { out: "", code: files.has(exists[1]) ? 0 : 1 };
-      const gone = /^test ! -e '([^']+)'$/.exec(cmd);
-      if (gone) return { out: "", code: files.has(gone[1]) ? 1 : 0 };
-      return { out: "", code: 0 };
+      const ok = (out = "", code = 0) => ({ out, code });
+      if (cmd === "mount -o remount,rw /vendor") { rw = true; return ok(); }
+      if (cmd === "mount -o remount,ro /vendor") { rw = false; return ok(); }
+      if (cmd === "mount") return ok(`/dev/block/x /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`);
+      if (cmd === "ls -a /vendor") return ok([...files.keys()].filter((f) => /^\/vendor\/[^/]+$/.test(f)).map((f) => f.slice(8)).concat(".", "..", "lib64", "tg").join("\n"));
+      let m = /^find '([^']+)' -type f$/.exec(cmd);
+      if (m) return ok([...files.keys()].filter((f) => f.startsWith(`${m![1]}/`)).join("\n"));
+      if ((m = /^test -e '([^']+)'$/.exec(cmd))) return ok("", files.has(m[1]) ? 0 : 1);
+      if ((m = /^test ! -e '([^']+)'$/.exec(cmd))) return ok("", files.has(m[1]) ? 1 : 0);
+      if ((m = /^cat '([^']+)' 2>\/dev\/null$/.exec(cmd))) { const t = text(m[1]); return ok(t ?? "", t === null ? 1 : 0); }
+      if (/^rm -rf '/.test(cmd)) { change(() => { for (const f of [...files.keys()]) if (f.startsWith(`${quoted(cmd)[0]}/`)) files.delete(f); }); return ok(); }
+      if (/^rm -f '/.test(cmd)) { change(() => { for (const f of quoted(cmd)) files.delete(f); }); return ok(); }
+      if ((m = /^sync && mv -f '([^']+)' '([^']+)' && sync$/.exec(cmd))) { change(() => { files.set(m![2], files.get(m![1])!); files.delete(m![1]); }); return ok(); }
+      if ((m = /^umask 022; mkdir -p '[^']+' && touch '([^']+)' && sync$/.exec(cmd))) { change(() => put(m![1], "")); return ok(); }
+      if ((m = /^touch '([^']+)'$/.exec(cmd))) { if (m[1] === `${STATE}/stop`) files.delete(`${STATE}/ui.pid`); return ok(); }
+      if (/^test -d \/proc\//.test(cmd)) return ok("", files.has(`${STATE}/ui.pid`) ? 0 : 1);
+      return ok();
     },
-    async push(path: string, data: Uint8Array, mode = 0o644) {
-      files.set(path, { data: new Uint8Array(data), mode: mode.toString(8) });
-    },
-    async pull(path: string) {
+    async push(path, data, mode = 0o644) { change(() => put(path, data, mode.toString(8).padStart(4, "0"))); },
+    async pull(path) {
+      if (changes > state.cutAfter) throw new Error("the cable was pulled");
       const e = files.get(path);
       if (!e) throw new Error(`no file ${path}`);
       return new Uint8Array(e.data);
     },
   };
   const svc = async (cmd: string) => {
-    const rmr = /^rm -f '([^']+)' && sync$/.exec(cmd);
-    if (rmr) { files.delete(rmr[1]); return; }
+    const rm = /^rm -f '([^']+)' && sync$/.exec(cmd);
+    if (rm) { change(() => files.delete(rm[1])); return; }
+    if (cmd.includes("/vendor/tg_boot.sh start </dev/null")) {
+      const version = /^version (.*)$/m.exec(text(`${CURRENT}/flat.index`) ?? "")?.[1];
+      if (!version || opts.starts?.(version) === false) return;
+      put(`${STATE}/ui.pid`, "42\n");
+      put("/data/tinkerglass/run/health", "pid=42 loaded=3 expected=3 frames=9 t=2\n");
+      return;
+    }
     const m = /^cp '([^']+)' '([^']+)' && sync && mv '([^']+)' '([^']+)' && chmod (\d+) '([^']+)' && sync && rm -f '([^']+)'$/.exec(cmd);
     if (!m) throw new Error(`unexpected service command: ${cmd}`);
-    const [, stage, tmp, , dest, mode, , rm] = m;
-    const src = files.get(stage);
-    if (!src) throw new Error(`service cannot read stage ${stage}`);
-    files.set(tmp, { data: src.data, mode: "0644" });
-    const moved = files.get(tmp)!;
-    files.delete(tmp);
-    files.set(dest, { data: moved.data, mode });
-    files.delete(rm);
+    const src = files.get(m[1]);
+    if (!src) throw new Error(`service cannot read stage ${m[1]}`);
+    change(() => files.set(m[4], { data: src.data, mode: m[5] }));
   };
-  return { dev, svc };
+  const channel = { opened: 0, closed: 0 };
+  const service = async () => { channel.opened++; return { run: svc, close: async () => { channel.closed++; } }; };
+  return { dev, svc, service, channel, put, state, changes: () => changes,
+    /** /vendor and the programs under /data, without the settings */
+    programs: () => new Map([...files].filter(([f]) => f.startsWith("/vendor/") || f.startsWith(`${CURRENT}/`)).map(([f, e]) => [f, `${e.mode} ${new TextDecoder().decode(e.data)}`])) };
 }
 
 function n3WithSyntheticGps(stock: Uint8Array, patched: Uint8Array): FirmwareInfo {
@@ -105,124 +127,159 @@ function n3WithSyntheticGps(stock: Uint8Array, patched: Uint8Array): FirmwareInf
   return { ...fw, flat: cfg };
 }
 
-test("installFlat writes data files, pushes flat /vendor libs and installs the gps boot hook", async () => {
-  const bundle = await fixture();
-  const stock = syntheticElf();
-  const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
-  const fw = n3WithSyntheticGps(stock, patched);
-  const { dev, svc } = fakeDevice(stock);
-  const logs: string[] = [];
-  const res = await installFlat(dev, bundle, { mods: ["analog"], bootStart: false }, fw, svc, { log: (s) => logs.push(s) });
-  assert.equal(res.gpsPatched, true);
-  assert.deepEqual([...dev.files.keys()].filter((k) => k.startsWith("/vendor/")).sort(),
-    ["/vendor/b.so", "/vendor/lib64/gps.default.so", "/vendor/tg_analog.so", "/vendor/tg_boot.sh",
-     "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
-  assert.equal(dev.files.get("/vendor/tg_loader.so")!.mode, "0644");
-  assert.equal(dev.files.get("/vendor/tg_tgd")!.mode, "0755");
-  assert.ok(dev.files.has("/data/tinkerglass/current/flat.index"));
-  assert.ok(dev.files.has("/data/tinkerglass/current/flat.index"));
-  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, patched);
-  assert.deepEqual(dev.files.get("/data/tinkerglass/orig/gps.default.so")!.data, stock);
-  assert.ok(dev.commands.some((c) => c.startsWith("umask 022; mkdir -p ") && c.includes("/data/tinkerglass/current")));
-  assert.ok(dev.commands.some((c) => c.includes("/data/tinkerglass/run") && c.includes("/data/tinkerglass/config")));
-  assert.ok(dev.commands.includes("mount -o remount,ro /vendor"));
-  assert.equal(logs.some((l) => l.includes("verified")), true);
-});
+const STOCK = syntheticElf(), PATCHED = swapGpsHook(STOCK, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
+const FW = n3WithSyntheticGps(STOCK, PATCHED), N3 = backendOf(FW);
+const quiet = { log: () => {}, healthTimeoutMs: 300 };
+type Fake = ReturnType<typeof fakeDevice>;
+function goggles(opts?: Parameters<typeof fakeDevice>[1]): Fake {
+  const g = fakeDevice(STOCK, opts);
+  g.dev.firmware = FW;
+  g.dev.permissive = false;
+  return g;
+}
+const install = async (g: Fake, version: string, mods: string[], bootStart = false, more: object = {}) =>
+  N3.install(g.dev, await fixture(version), { mods, bootStart }, { ...quiet, firmware: FW, target: "vendor", service: g.service, ...more });
+const vendor = (g: Fake) => [...g.dev.files.keys()].filter((f) => f.startsWith("/vendor/")).sort();
 
-test("installFlat skips the gps hook when already patched or bootHook false", async () => {
-  const bundle = await fixture();
-  const stock = syntheticElf();
-  const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
-  const fw = n3WithSyntheticGps(stock, patched);
-  {
-    const { dev, svc } = fakeDevice(patched);
-    const res = await installFlat(dev, bundle, { mods: [], bootStart: false }, fw, svc);
-    assert.equal(res.gpsPatched, true);
-    assert.equal(dev.files.has("/data/tinkerglass/orig/gps.default.so"), false);
-  }
-  {
-    const { dev, svc } = fakeDevice(stock);
-    const res = await installFlat(dev, bundle, { mods: [], bootStart: false }, fw, svc, { bootHook: false });
-    assert.equal(res.gpsPatched, false);
-    assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);
-  }
-  {
-    const { dev, svc } = fakeDevice(enc("not a stock gps file"));
-    await assert.rejects(() => installFlat(dev, bundle, { mods: [], bootStart: false }, fw, svc), /is not the expected .* for add/);
-  }
-});
-
-test("uninstallFlat removes the flat vendor files and restores stock gps.default.so", async () => {
-  const bundle = await fixture();
-  const stock = syntheticElf();
-  const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
-  const fw = n3WithSyntheticGps(stock, patched);
-  const { dev, svc } = fakeDevice(stock);
-  await installFlat(dev, bundle, { mods: ["analog"], bootStart: false }, fw, svc, { bootHook: true });
-  const res = await uninstallFlat(dev, fw, svc);
-  assert.equal(res.gpsRestored, true);
-  assert.deepEqual(res.removed.sort(), ["/vendor/b.so", "/vendor/tg_analog.so", "/vendor/tg_boot.sh", "/vendor/tg_core_display.so",
-    "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
-  assert.deepEqual([...dev.files.keys()].filter((k) => k.startsWith("/vendor/")), ["/vendor/lib64/gps.default.so"]);
-  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);
-  assert.ok(dev.commands.includes("mount -o remount,ro /vendor"));
-});
-
-test("the flat backend installs, starts and uninstalls, with the service channel open for each", async () => {
-  const bundle = await fixture();
-  const stock = syntheticElf();
-  const patched = swapGpsHook(stock, { gps_soname: "gps.default.so", gps_needed: "/vendor/b.so" });
-  const fw = n3WithSyntheticGps(stock, patched);
-  const { dev, svc } = fakeDevice(stock);
-  dev.firmware = fw;
-  dev.permissive = false;
-  // the launcher, run through the service channel, reports its session in these files
-  const sh = dev.sh.bind(dev), steps: string[] = [];
-  dev.sh = async (cmd) => {
-    const cat = /^cat '([^']+)' 2>\/dev\/null$/.exec(cmd), file = cat && dev.files.get(cat[1]);
-    return cat ? { out: file ? new TextDecoder().decode(file.data) : "", code: file ? 0 : 1 } : sh(cmd);
-  };
-  let opened = 0, closed = 0;
-  const service = async () => {
-    opened++;
-    return { close: async () => { closed++; }, run: async (cmd: string) => {
-      if (!cmd.includes("/vendor/tg_boot.sh start </dev/null")) return svc(cmd);
-      dev.files.set("/data/local/tmp/tg/ui.pid", { data: enc("42\n"), mode: "0644" });
-      dev.files.set("/data/tinkerglass/run/health", { data: enc("pid=42 loaded=3 expected=3 frames=9 t=2\n"), mode: "0644" });
-    } };
-  };
-  const backend = backendOf(fw);
-  dev.files.set("/data/local/tmp/tg/DISABLED", { data: enc(""), mode: "0644" });
-  await assert.rejects(backend.install(dev, bundle, { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: () => {}, service }), /the kill switch is on/);
-  assert.ok(!dev.files.has("/vendor/tg_loader.so"), "refused before anything was written");
-  dev.files.delete("/data/local/tmp/tg/DISABLED");
-  const res = await backend.install(dev, bundle, { mods: ["analog"], bootStart: false }, {
-    firmware: fw, target: "vendor", log: () => {}, service,
-    step: (s) => { steps.push(s); },
-  });
+test("an install writes the programs to /vendor and the rest to /data, and leaves DJI's library alone", async () => {
+  const g = goggles(), steps: string[] = [];
+  const res = await install(g, "0.1.0", ["analog"], false, { step: (s: string) => steps.push(s) });
   assert.equal(res.ok, true);
-  assert.equal((await backend.status(dev))?.session.running, true);
-  assert.deepEqual([opened, closed], [1, 1]);
   assert.deepEqual(steps, ["check", "prepare", "upload", "commit", "start", "finish"]);
-  assert.ok(dev.files.has("/vendor/tg_loader.so"));
-  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock, "DJI's library is untouched until start at power-on is turned on");
-  assert.equal((await backend.status(dev))?.armed, false);
-  await backend.setBootStart(dev, true, { log: () => {}, service });
-  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, patched);
-  assert.deepEqual([opened, closed], [2, 2]);
-  assert.ok(dev.commands.some((c) => c.includes("touch '/data/local/tmp/tg/BOOT'")));
+  assert.deepEqual(vendor(g), ["/vendor/b.so", GPS, "/vendor/tg_analog.so", "/vendor/tg_boot.sh",
+    "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
+  assert.equal(g.dev.files.get("/vendor/tg_loader.so")!.mode, "0644");
+  assert.equal(g.dev.files.get("/vendor/tg_tgd")!.mode, "0755");
+  assert.deepEqual(g.dev.files.get(GPS)!.data, STOCK, "patched only when start at power-on is turned on");
+  assert.deepEqual([res.status?.version, res.status?.session.running, res.status?.armed], ["0.1.0", true, false]);
+  assert.ok(g.dev.commands.some((c) => c.includes("/data/tinkerglass/run") && c.includes("/data/tinkerglass/config")));
+  assert.equal(g.dev.commands.filter((c) => /^mount -o/.test(c)).at(-1), "mount -o remount,ro /vendor");
+  assert.deepEqual(g.channel, { opened: 1, closed: 1 });
+});
 
-  await assert.rejects(() => backend.install(dev, bundle, { mods: [], bootStart: false }, {
-    firmware: fw, target: "ram", log: () => {}, service,
-  }), /RAM install is not supported/);
-  await assert.rejects(() => backend.install(dev, bundle, { mods: [], bootStart: false }, {
-    firmware: fw, target: "vendor", log: () => {},
-  }), /installing needs the goggles' dji_services channel/);
+test("start at power-on patches DJI's library once, keeps the original, and survives an update", async () => {
+  const g = goggles();
+  await install(g, "0.1.0", []);
+  await N3.setBootStart(g.dev, true, { log: () => {}, service: g.service });
+  assert.deepEqual(g.dev.files.get(GPS)!.data, PATCHED);
+  assert.deepEqual(g.dev.files.get("/data/tinkerglass/orig/gps.default.so")!.data, STOCK);
+  assert.equal((await N3.status(g.dev))?.armed, true);
+  const res = await install(g, "0.2.0", [], true);
+  assert.deepEqual([res.ok, res.status?.version, res.status?.armed], [true, "0.2.0", true]);
+  await N3.setBootStart(g.dev, false, { log: () => {}, service: g.service });
+  assert.deepEqual([g.dev.files.get(GPS)!.data, (await N3.status(g.dev))?.armed], [PATCHED, false], "off writes nothing to /vendor");
+});
 
-  dev.files.delete("/data/local/tmp/tg/ui.pid");   // the session has ended
-  const un = await backend.uninstall(dev, true, { log: () => {}, service });
-  assert.deepEqual(un, { left: null });
-  assert.ok(dev.commands.some((c) => c.includes("rm -rf '/data/tinkerglass/current'")));
-  assert.deepEqual(dev.files.get("/vendor/lib64/gps.default.so")!.data, stock);
-  assert.equal([...dev.files.keys()].filter((k) => k.startsWith("/vendor/tg_")).length, 0);
+test("a library of DJI's that is not the known one is never touched", async () => {
+  const g = goggles();
+  await install(g, "0.1.0", []);
+  g.put(GPS, "another version of the library");
+  await assert.rejects(N3.setBootStart(g.dev, true, { log: () => {}, service: g.service }), /is not the expected .* for add/);
+  assert.equal((await N3.status(g.dev))?.armed, false);
+  await assert.rejects(N3.uninstall(g.dev, false, { log: () => {}, service: g.service }), /neither stock nor the patched file/);
+  assert.ok(g.dev.files.has("/vendor/b.so"), "nothing is removed that it may need");
+});
+
+test("an update removes what dropped mods and cut-off pushes left, only ours, and skips unchanged files", async () => {
+  const g = goggles();
+  await install(g, "0.1.0", ["analog"]);
+  g.put("/vendor/tg_themes.so", "of an even earlier install");
+  g.put("/vendor/.tg_0a1b2c3d", "half a push");
+  g.put("/vendor/tgx_not_ours", "DJI's or the user's");
+  g.put(`${CURRENT}/mods/analog/old.jpg`, "stale");
+  g.put("/data/tinkerglass/config/analog.conf", "bandwidth=1\n");
+  const logs: string[] = [];
+  const res = await install(g, "0.1.0", [], false, { log: (s: string) => logs.push(s) });
+  assert.equal(res.ok, true);
+  assert.deepEqual(vendor(g), ["/vendor/b.so", GPS, "/vendor/tg_boot.sh", "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so",
+    "/vendor/tg_loader.so", "/vendor/tg_tgd", "/vendor/tgx_not_ours"]);
+  assert.ok(!g.dev.files.has(`${CURRENT}/mods/analog/old.jpg`));
+  assert.ok(g.dev.files.has("/data/tinkerglass/config/analog.conf"), "settings stay");
+  assert.ok(!logs.some((l) => l.includes("dji_services: installing")), "the same programs are not written again");
+});
+
+test("a version that does not start is replaced by the previous one", async () => {
+  const g = goggles({ starts: (version) => version !== "0.2.0" });
+  await install(g, "0.1.0", ["analog"], true);
+  const before = g.programs();
+  const res = await install(g, "0.2.0", [], true);
+  assert.deepEqual([res.ok, res.rolledBack, res.rollbackError], [false, true, undefined]);
+  assert.match(res.error!, /^the new version did not start: /);
+  assert.deepEqual([res.status?.version, res.status?.session.running, res.status?.armed], ["0.1.0", true, true]);
+  assert.deepEqual(g.programs(), before);
+});
+
+test("a first install that does not start leaves the stock UI and start at power-on off", async () => {
+  const g = goggles({ starts: () => false });
+  const res = await install(g, "0.1.0", [], true);
+  assert.deepEqual([res.ok, res.rolledBack, res.status?.session.running, res.status?.armed], [false, false, false, false]);
+  assert.deepEqual(g.dev.files.get(GPS)!.data, STOCK);
+});
+
+test("a cable pulled at any point of an update never leaves a mix that counts as installed", async () => {
+  const probe = goggles();
+  await install(probe, "0.1.0", ["analog"]);
+  const first = probe.changes(), old = probe.programs();
+  await install(probe, "0.2.0", []);
+  const last = probe.changes(), now = probe.programs();
+  assert.ok(last - first > 10);
+  const complete = (g: Fake, version: Map<string, string>) => [...version].every(([f, data]) => f === GPS || g.programs().get(f) === data);
+  for (let cut = first; cut < last; cut++) {
+    const g = goggles();
+    await install(g, "0.1.0", ["analog"]);
+    assert.equal(g.changes(), first);
+    g.state.cutAfter = cut;
+    await install(g, "0.2.0", []).catch(() => {});
+    g.state.cutAfter = Infinity;                 // plugged in again, after a restart
+    g.dev.files.delete(`${STATE}/ui.pid`);
+    const status = await N3.status(g.dev);
+    if (status) assert.ok(complete(g, status.version === "0.1.0" ? old : now), `cut at change ${cut - first}: ${status.version} counts as installed but is incomplete`);
+    const again = await install(g, "0.2.0", []);
+    assert.equal(again.ok, true, `installing again after a cut at change ${cut - first}`);
+    assert.deepEqual(g.programs(), now, `cut at change ${cut - first}`);
+  }
+});
+
+test("a damaged previous version is not returned to", async () => {
+  const g = goggles({ starts: (version) => version !== "0.2.0" }), logs: string[] = [];
+  await install(g, "0.1.0", ["analog"]);
+  g.put("/vendor/tg_analog.so", "changed behind our back");
+  const res = await install(g, "0.2.0", [], false, { log: (s: string) => logs.push(s) });
+  assert.deepEqual([res.ok, res.rolledBack], [false, false]);
+  assert.ok(logs.some((l) => /damaged .*tg_analog\.so is not the installed file/.test(l)), logs.join("\n"));
+});
+
+test("uninstall puts DJI's library back first, removes all of ours, and keeps settings unless purged", async () => {
+  for (const backup of [true, false]) {
+    const g = goggles();
+    await install(g, "0.1.0", ["analog"], true);
+    g.put("/vendor/tg_themes.so", "left behind");
+    g.put("/data/tinkerglass/config/analog.conf", "bandwidth=1\n");
+    if (!backup) g.dev.files.delete("/data/tinkerglass/orig/gps.default.so");
+    const order: string[] = [];
+    const service = async () => ({ run: async (cmd: string) => { order.push(cmd); await g.svc(cmd); }, close: async () => {} });
+    assert.deepEqual(await N3.uninstall(g.dev, false, { log: () => {}, service }), { left: null });
+    assert.deepEqual(vendor(g), [GPS]);
+    assert.deepEqual(g.dev.files.get(GPS)!.data, STOCK, backup ? "from the backup" : "by undoing the patch");
+    assert.ok(order.findIndex((c) => c.includes("gps.default.so")) < order.findIndex((c) => c.includes("/vendor/b.so")));
+    assert.equal(await N3.status(g.dev), null, "nothing counts as installed");
+    assert.ok(g.dev.files.has("/data/tinkerglass/config/analog.conf"));
+    assert.ok(!g.dev.files.has(`${STATE}/BOOT`));
+    assert.equal((await install(g, "0.1.0", [])).ok, true, "and it can be installed again");
+  }
+  const g = goggles();
+  await install(g, "0.1.0", ["analog"]);
+  g.put("/data/tinkerglass/config/analog.conf", "bandwidth=1\n");
+  await N3.uninstall(g.dev, true, { log: () => {}, service: g.service });
+  assert.deepEqual([...g.dev.files.keys()].filter((f) => f.startsWith("/data/tinkerglass/")), []);
+});
+
+test("an install is refused before it changes anything: RAM, the kill switch, no service channel", async () => {
+  const g = goggles(), before = g.changes();
+  await assert.rejects(install(g, "0.1.0", [], false, { target: "ram" }), /RAM install is not supported/);
+  await assert.rejects(install(g, "0.1.0", [], false, { service: undefined }), /installing needs the goggles' dji_services channel/);
+  assert.equal(g.changes(), before);
+  g.put(`${STATE}/DISABLED`, "");
+  await assert.rejects(install(g, "0.1.0", []), /the kill switch is on/);
+  assert.equal(g.changes(), before);
 });

@@ -131,7 +131,7 @@ export async function pushVendorFiles(
   files: VendorFile[],
   runService: ServiceRunner,
   log: (s: string) => void = () => {},
-  opts: { existing?: boolean } = {},
+  opts: { existing?: boolean; pushed?: (i: number) => void } = {},
 ): Promise<void> {
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
@@ -144,7 +144,7 @@ export async function pushVendorFiles(
   await remount(dev, "rw");
   let failed: unknown;
   try {
-    for (const f of files) {
+    for (const [i, f] of files.entries()) {
       const { stage, tmp } = uniqueStagePaths(cfg.stage_dir, f.dest, existing);
       const mode = f.mode ?? "0644";
       log(`staging ${f.dest} (${f.data.length} B) at ${stage}`);
@@ -161,6 +161,7 @@ export async function pushVendorFiles(
       const got = await dev.pull(f.dest);
       if (!sameBytes(got, f.data))
         throw new Error(`verification failed for ${f.dest}: device has ${got.length} B, host ${f.data.length} B`);
+      opts.pushed?.(i);
     }
   } catch (e) {
     failed = e;
@@ -190,7 +191,7 @@ export async function removeVendorFiles(
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
   if (!fw.n3Adb) throw new Error(`${fw.platform} has no dji_services command channel configured (n3_adb)`);
-  for (const d of dests) vendorExistingPath(d);
+  for (const d of dests) if (!/^\/vendor\/\.tg_[0-9a-f]+$/.test(d)) vendorExistingPath(d);   // or a cut-off push's temporary file
   if (!dests.length) return;
   log("remounting /vendor read-write…");
   await remount(dev, "rw");

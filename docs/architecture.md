@@ -94,6 +94,13 @@ from the firmware contract. `tg` and the web app call the backend and ask what i
 try, the USB mode); they never look at the layout, so a change for one model stays out of the
 other's code. On the N3 `tgd` only reads and writes the mods' settings, which keeps one writer for them.
 
+There is one set of files on the N3, replaced in place ([flatinstall.ts](../host/core/src/flatinstall.ts)).
+`flat.index` is removed first and written last: without it the launcher leaves the stock menu alone and
+nothing counts as installed, so an install cut short never runs a mix. The host reads the old version
+before it replaces it and writes it back when the new one does not start. Files of earlier versions and
+dropped mods go once the new version runs. An uninstall puts DJI's `gps.default.so` back before it
+removes the file that library was made to load.
+
 ## Processes and SELinux domains
 
 Nothing of ours runs inside DJI's daemons except the stock UI, `dji_glasses`, and only when `tgd`

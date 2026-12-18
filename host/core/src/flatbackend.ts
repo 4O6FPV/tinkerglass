@@ -5,7 +5,7 @@ import type { Backend, BootOpts, HostOpts } from "./backend.ts";
 import { device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { shq, shOk, type Device } from "./device.ts";
 import { flatBinName } from "./flat.ts";
-import { installBootHook, installFlat, uninstallFlat } from "./flatinstall.ts";
+import { installBootHook, installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { clearFlatBootState, flatTgdStatus, refuseKilled, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "./flatsession.ts";
 import { readInstalledModsFrom } from "./mod/installed.ts";
 import { makePlan } from "./plan.ts";
@@ -14,6 +14,7 @@ import { tgdOk } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
 const SESSION_TIMEOUT_MS = 20000;
+const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 
 function layout(dev: Device): { fw: FirmwareInfo; cfg: FlatInstallConfig } {
   const fw = dev.firmware;
@@ -80,38 +81,61 @@ export const flatBackend: Backend = {
   async install(dev, bundle, sel, opts) {
     const { log, firmware: fw } = opts, selection = { mods: sel.mods, bootStart: false };
     opts.step?.("check");
-    await makePlan(bundle, selection, fw.version, fw.platform);
+    const plan = await makePlan(bundle, selection, fw.version, fw.platform);
     if (opts.target === "ram") throw new Error("a RAM install is not supported on this firmware: it installs flat into /vendor");
     requireInstallable(dev);
     await opts.preflight?.();
     await refuseKilled(dev);   // the start after the install would be refused
     return withService(opts, "installing", async (run) => {
+      const timeoutMs = opts.healthTimeoutMs ?? SESSION_TIMEOUT_MS, start = () => startFlatSession(dev, fw, run, { log, timeoutMs });
       opts.step?.("prepare");
-      opts.step?.("upload");
-      log("installing flat into /vendor and /data (enforcing backend)…");
-      const boot = sel.bootStart && fw.bootStart;
-      if (!boot) await setFlatBootStart(dev, false);   // before our launcher can be there at a power-on
-      const res = await installFlat(dev, bundle, selection, fw, run, { log, bootHook: boot });
-      opts.step?.("commit");
-      opts.step?.("start");
-      await startFlatSession(dev, fw, run, { log, timeoutMs: opts.healthTimeoutMs ?? SESSION_TIMEOUT_MS });
+      const previous = await readFlatSnapshot(dev, fw, log);
+      let written = false;
+      try {
+        opts.step?.("upload");
+        log("installing flat into /vendor and /data (enforcing backend)…");
+        await installFlat(dev, bundle, selection, fw, run, { log, previous, progress: opts.progress });
+        written = true;
+        opts.step?.("commit");
+        opts.step?.("start");
+        await start();
+      } catch (e) {
+        const why = `the new version ${written ? "did not start" : "could not be written"}: ${message(e)}`;
+        log(why);
+        if (!previous) {
+          await stopFlatSession(dev, { log }).catch(() => {});
+          return { ok: false, plan, status: await flatBackend.status(dev).catch(() => null), rolledBack: false, error: why };
+        }
+        let rolledBack = false, rollbackError: string | undefined;
+        try {
+          log("returning to the previous version…");
+          await rollbackFlat(dev, fw, previous, run, log);
+          rolledBack = true;
+          await start();
+        } catch (f) { log(rollbackError = `${rolledBack ? "the previous version is back, but did not start" : "returning to the previous version failed"}: ${message(f)}`); }
+        return { ok: false, plan, status: await flatBackend.status(dev).catch(() => null), rolledBack, rollbackError,
+          error: rollbackError ? `${why}; ${rollbackError}` : why };
+      }
       opts.step?.("finish");
-      const arm = boot && (opts.bootStartWanted?.() ?? true);
-      await setFlatBootStart(dev, arm);
-      log(arm ? "start at power-on is on" : "start at power-on is off");
+      // the new version runs: nothing from here on undoes the install
+      await sweepFlat(dev, fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
+      let boot = sel.bootStart && fw.bootStart && (opts.bootStartWanted?.() ?? true);
+      if (boot) await installBootHook(dev, fw, run, log).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
+      await setFlatBootStart(dev, boot);
+      log(boot ? "start at power-on is on" : "start at power-on is off");
       log("flat install finished");
-      return { ok: true, plan: res.plan, status: null, rolledBack: false };
+      return { ok: true, plan, status: await flatBackend.status(dev), rolledBack: false };
     });
   },
 
   async uninstall(dev, purge, opts) {
-    const { log } = opts, { fw, cfg } = layout(dev);
+    const { log } = opts, { fw } = layout(dev);
     requireInstallable(dev);
     return withService(opts, "uninstalling", async (run) => {
-      log(purge ? "removing the flat /vendor files, the boot hook and data…" : "removing the flat /vendor files and the boot hook (data is kept)…");
+      log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
       const r = await uninstallFlat(dev, fw, run, { log });
       await clearFlatBootState(dev);
-      if (purge) await dev.sh(`rm -rf ${shq(cfg.data_current)}`);
+      if (purge) await shOk(dev, `rm -rf ${shq(device.paths.data_root)}`);
       log(`removed ${r.removed.length} flat file(s)${r.gpsRestored ? ", gps.default.so restored" : ""}; the stock UI is running`);
       return { left: null };
     });
