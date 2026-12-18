@@ -3,6 +3,7 @@
 // (web) and devtest.ts (tests). Those for developing tinkerglass itself are `tg dev <command>`
 // (registered as "dev <command>"); the old top-level names of the moved ones still work, unlisted.
 import { build, packMod } from "./build.ts";
+import "./compat.ts";
 import "./commands.ts";
 import "./mod-attest.ts";
 import "./devtest.ts";

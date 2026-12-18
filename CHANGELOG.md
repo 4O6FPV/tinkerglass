@@ -6,6 +6,14 @@ Newest first.
 
 ## Unreleased
 
+### Tooling
+
+- `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK
+  ranges, N3 source rules (hard-coded paths, SELinux/kernel-memory access, `/vendor` writes,
+  data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
+  preload exports, embedded SDK), with `--json`, `--strict`, `--list-rules` and a reusable
+  `COMPAT_RULES` API ([docs/mods.md](docs/mods.md)).
+
 ### Goggles N3
 
 - Goggles N3 (`zv300`, firmware `01.00.0900`) core support on the enforcing flat backend: executables

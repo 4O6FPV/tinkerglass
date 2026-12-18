@@ -10,6 +10,7 @@ import { BUILD_ID_SH } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
+import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { targetPlatform } from "../../core/src/contract.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
@@ -17,7 +18,6 @@ import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
 
 const API = 28;
-const ALLOWED_NEEDED = new Set(["libc.so", "libdl.so", "libm.so", "liblog.so"]);
 // code and assets on /vendor per version; tgd keeps the previous one too. fw 01.00.1600 has about
 // 84 MB free there, the bundled OSD font atlases are about 0.7 MB of this
 const BUDGET_BYTES = 3 * 1024 * 1024;
