@@ -455,6 +455,13 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.ok(json.installed && json.other_versions.length === 1 && json.battery?.temp_c10 === -15 &&
       json.session.info?.mode === SessionMode.BOOT && json.session.health?.frames === -1, JSON.stringify(json));
     assert.deepEqual(fromLink((await l.status()).tgdStatus!), json);
+    // the longest version dir an index allows: v<63-character version>-<id>
+    const long = `v${"9".repeat(63)}-0badc0de`;
+    mkdirSync(join(r.dir, "vendor/tinkerglass", long));
+    writeFileSync(join(r.run, "session"), `mode=boot tgd=1 ui=2 started=3 healthy=1 dir=${long}\n`);
+    const st = fromLink((await l.status()).tgdStatus!);
+    assert.equal(st.session.info?.dir, long);
+    assert.ok(st.other_versions.includes(long), JSON.stringify(st.other_versions));
     await l.close();
   });
 

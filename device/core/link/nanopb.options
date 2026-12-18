@@ -39,12 +39,12 @@ tinkerglass.control.v1.TgdStatus.version max_size:64
 tinkerglass.control.v1.TgdStatus.dir max_size:128
 tinkerglass.control.v1.TgdStatus.index_error max_size:200
 tinkerglass.control.v1.TgdStatus.mods max_count:64
-tinkerglass.control.v1.TgdStatus.other_versions max_count:8 max_size:64
+tinkerglass.control.v1.TgdStatus.other_versions max_count:8 max_size:80
 tinkerglass.control.v1.TgdStatus.tree max_size:300
 tinkerglass.control.v1.TgdStatus.last_boot max_size:512
 tinkerglass.control.v1.TgdStatus.last_crash max_size:512
 tinkerglass.control.v1.TgdStatus.stock_ui max_size:32
-tinkerglass.control.v1.SessionInfo.dir max_size:64
+tinkerglass.control.v1.SessionInfo.dir max_size:80
 tinkerglass.control.v1.InstalledMod.id max_size:64
 tinkerglass.control.v1.InstalledMod.version max_size:64
 tinkerglass.control.v1.BuildId.current max_size:300

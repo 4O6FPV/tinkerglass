@@ -139,7 +139,7 @@ static int read_session(tinkerglass_control_v1_SessionInfo *si) {
     int tgd, ui, healthy;
     long long started;
     read_trim(TG_PATH_RUN, TG_FILE_SESSION, line, sizeof line);
-    if (sscanf(line, "mode=%15s tgd=%d ui=%d started=%lld healthy=%d dir=%63s", mode, &tgd, &ui, &started, &healthy,
+    if (sscanf(line, "mode=%15s tgd=%d ui=%d started=%lld healthy=%d dir=%79s", mode, &tgd, &ui, &started, &healthy,
                si->dir) < 5)
         return 0;
     si->mode = !strcmp(mode, "boot")    ? tinkerglass_control_v1_SessionMode_SESSION_MODE_BOOT
