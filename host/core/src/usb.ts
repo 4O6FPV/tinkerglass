@@ -4,7 +4,7 @@
 // package's WebUSB implementation in Node. Sends the firmware's known cmd_id
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
 import { detectPlatform, device as contract, firmwareInfo, n3AdbConfig, targetPlatform, type FirmwareInfo } from "./contract.ts";
-import { DUML_PORTS, blackboxCommandFrame, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
+import { DUML_PORTS, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
 import { makeUsbBlackboxLink, makeBlackboxServiceRunner, blackboxStatusExchange, type BlackboxLink } from "./n3service.ts";
 import { BOOT_ADB_FILE, provisionBootAdb } from "./bootadb.ts";
 import { sleep } from "./device.ts";
@@ -182,8 +182,21 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
       log(`no ${BOOT_ADB_FILE} yet: provisioning it over dji_services…`);
       await provisionBootAdb(makeBlackboxServiceRunner(n3, link, probeOpts), { exists: present, log });
     }
+    // One shot at the allowed command is not enough: a freshly booted exporter is
+    // often busy and drops it, and the caller (CLI and web) polls for ADB to come up
+    // anyway. Exchange with retries instead of watching for the USB to go away, and
+    // take a transfer failing mid-exchange as the switch happening, not as an error.
     log(`enabling ADB (N3 blackbox 0x${n3.cmd_set.toString(16)}/0x${n3.cmd_id.toString(16)})…`);
-    cmdId = await sendUntilGone(usb, d, live, [blackboxCommandFrame(n3.adb_command, n3.seq, n3)], 5000);
+    let st: number | null = null;
+    try {
+      st = await blackboxStatusExchange(n3, link, n3.adb_command, { timeoutMs: 8000, retries: 3, busyDelayMs: 400 });
+    } catch {
+      st = 0x00;   // the link died mid-command: the goggles re-enumerated under us
+    }
+    if (st === null || st === 0xd7) throw new Error("the dji_blackbox channel stayed busy; try again in a few seconds");
+    if (st !== 0x00 && st !== 0xe8) throw new Error(`the N3 ADB command was refused (status 0x${st.toString(16)})`);
+    log(`boot-adb.sh ran (status 0x${st.toString(16)}); the goggles switch USB within a few seconds`);
+    cmdId = n3.cmd_id;
   } else {
     if (fw.adbCmdId === null) {
       try { await d.close(); } catch { /* ignore */ }
