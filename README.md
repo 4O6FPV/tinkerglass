@@ -51,13 +51,27 @@ Mods are small add-ons that extend the goggles with new features, such as screen
 - **[`tinkerglass-mod` topic](https://github.com/topics/tinkerglass-mod):** mods on GitHub. Tag your repository with it to be found.
 - **[`mods/`](mods/):** mods whose sources live in this repository. See [Writing a mod](docs/mods.md).
 
-These instructions apply only to web-app builds that include the marketplace. The production
-web app may not include it yet.
+In every build, select the mods you want before installing: only the selected mods are
+installed, and the preselection may not include everything you need (analog video, for
+example, is not preselected on the legacy install screen).
+
+The marketplace instructions below apply only to web-app builds that include the marketplace.
+The production web app may not include it yet.
 
 Install trusted mods from the catalog in the web app: connect the goggles, select a mod, then
-**Preview** and **Install**. In the web app, to install a mod from a repository URL, turn on
-Developer mode and then **Show and install untrusted mods** (this page session only); that is
-also how untrusted mods, ZIP files and local checkouts are added.
+**Preview** and **Install**.
+
+In the web app, to install a mod from a repository URL, turn on Developer mode and then
+**Show and install untrusted mods** (this page session only); that setting is also needed for
+untrusted mods and ZIP files. On freshly connected goggles the app opens the install screen,
+which has no Developer settings, and **Cancel** is missing until something is installed.
+Install (or try) a first selection, which always includes the core; then open **More** in the
+Overview, turn on **Developer mode**, tick **Show and install untrusted mods**, and return
+with **Mods** → **Add or remove mods**.
+
+The setting does not add a local checkout. A checkout must be placed in `mods-external/` and
+built by the local development server (`./tg web`) with the Android NDK; it can only be tried
+until restart. See [Local mod checkouts](docs/dev.md#local-mod-checkouts).
 
 A mod is trusted when a verified attestation shows it was built in the `tinkerglass-org`
 organization or attested by a maintainer. Trust does not guarantee that a mod is safe.
@@ -69,7 +83,7 @@ monitoring).
 
 1. Power on the goggles (firmware `01.00.1600`) and connect them over USB.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `./tg web` locally).
-3. Click **Connect**, then **Install** (or **Try** for a RAM-only session). In web-app builds that include the marketplace, select mods and **Preview** them first (see [Mods](#mods)). The web app uses a configured mod proxy.
+3. Click **Connect**, select the mods you want (see [Mods](#mods): the preselection does not install everything), then **Install** (or **Try** for a RAM-only session). In web-app builds that include the marketplace, **Preview** the selection first. The web app uses a configured mod proxy.
 
 On Windows, the goggles' *BULK Interface (Interface 4)* needs the WinUSB driver once ([Zadig](https://zadig.akeo.ie)).
 iPhone and iPad can't connect: iOS has no WebUSB.
