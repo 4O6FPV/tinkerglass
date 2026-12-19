@@ -17,6 +17,7 @@ schema. Unknown properties remain allowed. `validateModSchema` and `validateRele
 `host/core/src/schema.ts` are reusable structural validators; `validateManifest` and
 `readModRelease` add the semantic and archive checks. After changing either schema, run
 `./tg dev schema` and commit `host/core/src/gen/validators.js`; host tests check that it is current.
+- `tinkerglass-control.proto` — the control protocol. This file and code generated from it are also available under the MIT license ([LICENSE-MIT](LICENSE-MIT)), for clients under another license.
 - [`mod-proxy.json`](mod-proxy.json) — the public mod proxy URL (`./tg web`'s default) and attestation limits.
 - [`mod-proxy.openapi.json`](mod-proxy.openapi.json) — self-contained OpenAPI 3.1 specification for the mod proxy; set its server URL to the deployment URL and prefix.
 

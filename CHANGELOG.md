@@ -43,8 +43,8 @@ Newest first.
 - Background runs on the Goggles N3.
 - An install on the Goggles N3 that is cut short leaves the stock menu instead of a mix of two versions, and
   a version that does not start is replaced by the previous one. Updates remove the files of earlier
-  versions and dropped mods. Uninstalling removes everything of ours, always puts DJI's library back
-  first, and no longer still shows as installed; `--purge` also removes settings and data.
+  versions and dropped mods. Uninstalling removes everything of ours and no longer still
+  shows as installed; `--purge` also removes settings and data.
 - Reconnect in the app also works after the goggles were switched off and on: it switches ADB on again.
 - Connecting to a Goggles N3 that just started takes one click: the app waits for a late switch to ADB and
   tries again when the first connection breaks.
@@ -53,6 +53,15 @@ Newest first.
   the goggles that are connected.
 - Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
   platform, and mod image units may set `cflags` and `ldflags`.
+
+### Added
+
+- Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
+
+### Changed
+
+- Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
+- Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 
 ### Fixed
 
@@ -101,6 +110,8 @@ Newest first.
 - The Home header shows the build version first (`v0.5.0-dev-f4b441e  ·  Up 17m  ·  Data 10% used`).
 - `tg_ui`'s header status may use the space a short title leaves free, not only half the pane width,
   so the storage text is no longer cut off.
+- A rail tab with a status dot draws the dot at the tab's right edge, after the value, not before
+  it; the value sits 4 px lower, nearer the label's baseline.
 
 ### core.settings 1.5.0
 
@@ -115,6 +126,13 @@ Newest first.
 
 - Syncs `<run>/ui/palette` via `tg_ui_load_palette`, coloring the console live and restoring the
   original palette when removed.
+
+### Web app
+
+- Repositories that share a mod ID share one mod card, with a repository dropdown above the version
+  dropdown. Cards name the owner of mods outside tinkerglass-org, mark untrusted releases, warn when
+  a release replaces an installed mod from another repository, and list untrusted mods last under
+  their own heading.
 
 ## 0.4.0 - 2026-12-14
 
