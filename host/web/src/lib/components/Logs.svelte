@@ -35,7 +35,7 @@
    *  logs and the state files need a root shell: ADB for this one step. */
   async function report(): Promise<string> {
     const r = await app.adb((dev) => collectReport(dev, {
-      client: `web ${app.bundle?.meta.version ?? "?"} (${app.bundle?.meta.git ?? "?"}) · ${reportEnvironment(navigator.userAgent)}`,
+      client: `web ${app.bundle?.meta.version ?? "?"} (${app.bundle?.meta.git ?? "?"}) · ${reportEnvironment(navigator.userAgent, navigator.maxTouchPoints)}`,
       firmware: app.fw?.version ?? null, status: app.status, host: app.hostLog,
     }));
     return JSON.stringify(r, null, 2);
