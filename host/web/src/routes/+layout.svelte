@@ -19,7 +19,11 @@
     const stopTheme = theme.start();
     updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
     void updates.start();
-    return stopTheme;
+    // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed:
+    // the browser's own "leave site?" box
+    const guard = (e: BeforeUnloadEvent) => { if (app.busy) e.preventDefault(); };
+    addEventListener("beforeunload", guard);
+    return () => { stopTheme(); removeEventListener("beforeunload", guard); };
   });
   // phones: the firmware warning stays on screen, its explanation opens on a tap
   let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
