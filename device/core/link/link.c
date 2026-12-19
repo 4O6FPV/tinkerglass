@@ -118,7 +118,7 @@ typedef struct iface {
     atomic_int done, ev_done;
     /* interactive PTY shell (at most one per interface; protected by pty_mu) */
     pthread_mutex_t pty_mu;
-    int pty_fd;                          /* master fd, or -1 */
+    int pty_fd;                          /* master fd, or -1; pty_reader owns (closes) it */
     pid_t pty_pid;                       /* child process group leader, or 0 */
     uint32_t pty_session;                /* monotonic id of the current/last PTY */
     int pty_has_thr;
@@ -1120,8 +1120,6 @@ static void do_journal(const tinkerglass_control_v1_Journal *q) {
     tgc_log('I', "journal", "%s", t);
 }
 
-static int write_all(int fd, const uint8_t *b, size_t n);
-
 /* ---- root shell (one-shot exec and interactive PTY) ---------------------------------------- */
 
 static const char *shell_bin(void) {
@@ -1189,7 +1187,7 @@ static void *pty_reader(void *arg) {
                 send_shell_data(f, 0, sid, buf, (size_t)n, 0, 0);
                 continue;
             }
-            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
             break;
         }
         if (pfd.revents & (POLLERR | POLLNVAL)) break;
@@ -1208,23 +1206,22 @@ static void *pty_reader(void *arg) {
     }
     int notify = 0;
     pthread_mutex_lock(&f->pty_mu);
-    if (f->pty_fd == fd) {
-        close(fd);
+    if (f->pty_fd == fd) {               /* the shell ended by itself, not by pty_close */
         f->pty_fd = -1;
         f->pty_pid = 0;
         notify = 1;
     }
     pthread_mutex_unlock(&f->pty_mu);
+    close(fd);
     if (notify && !g_term) send_shell_data(f, 0, sid, NULL, 0, 1, wait_exit_code(st));
     return NULL;
 }
 
 static void pty_close(iface *f) {
-    int fd = -1, has = 0;
+    int has = 0;
     pid_t pid = 0;
     pthread_t thr;
     pthread_mutex_lock(&f->pty_mu);
-    fd = f->pty_fd;
     pid = f->pty_pid;
     has = f->pty_has_thr;
     thr = f->pty_thr;
@@ -1233,13 +1230,12 @@ static void pty_close(iface *f) {
     f->pty_has_thr = 0;
     pthread_mutex_unlock(&f->pty_mu);
     if (pid > 0) kill(-pid, SIGHUP);
-    if (fd >= 0) close(fd);
-    if (has) pthread_join(thr, NULL);
+    if (has) pthread_join(thr, NULL);    /* it closes the master: no other thread may get its number meanwhile */
 }
 
 static void do_shell_open(iface *f, const tinkerglass_control_v1_ShellOpen *q, response *r) {
     pty_close(f);
-    int master = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    int master = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);  /* input must not block (do_shell_input) */
     if (master < 0) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "open /dev/ptmx: %s", strerror(errno));
         return;
@@ -1305,14 +1301,34 @@ static void do_shell_open(iface *f, const tinkerglass_control_v1_ShellOpen *q, r
     r->body.shell_opened.session = sid;
 }
 
+/* A copy of the master, so neither pty_mu nor a full PTY holds up the interface: a shell that does
+ * not read its input for 2 s gets an error answer instead. */
 static void do_shell_input(iface *f, const tinkerglass_control_v1_ShellInput *q, response *r) {
     pthread_mutex_lock(&f->pty_mu);
-    int fd = (f->pty_session == q->session) ? f->pty_fd : -1;
-    int rc = 0;
-    if (fd >= 0 && q->data.size > 0) rc = write_all(fd, q->data.bytes, q->data.size);
+    int fd = f->pty_session == q->session && f->pty_fd >= 0 ? fcntl(f->pty_fd, F_DUPFD_CLOEXEC, 0) : -1;
     pthread_mutex_unlock(&f->pty_mu);
-    if (fd < 0) set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "no open shell session %u", (unsigned)q->session);
-    else if (rc < 0) set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "shell write: %s", strerror(errno));
+    if (fd < 0) {
+        set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "no open shell session %u", (unsigned)q->session);
+        return;
+    }
+    const uint8_t *b = q->data.bytes;
+    size_t n = q->data.size;
+    int64_t end = tgc_mono_ms() + 2000;
+    while (n) {
+        ssize_t w = write(fd, b, n);
+        if (w > 0) { b += w; n -= (size_t)w; continue; }
+        if (w < 0 && errno != EAGAIN && errno != EINTR) {
+            set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "shell write: %s", strerror(errno));
+            break;
+        }
+        int64_t left = end - tgc_mono_ms();
+        struct pollfd p = { .fd = fd, .events = POLLOUT };
+        if (left <= 0 || (w < 0 && errno == EAGAIN && poll(&p, 1, (int)left) == 0)) {
+            set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "the shell does not read its input");
+            break;
+        }
+    }
+    close(fd);
 }
 
 static void do_shell_resize(iface *f, const tinkerglass_control_v1_ShellResize *q, response *r) {

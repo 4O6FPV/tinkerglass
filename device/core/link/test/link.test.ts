@@ -977,6 +977,24 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     await l.close();
   });
 
+  test("a shell that does not read its input: an error answer, the interface and the close not held up", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    // raw: no line to cut, so the PTY's buffer fills (canonical mode drops what does not fit)
+    const sh = await l.openShell({ command: "stty raw -echo; sleep 30", onData: () => {} });
+    await sleep(300);
+    const t0 = Date.now();
+    await assert.rejects(sh.write(new Uint8Array(1024 * 1024).fill(0x61)), /the shell does not read its input/);
+    assert.ok(Date.now() - t0 < 5000, `after ${Date.now() - t0} ms`);
+    await l.status();
+    const t1 = Date.now();
+    await sh.close();
+    await l.status();
+    assert.ok(Date.now() - t1 < 2000, `the close took ${Date.now() - t1} ms`);
+    await l.close();
+  });
+
   test("a command's output and a PTY's stay apart, with request 1 and session 1 at once", async () => {
     const r = makeRoot();
     const { link: l } = await serverLink(r);
