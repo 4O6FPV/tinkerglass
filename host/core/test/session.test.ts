@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { bootStartNote, bootStartPause, bootStartState, bootStartText, failedStarts, lastBoot } from "../src/bootstart.ts";
 import { device } from "../src/contract.ts";
 import { SessionMode } from "../src/gen/tinkerglass-control.ts";
-import { usbSwitchWanted } from "../src/install.ts";
+import { enterUsbMode, usbSwitchWanted } from "../src/install.ts";
 import type { LinkGoggles } from "../src/goggles.ts";
 import type { TgdStatus } from "../src/tgd.ts";
 import { isRunning, sessionPhase, sessionView, settleLeft } from "../src/session.ts";
@@ -128,4 +128,24 @@ test("USB switch: wanted in DJI's mode over ADB, not while an older boot.rc wait
   assert.equal(usbSwitchWanted(adb, st({ usb: { enabled: true, active: true, restart: false } })), false);
   assert.equal(usbSwitchWanted(adb, st({ usb: { enabled: false, active: false, restart: false } })), false);
   assert.equal(usbSwitchWanted(usb, st({ usb: { enabled: true, active: false, restart: false } })), false, "only over ADB");
+});
+
+test("USB switch: a link that goes with the switch request is relinked, a refusal keeps it", async () => {
+  // fake goggles: what enterUsbMode uses of them
+  const goggles = (usb: () => Promise<unknown>, lost: Error | null = null) => {
+    const link = { lost, usb, close: async () => {} };
+    return { via: "adb", link, status: async () => st({ running: false }) } as unknown as LinkGoggles;
+  };
+  const gone = new Error("the control link is gone: socket closed");
+  const old = goggles(async () => { throw gone; }, gone);
+  const fresh = goggles(async () => ({ enabled: true, active: true, config: "tinkerglass", switching: false, message: "" }));
+  const lines: string[] = [];
+  let relinked = 0;
+  const g = await enterUsbMode(old, { log: (s) => lines.push(s), reconnect: async () => { relinked++; return fresh; } });
+  assert.equal(g, fresh, "carries on over the new link");
+  assert.equal(relinked, 1);
+  assert.ok(lines.includes("in the tinkerglass USB mode"), lines.join("\n"));
+
+  const refused = goggles(async () => { throw new Error("USB mode: tgd refused"); });
+  assert.equal(await enterUsbMode(refused, { log: () => {}, reconnect: async () => { throw new Error("no relink expected"); } }), refused);
 });

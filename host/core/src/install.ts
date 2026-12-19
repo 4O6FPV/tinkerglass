@@ -151,15 +151,18 @@ export async function enterUsbMode(g: LinkGoggles, o: SessionOpts): Promise<Link
   const { log } = o;
   const c = new Conn(g, o);
   const wasRunning = !!(await g.status().catch(() => null))?.session.running;
-  let u: UsbState & { message: string };
   try {
-    u = await g.link.usb(UsbAction.SWITCH, o.detail);
+    const u = await g.link.usb(UsbAction.SWITCH, o.detail);
     log(`USB switch: ${u.message || usbText(u)}`);
+    if (!u.switching) return g;
   } catch (e) {
-    log(`USB mode not switched: ${(e as Error).message}`);
-    return g;
+    // the link may go as the switch takes effect (it ends the ADB connection): a refusal leaves it
+    if (!g.link.lost) {
+      log(`USB mode not switched: ${(e as Error).message}`);
+      return g;
+    }
+    log(`the link went with the USB switch request (${(e as Error).message})`);
   }
-  if (!u.switching) return g;
   log("switching USB to the tinkerglass mode; ADB drops for a few seconds…");
   await g.link.close().catch(() => {});
   await sleep(5000);
