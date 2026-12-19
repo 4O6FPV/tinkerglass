@@ -133,3 +133,7 @@ test("permanent size estimates follow the selected backend and include each inde
     assert.ok(sizes[1] > sizes[0]);
   }
 });
+
+test("bundle ingress rejects a mode outside the file allowlist", async () => {
+  await assert.rejects(fixture([{ path: "extra", data: "x", label: "file", mode: "0777" as FileEntry["mode"] }]), /invalid file mode/);
+});
