@@ -24,8 +24,22 @@ export const PAYLOAD_MAX = contract.limits.link_payload_max;
 /** The protocol this client speaks: the schema's highest. It talks only to a server of the same
  *  one; goggles that answer with an older one need an update first (OutdatedGoggles). */
 export const PROTOCOL = Math.max(...Object.values(Protocol)) as Protocol;
+/** The room the server has for a request's fields, by `<request>.<field>` (`#`: entries of a list),
+ *  as device/core/link/nanopb.options gives it (link-limits.test.ts compares them). A longer field
+ *  makes the whole request undecodable there, so it would go unanswered until its timeout. A
+ *  string takes one byte less (nanopb's terminator). */
+export const FIELD_MAX: Readonly<Record<string, number>> = {
+  "launch.entry": 64, "launch.args": 64, "launch.args#": 12,
+  "getConfig.mod": 64, "getSchema.mod": 64,
+  "setConfig.mod": 64, "setConfig.values#": 32, "setConfig.values.key": 40, "setConfig.values.value": 96,
+  "readFile.path": 256, "writeFile.path": 256, "writeFile.data": 12288,
+  "commit.stage": 200, "settle.dir": 96, "settle.installId": 33,
+  "revert.dir": 96, "revert.installId": 33, "revert.previous": 96, "journal.text": 300,
+  "shellExec.command": 8192, "shellOpen.command": 8192, "shellOpen.term": 32, "shellInput.data": 4096,
+};
+
 /** bytes per ReadFile/WriteFile piece (the server's limit) */
-export const FILE_CHUNK = 12 * 1024;
+export const FILE_CHUNK = FIELD_MAX["writeFile.data"];
 /** WriteFile pieces in flight at once: the server takes them in order on its one stream, so a
  *  window only saves the round trips (measured: see docs/architecture.md, "Uploads"). */
 export const WRITE_WINDOW = 8;
@@ -147,6 +161,26 @@ const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
 
 const send = (m: ClientMessage) => frame(ClientMessage.encode(m).finish());
 
+const utf8 = new TextEncoder();
+
+/** What of a request the server could not decode, or null. */
+function overLimit(body: NonNullable<Request["body"]>): string | null {
+  const check = (key: string, v: unknown): string | null => {
+    if (Array.isArray(v)) {
+      const n = FIELD_MAX[`${key}#`];
+      if (n !== undefined && v.length > n) return `${key.split(".").pop()} has ${v.length} entries; the goggles take at most ${n}`;
+      for (const x of v) { const p = check(key, x); if (p) return p; }
+    } else if (typeof v === "string" || v instanceof Uint8Array) {
+      const max = FIELD_MAX[key], room = typeof v === "string" ? max - 1 : max, len = typeof v === "string" ? utf8.encode(v).length : v.length;
+      if (max !== undefined && len > room) return `${key.split(".").pop()} is ${len} bytes; the goggles take at most ${room}`;
+    } else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) { const p = check(`${key}.${k}`, x); if (p) return p; }
+    }
+    return null;
+  };
+  return check(body.$case, body.value);
+}
+
 export interface WriteRequest { path: string; offset?: number; data?: Uint8Array; last?: boolean; remove?: boolean }
 
 export interface ShellSession {
@@ -157,7 +191,7 @@ export interface ShellSession {
   readonly exited: Promise<number>;
 }
 
-const SHELL_INPUT_MAX = 4096;
+const SHELL_INPUT_MAX = FIELD_MAX["shellInput.data"];
 /** The most output shellExec collects; more fails the request (a command that would flood the
  *  page's memory). */
 export const SHELL_OUT_MAX = 16 * 1024 * 1024;
@@ -282,6 +316,8 @@ export class ControlLink {
     onShell?: (data: Uint8Array) => void,
   ): Promise<Response> {
     if (this.lost) throw new LinkError(`${what}: the control link is gone: ${this.lost.message}`);
+    const over = body && overLimit(body);
+    if (over) throw new LinkError(`${what}: ${over}`, Code.INVALID);
     const id = this.nextId++;
     const wait = new Promise<Response>((ok, fail) => this.pending.set(id, { ok, fail }));
     wait.catch(() => {});
