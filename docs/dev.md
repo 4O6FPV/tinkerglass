@@ -100,7 +100,7 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg dev check [mod ...] [--dir=<checkout>] [--release=<zip>] [--target=n3\|g3] [--strict] [--list-rules]` | static compatibility check for mods (default N3): manifest platform/SDK ranges, N3 source hazards and built ELF architecture/dependencies/exports/SDK; no goggles, adb or NDK needed; exit 1 on errors (`--strict` also on warnings), `--json` for CI |
 | `tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); the PR site uses a core-only bundle |
-| `tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection) |
+| `tg adb [--scan] [--accept-unknown-device]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection). A device whose handshake id is not a known platform is refused without `--accept-unknown-device` (`--yes` is only about the firmware) |
 | `tg status` / `tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles. `status`, `config`, `network`, `logs` (not `-f`) and `doctor`'s goggles part read through the control protocol over ADB: this tree's server, or `--bundle=<zip>` / `--pr=<n>`. With an NDK it is built and kept in `out/cache/server` with a hash of `device/`, `contract/`, the build version and the NDK, so an unchanged tree builds nothing; without one it is the CI bundle's of this commit |
 | `tg mod installed` | read installed mod release identities; identify legacy mods |
 | `tg mod list [--sort=downloads\|stars] [--mod-proxy=<url>] [--allow-untrusted] [--trust=provenance\|org\|maintainer]` | list trusted marketplace mods: built in `tinkerglass-org` or trusted by maintainers. `--allow-untrusted` lists all, `--trust` keeps those with that verified attestation |
@@ -207,7 +207,7 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
 - Your own checkout: `tg web` (one command), then Connect and "Just try it" in the browser,
   or `tg dev push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `writing`, `settle`, `health`, `final`, `overview`,
-  `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `connecting`,
+  `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `devicedialog`, `connecting`,
   `needclick`, `disconnected`, `cast`, `network`, `network-join`). The last three show Screen Cast
   playing a recorded liveview and the Network panel (a default hotspot, or join for `network-join`).
   Run `tg web --experimental` and put a `tg screencast --out` recording at

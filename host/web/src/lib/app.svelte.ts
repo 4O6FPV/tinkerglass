@@ -35,7 +35,7 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
-import { blackboxLinkOn, enableAdb, UsbClaimError } from "#core/usb.ts";
+import { blackboxLinkOn, enableAdb, UnknownDeviceError, UsbClaimError, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog } from "./keptlog.ts";
@@ -134,6 +134,10 @@ class App {
   lost = $state(false);
   /** pending firmware question: the flow waits for the user's answer */
   fwQuestion = $state<{ fw: FirmwareInfo; when: "connect" | "install"; answer: (ok: boolean) => void } | null>(null);
+  /** pending question about a device the handshake did not identify */
+  /** the /app page is open: the only page that shows the device question (Connect is only there) */
+  appOpen = false;
+  deviceQuestion = $state<{ id: UnknownDevice; device: USBDevice; answer: (ok: boolean) => void } | null>(null);
   /** the user said yes to this untested firmware (asked once per connection) */
   fwAccepted = $state(false);
   /** pending risk question: the flow waits for the user's answer */
@@ -325,6 +329,8 @@ class App {
     this.busy = label;
     try { await (outer ? fn() : holdBusyLock(fn)); } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      // disconnect() answered the device question: the refusal is the user's own, not an error
+      if (e instanceof UnknownDeviceError && this.disconnected) { this.log(msg); return; }
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
       else this.error = msg;   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
@@ -618,6 +624,7 @@ class App {
           allowScan: this.devMode && stored("tg.scan", false),
           confirmEnable: () => this.acceptRisks(),
           confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
+          confirmUnknownDevice: (id, d) => this.askUnknownDevice(id, d),
         });
         this.setFw(r.alreadyEnabled ? null : r.firmware);
         // the goggles picked just now may be in the tinkerglass mode
@@ -712,6 +719,19 @@ class App {
 
   answerFirmware(ok: boolean) {
     this.fwQuestion?.answer(ok);
+  }
+
+  private async askUnknownDevice(id: UnknownDevice, device: USBDevice): Promise<boolean> {
+    // left /app during the handshake (nothing would show the question), or unplugged before the
+    // question was there for usbGone to answer: refused, as "Stop here"
+    if (!this.appOpen || !(await navigator.usb.getDevices()).includes(device)) return false;
+    return new Promise((resolve) => {
+      this.deviceQuestion = { id, device, answer: (ok) => { this.deviceQuestion = null; resolve(ok); } };
+    });
+  }
+
+  answerDevice(ok: boolean) {
+    this.deviceQuestion?.answer(ok);
   }
 
   private async afterConnect() {
@@ -833,6 +853,9 @@ class App {
   /** WebUSB's disconnect: the goggles were unplugged (or their port reset). Not while an
    *  operation runs: a USB-mode switch and an install drop the transport by design. */
   private usbGone(d: USBDevice) {
+    // the device asked about is gone: "Continue anyway" could only fail on it (before the busy check:
+    // the connect waiting on the answer is what holds busy)
+    if (d === this.deviceQuestion?.device) this.deviceQuestion.answer(false);
     const same = !!this.usb && (d === this.usb || (d.vendorId === this.usb.vendorId && d.productId === this.usb.productId
       && (!d.serialNumber || !this.usb.serialNumber || d.serialNumber === this.usb.serialNumber)));
     if (this.busy || !same) return;
@@ -1326,6 +1349,7 @@ class App {
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     this.disconnected = true;
+    this.deviceQuestion?.answer(false);   // as "Stop here": the connect waiting on it ends
     this.linkBusy = null;
     clearInterval(this.healthTimer);
     this.healthTimer = undefined;

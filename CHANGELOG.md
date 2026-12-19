@@ -60,6 +60,9 @@ Newest first.
 - `tg dev pack` and the mod release workflow build one archive for each goggles model a mod supports, and each
   archive names its model only, so a mod built for the Goggles 3 is never offered on the N3. `tg mod` and the app
   take the one for the connected goggles.
+- Connecting a DJI device that is not recognized as Goggles 3 or Goggles N3 no longer silently sends it the
+  Goggles 3 command for enabling ADB: the app asks first, and `tg adb` refuses without
+  `--accept-unknown-device`. Recognized goggles connect as before.
 - Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
   platform, and mod image units may set `cflags` and `ldflags`.
 
