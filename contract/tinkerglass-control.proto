@@ -25,6 +25,10 @@
 // (a new value of `Protocol`); a change of this file without one is refused by `./tg dev proto
 // --check-bump` (CI).
 // Copies of this file live in other programs (eyepiece-pc's contract/); change it here first.
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later OR MIT
+// This file, and code generated from it, may also be used under the MIT license
+// (contract/LICENSE-MIT), so a client under another license can speak the protocol.
 syntax = "proto3";
 
 package tinkerglass.control.v1;
@@ -223,6 +227,8 @@ enum ModKind {
 message UsbMode {
   bool enabled = 1;                 // the setting, applied at boot start
   bool active = 2;                  // the goggles are in the mode now
+  bool restart = 3;                 // init still has a boot.rc of another USB layout (an update
+                                    // without a restart): no switch until the goggles restart
 }
 
 message BuildId {

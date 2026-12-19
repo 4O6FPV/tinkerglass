@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { bootStartNote, bootStartPause, bootStartState, bootStartText, failedStarts, lastBoot } from "../src/bootstart.ts";
 import { device } from "../src/contract.ts";
 import { SessionMode } from "../src/gen/tinkerglass-control.ts";
+import { usbSwitchWanted } from "../src/install.ts";
+import type { LinkGoggles } from "../src/goggles.ts";
 import type { TgdStatus } from "../src/tgd.ts";
 import { isRunning, sessionPhase, sessionView, settleLeft } from "../src/session.ts";
 
@@ -19,7 +21,7 @@ const st = (p: Partial<TgdStatus> & { info?: string | null; health?: string | nu
     ok: true, tgd: "x", installed: true, other_versions: [], boot_start_installed: true, boot_trigger: true,
     armed: false, disabled: false, attempts: 0, attempts_max: 2, build: { current: "b1", installed: "b1" },
     last_boot: null, last_crash: null, stock_ui: "stopped", vendor_ro: true, ram: false, tree: null,
-    usb: { enabled: true, active: false }, battery: null,
+    usb: { enabled: true, active: false, restart: false }, battery: null,
     ...rest,
     session: {
       running,
@@ -117,4 +119,13 @@ test("last boot, readable", () => {
   assert.equal(lastBoot(st({ last_boot: "failed: boot start paused" }))!.text, "Failed, boot start paused");
   assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z paused: earlier starts never became healthy" }))!.tone, "bad");
   assert.equal(lastBoot(st({})), null);
+});
+
+test("USB switch: wanted in DJI's mode over ADB, not while an older boot.rc waits for a restart", () => {
+  const adb = { via: "adb" } as LinkGoggles, usb = { via: "usb" } as LinkGoggles;
+  assert.equal(usbSwitchWanted(adb, st({ usb: { enabled: true, active: false, restart: false } })), true);
+  assert.equal(usbSwitchWanted(adb, st({ usb: { enabled: true, active: false, restart: true } })), false);
+  assert.equal(usbSwitchWanted(adb, st({ usb: { enabled: true, active: true, restart: false } })), false);
+  assert.equal(usbSwitchWanted(adb, st({ usb: { enabled: false, active: false, restart: false } })), false);
+  assert.equal(usbSwitchWanted(usb, st({ usb: { enabled: true, active: false, restart: false } })), false, "only over ADB");
 });

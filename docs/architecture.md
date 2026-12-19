@@ -44,6 +44,7 @@ manifests, plans an install and transfers an extracted staging tree with a line-
   run/                                  cleared on every start: health, breadcrumb, session, leases
   run/hub/                              the hub's socket and lock; imu_on (kept until a stop
                                        of the MCU attitude stream is confirmed)
+  run/ui/palette                        shared tg_palette_file (or tg_style_file: palette and shapes) for dynamic tg_ui theming
   tmp/                                  temp folder (`paths.tmp`), emptied once per boot (below);
                                        tmp/stage-<16hex>/ is one install's upload
 /cache/upgrade_test/                    derived state, re-planted by every boot start:
@@ -397,29 +398,58 @@ control link by itself. The mode then lasts until the goggles restart. A tempora
 
 | Interface | Function | Use |
 |---|---|---|
-| 0 | `ffs.tgc0`, control 0 | the web app or `tg`, by convention |
-| 1 | `ffs.tgc1`, control 1 | the PC app, by convention |
-| 2 | DJI's mass storage | SD card |
-| 3–7 | DJI's five bulk channels, unchanged | 4 is DUML (`/bulk/pc`) |
+| 0–1 | DJI's RNDIS | the goggles' USB network (192.168.60.2, set up by DJI's own services), as in stock |
+| 2 | DJI's mass storage | SD card, as in stock |
+| 3 | DJI's bulk channel, unchanged | unused on Goggles 3 |
+| 4 | DJI's bulk channel, unchanged | DUML (`/bulk/pc`) |
+| 5–7 | `ffs.tgp5`–`ffs.tgp7`, placeholders | none: no endpoints, they only hold the numbers |
 | 8 | ADB | maintenance; up without a DUML enable |
-| 9 | `ffs.tgv`, video | one streaming program at a time (PC Display or Screen Cast; `run/video.lock`, `device/lib/usbvideo`) |
+| 9 | `ffs.tgc0`, control 0 | the web app or `tg`, by convention |
+| 10 | `ffs.tgc1`, control 1 | the PC app, by convention |
+| 11 | `ffs.tgv`, video | one streaming program at a time (PC Display or Screen Cast; `run/video.lock`, `device/lib/usbvideo`) |
 
-Control 0 and control 1 are identical: same protocol, same data. The two exist so a browser and
-a PC app can be connected at the same time; each USB interface is held by one program. Video is
-the only interface with its own purpose. DJI's RNDIS is left out: the controller has 11 IN and
-11 OUT endpoints, and this layout uses 10. Values: `contract/device.json` `usb.*`.
+Interfaces 0–4 are those of DJI's stock mode, endpoint addresses included (DUML stays OUT 0x04 /
+IN 0x85). Control 0 and control 1 are identical: same protocol, same data. The two exist so a
+browser and a PC app can be connected at the same time; each USB interface is held by one
+program. Video is the only interface with its own purpose. Values: `contract/device.json`
+`usb.*`.
 
+- **The endpoint budget.** The controller has 11 IN and 11 OUT endpoints (a hardware limit), and
+  DJI's stock mode already uses most of them. DJI's bulk functions on 3, 5, 6 and 7 are never
+  opened on Goggles 3 (only 4, DUML, is; DJI Assistant uses only 4 too), but the numbers must
+  stay: DUML must remain interface 4, and DJI Assistant's Windows driver claims 3–7 by number.
+  So DJI's function stays on 3 and our placeholders, which cost no endpoints, take 5–7. They
+  look like DJI's bulk interfaces (`ff/43/01`, "BULK Interface") and carry no MS OS descriptor,
+  so Windows never binds WinUSB there. The layout uses 9 IN and 8 OUT endpoints.
+- **RNDIS is part of the mode.** USB-host streamers (Cosmostreamer, Openstreamer) use the
+  goggles' RNDIS network and receive the live view over UDP from port 9003, as in stock. DJI's
+  own services configure `rndis0`; the host takes 192.168.60.1.
+- **The SD card behaves as in stock.** The mode name (`sys.usb.config`) contains
+  `mass_storage` because DJI's `vold` puts the card into the mass storage function only then
+  (it searches the name for that word). When a host configures USB, `vold` unmounts the card
+  from the goggles and exports it; when the host goes away, the goggles take it back. While a
+  PC is connected the goggles therefore have no card (no recording, no album), exactly as in
+  DJI's own mode.
 - **Windows binds WinUSB without a driver step.** Each of our interfaces is its own one-interface
   FunctionFS function (Windows' composite driver fails with code 10 on a function with several)
   carrying an MS OS descriptor (`WINUSB` + `DeviceInterfaceGUID`); the mode has its own
-  bcdDevice so Windows asks for it. Our interfaces never sit on 3–7: DJI Assistant's driver
-  claims those numbers. On this kernel the FunctionFS MS OS flag is bit 4 (bit 3 is
-  SuperSpeedPlus).
+  bcdDevice so Windows asks for it (a new one whenever the interface set changes: Windows caches
+  descriptors per VID, PID and bcdDevice). Our interfaces with endpoints never sit on 3–7: DJI
+  Assistant's driver claims those numbers. On this kernel the FunctionFS MS OS flag is bit 4
+  (bit 3 is SuperSpeedPlus).
 - **Who does what.** `tgd boot`, after every boot gate, sets `dji.tinkerglass.usb`; init
   (`boot.rc`) creates and mounts the functions and starts `tg-usbd`, which only holds their
-  `ep0`. Once the endpoints exist `tgd` sets `sys.usb.config=tinkerglass` the way DJI switches its
-  own modes, checks that it bound and otherwise restores the previous mode. `boot.rc`'s extra
-  `none` action removes our links, so DJI's modes (the DUML enable) come back clean.
+  `ep0`. It writes the placeholders' descriptors first: they have no endpoint files, so `tgd`'s
+  check that the control and video endpoints exist covers them too. Once the endpoints exist
+  `tgd` sets `sys.usb.config=tinkerglass,rndis,mass_storage` the way DJI switches its own modes,
+  checks that it bound and otherwise restores the previous mode. `boot.rc`'s extra `none` action
+  removes our links (DJI's removes f1–f8, ours f9–f11), so DJI's modes (the DUML enable) come
+  back clean.
+- **A new layout needs a restart.** init keeps the `boot.rc` it parsed until the next boot. Its
+  setup action first sets `dji.tinkerglass.usb_layout` to its mode name; when the functions exist
+  but that value is not this version's mode (an update without a restart), `tgd` refuses the
+  switch and its status reports `usb.restart`, which the web app shows as "Restart the goggles
+  once". After a revert across a layout change the older `tgd` cannot tell: power-cycle once.
 - **`tg-usbd` outlives sessions.** `tgd stop` leaves it alone. If it dies the functions pause
   (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `tg-usbd`
   binds the mode again (about 2 s without USB).

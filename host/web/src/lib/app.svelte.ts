@@ -170,7 +170,14 @@ class App {
    *  need the tinkerglass mode, which only a power-on start enters by itself. */
   get usbStock(): boolean {
     const u = this.status?.usb;
-    return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
+    return !!u && u.enabled && !u.active && !u.restart && !this.link && !this.status?.ram && !!this.status?.installed;
+  }
+  /** A boot.rc with another USB layout still loaded (an update without a restart): the switch
+   *  waits for the next restart. Shown with the control link up too: the previous layout's mode
+   *  can carry it. */
+  get usbRestart(): boolean {
+    const u = this.status?.usb;
+    return !!u?.restart && u.enabled && !u.active && !this.status?.ram && !!this.status?.installed;
   }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
 
@@ -707,6 +714,7 @@ class App {
     if (this.busy || !same) return;
     this.lost = true;
     this.healthFails = 0;
+    this.outdated = null;   // other goggles may come next; these say so again at their next hello
     this.log("the goggles were unplugged");
   }
 
@@ -1040,6 +1048,7 @@ class App {
     const before = this.status?.session.info?.uiPid ?? 0;
     const r = await this.g!.setConfig(mod, values);
     if (!r.reload || !this.status?.session.running) return;
+    if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
   }).then(() => { if (!this.error) this.flashSaved(mod); });
 

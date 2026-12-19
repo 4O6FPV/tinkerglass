@@ -235,13 +235,15 @@ register("web", {
         zip = headCiBundle(ROOT).zip;
       }
     }
+    // read once: the bundle checked is the one served, whatever replaces the file meanwhile
+    const bundleZip = new Uint8Array(readFileSync(zip));
     if (staticBuild) {
-      const bundle = await readBundle(new Uint8Array(readFileSync(zip)), "local");
+      const bundle = await readBundle(bundleZip, "local");
       if (bundle.meta.mods.some(({ manifest }) => !isCore(manifest.id)))
         throw new Error("static sites require a core-only bundle; build one with ./tg dev build --core-only");
     }
     mkdirSync(join(WEB, "static/bundle"), { recursive: true });
-    copyFileSync(zip, join(WEB, "static/bundle/tinkerglass.zip"));
+    writeFileSync(join(WEB, "static/bundle/tinkerglass.zip"), bundleZip);
 
     if (typeof a.flags.get("base") === "string") env.TG_BASE = String(a.flags.get("base"));
     if (typeof a.flags.get("source-pr") === "string") { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = String(a.flags.get("source-pr")); }

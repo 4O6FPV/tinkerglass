@@ -88,7 +88,7 @@ export const sha = (b: Buffer | string) => createHash("sha256").update(b).digest
 export interface StageFile { path: string; data: string | Buffer; mode?: string; label?: string }
 
 /** Write a stage dir and return its device path. */
-export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; extra?: string[]; files?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string } = {}) {
+export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; rcData?: string; extra?: string[]; files?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string } = {}) {
   const st = join(r.dir, "data/tinkerglass/stage");
   rmSync(st, { recursive: true, force: true });
   const files: StageFile[] = opts.files ?? [
@@ -96,7 +96,7 @@ export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: bool
     { path: "lib/loader.so", data: "loader", label: "lib" },
     { path: "core/display.so", data: "display", label: "lib" },
     { path: "mods/demo/demo.so", data: "demo " + (opts.version ?? "1"), label: "lib" },
-    { path: "boot.rc", data: "service tinkerglass_boot /x\n", label: "file" },
+    { path: "boot.rc", data: opts.rcData ?? "service tinkerglass_boot /x\n", label: "file" },
     { path: "menu", data: "", label: "file" },
   ];
   if (opts.hub !== undefined) files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
@@ -194,6 +194,7 @@ export function tgd(r: Root, ...args: string[]): TgdResult {
         enabled: !existsSync(join(r.dir, "data/tinkerglass/state/usb_mode")),
         switching: /^switching to/.test(line),
         active: /^(already )?in the tinkerglass USB mode/.test(line) || / active now/.test(line),
+        restart: /older boot\.rc is loaded/.test(line),
       });
       break;
     case "start":

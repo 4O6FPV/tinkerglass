@@ -72,7 +72,8 @@ static void status_text(const tinkerglass_control_v1_TgdStatus *st) {
     printf("armed: %s\n", yesno(st->armed));
     printf("disabled: %s\n", yesno(st->disabled));
     printf("attempts: %u of %u\n", (unsigned)st->attempts, (unsigned)st->attempts_max);
-    printf("usb: %s at boot start, %s now\n", st->usb.enabled ? "on" : "off", st->usb.active ? "active" : "not active");
+    printf("usb: %s at boot start, %s now%s\n", st->usb.enabled ? "on" : "off", st->usb.active ? "active" : "not active",
+           st->usb.restart ? " (restart the goggles once: an older boot.rc is loaded)" : "");
     printf("build: %s\n", dash(st->build.current));
     printf("build_installed: %s\n", dash(st->build.installed));
     printf("last_boot: %s\n", dash(st->last_boot));

@@ -123,6 +123,11 @@
   </div>
   <div><button class="primary" onclick={app.switchUsb} disabled={!!app.busy}>{app.busy === "Switching USB" ? "Switching…" : "Switch USB for PC apps"}</button></div>
 </div>
+{:else if app.usbRestart && !app.link}
+<div class="note warn small">
+  <strong>Restart the goggles once to use the new USB mode.</strong>
+  <span>This update changed the USB layout; the goggles still run the previous USB rules until they restart.</span>
+</div>
 {:else}
 <div class="stack tight">
   <p class="small muted">

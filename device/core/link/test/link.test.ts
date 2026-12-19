@@ -6,7 +6,7 @@
 // Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux and a C compiler (mkfifo, /proc; skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
+import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, statfsSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
@@ -64,6 +64,9 @@ const MENU = [
   "core.settings.app\t80\tSettings\t\t\tcore/bin/settings\t",
 ];
 
+// the most that a manifest allows: 16 options of 60 characters
+const LOOKS = Array.from({ length: 16 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"));
+
 const SETTINGS = [
   "tinkerglass-settings\t1",
   "mod\tdemo\tDemo",
@@ -75,6 +78,7 @@ const SETTINGS = [
   "string\tdemo\tname\tgoggles\tName",
   "mod\tquick\tQuick",
   "bool\tquick\ton\t1\tOn",
+  `enum\tquick\tlook\t${LOOKS[0]}\tLook\t${LOOKS.join("|")}`,
 ];
 
 function makeRoot(): Root {
@@ -187,6 +191,21 @@ describe("core.link", { timeout: 60_000 }, () => {
       await l.close();
     }
     assert.match(readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8"), /control 1: hello from "test 1.0" \(role 2, protocol 2\)/);
+  });
+
+  test("status on both interfaces at once: each reads the index on its own", async () => {
+    const r = makeRoot();
+    writeFileSync(join(r.version, "index"), ["tinkerglass-index 1", "version 1.0", "id 0badc0de", `sdk ${device.sdk}`,
+      `file bin/tgd 0755 exec ${SHA0} 0`, ...["lib/loader.so", ...Array.from({ length: 200 }, (_, i) => `lib/f${i}.so`)].map((f) => `file ${f} 0644 lib ${SHA0} 0`), "preload lib/loader.so",
+      "mod core.link 1.1.0 core", "mod demo 2.0.0 mod", "dir demo", ""].join("\n"));
+    const p = startLink(r);
+    const links = [await connect(r, 0), await connect(r, 1)];
+    for (const l of links) await l.hello(Role.CLI, "test", 4000);
+    await Promise.all(links.map(async (l) => {
+      for (let i = 0; i < 150; i++) { const s = (await l.status()).tgdStatus; assert.equal(s?.version, "1.0", s?.indexError); }
+    }));
+    assert.equal(p.exitCode, null, "still running");
+    for (const l of links) await l.close();
   });
 
   test("status: version, session, the installed apps and which of them run", async () => {
@@ -309,6 +328,20 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l2.close();
   });
 
+  test("settings: all that a manifest allows, read and written in one request", async () => {
+    const r = makeRoot();
+    const keys = Array.from({ length: device.limits.settings_fields }, (_, i) => `k${String(i + 1).padStart(2, "0")}`);
+    writeFileSync(join(r.version, "settings"), [...SETTINGS, "mod\tmany\tMany", ...keys.map((k) => `bool\tmany\t${k}\t0\t${k}`)].join("\n") + "\n");
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.CLI, "test", 4000);
+    const all = (v: string) => Object.fromEntries(keys.map((k) => [k, v]));
+    assert.deepEqual(settings((await l.getConfig("many")).mods[0].values), all("0"));
+    assert.deepEqual(settings((await l.setConfig("many", all("1"), false)).values), all("1"));
+    assert.deepEqual(settings((await l.getConfig("many")).mods[0].values), all("1"));
+    await l.close();
+  });
+
   test("settings: defaults from the schema, values checked, merged key by key, other lines kept", async () => {
     const r = makeRoot();
     await holdSession(r);                          // a reload needs a session to do it
@@ -342,6 +375,9 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.deepEqual(schema.fields[0].options, ["teal", "amber", "ink"]);
     assert.deepEqual([schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit], [10, 200, 10, "%"]);
     await assert.rejects(l.getSchema("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND);
+    assert.deepEqual((await l.getSchema("quick")).fields[1].options, LOOKS, "all 16 options of the longest permitted list");
+    set = await l.setConfig("quick", { look: LOOKS[15] }, false);
+    assert.equal(settings(set.values).look, LOOKS[15], "the last option is a valid choice, not replaced by the default");
     await l.close();
   });
 
@@ -391,8 +427,13 @@ describe("core.link", { timeout: 60_000 }, () => {
     for (const sneaky of ["//system/etc/x", "/data//x", "//vendor/tinkerglass/x", "/data/x/"])
       await assert.rejects(l.writeFile(sneaky, new Uint8Array([1])), (e: LinkError) => e.code === Code.INVALID, sneaky);
     assert.ok(!existsSync(join(r.dir, "system/etc/x")) && !existsSync(join(r.dir, "vendor/tinkerglass/x")));
-    const mounts = await l.diskUsage();
-    assert.ok(mounts.every((m) => m.device.startsWith("/dev/") && m.path.startsWith("/") && m.usedKb <= m.totalKb), JSON.stringify(mounts));
+    // the root as the one block device among others: statvfs of the path it names
+    mkdirSync(join(r.dir, "proc"));
+    writeFileSync(join(r.dir, "proc/mounts"), `tmpfs /dev tmpfs rw 0 0\n/dev/block/test ${r.dir} ext4 rw 0 0\nproc /proc proc rw 0 0\n`);
+    const fs = statfsSync(r.dir), kb = (n: number) => Math.floor(n * fs.bsize / 1024);
+    const [mount, ...more] = await l.diskUsage();
+    assert.deepEqual([mount?.device, mount?.path, mount?.totalKb, more.length], ["/dev/block/test", r.dir, kb(fs.blocks), 0]);
+    assert.ok(mount.usedKb <= mount.totalKb && mount.availKb <= mount.totalKb, JSON.stringify(mount));
     await l.close();
   });
 
@@ -453,6 +494,13 @@ describe("core.link", { timeout: 60_000 }, () => {
       ["yes", s.version, s.other_versions.join(" "), "42%, -1.5 C", s.last_crash]);
     assert.equal(t.session, "boot, tgd 1 (0.9.0), ui 2, healthy, dir v1-test");
     assert.equal(t.health, "ui 2, 2 of 2 modules, -1 frames, 10 s");
+    // the longest version dir an index allows: v<63-character version>-<id>
+    const long = `v${"9".repeat(63)}-0badc0de`;
+    mkdirSync(join(r.dir, "vendor/tinkerglass", long));
+    writeFileSync(join(r.run, "session"), `mode=boot tgd=1 ui=2 started=3 healthy=1 dir=${long} version=0.9.0\n`);
+    const st = fromLink((await l.status()).tgdStatus!);
+    assert.equal(st.session.info?.dir, long);
+    assert.ok(st.other_versions.includes(long), JSON.stringify(st.other_versions));
     await l.close();
   });
 
@@ -827,6 +875,24 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     assert.ok(existsSync(join(tmp, "later")), "once per boot");
   });
 
+  test("a temp folder whose boot marker cannot be written is an error", async (t) => {
+    if (process.getuid?.() === 0) return t.skip("root ignores the directory permissions that make the write fail");
+    const r = makeRoot();
+    const tmp = join(r.dir, "data/tinkerglass/tmp");
+    mkdirSync(tmp, { recursive: true });
+    writeFileSync(join(tmp, ".lock"), "");
+    writeFileSync(join(tmp, ".boot"), "boot-A\n");
+    chmodSync(tmp, 0o555);
+    try {
+      const { p, link } = await serverLink(r, LINK, { TG_TEST_BOOT_ID: "boot-B" });
+      await link.hello(Role.CLI, "tg test", 4000);
+      await link.close();
+      await exited(p);
+    } finally { chmodSync(tmp, 0o755); }
+    assert.equal(readFileSync(join(tmp, ".boot"), "utf8"), "boot-A\n");
+    assert.ok(linkLines(r).some((l) => /temp folder .*: Permission denied$/.test(l)), linkLines(r).join("\n"));
+  });
+
   for (const version of ["0.1.1", "0.3.0"] as const) {
     test(`reads an install as ${version} left it: installed, its version and mods, boot start, the session, settings, log`, async () => {
       const r = oldRoot(version);
@@ -908,6 +974,19 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     // open a second shell and force-close it cleanly
     const sh2 = await l.openShell({ command: "sleep 30", onData: () => {} });
     await sh2.close();
+    await l.close();
+  });
+
+  test("an install as 0.3.0 left it: its settings' events before any request", async () => {
+    const r = oldRoot("0.3.0");
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const seen: LinkEvent[] = [];
+    l.onEvent((e) => seen.push(e));
+    await l.subscribe([Topic.CONFIG]);
+    await sleep(700);
+    writeFileSync(join(r.dir, "data/vendor/tinkerglass/config/background.conf"), "image=sea\n");
+    await until(() => seen.some((e) => e.$case === "config" && e.value.mod === "background"), 3000, "the config event");
     await l.close();
   });
 });

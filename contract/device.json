@@ -2,7 +2,7 @@
   "$comment": "Single source of truth for device paths, labels, keys and limits. C: generated device/sdk/tg_contract.h (written by tg dev build). TS: import this file.",
   "name": "tinkerglass",
   "platform": "zv902",
-  "sdk": "1.1.0",
+  "sdk": "1.4.0",
   "index_format": 1,
   "paths": {
     "vendor_mount": "/vendor",
@@ -19,6 +19,7 @@
     "state": "/data/tinkerglass/state",
     "log": "/data/tinkerglass/log",
     "run": "/data/tinkerglass/run",
+    "run_ui": "/data/tinkerglass/run/ui",
     "tmp": "/data/tinkerglass/tmp",
     "ui_binary": "/system/bin/dji_glasses",
     "stock_background": "/system/etc/extern_bitmap/background_disconnect.jpg",
@@ -91,6 +92,7 @@
     "ui_sound_socket": "display/ui-sound.sock",
     "ui_state": "ui.state",
     "ui_state_req": "ui.state.req",
+    "ui_palette": "ui/palette",
     "$ui_state": "What an open tg_ui app shows, as tab-separated lines (docs/dev.md \"Driving the UI\"), for tg ui. Written only while ui_state_req exists and was touched within limits.ui_state_req_s (the host writes a token into it, refreshes it while it drives and removes it at the end), and then only when the content changes: nothing reaches flash without a host.",
     "hub": "core/bin/tinkerglass_hub",
     "hub_socket": "hub/hub.sock",
@@ -111,7 +113,7 @@
     "$comment": "Mode and label of every directory tinkerglass creates. tgd creates and repairs them (commit and every session start), with umask 022, so the result is the same whatever created a directory first. The host creates only the stage (with the data mode) before tgd exists on the goggles.",
     "vendor": { "mode": "0755", "label": "file", "$comment": "vendor_root, every directory inside a version, the RAM tmpfs root" },
     "data": { "mode": "0771", "label": "data", "$comment": "data_dirs, stage and the per-mod dirs. system_data_file, not vendor_data_file: under enforcing dji_services may only use files in vendor_data_file dirs (no getattr, read, create on the dirs), while dji_domain has full dir and file rights on core_data_file_type (the label of DJI's /data/dji)" },
-    "data_dirs": ["data_root", "config", "data", "state", "log", "run"],
+    "data_dirs": ["data_root", "config", "data", "state", "log", "run", "run_ui"],
     "mod_dirs": ["run", "data"]
   },
   "init": {
@@ -194,14 +196,19 @@
     "pid": 32,
     "config_adb": "acm,adb",
     "config_stock": "rndis,mass_storage,bulk,acm",
-    "$comment_mode": "tinkerglass USB mode (tgd usb.c, tg-usbd, boot.rc): control 0 at interface 0, control 1 at 1, DJI's mass storage 2, bulk 3-7 and ADB 8 unchanged, video at 9; RNDIS is left out (11 IN / 11 OUT endpoints). Interfaces 3-7 are never ours: DJI Assistant's driver claims them on Windows. boot.rc repeats these values (an rc file cannot include); tg dev build checks that it matches.",
-    "config_mode": "tinkerglass",
-    "mode_bcd": "0x0540",
+    "$comment_mode": "tinkerglass USB mode (tgd usb.c, tg-usbd, boot.rc): interfaces 0-4 as in DJI's stock mode (RNDIS 0-1, mass storage 2, DJI bulk 3, DUML 4), our endpoint-less placeholders 5-7, ADB 8, control 0 at 9, control 1 at 10, video at 11 (9 IN / 8 OUT of the controller's 11 / 11 endpoints). The name must contain mass_storage: DJI's vold exports the SD card only then. Interfaces 3-7 are never ours to use: DJI Assistant's driver claims them by number on Windows. boot.rc repeats these values (an rc file cannot include); tg dev build checks that it matches.",
+    "config_mode": "tinkerglass,rndis,mass_storage",
+    "mode_bcd": "0x0541",
     "mode_guid": "{FB3E79DB-1002-4C4B-8308-ED6AE1D27E4A}",
     "functions": {
       "control0": "tgc0",
       "control1": "tgc1",
       "video": "tgv"
+    },
+    "placeholders": {
+      "if5": "tgp5",
+      "if6": "tgp6",
+      "if7": "tgp7"
     },
     "protocols": {
       "control0": 1,

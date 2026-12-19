@@ -16,12 +16,12 @@
 
 static volatile int g_legacy_data;   /* tgc_legacy_data: the data tree is the one of 0.3.0 and older */
 
-char *tgc_path(char *out, size_t n, const char *abs) {
+static char *map_path(char *out, size_t n, const char *abs, int legacy) {
     char mapped[TGC_PATH_MAX];
     size_t l = sizeof TG_PATH_DATA_ROOT - 1;
     size_t t = sizeof TG_PATH_TMP - 1;       /* the temp folder is the host's, whatever is installed */
     int tmp = !strncmp(abs, TG_PATH_TMP, t) && (abs[t] == '/' || !abs[t]);
-    if (g_legacy_data && !tmp && !strncmp(abs, TG_PATH_DATA_ROOT, l) && (abs[l] == '/' || !abs[l])) {
+    if (legacy && !tmp && !strncmp(abs, TG_PATH_DATA_ROOT, l) && (abs[l] == '/' || !abs[l])) {
         snprintf(mapped, sizeof mapped, "%s%s", TG_PATH_LEGACY_DATA_ROOT, abs + l);
         abs = mapped;
     }
@@ -36,6 +36,10 @@ char *tgc_path(char *out, size_t n, const char *abs) {
     return out;
 }
 
+char *tgc_path(char *out, size_t n, const char *abs) {
+    return map_path(out, n, abs, g_legacy_data);
+}
+
 /* The installed index of 0.3.0 and older says "sdk 1"; later SDKs have three numbers. */
 static int legacy_install(void) {
     char p[TGC_PATH_MAX], head[512];
@@ -45,8 +49,8 @@ static int legacy_install(void) {
 
 int tgc_legacy_data(void) {
     char state[TGC_PATH_MAX], old[TGC_PATH_MAX];
-    g_legacy_data = 0;
-    tgc_path(state, sizeof state, TG_PATH_STATE);
+    /* never cleared on the way: the event thread maps paths meanwhile */
+    map_path(state, sizeof state, TG_PATH_STATE, 0);
     tgc_join(old, sizeof old, TG_PATH_LEGACY_DATA_ROOT, "state");
     /* both trees after a downgrade or a rollback to 0.3.0: the installed version's */
     g_legacy_data = tgc_is_dir(old) && (!tgc_is_dir(state) || legacy_install());
@@ -243,15 +247,19 @@ int tgc_tmp_dir(char *out, size_t n) {
     if (!now[0]) return 0;                   /* no boot id: nothing to compare, nothing removed */
     int fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
-    while (flock(fd, LOCK_EX) < 0 && errno == EINTR) {}
-    if (tgc_read(mark, was, sizeof was) < 0 || strcmp(was, now)) {
+    int rc;
+    while ((rc = flock(fd, LOCK_EX)) < 0 && errno == EINTR) {}
+    if (!rc && (tgc_read(mark, was, sizeof was) < 0 || strcmp(was, now))) {
         ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
         exe[k > 0 ? k : 0] = 0;
         if (empty_but(out, exe) < 0) tgc_log('W', "tgc", "%s: not everything of the last boot could be removed", out);
-        tgc_write_str(mark, now);
+        /* without the marker the next of our programs would empty it again, this boot */
+        if (tgc_write_str(mark, now) < 0) rc = -1;
     }
+    int e = errno;
     close(fd);
-    return 0;
+    errno = e;
+    return rc;
 }
 
 int tgc_session_running(void) {
@@ -662,22 +670,35 @@ static int cfg_stored(const char *text, const char *key, char *out, size_t n) {
     return 0;
 }
 
-int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n) {
+int tgc_cfg_get_many(const char *mod, int count, const char *const *keys, char *const *out, size_t n) {
+    enum { MAXK = 32 };
+    if (count < 0 || count > MAXK || (count && (!keys || !out)) || !n) { errno = EINVAL; return -1; }
     char p[TGC_PATH_MAX], text[8192], v[TGC_CFG_VALUE];
     cfg_path(mod, p, sizeof p);
     int read = tgc_read(p, text, sizeof text) >= 0;
-    int have = read && cfg_stored(text, key, v, sizeof v);
-    tgc_cfg_field f;
-    if (tgc_cfg_field_get(mod, key, &f)) {
-        if (read && !have && !strcmp(mod, TG_NETWORK_MOD) && !strcmp(key, "hotspot_5g") && cfg_stored(text, "channel_5g", v, sizeof v) && !strcmp(v, "off")) {
-            strcpy(v, "0");
-            have = 1;
+    for (int i = 0; i < count; i++) {
+        if (!keys[i] || !out[i]) { errno = EINVAL; return -1; }
+        int have = read && cfg_stored(text, keys[i], v, sizeof v);
+        tgc_cfg_field f;
+        if (tgc_cfg_field_get(mod, keys[i], &f)) {
+            if (read && !have && mod && !strcmp(mod, TG_NETWORK_MOD) && !strcmp(keys[i], "hotspot_5g") &&
+                cfg_stored(text, "channel_5g", v, sizeof v) && !strcmp(v, "off")) {
+                strcpy(v, "0");
+                have = 1;
+            }
+            tgc_cfg_normalize(&f, have ? v : f.def, out[i], n);
+        } else {
+            if (!have) { errno = ENOENT; return -1; }
+            snprintf(out[i], n, "%s", v);
         }
-        tgc_cfg_normalize(&f, have ? v : f.def, out, n);
-        return (int)strlen(out);
     }
-    if (!have) return -1;
-    snprintf(out, n, "%s", v);
+    return 0;
+}
+
+int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n) {
+    char *values[] = { out };
+    const char *keys[] = { key };
+    if (tgc_cfg_get_many(mod, 1, keys, values, n) < 0) return -1;
     return (int)strlen(out);
 }
 
@@ -695,6 +716,7 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
             errno = ENOENT;
             return -1;
         }
+        if (!values[i]) { errno = EINVAL; return -1; }
         tgc_cfg_normalize(&f[i], values[i], val[i], sizeof val[i]);
     }
     char dir[TGC_PATH_MAX], lock[TGC_PATH_MAX], p[TGC_PATH_MAX];

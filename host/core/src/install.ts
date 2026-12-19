@@ -189,9 +189,13 @@ export async function enterUsbMode(g: LinkGoggles, o: SessionOpts): Promise<Link
   return c.g;
 }
 
-/** Real install, the mode enabled and not active, over ADB: the USB switch applies. */
+/** An install's note when init still runs the previous USB rules (tgd's usb.restart). */
+const USB_RESTART = "the goggles still run the previous USB rules: restart them once to use the tinkerglass USB mode";
+
+/** Real install, the mode enabled and not active, no restart pending, over ADB: the USB switch
+ * applies. */
 export const usbSwitchWanted = (g: LinkGoggles, s: TgdStatus | null) =>
-  g.via === "adb" && !!s?.installed && !s.ram && s.usb.enabled && !s.usb.active;
+  g.via === "adb" && !!s?.installed && !s.ram && s.usb.enabled && !s.usb.active && !s.usb.restart;
 
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `g` unchanged. */
@@ -229,7 +233,8 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   // A running session switches to the new version after the commit, without the stock UI in
   // between (which tgd would have to let settle for ui_settle_s before starting the mods). The
   // USB switch (below) ends sessions started from the shell, so with it the session stops here.
-  const wantUsb = !ram && !!opts.usbSwitch && c.g.via === "adb" && !!before?.usb.enabled && !before.usb.active;
+  const wantUsb = !ram && !!opts.usbSwitch && c.g.via === "adb" && !!before?.usb.enabled && !before.usb.active && !before.usb.restart;
+  if (opts.usbSwitch && before?.usb.restart) log(USB_RESTART);
   const switching = canSwitch(before, ram) && !wantUsb;
   if (before?.session.running && !switching) {
     log(before.ram !== ram ? "the install moves between RAM and /vendor: stopping the running session…"

@@ -4,9 +4,9 @@
 
 #define TG_NAME "tinkerglass"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 1
+#define TG_SDK_MINOR 4
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.1.0"
+#define TG_SDK_VERSION "1.4.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -23,6 +23,7 @@
 #define TG_PATH_STATE "/data/tinkerglass/state"
 #define TG_PATH_LOG "/data/tinkerglass/log"
 #define TG_PATH_RUN "/data/tinkerglass/run"
+#define TG_PATH_RUN_UI "/data/tinkerglass/run/ui"
 #define TG_PATH_TMP "/data/tinkerglass/tmp"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
 #define TG_PATH_STOCK_BACKGROUND "/system/etc/extern_bitmap/background_disconnect.jpg"
@@ -92,6 +93,7 @@
 #define TG_FILE_UI_SOUND_SOCKET "display/ui-sound.sock"
 #define TG_FILE_UI_STATE "ui.state"
 #define TG_FILE_UI_STATE_REQ "ui.state.req"
+#define TG_FILE_UI_PALETTE "ui/palette"
 #define TG_FILE_HUB "core/bin/tinkerglass_hub"
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
@@ -110,8 +112,8 @@
 #define TG_TREE_VENDOR_LABEL TG_LABEL_FILE
 #define TG_TREE_DATA_MODE 0771
 #define TG_TREE_DATA_LABEL TG_LABEL_DATA
-#define TG_TREE_DATA_DIRS_COUNT 6
-#define TG_TREE_DATA_DIRS { TG_PATH_DATA_ROOT, TG_PATH_CONFIG, TG_PATH_DATA, TG_PATH_STATE, TG_PATH_LOG, TG_PATH_RUN }
+#define TG_TREE_DATA_DIRS_COUNT 7
+#define TG_TREE_DATA_DIRS { TG_PATH_DATA_ROOT, TG_PATH_CONFIG, TG_PATH_DATA, TG_PATH_STATE, TG_PATH_LOG, TG_PATH_RUN, TG_PATH_RUN_UI }
 #define TG_TREE_MOD_DIRS_COUNT 2
 #define TG_TREE_MOD_DIRS { TG_PATH_RUN, TG_PATH_DATA }
 
@@ -194,12 +196,15 @@
 #define TG_USB_PID 32
 #define TG_USB_CONFIG_ADB "acm,adb"
 #define TG_USB_CONFIG_STOCK "rndis,mass_storage,bulk,acm"
-#define TG_USB_CONFIG_MODE "tinkerglass"
-#define TG_USB_MODE_BCD "0x0540"
+#define TG_USB_CONFIG_MODE "tinkerglass,rndis,mass_storage"
+#define TG_USB_MODE_BCD "0x0541"
 #define TG_USB_MODE_GUID "{FB3E79DB-1002-4C4B-8308-ED6AE1D27E4A}"
 #define TG_USB_FUNCTIONS_CONTROL0 "tgc0"
 #define TG_USB_FUNCTIONS_CONTROL1 "tgc1"
 #define TG_USB_FUNCTIONS_VIDEO "tgv"
+#define TG_USB_PLACEHOLDERS_IF5 "tgp5"
+#define TG_USB_PLACEHOLDERS_IF6 "tgp6"
+#define TG_USB_PLACEHOLDERS_IF7 "tgp7"
 #define TG_USB_PROTOCOLS_CONTROL0 1
 #define TG_USB_PROTOCOLS_CONTROL1 2
 #define TG_USB_PROTOCOLS_VIDEO 3

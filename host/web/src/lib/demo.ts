@@ -56,7 +56,7 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
     }
       : { running: false, info: null, health: null },
     stock_ui: running ? "stopped" : "running", vendor_ro: true, ram: false, tree: null,
-    battery: { soc: 82, charging: true, temp_c10: 275 }, usb: { enabled: true, active: true }, ...p,
+    battery: { soc: 82, charging: true, temp_c10: 275 }, usb: { enabled: true, active: true, restart: false }, ...p,
   };
 }
 
@@ -157,7 +157,7 @@ export async function demo(name: string) {
       g.getConfig = async (mod) => ({ ...config[mod] });
       g.setConfig = async (mod, values) => {
         config[mod] = { ...config[mod], ...values };
-        return { config: { ...config[mod] }, reload: false };
+        return { config: { ...config[mod] }, reload: false, reloading: false };
       };
       // the replay is in place before Start can be pressed, and bound to this fake device as the
       // panel sees it ($state wraps the object): real goggles connected later in the page cast for real

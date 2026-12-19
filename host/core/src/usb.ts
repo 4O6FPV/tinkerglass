@@ -42,8 +42,9 @@ export function adbInterfacePresent(d: USBDevice): boolean {
 }
 
 /** The DUML pipes to try. A port's interface number comes first, with the endpoints that interface
- * actually has: the endpoint numbers depend on the USB mode (stock: 0x04/0x85 on interface 4;
- * tinkerglass mode: 0x05/0x85). Then the port's endpoint numbers wherever they are. */
+ * actually has: the endpoint numbers depend on the USB mode (stock and tinkerglass mode:
+ * 0x04/0x85 on interface 4; DJI's ADB mode and older tinkerglass layouts differ). Then the
+ * port's endpoint numbers wherever they are. */
 export function resolvePipes(d: USBDevice, ports: DumlPort[]): Pipe[] {
   const pipes: Pipe[] = [];
   const add = (p: Pipe) => { if (!pipes.some((q) => q.iface === p.iface)) pipes.push(p); };

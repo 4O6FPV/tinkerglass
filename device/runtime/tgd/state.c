@@ -149,7 +149,7 @@ static int read_session(tinkerglass_control_v1_SessionInfo *si) {
     int tgd, ui, healthy;
     long long started;
     read_trim(TG_PATH_RUN, TG_FILE_SESSION, line, sizeof line);
-    if (sscanf(line, "mode=%15s tgd=%d ui=%d started=%lld healthy=%d dir=%63s version=%47s", mode, &tgd, &ui, &started,
+    if (sscanf(line, "mode=%15s tgd=%d ui=%d started=%lld healthy=%d dir=%79s version=%47s", mode, &tgd, &ui, &started,
                &healthy, si->dir, si->tgd_version) < 5)
         return 0;
     si->mode = !strcmp(mode, "boot")    ? tinkerglass_control_v1_SessionMode_SESSION_MODE_BOOT
@@ -182,7 +182,7 @@ void tgd_status_fill(tgd_status *st) {
     memset(st, 0, sizeof *st);
     SET(st->tgd, TG_BUILD_VERSION);
 
-    static idx_t x;                 /* large: not on the stack */
+    static __thread idx_t x;        /* large: not on the stack; per thread, core.link serves both interfaces at once */
     char err[200];
     /* any version's index: the host's server reads older installs too (an SDK check is the start's) */
     PJ(p, TG_PATH_CURRENT, TG_FILE_INDEX);
@@ -228,6 +228,7 @@ void tgd_status_fill(tgd_status *st) {
     st->has_usb = true;
     st->usb.enabled = usb_mode_enabled();
     st->usb.active = usb_mode_active();
+    st->usb.restart = usb_old_rc_loaded();
     st->has_build = true;
     tgd_build_id(st->build.current, sizeof st->build.current);
     read_trim(TG_PATH_STATE, TG_FILE_BUILD, st->build.installed, sizeof st->build.installed);

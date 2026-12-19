@@ -76,6 +76,8 @@ export function readyLine(p: ChildProcessWithoutNullStreams, line: string, timeo
     const said = () => (err + out).trim().slice(-400);
     const onOut = (c: Buffer) => { out += c.toString(); if (out.split(/\r?\n/).includes(line)) done(); };
     const onClose = (code: number | null, sig: string | null) => done(new Error(`${what} ended before it was ready (${sig ?? `exit ${code}`})${said() ? `: ${said()}` : ""}`));
+    // a program that cannot start says so with "error" (and maybe no "close"); kept on: a late one would throw
+    p.on("error", (e) => done(new Error(`${what} could not start: ${e.message}`)));
     const t = setTimeout(() => done(new Error(`${what} was not ready within ${timeoutMs / 1000} s${said() ? `: ${said()}` : ""}`)), timeoutMs);
     p.stdout.on("data", onOut);
     p.stderr.on("data", (c: Buffer) => { err = (err + c.toString()).slice(-400); });
