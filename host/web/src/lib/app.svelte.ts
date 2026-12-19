@@ -324,11 +324,14 @@ class App {
   }
 
   /** Run one operation: `busy` names it (an update waits for it, see UpdateNotice), errors
-   *  end up in `error`. Nested calls keep the outer label. */
+   *  end up in `error`. Nested calls keep the outer label; `busy` clears when the last of
+   *  several overlapping operations ends. */
+  private active = 0;
   private async guard(label: string, fn: () => Promise<void>) {
     const outer = this.busy;
     if (!outer) { this.error = null; this.claimError = null; this.noneChosen = false; }
     this.busy = label;
+    this.active++;
     try { await (outer ? fn() : holdBusyLock(fn)); } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (e instanceof NoDeviceChosenError) { this.noneChosen = true; this.log(msg); return; }
@@ -338,10 +341,10 @@ class App {
       else this.error = msg;   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
     } finally {
-      this.busy = outer;
+      this.busy = --this.active ? (outer ?? label) : null;
       // a link that could not be opened while an operation ran is tried again now; one that went
       // with a session this page stopped is not tried at all (ADB reads the stopped state)
-      if (!outer && !this.g && !this.dev && this.usb) {
+      if (!this.active && !this.g && !this.dev && this.usb) {
         const ended = this.ended;
         this.ended = false;
         if (ended) void this.fallBack(true);

@@ -18,6 +18,7 @@
   onMount(() => {
     const stopTheme = theme.start();
     updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
+    updates.busy = () => !!app.busy;
     void updates.start();
     // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed:
     // the browser's own "leave site?" box
