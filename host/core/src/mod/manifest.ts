@@ -47,7 +47,7 @@ export interface BuildUnit {
   libs?: string[];        // -l<lib>
   cflags?: string[];
   include?: string[];     // -I directories relative to the mod directory
-  use?: ("ui" | "nanopb" | "usbvideo")[];   // SDK libraries compiled in (device/lib/<name>)
+  use?: ("ui" | "nanopb")[];   // SDK libraries compiled in (device/lib/<name>)
 }
 
 /** Code for another processor of the goggles (the radio's Cortex-M7): one C file, linked at fixed
@@ -88,7 +88,7 @@ export interface PageDecl {
 }
 
 /** SDK libraries a program can use (device/lib/<name>). */
-export const SDK_LIBS = ["ui", "nanopb", "usbvideo"] as const;
+export const SDK_LIBS = ["ui", "nanopb"] as const;
 
 export interface ModAuthor {
   name: string;

@@ -185,7 +185,7 @@ test("config text round trip", () => {
   assert.equal(t, "on=1\nmode=b\n");
   assert.deepEqual(parseConfig(m, t), { on: true, mode: "b" });
   assert.throws(() => validateManifest({ ...m, build: {} }), /build/);
-  assert.throws(() => validateManifest({ ...m, build: { preload: { src: ["a.c"], use: ["usbvideo"] } } }), /preload cannot use SDK libraries/);
+  assert.throws(() => validateManifest({ ...m, build: { preload: { src: ["a.c"], use: ["nanopb"] } } }), /preload cannot use SDK libraries/);
 });
 
 test("live settings: validated, and only a change of a non-live key needs a reload", () => {

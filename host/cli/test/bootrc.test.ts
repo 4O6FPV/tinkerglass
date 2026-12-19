@@ -39,7 +39,7 @@ test("boot.rc never links a function with endpoints onto interfaces 5-7 (DJI Ass
     const i = iface.get(`ffs.${f}`);
     assert.ok(i !== undefined && i > 7, `ffs.${f} is interface ${i}`);
   }
-  assert.equal(iface.size, 11);
+  assert.equal(iface.size, 10);
 });
 
 test("the none action removes every link DJI's own none action leaves (f9 and up)", () => {

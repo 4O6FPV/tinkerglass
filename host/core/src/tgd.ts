@@ -30,7 +30,7 @@ export interface TgdStatus {
   ram: boolean;
   /** first problem in the directory tree (read-only check), null when fine */
   tree: string | null;
-  /** tinkerglass USB mode (own control 0, control 1 and video interfaces; ADB without DUML):
+  /** tinkerglass USB mode (two link interfaces of its own; ADB without DUML):
    * enabled = the setting, applied at boot start; active = the goggles are in it now;
    * restart = init still has a boot.rc of another USB layout (an update without a restart): no
    * switch until the goggles restart. */

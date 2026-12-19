@@ -395,7 +395,7 @@ test("local checkout panel survives temporary preview with indexed metadata", as
   assert.equal(preview.changes[0].to.panel, true);
 });
 
-test("installed snapshots accept newer SDK metadata but reject malformed SDKs", async () => {
+test("installed snapshots accept newer SDK metadata and mark malformed SDKs incompatible", async () => {
   const path = "mods/alpha/alpha.so";
   const data = strToU8("library");
   const meta: ModReleaseMeta = {
@@ -435,7 +435,8 @@ test("installed snapshots accept newer SDK metadata but reject malformed SDKs", 
     assert.ok(snapshot);
     const installed = snapshot.mods.find((item) => item.id === "alpha");
     assert.ok(local ? installed?.local : installed?.release);
-    await assert.rejects(snapshotFor("not-semver"), /invalid (local|installed) release/);
+    const malformed = (await snapshotFor("not-semver"))?.mods.find((item) => item.id === "alpha");
+    assert.match(malformed?.incompatible?.reason ?? "", /unknown (local )?release format/);
   }
 });
 

@@ -328,10 +328,10 @@ const server = createServer((conn) => {
   const reader = new FrameReader();
   const send = (msg) => conn.write(frame(ServerMessage.encode(msg).finish()));
   conn.on("data", (chunk) => {
-    for (const raw of reader.push(new Uint8Array(chunk))) {
-      const m = ClientMessage.decode(raw);
+    for (const { payload } of reader.push(new Uint8Array(chunk))) {
+      const m = ClientMessage.decode(payload);
       if (m.body?.$case === "hello") {
-        send({ body: { $case: "welcome", value: { protocol: PROTOCOL, version: "0.5.0", interface: 0 } } });
+        send({ body: { $case: "welcome", value: { protocol: PROTOCOL, version: "0.5.0" } } });
       } else if (m.body?.$case === "request") {
         const req = m.body.value;
         if (req.body?.$case === "status") {
@@ -363,6 +363,7 @@ server.listen(0, "127.0.0.1", () => {
 process.stdin.resume();
 process.stdin.on("end", () => { server.close(); process.exit(0); });
 `);
+  // callers set ANDROID_SERIAL=fake: it forces ADB, so attached goggles' USB link is never tried
   const adb = join(dir, "adb");
   writeFileSync(adb, `#!/bin/sh
 case "$1" in
@@ -445,7 +446,7 @@ test("mod fetch uses environment credentials and validates the release archive",
     const adb = fakeLinkAdb(dir, root, sha256);
     const preview = execFileSync(process.execPath, [
       join(root, "host/cli/src/main.ts"), "mod", "plan", `--bundle=${bundle}`, mod.source.url, "--allow-untrusted", "--json",
-    ], { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8" });
+    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
     const plan = JSON.parse(preview) as { ok: boolean; changes: { to: { identity: { sha256: string } } }[] };
     assert.equal(plan.ok, true);
     assert.equal(plan.changes[0].to.identity.sha256, mod.digest);
@@ -482,7 +483,7 @@ test("mod plan previews a downloaded release against a read-only fake device", {
     const adb = fakeLinkAdb(dir, root, sha256);
     const stdout = execFileSync(process.execPath, [
       join(root, "host/cli/src/main.ts"), "mod", "plan", `--bundle=${bundle}`, mod.source.url, "--allow-untrusted", "--json",
-    ], { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8" });
+    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
     const result = JSON.parse(stdout) as { ok: boolean; preview: boolean; confirm: string; changes: { action: string; to: { identity: { sha256: string } } }[] };
     assert.equal(result.ok, true);
     assert.equal(result.preview, true);
@@ -493,24 +494,24 @@ test("mod plan previews a downloaded release against a read-only fake device", {
       join(root, "host/cli/src/main.ts"), "mod", "plan", `--bundle=${bundle}`, mod.source.url,
       "--mod-proxy=https://proxy.example", "--allow-untrusted", "--id=alpha",
       `--tag=${mod.tag}`, `--sha256=${mod.digest}`, "--json",
-    ], { cwd: root, env: { ...fakeVariantProxy(dir, mod), ADB: adb }, encoding: "utf8" }));
+    ], { cwd: root, env: { ...fakeVariantProxy(dir, mod), ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" }));
     assert.equal(selected.changes[0].to.identity.sha256, mod.digest);
     const localPath = join(dir, "mod.zip");
     writeFileSync(localPath, mod.archive);
     const localArgs = [join(root, "host/cli/src/main.ts"), "mod", "plan", `--bundle=${bundle}`, localPath, "--json"];
     const local = JSON.parse(execFileSync(process.execPath, localArgs,
-      { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8" }));
+      { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" }));
     assert.equal(local.changes[0].to.localSha256, mod.digest);
     assert.equal(local.changes[0].to.identity, null);
     const temporary = JSON.parse(execFileSync(process.execPath, [...localArgs, "--temporary"],
-      { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8" }));
+      { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" }));
     assert.equal(temporary.temporary, true);
     assert.equal(temporary.bootStart, false);
     assert.notEqual(temporary.confirm, local.confirm);
     const wrongTarget = spawnSync(process.execPath, [
       join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", localPath,
       "--temporary", `--confirm=${local.confirm}`, "--json",
-    ], { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8" });
+    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
     assert.equal(wrongTarget.status, 1);
     assert.match(JSON.parse(wrongTarget.stdout).error, /confirmation does not match/);
     const changedArchive = await release("owner", "1.1.0", 2);
@@ -518,24 +519,24 @@ test("mod plan previews a downloaded release against a read-only fake device", {
     const stale = spawnSync(process.execPath, [
       join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", localPath,
       `--confirm=${local.confirm}`, "--json",
-    ], { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8" });
+    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
     assert.equal(stale.status, 1);
     assert.match(JSON.parse(stale.stdout).error, /confirmation does not match/);
     const denied = spawnSync(process.execPath, [
       join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url,
       `--confirm=${"0".repeat(64)}`, "--json",
-    ], { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8" });
+    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
     assert.equal(denied.status, 1);
     assert.match(JSON.parse(denied.stdout).error, /confirmation does not match/);
     const cannotAsk = spawnSync(process.execPath, [
       join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url, "--json",
-    ], { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8", input: "y\n" });
+    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8", input: "y\n" });
     assert.equal(cannotAsk.status, 1);
     assert.match(JSON.parse(cannotAsk.stdout).error, /needs --confirm=<hash>.*or --yes/);
     const both = spawnSync(process.execPath, [
       join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url,
       `--confirm=${"0".repeat(64)}`, "--yes", "--json",
-    ], { cwd: root, env: { ...env, ADB: adb }, encoding: "utf8" });
+    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
     assert.match(JSON.parse(both.stdout).error, /cannot be combined/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -580,7 +581,7 @@ test("mod plan --updates previews installed source's update without device write
       },
     });
     const command = join(root, "host/cli/src/main.ts");
-    const env = { ...ghEnv, ADB: adb };
+    const env = { ...ghEnv, ADB: adb, ANDROID_SERIAL: "fake" };
     const stdout = execFileSync(process.execPath, [
       command, "mod", "plan", `--bundle=${bundle}`, "--updates", "--allow-untrusted", "--json",
     ], { cwd: root, env, encoding: "utf8" });

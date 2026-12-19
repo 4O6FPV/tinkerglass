@@ -34,7 +34,7 @@ export function checkBootRc(rc: string): void {
   const u = device.usb;
   const want = [
     ...[...Object.values(u.functions), ...Object.values(u.placeholders)].flatMap((f) => [`functions/ffs.${f} `, `mount functionfs ${f} /dev/usb-ffs/${f} `]),
-    `on property:sys.usb.config=${u.config_mode}\n`, `setprop dji.tinkerglass.usb_layout ${u.config_mode}\n`, `setprop dji.tinkerglass.pong ${u.config_mode}\n`, `configuration "${u.config_mode}"`, `bcdDevice ${u.mode_bcd}`, `${device.paths.current}/${device.files.usbd}`,
+    `on property:sys.usb.config=${u.config_mode}\n`, `setprop dji.tinkerglass.usb_layout ${u.layout}\n`, `setprop dji.tinkerglass.pong ${u.layout}\n`, `configuration "${u.config_mode}"`, `bcdDevice ${u.mode_bcd}`, `${device.paths.current}/${device.files.usbd}`,
   ];
   const missing = want.filter((w) => !rc.includes(w));
   if (missing.length) throw new Error(`device/runtime/boot/boot.rc does not match contract usb.*: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
@@ -332,11 +332,6 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     if (unit.use?.includes("nanopb")) {         // protobuf runtime (device/lib/nanopb, zlib licence)
       all.push(join(pb, "pb_common.c"), join(pb, "pb_encode.c"), join(pb, "pb_decode.c"));
       cflags.push("-I", pb);
-    }
-    if (unit.use?.includes("usbvideo")) {       // the USB video interface (PC Display, Screen Cast)
-      const uv = join(root, "device/lib/usbvideo");
-      all.push(join(uv, "usbvideo.c"));
-      cflags.push("-I", uv);
     }
     cflags.push(...contractInclude(dir));     // last: a header in gen/ cannot shadow a library's
     return [all, { ...unit, cflags, libs }];

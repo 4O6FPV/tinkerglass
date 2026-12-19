@@ -5,11 +5,11 @@ import { test } from "node:test";
 import { compileModule } from "svelte/compiler";
 import ts from "typescript";
 import type { Bundle } from "#core/bundle.ts";
-import { InterfaceBusy, LinkError, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
+import { InterfaceBusy, LinkError, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
 import { StaysEnforcing } from "#core/selinux.ts";
 import type { WebAdbDevice } from "../src/lib/webadb.ts";
 
-// The page's two transports, faked: the control link on a USBDevice (`connectControl`), ADB
+// The page's two transports, faked: the control link on a USBDevice (`connectLink`), ADB
 // (`WebAdbDevice.connect`) and the server the page runs over ADB (`connectAdb`). Every open
 // transport is counted: the page must never hold the link and ADB at once.
 const fx = globalThis as unknown as {
@@ -32,7 +32,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
           export const grantedAdbDevice = async () => globalThis.adbGranted();`);
         if (specifier === "#core/adblink.ts") return moduleUrl("export const serverOf = () => ({}); export const connectAdb = async (dev) => dev.serve();");
         if (specifier === "#core/link.ts") return moduleUrl(`export * from ${JSON.stringify(linkUrl.href)};
-          export const connectControl = async (usb) => usb.connect();`);
+          export const connectLink = async (usb) => usb.connect();`);
       }
       return next(specifier, context);
     },
@@ -70,13 +70,13 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     vendorId = 1;
     connects = 0;
     configurations = [{ interfaces: [{ alternates: [{ interfaceClass: USB_CLASS, interfaceSubclass: USB_SUBCLASS,
-      interfaceProtocol: USB_PROTOCOL.control0 }] }] }];
+      interfaceProtocol: USB_LINK_PROTOCOL }] }] }];
     /** model a link whose server is gone (a stopped session): no Hello answer */
     fail = false;
     constructor(readonly serialNumber: string) {}
     async connect() {
       this.connects++;
-      if (this.fail) throw new Error("control 0: no answer");
+      if (this.fail) throw new Error("link: no answer");
       return new Link(`usb-${this.serialNumber}`, true);
     }
   }
@@ -191,6 +191,30 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       await app.disconnect();
     }
   });
+  await t.test("a step on ADB waits for a link that is being opened, then closes it", { timeout: 2000 }, async () => {
+    class SlowUsb extends Usb {
+      entered = Promise.withResolvers<void>();
+      resume = Promise.withResolvers<void>();
+      async connect() {
+        this.entered.resolve();
+        await this.resume.promise;
+        return super.connect();
+      }
+    }
+    const slow = new SlowUsb("slow");
+    grant(slow);
+    app.disconnected = false;
+    app.usb = slow as unknown as USBDevice;
+    open = 0; most = 0;
+    void (app as unknown as { findLink(): Promise<void> }).findLink();
+    await slow.entered.promise;
+    const step = app.adb(async () => { assert.equal(app.link, null, "the link opened meanwhile is closed"); });
+    slow.resume.resolve();
+    await step;
+    assert.equal(most, 1, "never the link and ADB at once");
+    await app.disconnect();
+    grant(b);
+  });
   await t.test("a lost link connects again in the default order; a working ADB is kept until Reconnect", async () => {
     const tick = () => (app as unknown as { healthTick(): Promise<void> }).healthTick();
     app.disconnected = false;
@@ -234,12 +258,12 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     app.error = null;
   });
 
-  await t.test("a control interface held by another program stays on ADB and is not retried", async () => {
+  await t.test("link interfaces held by other programs: the page stays on ADB and does not retry", async () => {
     class BusyUsb extends Usb {
       connects = 0;
       async connect(): Promise<never> {
         this.connects++;
-        throw new InterfaceBusy("The goggles' control 0 interface is in use by another program");
+        throw new InterfaceBusy("Both link interfaces of the goggles are in use");
       }
     }
     const busy = new BusyUsb("busy");
@@ -249,7 +273,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     app.dev = asAdb(new AdbFixture(b));
     app.usb = busy as unknown as USBDevice;
     await (app as unknown as { releaseAdb(d: USBDevice): Promise<void> }).releaseAdb(busy as unknown as USBDevice);
-    assert.match(app.linkBusy ?? "", /in use by another program/);
+    assert.match(app.linkBusy ?? "", /Both link interfaces of the goggles are in use/);
     assert.equal(busy.connects, 1);
     assert.equal(app.dev, asAdb(adbs.at(-1)!), "back on ADB");
     const tick = () => (app as unknown as { healthTick(): Promise<void> }).healthTick();
@@ -261,6 +285,21 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     assert.equal(app.dev, asAdb(adbs.at(-1)!), "still on ADB");
     await app.disconnect();
     grant(b);
+  });
+
+  await t.test("another tab of the app holds a link: the page claims none and stays on ADB", async () => {
+    const other = new BroadcastChannel("tinkerglass-link");
+    other.onmessage = (e) => { if (e.data === "ask") other.postMessage("held"); };
+    try {
+      grant(b);
+      app.disconnected = false;
+      b.connects = 0;
+      await app.reconnect();
+      assert.equal(b.connects, 0, "no link interface claimed");
+      assert.match(app.linkBusy ?? "", /Another tab or window with this app has the goggles' link/);
+      assert.equal(app.g?.via, "adb");
+      await app.disconnect();
+    } finally { other.close(); }
   });
 
   await t.test("a link that went with a session this page stopped goes straight to ADB", async () => {
@@ -283,7 +322,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       connects = 0;
       async connect(): Promise<never> {
         this.connects++;
-        throw new LinkError("The goggles' control 0 interface stayed busy with a USB state change: …");
+        throw new LinkError("The goggles. link interface stayed busy with a USB state change: …");
       }
     }
     const state = new StateUsb("state");

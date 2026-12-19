@@ -4,13 +4,14 @@
 const KEY = "tg.log";
 export const LINES = 400;
 
-export function keptLog(store: Pick<Storage, "getItem"> | undefined = globalThis.sessionStorage): string[] {
+// the store is resolved inside the try: reading sessionStorage throws where the browser denies it
+export function keptLog(store?: Pick<Storage, "getItem">): string[] {
   try {
-    const v = JSON.parse(store?.getItem(KEY) ?? "[]");
+    const v = JSON.parse((store ?? globalThis.sessionStorage)?.getItem(KEY) ?? "[]");
     return Array.isArray(v) ? v.filter((l): l is string => typeof l === "string").slice(-LINES) : [];
   } catch { return []; }
 }
 
-export function keepLog(lines: string[], store: Pick<Storage, "setItem"> | undefined = globalThis.sessionStorage) {
-  try { store?.setItem(KEY, JSON.stringify(lines.slice(-LINES))); } catch { /* private mode, quota */ }
+export function keepLog(lines: string[], store?: Pick<Storage, "setItem">) {
+  try { (store ?? globalThis.sessionStorage)?.setItem(KEY, JSON.stringify(lines.slice(-LINES))); } catch { /* private mode, quota */ }
 }

@@ -12,7 +12,7 @@ const never = () => new Promise<never>(() => {});
 test("hello gives up when the write never completes", async () => {
   const pipe: Pipe = { send: never, recv: never, close: async () => {} };
   const t0 = Date.now();
-  await assert.rejects(new ControlLink(pipe).hello(Role.WEB_APP, "test", 200), /write to the control interface never completed/);
+  await assert.rejects(new ControlLink(pipe).hello(Role.WEB_APP, "test", 200), /write to the link interface never completed/);
   assert.ok(Date.now() - t0 < 1500, "within the timeout, not after it");
 });
 
@@ -36,7 +36,7 @@ test("a status request gives up when nothing answers after the write", async () 
 // After the hello, a request is bounded the same way: a write that never completes, or a link
 // that is lost while the request waits, must not leave the caller hanging.
 const welcomeOf = (w: Partial<Welcome>) =>
-  frame(ServerMessage.encode({ body: { $case: "welcome", value: { protocol: PROTOCOL, version: "", interface: 0, ...w } } }).finish());
+  frame(ServerMessage.encode({ body: { $case: "welcome", value: { protocol: PROTOCOL, version: "", ...w } } }).finish());
 
 function linkWith(send: Pipe["send"], recvAfterWelcome: () => Promise<Uint8Array>, protocol: number = PROTOCOL) {
   let first = true;
@@ -80,7 +80,7 @@ test("a request fails as soon as the link is lost", async () => {
 test("goggles with an older control protocol are refused: they need an update first", async () => {
   // as tinkerglass 0.1.1 answers: V1's Welcome also listed capabilities (field 4), which a V2 client
   // skips (Welcome is frozen: it decodes in every protocol)
-  const welcome = [...WelcomeCodec.encode({ protocol: Protocol.V1, version: "0.1.1", interface: 0 }).finish(), 0x22, 0x02, 0x01, 0x02];
+  const welcome = [...WelcomeCodec.encode({ protocol: Protocol.V1, version: "0.1.1" }).finish(), 0x22, 0x02, 0x01, 0x02];
   const old = frame(Uint8Array.from([0x0a, welcome.length, ...welcome]));
   let sent = false;
   const pipe: Pipe = {

@@ -22,9 +22,11 @@ export interface PanelClient {
   setPreference(key: string, value: string): Promise<void>;
   restart(): Promise<void>;
   requestRestart(): Promise<boolean>;
-  launch(index: number, args?: string[]): Promise<void>;
-  video: {
-    open(): Promise<void>;
+  /** The started app's pid: pass it to `stream.open` to reach that instance only. */
+  launch(index: number, args?: string[]): Promise<{ pid: number }>;
+  stream: {
+    /** `pid`: only the process a `launch` returned may answer (not an older instance). */
+    open(opts?: { pid?: number }): Promise<void>;
     send(bytes: Uint8Array): Promise<void>;
     recv(): Promise<Uint8Array>;
     close(): Promise<void>;
@@ -159,12 +161,16 @@ export function connectPanel(): Promise<PanelClient> {
           if (typeof value !== "boolean") throw new Error("app does not report restart confirmation; update the app");
           return value;
         },
-        launch: (index, args = []) => done("launch", { index, args }),
-        video: {
-          open: () => done("video.open"),
-          send: (data) => sendBytes("video.send", data),
-          recv: () => bytes("video.recv"),
-          close: () => done("video.close"),
+        launch: async (index, args = []) => {
+          const value = await request("launch", { index, args });
+          // an app before this answer has none: 0, as a stream without a pid
+          return { pid: record(value) && typeof value.pid === "number" ? value.pid : 0 };
+        },
+        stream: {
+          open: (opts = {}) => done("stream.open", opts.pid ? { pid: opts.pid } : {}),
+          send: (data) => sendBytes("stream.send", data),
+          recv: () => bytes("stream.recv"),
+          close: () => done("stream.close"),
         },
         close,
       });
