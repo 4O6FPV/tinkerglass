@@ -36,6 +36,14 @@
     </div>
   {/if}
 
+  {#if app.noneChosen && !connecting}
+    <div class="note info" role="status">
+      <Icon name="info" />
+      <strong>No device chosen</strong>
+      <span>Goggles not in the list? Check that they are switched on and the USB cable is plugged in, then try again.</span>
+    </div>
+  {/if}
+
   {#if app.needClick}
     <p>The goggles restarted their USB connection in a new mode. {mobile ? "Tap" : "Click"} below and choose them in the list once more
       (they may show up under a different name).</p>

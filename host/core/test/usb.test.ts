@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blackboxCommandFrame, DUML_PORTS, frame, makePkt } from "../src/duml.ts";
 import { device, firmware, targetPlatform } from "../src/contract.ts";
-import { enableAdb, resolvePipes, UnknownDeviceError, type UnknownDevice } from "../src/usb.ts";
+import { enableAdb, NoDeviceChosenError, resolvePipes, UnknownDeviceError, type UnknownDevice } from "../src/usb.ts";
 
 type If = { n: number; cls: [number, number, number]; eps: [number, "in" | "out"][] };
 function fakeDevice(ifs: If[]): USBDevice {
@@ -157,6 +157,14 @@ test("enableAdb keeps the G3 WMS 07/64 path unchanged for non-N3 handshakes", as
   const enablePkts = sent.filter((p) => p[9] !== 0x00);
   assert.equal(enablePkts.length, 1);
   assert.equal(hex(enablePkts[0]), hex(makePkt(0x1b, 0x07, firmware.platforms.zv902.adb_cmd_id, [0x01], 0x40, 0x2711)));
+});
+
+test("enableAdb: only a closed device list counts as no choice", async () => {
+  const usb = (error: Error) => ({ async requestDevice() { throw error; } }) as unknown as USB;
+  const run = (error: Error) => enableAdb(usb(error), { log: () => {}, confirmFirmware: async () => true });
+  await assert.rejects(run(new DOMException("No device selected.", "NotFoundError")), NoDeviceChosenError);
+  const other = new DOMException("Must be handling a user gesture", "SecurityError");
+  await assert.rejects(run(other), (e) => e === other);
 });
 
 const UNKNOWN_XML = '<dji><device id="wm170" formal="01.00.1600"/></dji>';

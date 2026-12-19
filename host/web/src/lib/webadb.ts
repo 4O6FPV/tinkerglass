@@ -9,6 +9,7 @@ import { device as contract, type FirmwareInfo } from "#core/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
 import { usbStateBusy, type Pipe } from "#core/link.ts";
 import { connected } from "#core/selinux.ts";
+import { NoDeviceChosenError } from "#core/usb.ts";
 
 const filters = [{ vendorId: contract.usb.vid }];
 
@@ -122,7 +123,10 @@ export class WebAdbDevice implements Device {
   /** Connect to a granted device, or ask the user to pick one (needs a click). */
   static async connect(pick: boolean, expected?: USBDevice, platformHint?: string): Promise<WebAdbDevice> {
     let d = await grantedAdbDevice(expected);
-    if (!d && pick && !expected) d = await manager().requestDevice({ filters });
+    if (!d && pick && !expected) {
+      d = await manager().requestDevice({ filters });
+      if (!d) throw new NoDeviceChosenError();
+    }
     if (!d) throw new Error(expected ? "the connected goggles are not in ADB mode" : "no goggles in ADB mode");
     let known = expected ?? d.raw;   // the same goggles in every try, also when others are granted
     for (let left = CONNECT_TRIES - 1; ; left--) {

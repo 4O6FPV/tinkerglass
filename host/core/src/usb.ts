@@ -47,6 +47,22 @@ export class UsbClaimError extends Error {
   }
 }
 
+/** The browser's device list was closed without a choice: cancelled, or the goggles were not in it. */
+export class NoDeviceChosenError extends Error {
+  constructor() {
+    super("no device chosen");
+    this.name = "NoDeviceChosenError";
+  }
+}
+
+async function requestDevice(usb: USB): Promise<USBDevice> {
+  try { return await usb.requestDevice({ filters: [{ vendorId: contract.usb.vid }] }); } catch (e) {
+    // only here: other WebUSB calls also reject with NotFoundError, e.g. when the device is unplugged
+    if ((e as Error | undefined)?.name === "NotFoundError") throw new NoDeviceChosenError();
+    throw e;
+  }
+}
+
 const reportedId = (raw: string | undefined) => raw ? `id ${JSON.stringify(raw)}` : "no id";
 
 export class UnknownDeviceError extends Error {
@@ -194,7 +210,7 @@ async function enableOverBlackbox(usb: USB, d: USBDevice, pipe: Pipe, cfg: Black
 
 export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResult> {
   const { log } = opts;
-  const d = opts.pick ? await opts.pick() : await usb.requestDevice({ filters: [{ vendorId: contract.usb.vid }] });
+  const d = opts.pick ? await opts.pick() : await requestDevice(usb);
   log(`opening ${d.productName || "goggles"}…`);
   await d.open();
   if (d.configuration === null) await d.selectConfiguration(1);
@@ -231,7 +247,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   if (!live) {
     try { await d.close(); } catch { /* ignore */ }
     if (claimed === 0) throw new UsbClaimError(claimErr);
-    throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
+    throw new Error("the chosen device did not answer as goggles do (no DUML handshake) — check that you chose the goggles and not another DJI device, the cable, and that they are switched on");
   }
   const detected = detectPlatform(hsDevice);
   const platform = detected ?? targetPlatform();
@@ -306,7 +322,7 @@ export async function blackboxLinkOn(d: USBDevice, log: (s: string) => void = ()
 /** Open the goggles' USB device (WebUSB: navigator.usb or the Node `usb` package), configure it,
  *  claim a DUML interface and return a blackbox-service link; close() releases and closes. */
 export async function openBlackboxLink(usb: USB, opts: { pick?: () => Promise<USBDevice>; log?: (s: string) => void } = {}): Promise<DumlLinkHandle> {
-  const d = opts.pick ? await opts.pick() : await usb.requestDevice({ filters: [{ vendorId: contract.usb.vid }] });
+  const d = opts.pick ? await opts.pick() : await requestDevice(usb);
   await d.open();
   if (d.configuration === null) await d.selectConfiguration(1);
   try {

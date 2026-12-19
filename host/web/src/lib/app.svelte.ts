@@ -35,7 +35,7 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
-import { blackboxLinkOn, enableAdb, UnknownDeviceError, UsbClaimError, type UnknownDevice } from "#core/usb.ts";
+import { blackboxLinkOn, enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog } from "./keptlog.ts";
@@ -107,6 +107,8 @@ class App {
   linkBusy = $state<string | null>(null);
   /** the session is ending because this page asked (stop, pause): the link will not answer */
   private ended = false;
+  /** the browser's device list was closed without a choice: a hint, not an error */
+  noneChosen = $state(false);
   busy = $state<string | null>(null);
   /** the mod that was saved last: its card shows "Saved" in place of "Auto-saves" for a moment
    *  (the pill keeps its width, so nothing moves) */
@@ -325,10 +327,11 @@ class App {
    *  end up in `error`. Nested calls keep the outer label. */
   private async guard(label: string, fn: () => Promise<void>) {
     const outer = this.busy;
-    if (!outer) { this.error = null; this.claimError = null; }
+    if (!outer) { this.error = null; this.claimError = null; this.noneChosen = false; }
     this.busy = label;
     try { await (outer ? fn() : holdBusyLock(fn)); } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      if (e instanceof NoDeviceChosenError) { this.noneChosen = true; this.log(msg); return; }
       // disconnect() answered the device question: the refusal is the user's own, not an error
       if (e instanceof UnknownDeviceError && this.disconnected) { this.log(msg); return; }
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";

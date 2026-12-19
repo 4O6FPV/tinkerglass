@@ -63,6 +63,8 @@ Newest first.
 - Connecting a DJI device that is not recognized as Goggles 3 or Goggles N3 no longer silently sends it the
   Goggles 3 command for enabling ADB: the app asks first, and `tg adb` refuses without
   `--accept-unknown-device`. Recognized goggles connect as before.
+- Closing the browser's device list without choosing shows a hint instead of an error, and a chosen device
+  that does not answer as goggles do is no longer assumed to be the goggles.
 - Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
   platform, and mod image units may set `cflags` and `ldflags`.
 
