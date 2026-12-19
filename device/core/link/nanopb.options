@@ -73,3 +73,6 @@ tinkerglass.control.v1.ShellOpen.command max_size:8192
 tinkerglass.control.v1.ShellOpen.term max_size:32
 tinkerglass.control.v1.ShellInput.data max_size:4096
 tinkerglass.control.v1.ShellData.data max_size:8192
+tinkerglass.control.v1.StreamOpen.service max_size:64
+tinkerglass.control.v1.StreamClosed.reason max_size:96
+tinkerglass.control.v1.Discard.stage max_size:200
