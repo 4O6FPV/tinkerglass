@@ -332,7 +332,8 @@ class App {
     if (!outer) { this.error = null; this.claimError = null; this.noneChosen = false; }
     this.busy = label;
     this.active++;
-    try { await holdBusyLock(fn);   // shared: overlapping and nested calls each hold their own } catch (e) {
+    // shared locks coexist: overlapping and nested calls each hold their own
+    try { await holdBusyLock(fn); } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (e instanceof NoDeviceChosenError) { this.noneChosen = true; this.log(msg); return; }
       // disconnect() answered the device question: the refusal is the user's own, not an error
