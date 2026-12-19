@@ -79,13 +79,13 @@ void cores_term_link(tgd_cores *s);  /* the link only: before the menu's apps ar
 void cores_finish(tgd_cores *s);  /* wait, kill what is left, run the IMU stopper if needed (bounded) */
 int cores_is_core(const char *base);  /* a core process' binary name (not an app of the menu) */
 
-int cmd_session(int boot, int detach);
+int cmd_session(int boot, int detach, int handover);
 /* selinux.c: clear the kernel's enforce flag (`tgd boot`, the host's server over ADB); `who` names
  * the caller in the log (component and prefix). 0 when the write was done, -1 (logged) when no known address matched. */
 int selinux_permissive(const char *comp, const char *who);
 /* 1 enforcing, 0 permissive, -1 unknown (selinux.c) */
 int selinux_enforcing(void);
-int cmd_commit(const char *stage, int ram);
+int cmd_commit(const char *stage, int ram, const char *id);
 int cmd_finalize(const char *expect, const char *id, int arm);
 /* arm/disarm boot start; -1 with err */
 int tgd_arm(int on, char *err, size_t n);

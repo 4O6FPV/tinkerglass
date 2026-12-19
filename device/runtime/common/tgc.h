@@ -34,6 +34,9 @@ int tgc_legacy_data(void);
  * it (under a lock; its own program is kept if it lives inside), so a host starts its server (which
  * asks at once) before it writes anything else there. 0, or -1 with errno. */
 int tgc_tmp_dir(char *out, size_t n);
+/* name is a host's folder in the temp folder (host-*) changed within limits.tmp_host_fresh_s: another
+ * host may be uploading its server there now, so no cleanup removes it. */
+int tgc_tmp_fresh_host(const char *dir, const char *name);
 
 int tgc_exists(const char *path);          /* real path */
 int tgc_is_dir(const char *path);

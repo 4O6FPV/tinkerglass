@@ -5,7 +5,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, closeSync, openSync, rmSync, symlinkSync, constants, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { device } from "../../../../host/core/src/contract.ts";
-import { BIN_DIR, TGD, makeRoot, withEnv, vendorEntries, published, leaseBase, leasePrerequisite, stage, tgd, read, installId, vendorRo, sleep, until, session, exited, finishUninstall, withHealthy, installArmed, CACHE, triggerFiles, triggerPresent, remounts, describe, test } from "./tgd.fixture.ts";
+import { BIN_DIR, REPO, TGD, makeRoot, withEnv, vendorEntries, published, leaseBase, leasePrerequisite, stage, tgd, read, installId, vendorRo, sleep, until, session, exited, finishUninstall, withHealthy, installArmed, CACHE, triggerFiles, triggerPresent, remounts, describe, test } from "./tgd.fixture.ts";
 
 // ---- install transaction -------------------------------------------------------
 
@@ -24,6 +24,14 @@ describe("commit", () => {
     assert.ok(!published(r, a.dir));
   });
 
+  test("a boot rc that differs only past its first 4 KiB is published", () => {
+    const r = makeRoot();
+    const head = `# ${"x".repeat(5000)}\nservice tinkerglass_boot /x\n`;
+    tgd(r, "commit", stage(r, { version: "0.1.0", rcData: `${head}# a\n` }));
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0", rcData: `${head}# b\n` })).ok, true);
+    assert.equal(read(r, "vendor/tinkerglass/boot.rc"), `${head}# b\n`);
+  });
+
   for (const fault of ["receipt", "swap"]) test(`a failed ${fault} does not remove the current armed boot rc`, () => {
     const r = makeRoot();
     installArmed(r);
@@ -35,6 +43,19 @@ describe("commit", () => {
     assert.equal(tgd(r, "status").dir, cur);
     assert.equal(read(r, "vendor/tinkerglass/boot.rc"), rc);
     assert.equal(triggerPresent(r), true);
+  });
+
+  test("commit uses the install id the link names, and refuses a malformed one", () => {
+    const r = makeRoot(), id = "a".repeat(32);
+    const res = tgd(r, "commit", stage(r), "--id", id);
+    assert.equal(res.ok, true, res.error);
+    assert.equal(res.install_id, id);
+    const bad = tgd(r, "commit", stage(r, { version: "0.2.0" }), "--id", "xyz");
+    assert.equal(bad.ok, false);
+    assert.match(String(bad.error), /install id/);
+    const none = tgd(r, "commit", stage(r, { version: "0.3.0" }), "--id");
+    assert.equal(none.code, 2, "--id without its operand is a usage error, not a random id");
+    assert.equal(installId(r), id, "the good commit's receipt is untouched");
   });
 
   test("an identical retry reports its published receipt when the directory sync fails", () => {
@@ -70,7 +91,8 @@ describe("commit", () => {
     const worker = session(withEnv(r, { TG_TEST_SETTLE_MS: "2500" }), "start");
     try {
       await until(() => !!read(r, "ui.log"));
-      const b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
+      // the same TGD binary, so the switch stays in this supervisor (a staged fake cannot exec)
+      const b = tgd(r, "commit", stage(r, { version: "0.2.0", binaries: { "bin/tgd": readFileSync(TGD) } }));
       writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "switch\n");
       await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes(`switching to ${b.dir}`));
       for (const version of ["0.3.0", "0.4.0"]) assert.equal(tgd(r, "commit", stage(r, { version })).ok, true);
@@ -316,6 +338,18 @@ describe("commit", () => {
     assert.ok(vendorRo(r));
   });
 
+  test("rollback to a version of another SDK: it runs its own runtime", () => {
+    const r = makeRoot();
+    const v1 = tgd(r, "commit", stage(r, { version: "0.1.0" })).dir;
+    tgd(r, "commit", stage(r, { version: "0.2.0" }));
+    const index = join(r.dir, "vendor/tinkerglass", String(v1), "index");
+    chmodSync(index, 0o644);
+    writeFileSync(index, readFileSync(index, "utf8").replace(/^sdk .*$/m, "sdk 1"));
+    const rb = tgd(r, "rollback");
+    assert.equal(rb.ok, true, rb.error);
+    assert.equal(rb.current, v1);
+  });
+
   test("a revert publishes the target's boot rc, or removes it and disarms when the target has none", () => {
     const r = makeRoot();
     const rc = join(r.dir, "vendor/tinkerglass/boot.rc");
@@ -486,6 +520,7 @@ describe("commit", () => {
     const b = tgd(r, "commit", stage(r, { version: "0.2.0" })).dir;
     const stale = tgd(r, "settle", String(a), installId(r), "arm");
     assert.match(String(stale.error), /a later install replaced it/);
+    assert.equal(stale.cleanup, null, "refused before any cleanup");
     assert.equal(tgd(r, "status").armed, false, "boot start untouched");
     const stuck = join(r.dir, "vendor/tinkerglass/.build-v9.9.9-x");
     mkdirSync(stuck); writeFileSync(join(stuck, "f"), "x"); chmodSync(stuck, 0o555);
@@ -635,7 +670,8 @@ describe("commit", () => {
   test("usb switch: refused while the mode is off, a no-op when it is active", () => {
     const r = makeRoot();
     mkdirSync(join(r.dir, "data/tinkerglass/state"), { recursive: true });
-    assert.equal(tgd(r, "usb", "off").enabled, false);
+    const disabled = tgd(r, "usb", "off");
+    assert.deepEqual([disabled.enabled, disabled.active], [false, false], disabled.line);
     const off = tgd(r, "usb", "switch");
     assert.equal(off.ok, false);
     assert.match(String(off.error), /USB mode is off/);
@@ -653,7 +689,7 @@ describe("commit", () => {
     const r = makeRoot();
     mkdirSync(join(r.dir, "data/tinkerglass/state"), { recursive: true });
     const ffs = join(r.dir, "dev/usb-ffs");
-    mkdirSync(join(ffs, device.usb.functions.control0), { recursive: true });
+    mkdirSync(join(ffs, device.usb.functions.link0), { recursive: true });
     assert.equal(tgd(r, "usb").restart, true);
     assert.match(String(tgd(r, "status").usb), /older boot\.rc is loaded/);
     const old = tgd(r, "usb", "switch");
@@ -665,10 +701,31 @@ describe("commit", () => {
     writeFileSync(join(r.dir, "props/dji.tinkerglass.usb_layout"), "tinkerglass");
     assert.equal(tgd(r, "usb").restart, true, "the previous layout's rc");
     writeFileSync(join(r.dir, "props/dji.tinkerglass.usb_layout"), device.usb.config_mode);
+    assert.equal(tgd(r, "usb").restart, true, "the old link layout names the same USB mode");
+    writeFileSync(join(r.dir, "props/dji.tinkerglass.usb_layout"), device.usb.layout);
     assert.equal(tgd(r, "usb").restart, false);
     assert.doesNotMatch(String(tgd(r, "status").usb), /older boot\.rc/);
     const now = tgd(r, "usb", "switch");
     assert.deepEqual([now.ok, now.switching], [true, true]);
+  });
+
+  test("usb restart: against the installed boot.rc, not this build's layout (a host's newer server)", () => {
+    const r = makeRoot();
+    mkdirSync(join(r.dir, "data/tinkerglass/state"), { recursive: true });
+    mkdirSync(join(r.dir, "dev/usb-ffs", device.usb.functions.link0), { recursive: true });
+    mkdirSync(join(r.dir, "props"), { recursive: true });
+    const rc = readFileSync(join(REPO, "device/runtime/boot/boot.rc"), "utf8");
+    assert.match(rc, new RegExp(`\\n    setprop dji\\.tinkerglass\\.usb_layout ${device.usb.layout}\\n`));
+    mkdirSync(join(r.dir, "vendor/tinkerglass"), { recursive: true });
+    // an rc from before layouts (0.4.0): it records none, and it is what init loaded
+    writeFileSync(join(r.dir, "vendor/tinkerglass/boot.rc"), rc.replace(/\n *setprop dji\.tinkerglass\.usb_layout .*/, ""));
+    assert.equal(tgd(r, "usb").restart, false, "the installed rc is the loaded one");
+    writeFileSync(join(r.dir, "props/dji.tinkerglass.usb_layout"), device.usb.layout);
+    assert.equal(tgd(r, "usb").restart, true, "a newer rc is loaded than installed");
+    writeFileSync(join(r.dir, "vendor/tinkerglass/boot.rc"), rc);
+    assert.equal(tgd(r, "usb").restart, false);
+    rmSync(join(r.dir, "props/dji.tinkerglass.usb_layout"));
+    assert.equal(tgd(r, "usb").restart, true, "an update without a restart");
   });
 
   test("usb switch: refused when the loaded rc answers the ping with another layout and set up nothing", async () => {
@@ -693,7 +750,7 @@ describe("commit", () => {
     for (const prop of ["ctl.loadrc", "sys.usb.config", "dji.tinkerglass.usb"])
       assert.equal(existsSync(join(r.dir, "props", prop)), false, `${prop} untouched`);
     rmSync(join(r.dir, "props/dji.tinkerglass.ping"));
-    const now = await run(device.usb.config_mode);
+    const now = await run(device.usb.layout);
     assert.equal(now.ok, true, "this version's rc answers with its own layout");
   });
 
