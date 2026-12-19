@@ -370,9 +370,10 @@ message Power {
 // the staged bundle's for Commit. The answer comes when tgd ended; `message` is its
 // line. While it runs the server sends Progress events for the request: tgd's log lines, and
 // whether /vendor or the boot trigger is being written (`writing`). Requests that end the session
-// this server belongs to (Stop, SetBoot NEVER, Uninstall, Revert, LeaveRam of a running RAM try)
-// are answered first with CODE_ENDING when they come over the USB link, then done; the link closes
-// with the session. Over ADB the server is not the session's and answers once tgd is done.
+// this server belongs to (Stop, SetBoot NEVER, Uninstall, LeaveRam of a running RAM try) are
+// answered first with CODE_ENDING when they come over the USB link, then done; the link closes
+// with the session. Revert is refused there with CODE_NO_UI while a session runs (revert over ADB).
+// Over ADB the server is not the session's and answers once tgd is done.
 
 // Start the mods now, as at power-on (tgd in the stock UI's domain). CODE_ALREADY_RUNNING when a
 // session runs (a Reload restarts its UI).
