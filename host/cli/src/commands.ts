@@ -355,9 +355,18 @@ register("logs", {
     const keep = (l: string) => !!l && (!mod || l.includes(` ${mod}[`)) && (!grep || grep.test(l)) &&
       (since === null || Date.parse(l.slice(0, 24)) >= since);
     if (a.flags.has("all")) {
-      const all = (await timeline(dev, lines)).map((x) => x.line).filter(keep);
-      out(all.join("\n"), { ok: true, lines: all });
-      return 0;
+      let seen = (await timeline(dev, lines)).map((x) => x.line).filter(keep);
+      out(seen.join("\n"), { ok: true, lines: seen });
+      if (!a.flags.has("follow") && !a.flags.has("f") && !a.pos.includes("-f")) return 0;
+      for (;;) {
+        await sleep(2000);
+        const now = (await timeline(dev, 200)).map((x) => x.line).filter(keep);
+        const last = seen[seen.length - 1];
+        const i = last ? now.lastIndexOf(last) : -1;
+        const fresh = i >= 0 ? now.slice(i + 1) : now;
+        for (const l of fresh) out(l, { line: l });
+        if (fresh.length) seen = now;
+      }
     }
     const filter = (t: string) => t.split("\n").filter(keep);
     let seen = filter(await tgdLog(dev, lines));
