@@ -252,7 +252,9 @@ A new `tgd` hands over. Before the switch the supervisor compares the sha256 of 
 and the apps as for a switch and execs the new `tgd start`: the same pid, so init's service,
 the session lock and core.link's view of the session stay; its descriptors are close-on-exec,
 so the new `tgd` takes the locks again. The new `tgd` starts the new UI at once (the old one is
-past its settle time). This is what lets an update over the USB link change `tgd` without ADB:
+past its settle time). `--handover` tells it that no UI runs: a stop asked for during the switch
+is not stale for it, and when it does not start (that stop, the kill switch, a failure) it starts
+the stock UI. This is what lets an update over a session's connection (the USB link) change `tgd` without ADB:
 core.link restarts with the session, the USB functions stay (they belong to `tg-usbd`, not the
 session), and the client reconnects on the same interface, with no re-enumeration.
 `run/session` names the supervisor's build (`version=`): a supervisor without it predates the
@@ -317,7 +319,8 @@ version is supported: commit runs the **new staged binary**, not the one being r
 There is no fallback from a refused `settle` or `revert` to unguarded commands.
 
 **Downgrades:** a downgrade below the first version with control protocol 2 (the release after
-0.3.0) is not supported; 0.3.0 and older are installed with that version's own `tg` or app.
+0.4.0) is not supported: an older `tg` or app cannot read such an install. Uninstall with the
+newer one (settings and data stay), then install the older version with its own `tg` or app.
 From that version on, installing an older version with a newer host must keep working, so every
 later version keeps three things compatible:
 
@@ -404,15 +407,13 @@ control link by itself. The mode then lasts until the goggles restart. A tempora
 | 4 | DJI's bulk channel, unchanged | DUML (`/bulk/pc`) |
 | 5–7 | `ffs.tgp5`–`ffs.tgp7`, placeholders | none: no endpoints, they only hold the numbers |
 | 8 | ADB | maintenance; up without a DUML enable |
-| 9 | `ffs.tgc0`, control 0 | the web app or `tg`, by convention |
-| 10 | `ffs.tgc1`, control 1 | the PC app, by convention |
-| 11 | `ffs.tgv`, video | one streaming program at a time (PC Display or Screen Cast; `run/video.lock`, `device/lib/usbvideo`) |
+| 9 | `ffs.tgc0`, link 0 | a connection of the control link (below) |
+| 10 | `ffs.tgc1`, link 1 | the same |
 
 Interfaces 0–4 are those of DJI's stock mode, endpoint addresses included (DUML stays OUT 0x04 /
-IN 0x85). Control 0 and control 1 are identical: same protocol, same data. The two exist so a
-browser and a PC app can be connected at the same time; each USB interface is held by one
-program. Video is the only interface with its own purpose. Values: `contract/device.json`
-`usb.*`.
+IN 0x85). The two link interfaces are identical (`ff/54/01`, same string) and have no role per
+number: a host claims the lowest free one. Each USB interface is held by one program, so two
+programs can be connected at once (the web app and eyepiece-pc). Values: `contract/device.json` `usb.*`.
 
 - **The endpoint budget.** The controller has 11 IN and 11 OUT endpoints (a hardware limit), and
   DJI's stock mode already uses most of them. DJI's bulk functions on 3, 5, 6 and 7 are never
@@ -420,7 +421,7 @@ program. Video is the only interface with its own purpose. Values: `contract/dev
   stay: DUML must remain interface 4, and DJI Assistant's Windows driver claims 3–7 by number.
   So DJI's function stays on 3 and our placeholders, which cost no endpoints, take 5–7. They
   look like DJI's bulk interfaces (`ff/43/01`, "BULK Interface") and carry no MS OS descriptor,
-  so Windows never binds WinUSB there. The layout uses 9 IN and 8 OUT endpoints.
+  so Windows never binds WinUSB there. The layout uses 8 IN and 7 OUT endpoints.
 - **RNDIS is part of the mode.** USB-host streamers (Cosmostreamer, Openstreamer) use the
   goggles' RNDIS network and receive the live view over UDP from port 9003, as in stock. DJI's
   own services configure `rndis0`; the host takes 192.168.60.1.
@@ -440,35 +441,38 @@ program. Video is the only interface with its own purpose. Values: `contract/dev
 - **Who does what.** `tgd boot`, after every boot gate, sets `dji.tinkerglass.usb`; init
   (`boot.rc`) creates and mounts the functions and starts `tg-usbd`, which only holds their
   `ep0`. It writes the placeholders' descriptors first: they have no endpoint files, so `tgd`'s
-  check that the control and video endpoints exist covers them too. Once the endpoints exist
+  check that the link interfaces' endpoints exist covers them too. Once the endpoints exist
   `tgd` sets `sys.usb.config=tinkerglass,rndis,mass_storage` the way DJI switches its own modes,
   checks that it bound and otherwise restores the previous mode. `boot.rc`'s extra `none` action
-  removes our links (DJI's removes f1–f8, ours f9–f11), so DJI's modes (the DUML enable) come
+  removes our links (DJI's removes f1–f8, ours f9–f10), so DJI's modes (the DUML enable) come
   back clean.
 - **A new layout needs a restart.** init keeps the `boot.rc` it parsed until the next boot. Its
   setup action first sets `dji.tinkerglass.usb_layout` to its mode name; when the functions exist
   but that value is not this version's mode (an update without a restart), `tgd` refuses the
-  switch and its status reports `usb.restart`, which the web app shows as "Restart the goggles
-  once". After a revert across a layout change the older `tgd` cannot tell: power-cycle once.
+  switch. Its status reports `usb.restart` when the value differs from the one the installed
+  `boot.rc` sets (none before 0.5.0), so a host's newer server judges an older install right;
+  the web app shows it as "Restart the goggles once". After a revert across a layout change the
+  older `tgd` cannot tell: power-cycle once.
 - **`tg-usbd` outlives sessions.** `tgd stop` leaves it alone. If it dies the functions pause
   (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `tg-usbd`
   binds the mode again (about 2 s without USB).
 
 ### Control link
 
-`core.link` (`tinkerglass_link`, started by `tgd` with every session) serves control 0 and 1 with
-the protocol of [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto)
-(protobuf in a small frame, one message per bulk transfer; nanopb on the goggles, ts-proto's
+`core.link` (`tinkerglass_link`, started by `tgd` with every session) serves the two link
+interfaces with the protocol of [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto)
+(protobuf in a small frame, one frame per bulk transfer; nanopb on the goggles, ts-proto's
 generated code under [link.ts](../host/core/src/link.ts), prost in eyepiece-pc; `./tg dev proto`
 regenerates both, while `./tg dev proto --ts-only` regenerates only TypeScript using Node).
 CI checks the generated TypeScript against the committed files. It is what a client uses
 for everything, the developer tools' root shell included; ADB only carries the host's own server
 (below) and `tg adb`.
 
-Two transports, the same frames and the same handler (events included):
+Connections of two kinds, the same frames and the same handler (events and streams included):
 
-- **USB**: control 0 and 1 of the tinkerglass USB mode, while a session runs.
-- **ADB**: the host pushes its own bundle's `tinkerglass_link` to the temp folder (above) and starts
+- **The session's**: the two link interfaces of the tinkerglass USB mode, while a session runs;
+  each is a connection of its own.
+- **The host's own server**, over ADB: the host pushes its own bundle's `tinkerglass_link` to the temp folder (above) and starts
   `tinkerglass_link --socket <name>` (a random name) in an ADB shell it keeps open
   ([adblink.ts](../host/core/src/adblink.ts)). The server removes other builds' `host-*` folders,
   listens on the abstract Unix socket `@<name>`, prints `listening <name>` and serves the one
@@ -485,8 +489,10 @@ Two transports, the same frames and the same handler (events included):
   `CODE_NO_UI` without one.
 
 Versions match exactly. `Welcome.protocol` is the server's protocol, the highest value of the
-`Protocol` enum (`PROTOCOL_V1` in 0.1.1 to 0.3.0, V2 after that). A server answers a `Hello` with
+`Protocol` enum (`PROTOCOL_V1` in 0.1.1 to 0.4.0, V2 after that). A server answers a `Hello` with
 another protocol with its `Welcome`, then `Closing` with a reason, and serves nothing else. A
+connection without a `Hello` (a client that kept it across a new server, as in a version
+switch) gets one `Closing` that tells it to reconnect, and is not served until it says one. A
 client that gets an older protocol does not use the link: the web app stays on ADB and offers
 nothing but the update until a newer tinkerglass runs. A newer protocol is an error ("update the
 app"). Over ADB the server is the host's own, so the versions always match. The protocol changes
@@ -510,15 +516,52 @@ the tags fetched and fails without them, locally it skips with a note.
 | `power` | reboot, or switch off as the power button does: the session does it, as for `tgd power` (`run/power.req`; it stops the apps, the hub and the link first, so the answer comes before the link closes; `CODE_NO_UI` when no session runs) |
 | `start`, `stop`, `boot`, `rollback`, `uninstall`, `leave_ram`, `usb`, `journal` | `tgd start`, `stop`, `arm`/`disarm`/`safe`, `rollback`, `uninstall [--purge]`, `leave-ram`, `usb on|off|switch`, `journal` (below) |
 | `new_stage`, `commit`, `settle`, `revert`, `switch_version` | the install: a stage in the temp folder, the stage's own `tgd commit`, `tgd settle`/`revert` with the receipt's id, and `run/switch.req` for a running session |
-| `shell_exec`, `shell_open`/`input`/`resize`/`close` | root shell for developer tools (one-shot commands and an interactive PTY, streaming output in `ShellData` events): used by the web root terminal, remote screen, file pull, `tg dev shell`/`snap`/`key`/`open`, `tg ui`, `tg logs --all` and `tg screencast --serve`/`--stop`. Each `shell_exec` runs in a process group and a thread of its own, so the interface keeps answering (the web app's status poll included) and its answer may overtake earlier ones; at most `limits.link_shell_execs_max` (4) at once (`CODE_BUSY` beyond), killed with its group after `limits.link_shell_exec_ms` (60 s, `CODE_TIMEOUT`; the client waits a little longer) or when its client leaves or says Hello again |
+| `shell_exec`, `shell_open`/`input`/`resize`/`close` | root shell for developer tools (one-shot commands and an interactive PTY, streaming output in `ShellData` events): used by the web root terminal, remote screen, file pull, `tg dev shell`/`snap`/`key`/`open`, `tg ui`, `tg logs --all` and `tg screencast --serve`/`--stop`. Each `shell_exec` runs in a process group and a thread of its own, so the interface keeps answering (the web app's status poll included) and its answer may overtake earlier ones; at most `limits.link_shell_execs_max` (4) at once (`CODE_BUSY` beyond), killed with its group at the deadline its client chose (`timeout_ms`, `CODE_TIMEOUT`, also while the client reads none of its output; 0: none, as `tg dev shell <cmd>` sends; the host's helpers use `limits.link_shell_exec_ms`, 60 s, and wait a little longer) or when its client leaves or says Hello again |
 
 A client may `Subscribe` to events: `status` (the session's run files or tgd's state changed),
 `config` (a mod's settings changed, from any client or the goggles' menu) and `log` (the
 tinkerglass log's new lines from the moment of the subscription, whole lines in `LogLines`; `tg
 logs -f` uses it). An event names what
-changed; the client asks for the new state. Each interface has its own event thread, so a client
-that stops reading holds up only its own events. The USB link exists only while a session runs:
-a client takes silence on control 0 as "the mods are not running".
+changed; the client asks for the new state. Each connection has its own event thread, so a client
+that stops reading holds up only its own events. The session's connections exist only while a
+session runs: a client takes silence on a link interface as "the mods are not running".
+
+**Frames and connections.** A frame's header carries a channel: 0 for the protobuf messages
+(at most 16 KiB), 1–255 for the streams opened on that connection (raw bytes, at most
+`limits.link_stream_chunk`, 64 KiB, per frame). Per connection core.link runs a reader (it reads
+every frame and hands control messages to a bounded queue), a worker (it answers them in order),
+an event thread, one pump per stream, and a writer thread that alone writes the endpoint. Senders
+queue a stack frame around their own buffer and wait for its write: no copy, no producer holding
+a lock across transport I/O, and a pump keeps one stream frame in flight so host flow control
+reaches the mod. The single FIFO keeps frames whole and ordered, so a `StreamClose` answer or
+`StreamClosed` event follows every stream frame queued before it. Stopping the connection
+interrupts the writer and discards the queue, so a transport that stops draining cannot hold up
+cleanup. A new Hello or the client's end ends everything of the connection (its streams, shells
+and commands). Nothing transport-specific is in this logic: the reader and writer take a
+connection's two file descriptors, whatever carries them.
+
+**Streams.** A host opens a byte stream to a mod with `StreamOpen{service}` (the mod's id); the
+mod listens on `run/<mod>/stream.sock` ([tg_stream.h](../device/sdk/tg_stream.h)), core.link
+connects there (at most `limits.link_stream_open_ms`, 2 s, so a full accept queue cannot hold the
+worker) and answers `StreamOpened{channel}`. With a `pid` (the client's Launch answered it) it
+checks the listener's credentials (`SO_PEERCRED`) and refuses another process (`CODE_NOT_FOUND`):
+an older instance that still listens while the launched one starts never takes the stream. Bytes go both ways as they come, in frames of that
+channel. A stream ends with `StreamClose`, when the mod closes its end, and with the
+connection; core.link never waits for a mod: it writes to the mod's socket without blocking
+(`limits.link_stream_buffer`, 1 MiB of socket buffer) and drops the stream when that is full
+(`StreamClosed` "the mod stopped reading"), so one stream can never hold up the requests. At most
+`limits.link_streams_max` (4) per connection; the client ends existing streams as soon as the
+reader sees its connection end. The goggles send stream frames first (video never waits behind
+answers or events; after `limits.link_streams_max` stream frames in a row a waiting control frame
+goes). A host keeps one frame in flight and sends waiting stream frames before control frames, so
+video (PC Display) never waits for a request; a request waits for at most 16 stream chunks (1 MiB).
+A host closes only a stream whose unread queue outgrows `limits.link_stream_recv_max` (4 MiB). A client
+holds one connection and opens all its streams on it; the second link interface is for a second
+client (the web app and eyepiece-pc side by side), not for one client's stream. Sharing costs a
+stream nothing measurable unless the same connection carries heavy control traffic (file
+transfers back to back), and a client that held both interfaces would push the web app onto ADB.
+Over ADB streams work the same, on the host's own server's connection. PC Display and Screen
+Cast stream this way.
 
 Events are not a heartbeat: they fire on a change, not repeatedly. The web app therefore reads the
 status again every 5 s while it is connected, and WebUSB's `disconnect` event covers a pulled cable
@@ -537,12 +580,12 @@ build. Both the session's domain and the ADB shell may read the log (measured).
 What stays ADB's shell: only pushing and starting the host's own server (and `tg adb`). Every
 operation — reads, state changes and developer tools (the root terminal, `tg dev shell`, remote
 screen, `tg dev snap`/`key`/`open`, `tg ui`, `tg logs --all`) — goes through the control
-protocol on either transport. Both the web app and `tg` use the same transport rule: try USB
-control 0 first (leaving control 1 free for PC apps such as `eyepiece-pc`), and fall back to ADB
-with the host's own server otherwise. Toggling developer mode in the web app stays on USB
-control 0 without switching to ADB. `tg` opens control 0 per interface (`node-usb` on
-Linux/macOS; `koffi` + `winusb.dll` by `DeviceInterfaceGUID` on Windows, avoiding libusb's
-whole-device open); `--adb` or `--serial=S` forces ADB, and `--pr`/`--bundle` on read commands
+protocol on either transport. Both the web app and `tg` use the same transport rule: try the
+lowest free USB link interface first, and fall back to ADB with the host's own server otherwise.
+Toggling developer mode in the web app stays on the USB link without switching to ADB. `tg` opens
+its link interface per interface (`node-usb` on Linux/macOS; `koffi` + `winusb.dll` by
+`DeviceInterfaceGUID` on Windows, lowest interface number first, avoiding libusb's whole-device
+open); `--adb` or `--serial=S` forces ADB, and `--pr`/`--bundle` on read commands
 uses that bundle's server over ADB. When `tg` falls back to ADB it uses this tree's server (built
 with the NDK and kept while `device/` and `contract/` are unchanged, else the CI bundle's of this
 commit) or `--bundle`/`--pr`.
@@ -553,16 +596,17 @@ its own server — and keeps whichever answers; without ADB it keeps looking for
 restarting). Reconnect does the same. One case skips the link: a session this page stopped took
 its link server with it, so there is nothing to Hello at; the page goes straight to ADB, which
 reads the stopped state (and the Logs and More tabs keep working). An operation that runs (install, start, stop) reconnects
-itself in both the web app and `tg`: it tries USB control 0 three times, then falls back to ADB.
+itself in both the web app and `tg`: it tries the USB link three times, then falls back to ADB.
 Goggles that stay enforcing (the host's server could not switch SELinux, below) are refused at
 once with the reason, and nothing retries.
 
-**Two tabs.** Only one of them can have the control link (control 0). A second tab's claim names
-the likely holder — another tab or window of the app, or a `tg` command in a terminal; the tab
-then stays on ADB and does not retry the link, so the two never flip between the transports.
-Reconnect, after it lets go, is the way back. Any program that holds control 0 gets the same
-treatment: a busy control interface is never retried every two seconds. Control 1 belongs to
-eyepiece-pc and the video interface to the streamers; DJI Assistant claims neither.
+**Two tabs.** Only one tab of the app uses the link: before it claims a link interface a tab asks
+the others over a `BroadcastChannel`, and one that holds a link answers; the asking tab then
+stays on ADB and does not retry the link, so two tabs never take both interfaces or flip between
+the transports. Reconnect, after the other lets go, is the way back. When both link interfaces
+are held by other programs the claim says so and names the likely ones (another tab, eyepiece-pc,
+a `tg` command in a terminal), with the same rule: a busy link is never retried every two
+seconds. DJI Assistant claims neither interface.
 
 A claim refused with Chrome's "an operation that changes interface state is in progress" is not
 another program: it is a state change still in flight — the page's own release after a lost link,
@@ -570,8 +614,8 @@ or the close of its ADB transport a moment earlier. That one is retried for a se
 a claim that stays refused is reported as a held interface. A link whose Hello fails closes its
 device, so the interface is free for the next attempt instead of looking claimed.
 
-Head tracking is not part of the control link: PC Display's poses travel with its video, on the
-video interface, where they are produced and used.
+Head tracking is not part of the control requests: PC Display's poses travel with its video, in
+its stream, where they are produced and used.
 
 ### Changes: requests that run tgd
 
@@ -594,21 +638,28 @@ reads its output:
   write their log lines to stderr too, and the server sends each as an `Event.Progress` with the
   request's id, the step's text and `writing` (whether `/vendor` or the boot trigger is being
   written); the first one names the command (`tgd commit …`);
-- what a host needs as data, the server reads from the state files after the command: the
-  receipt `state/install_id` after a commit (`Committed`: target, id, directory, rollback
-  target), `current` before and after a rollback or revert (`Rolled`), the versions left on
+- what a host needs as data, the server reads after the command: the commit's result
+  (`Committed`: id, directory, rollback target) from `tgd commit`'s own last line, which names
+  what that commit published (the shared receipt `state/install_id` can already be a second
+  commit's); `current` before and after a rollback or revert (`Rolled`), the versions left on
   `/vendor` after an uninstall (`Uninstalled`), the USB mode's files and `sys.usb.config`
   (`UsbState`).
 
-**Requests that end the link.** A stop, `boot never` or an uninstall with a session running,
-and leaving a running RAM try, end the session and so the USB link. Over USB the server answers
-`CODE_ENDING` first and runs `tgd` after the answer is sent; the host then waits for the link to
-go and reconnects (ADB, or the link once a new session runs). A revert over USB with a session
-running answers `CODE_NO_UI`: the host stops first.
+**Requests that end the link.** A stop or `boot never` with a session running, and leaving a
+running RAM try, end the session and so the connections it serves (the USB link interfaces). On
+such a connection the server answers `CODE_ENDING` first and runs `tgd` after the answer is sent;
+the host then waits for the connection to go, reconnects (ADB, or the link once a new session
+runs) and checks that the session stopped. A revert or an uninstall on a session's connection
+with a session running answers `CODE_NO_UI`: their result (and progress) must reach the host, so
+it stops the session first and sends them over ADB. The host's own server (`--socket`, over ADB)
+is not the session's: it answers once `tgd` is done.
 
 **Every request has a timeout**, and the error names the request: read 8 s, write 10 s, start
-30 s, stop 40 s, boot 20 s, commit 180 s, settle 60 s, revert 90 s, uninstall 120 s, USB 20 s
-(`TIMEOUTS` in [link.ts](../host/core/src/link.ts)).
+30 s, stop 40 s, boot 20 s, settle 60 s, revert 90 s, uninstall 120 s, USB 20 s (`TIMEOUTS` in
+[link.ts](../host/core/src/link.ts)). A commit waits 10 minutes, far beyond any measured one; when
+that passes or the link goes first its result is unconfirmed (`CommitUnconfirmed`), not failed:
+`tg` says to check the status, and the app keeps a "may still be writing, do not switch off"
+warning until a status read shows `/vendor` read-only again.
 
 **The install, step by step** (`install()` in host/core, the same for `tg` and the web app):
 
@@ -897,7 +948,7 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
 [app.svelte.ts](../host/web/src/lib/app.svelte.ts)):
 
 1. **Connect.** One button. Goggles in the tinkerglass USB mode with the mods running: the
-   control link on control 0, no ADB (status, settings, uploads, logs, memory and storage, a
+   control link on a link interface, no ADB (status, settings, uploads, logs, memory and storage, a
    restart all go over it; settings changed on the goggles or by another client show up through
    its events). Otherwise ADB: enabling it over DUML asks about an untested firmware first; the
    goggles re-enumerate and the app picks them up (polled twice a second). Only when the browser
