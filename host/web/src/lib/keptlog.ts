@@ -7,5 +7,9 @@ export function readKeptLog(): string[] {
   } catch { return []; }
 }
 export function writeKeptLog(lines: string[]): void {
-  try { localStorage.setItem(KEY, JSON.stringify(lines.slice(-LIMIT))); } catch { /* private mode or quota */ }
+  try {
+    const stored = readKeptLog();
+    const merged = [...stored, ...lines].filter((line, index, all) => all.indexOf(line) === index);
+    localStorage.setItem(KEY, JSON.stringify(merged.slice(-LIMIT)));
+  } catch { /* private mode or quota */ }
 }
