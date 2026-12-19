@@ -70,14 +70,16 @@ register(`${DEV}build`, {
 });
 
 register(`${DEV}pack`, {
-  summary: "build a standalone mod release from an external directory and optional prebuilt panel",
-  usage: "tg dev pack --dir=<mod checkout> [--panel=<built panel directory>]",
+  summary: "build a standalone mod release from an external directory and optional prebuilt panel: one archive for each goggles model in the mod's platforms, or for --platform only",
+  usage: "tg dev pack --dir=<mod checkout> [--panel=<built panel directory>] [--platform=<id>]",
   run: async (a, out) => {
     const dir = a.flags.get("dir"), panel = a.flags.get("panel");
     if (typeof dir !== "string" || panel === true) throw new Error("use --dir=<mod checkout> and optionally --panel=<built panel directory>");
-    const result = await packMod(ROOT, dir, panel, a.json ? undefined : (s) => out(s));
+    const platform = a.flags.get("platform") ?? (process.env.TG_PLATFORM || undefined);
+    if (platform === true || platform === "") throw new Error("--platform needs a platform ID, e.g. --platform=zv300");
+    const result = await packMod(ROOT, dir, panel, a.json ? undefined : (s) => out(s), platform);
     for (const warning of result.warnings) if (!a.json) out(`warning: ${warning}`);
-    out(result.zip, { ok: true, ...result });
+    out(result.zips.join("\n"), { ok: true, ...result });
     return 0;
   },
 });

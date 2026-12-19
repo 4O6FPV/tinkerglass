@@ -54,6 +54,9 @@ Newest first.
 - The site, CI and releases carry a build for each goggles model, the app loads the one for the connected
   goggles, and a build for another model is refused before anything is written. `tg install` builds for
   the goggles that are connected.
+- `tg dev pack` and the mod release workflow build one archive for each goggles model a mod supports, and each
+  archive names its model only, so a mod built for the Goggles 3 is never offered on the N3. `tg mod` and the app
+  take the one for the connected goggles.
 - Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
   platform, and mod image units may set `cflags` and `ldflags`.
 

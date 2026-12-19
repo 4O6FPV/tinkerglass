@@ -190,9 +190,7 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
     const readExact = (source: ModSource, identity: ModReleaseIdentity) =>
       read(source, identity.tag, { sha256: identity.sha256 });
     const readLatest = (source: ModSource, selection?: { id: string; tag?: string; sha256?: string; installed?: { tag: string; sha256: string } }) =>
-      read(source, selection?.tag, selection && a.flags.has("updates")
-        ? { ...selection, compatibility: { platform: firmware.platform, firmware: firmware.version, sdk: platform.meta.sdk } }
-        : selection);
+      read(source, selection?.tag, { ...selection, compatibility: { platform: firmware.platform, firmware: firmware.version, sdk: platform.meta.sdk } });
     const readLocal = (mod: NonNullable<typeof snapshot>["mods"][number]) => {
       if (!snapshot) throw new Error("installed snapshot unavailable");
       return readInstalledLocalMod(snapshot, mod, (path) => dev.pull(path));

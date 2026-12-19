@@ -108,10 +108,12 @@ For a schema 3 mod in a separate checkout, build a release archive with:
 ./tg dev pack --dir=../tinkerglass-mod-my_mod
 ```
 
-The artifact is `out/tinkerglass-mod.zip`, one archive carrying the release metadata
-(`release.json`) and every file. A mod with `web.panel` must also supply
+It builds one archive for each goggles model in the manifest's `platforms`, as a build has one model's addresses
+and limits compiled in: `out/tinkerglass-mod.zip` for the Goggles 3, `out/tinkerglass-mod-zv300.zip` for the Goggles N3
+(`--platform=<id>`: only that one). Each carries the release metadata (`release.json`, whose `platforms` names that
+model only, so the app and `tg` offer and install it on no other) and every file. A mod with `web.panel` must also supply
 `--panel=<directory>` containing its prebuilt panel, with `index.html` as entry point.
-Publish it as the release's only mod asset and use the mod's version, optionally prefixed with
+Publish them all as assets of one release and use the mod's version, optionally prefixed with
 `v`, as the release tag. Add the `tinkerglass-mod` topic in the GitHub repository's About settings;
 the proxy and direct CLI downloads reject repositories without it before fetching releases.
 The topic is not publisher verification. Hashes detect corruption; they do not prove

@@ -6,10 +6,10 @@ import { chmodSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, 
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { BUILD_ID_SH, firmwareInfo, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
+import { BUILD_ID_SH, firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
-import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
+import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
@@ -503,22 +503,15 @@ async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> 
   } finally { rmSync(buildDir, { recursive: true, force: true }); }
 }
 
-/** Build a standalone mod archive from an external checkout and optional prebuilt panel. */
-export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void): Promise<{ zip: string; warnings: string[] }> {
+/** Build the standalone archives of an external checkout, one for each goggles model it supports (or for `only`),
+ *  with its optional prebuilt panel. */
+export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string): Promise<{ zips: string[]; warnings: string[] }> {
   const modDir = resolve(dir);
   const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
   if (!!manifest.web?.panel !== !!panelDir) throw new Error("provide --panel=<built panel directory> exactly when the manifest declares a panel");
 
-  const r = await build(root, { externalMod: modDir, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
-  const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
-  const built = bundle.meta.mods.find((m) => m.manifest.id === manifest.id);
-  if (!built) throw new Error(`build did not produce ${manifest.id}`);
-  const files = new Map(built.files.map((f) => {
-    const bytes = bundle.files.get(f.path);
-    if (!bytes) throw new Error(`build lacks ${f.path}`);
-    return [f.path, bytes];
-  }));
+  const targets = platformManifests(manifest, only);
   const panel = new Map<string, Uint8Array>();
   const panelFiles: PanelFile[] = [];
   if (panelDir) {
@@ -540,13 +533,29 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
     };
     await collect();
   }
-  const meta: ModReleaseMeta = {
-    schema: 1, sdk: device.sdk, manifest, files: built.files,
-    ...(panelDir ? { panel: { entry: "index.html", files: panelFiles } } : {}),
-  };
-  const archive = writeModRelease(meta, files, panel, readModImages(modDir, manifest));
-  await readModRelease(archive, manifest.version);
-  const path = join(root, "out", MOD_RELEASE_ASSET);
-  writeFileSync(path, archive);
-  return { zip: relative(root, path), warnings: r.warnings };
+  const archives: { path: string; archive: Uint8Array }[] = [];
+  const warnings = new Set<string>();
+  for (const target of targets) {
+    const r = await build(root, { externalMod: modDir, platform: target.platform, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
+    for (const warning of r.warnings) warnings.add(warning);
+    const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
+    const built = bundle.meta.mods.find((m) => m.manifest.id === manifest.id);
+    if (!built) throw new Error(`build did not produce ${manifest.id}`);
+    const files = new Map(built.files.map((f) => {
+      const bytes = bundle.files.get(f.path);
+      if (!bytes) throw new Error(`build lacks ${f.path}`);
+      return [f.path, bytes];
+    }));
+    const meta: ModReleaseMeta = {
+      schema: 1, sdk: device.sdk, manifest: target.manifest, files: built.files,
+      ...(panelDir ? { panel: { entry: "index.html", files: panelFiles } } : {}),
+    };
+    const archive = writeModRelease(meta, files, panel, readModImages(modDir, manifest));
+    await readModRelease(archive, manifest.version);
+    archives.push({ path: join(root, "out", modReleaseAsset(target.platform)), archive });
+  }
+  // a release publishes every archive in out/: none may stay from another mod or an earlier build
+  if (only === undefined) for (const id of KNOWN_PLATFORMS) rmSync(join(root, "out", modReleaseAsset(id)), { force: true });
+  for (const { path, archive } of archives) writeFileSync(path, archive);
+  return { zips: archives.map(({ path }) => relative(root, path)), warnings: [...warnings] };
 }
