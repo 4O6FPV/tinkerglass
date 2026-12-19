@@ -200,17 +200,16 @@ export class ControlLink {
             this.progress.get(p.request)?.(p.step, p.writing);
           } else if (m?.$case === "event" && m.value.body?.$case === "shell") {
             const sh: ShellData = m.value.body.value;
-            const execFn = this.shellExecOut.get(sh.id);
-            const pty = this.shellPty.get(sh.id);
-            if (execFn) {
-              if (sh.data.length) execFn(sh.data);
+            const pty = sh.session ? this.shellPty.get(sh.session) : undefined;
+            if (!sh.session) {
+              if (sh.data.length) this.shellExecOut.get(sh.id)?.(sh.data);
             } else if (pty) {
               if (sh.data.length) pty.data(sh.data);
-              if (sh.exited) { this.shellPty.delete(sh.id); pty.exit(sh.exitCode); }
+              if (sh.exited) { this.shellPty.delete(sh.session); pty.exit(sh.exitCode); }
             } else {
-              // PTY output can arrive before ShellOpened is decoded: buffer briefly for openShell
-              const buf = this.earlyShell.get(sh.id) ?? [];
-              if (buf.length < 64) { buf.push(sh); this.earlyShell.set(sh.id, buf); }
+              // a PTY's first output can arrive before its ShellOpened: kept for openShell
+              const buf = this.earlyShell.get(sh.session) ?? [];
+              if (buf.length < 64) { buf.push(sh); this.earlyShell.set(sh.session, buf); }
             }
           } else if (m?.$case === "event" && m.value.body?.$case === "closing") {
             // the server ends (the session stops or restarts): the interface stays, but the next

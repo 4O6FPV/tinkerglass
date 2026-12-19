@@ -977,6 +977,22 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     await l.close();
   });
 
+  test("a command's output and a PTY's stay apart, with request 1 and session 1 at once", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const exec = l.shellExec("sleep 0.5; echo from-exec");          // request 1
+    let pty = "";
+    const dec = new TextDecoder();
+    const sh = await l.openShell({ command: "echo from-pty; sleep 1", onData: (b) => { pty += dec.decode(b, { stream: true }); } });
+    assert.equal(sh.session, 1);
+    assert.equal((await exec).out, "from-exec\n");
+    assert.equal(await sh.exited, 0);
+    assert.match(pty, /from-pty/);
+    assert.doesNotMatch(pty, /from-exec/);
+    await l.close();
+  });
+
   test("an install as 0.3.0 left it: its settings' events before any request", async () => {
     const r = oldRoot("0.3.0");
     const { link: l } = await serverLink(r);

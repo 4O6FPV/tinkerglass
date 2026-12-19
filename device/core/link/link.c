@@ -1141,11 +1141,13 @@ static int wait_exit_code(int st) {
     return 1;
 }
 
-static void send_shell_data(iface *f, uint32_t id, const uint8_t *buf, size_t len, int exited, int exit_code) {
+/* `id`: a ShellExec's request; `session`: a PTY's (the other one 0) */
+static void send_shell_data(iface *f, uint32_t id, uint32_t session, const uint8_t *buf, size_t len, int exited, int exit_code) {
     static __thread tinkerglass_control_v1_Event ev;
     memset(&ev, 0, sizeof ev);
     ev.which_body = tinkerglass_control_v1_Event_shell_tag;
     ev.body.shell.id = id;
+    ev.body.shell.session = session;
     if (len > sizeof ev.body.shell.data.bytes) len = sizeof ev.body.shell.data.bytes;
     if (len) memcpy(ev.body.shell.data.bytes, buf, len);
     ev.body.shell.data.size = (pb_size_t)len;
@@ -1182,7 +1184,7 @@ static void do_shell_exec(const ctx *c, const tinkerglass_control_v1_ShellExec *
         ssize_t n = read(p[0], buf, sizeof buf);
         if (n < 0 && errno == EINTR && !g_term) continue;
         if (n <= 0) break;
-        send_shell_data(c->f, c->id, buf, (size_t)n, 0, 0);
+        send_shell_data(c->f, c->id, 0, buf, (size_t)n, 0, 0);
     }
     close(p[0]);
     int st = 0;
@@ -1218,7 +1220,7 @@ static void *pty_reader(void *arg) {
         if (pfd.revents & (POLLIN | POLLHUP)) {
             ssize_t n = read(fd, buf, sizeof buf);
             if (n > 0) {
-                send_shell_data(f, sid, buf, (size_t)n, 0, 0);
+                send_shell_data(f, 0, sid, buf, (size_t)n, 0, 0);
                 continue;
             }
             if (n < 0 && errno == EINTR) continue;
@@ -1247,7 +1249,7 @@ static void *pty_reader(void *arg) {
         notify = 1;
     }
     pthread_mutex_unlock(&f->pty_mu);
-    if (notify && !g_term) send_shell_data(f, sid, NULL, 0, 1, wait_exit_code(st));
+    if (notify && !g_term) send_shell_data(f, 0, sid, NULL, 0, 1, wait_exit_code(st));
     return NULL;
 }
 

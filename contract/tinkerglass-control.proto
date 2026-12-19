@@ -584,8 +584,8 @@ message ShellExit {
 }
 
 // Open an interactive PTY shell on this interface (at most one per interface; opening a new one
-// closes any previous one). Output streams in `ShellData` with `id` = `session`, ending with
-// `exited` = true and `exit_code`.
+// closes any previous one). Output streams in `ShellData` with `session` = this session, ending
+// with `exited` = true and `exit_code`.
 message ShellOpen {
   string command = 1;               // passed to `sh -c`; empty starts an interactive sh
   uint32 rows = 2;
@@ -613,10 +613,11 @@ message ShellClose {
 }
 
 message ShellData {
-  uint32 id = 1;                    // Request.id for ShellExec; ShellOpened.session for a PTY
+  uint32 id = 1;                    // the ShellExec's Request.id; 0 for a PTY
   bytes data = 2;
   bool exited = 3;                  // PTY only: the shell exited (`exit_code` is valid)
   int32 exit_code = 4;
+  uint32 session = 5;               // the PTY's ShellOpened.session; 0 for a ShellExec
 }
 
 message ConfigChanged {
