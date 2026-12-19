@@ -59,10 +59,12 @@
     if (!app.g) return;
     try {
       const data = await app.g.device().pull(path);
+      const url = URL.createObjectURL(new Blob([data as BlobPart]));
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([data as BlobPart]));
+      a.href = url;
       a.download = path.split("/").pop() || "file";
       a.click();
+      URL.revokeObjectURL(url);
     } catch (e) { app.error = `pull ${path}: ${e instanceof Error ? e.message : e}`; }
   }
   function setScan(on: boolean) { scan = on; try { localStorage.setItem("tg.scan", on ? "1" : "0"); } catch { /* ignore */ } }

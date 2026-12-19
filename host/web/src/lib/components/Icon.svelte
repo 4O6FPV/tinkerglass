@@ -45,6 +45,9 @@
     cast: "M3 16a5 5 0 0 1 5 5M3 12a9 9 0 0 1 9 9M3 20h.01M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4",
     type: "M5 6V4h14v2M12 4v16M9 20h6",
     plane: "M12 3v17M4 13l8-5 8 5M8.5 20l3.5-2.5 3.5 2.5",
+    sun: "M12 4v2M12 18v2M4 12h2M18 12h2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+    moon: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
+    contrast: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7.5l4.5 4.5M12 12l3.5 3.5",
   } as const;
   // Brand marks, filled, 24 px grid (Simple Icons, CC0): only to link to the brand's own site.
   const BRANDS = {
