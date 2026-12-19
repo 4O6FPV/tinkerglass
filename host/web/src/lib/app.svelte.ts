@@ -14,6 +14,7 @@ import { device, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#cor
 import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { tgd, isHealthy, status as tgdStatus, suspect, type TgdStatus } from "#core/tgd.ts";
+import { readKeptLog, writeKeptLog } from "./keptlog.ts";
 import { enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
@@ -81,7 +82,7 @@ class App {
   status = $state<TgdStatus | null>(null);
   legacy = $state<LegacyInstall | null>(null);
   bundle = $state<Bundle | null>(null);
-  lines = $state<string[]>([]);
+  lines = $state<string[]>(typeof localStorage === "undefined" ? [] : readKeptLog());
   error = $state<string | null>(null);
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
@@ -124,7 +125,7 @@ class App {
     navigator.usb.addEventListener("connect", () => { if (this.lost && !this.busy) void this.restore(); });
   }
 
-  log = (s: string) => { this.lines = [...this.lines.slice(-400), s]; };
+  log = (s: string) => { this.lines = [...this.lines.slice(-400), s]; writeKeptLog(this.lines); };
 
   /** What the browser did (USB, ADB, check steps) for the report. The report must stay free of
    *  serial numbers, so the device label of the "connected" line is masked; the Logs tab shows
