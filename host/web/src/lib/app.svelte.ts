@@ -82,7 +82,7 @@ class App {
   status = $state<TgdStatus | null>(null);
   legacy = $state<LegacyInstall | null>(null);
   bundle = $state<Bundle | null>(null);
-  lines = $state<string[]>(typeof localStorage === "undefined" ? [] : readKeptLog());
+  lines = $state<string[]>(readKeptLog());
   error = $state<string | null>(null);
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
