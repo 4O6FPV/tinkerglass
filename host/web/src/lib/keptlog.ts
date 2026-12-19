@@ -6,10 +6,9 @@ export function readKeptLog(): string[] {
     return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string").slice(-LIMIT) : [];
   } catch { return []; }
 }
-export function writeKeptLog(lines: string[]): void {
+export function writeKeptLog(line: string): void {
   try {
     const stored = readKeptLog();
-    const merged = [...stored, ...lines].filter((line, index, all) => all.indexOf(line) === index);
-    localStorage.setItem(KEY, JSON.stringify(merged.slice(-LIMIT)));
+    localStorage.setItem(KEY, JSON.stringify([...stored, line].slice(-LIMIT)));
   } catch { /* private mode or quota */ }
 }

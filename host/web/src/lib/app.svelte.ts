@@ -125,7 +125,7 @@ class App {
     navigator.usb.addEventListener("connect", () => { if (this.lost && !this.busy) void this.restore(); });
   }
 
-  log = (s: string) => { this.lines = [...this.lines.slice(-400), s]; writeKeptLog(this.lines); };
+  log = (s: string) => { this.lines = [...this.lines.slice(-400), s]; writeKeptLog(s); };
 
   /** What the browser did (USB, ADB, check steps) for the report. The report must stay free of
    *  serial numbers, so the device label of the "connected" line is masked; the Logs tab shows
