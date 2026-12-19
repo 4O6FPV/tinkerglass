@@ -158,6 +158,9 @@ export interface ShellSession {
 }
 
 const SHELL_INPUT_MAX = 4096;
+/** The most output shellExec collects; more fails the request (a command that would flood the
+ *  page's memory). */
+export const SHELL_OUT_MAX = 16 * 1024 * 1024;
 
 export class ControlLink {
   private reader = new FrameReader();
@@ -283,7 +286,10 @@ export class ControlLink {
     const wait = new Promise<Response>((ok, fail) => this.pending.set(id, { ok, fail }));
     wait.catch(() => {});
     if (onProgress) this.progress.set(id, onProgress);
-    if (onShell) this.shellExecOut.set(id, onShell);
+    // a handler that throws fails its request (later output is dropped)
+    if (onShell) this.shellExecOut.set(id, (d) => {
+      try { onShell(d); } catch (e) { this.pending.get(id)?.fail(e as Error); this.pending.delete(id); }
+    });
     const exchange = Promise.all([
       this.pipe.send(send({ body: { $case: "request", value: { id, body } } })),
       wait,
@@ -492,7 +498,11 @@ export class ControlLink {
       contract.limits.link_shell_exec_ms + 5000,
       "running a shell command",
       undefined,
-      (d) => { chunks.push(d); total += d.length; },
+      (d) => {
+        total += d.length;
+        if (total > SHELL_OUT_MAX) throw new LinkError(`the command's output is over ${SHELL_OUT_MAX >> 20} MiB: write it to a file and read that instead`);
+        chunks.push(d);
+      },
     );
     if (r.code !== Code.OK) throw new LinkError(r.message || `running a shell command: code ${r.code}`, r.code);
     const all = new Uint8Array(total);
