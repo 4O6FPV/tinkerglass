@@ -462,7 +462,8 @@ the protocol of [contract/tinkerglass-control.proto](../contract/tinkerglass-con
 generated code under [link.ts](../host/core/src/link.ts), prost in eyepiece-pc; `./tg dev proto`
 regenerates both, while `./tg dev proto --ts-only` regenerates only TypeScript using Node).
 CI checks the generated TypeScript against the committed files. It is what a client uses
-for everything a user sees or changes; ADB stays for what needs a root shell.
+for everything, the developer tools' root shell included; ADB only carries the host's own server
+(below) and `tg adb`.
 
 Two transports, the same frames and the same handler (events included):
 
