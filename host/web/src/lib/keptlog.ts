@@ -1,5 +1,6 @@
 const KEY = "tg.host-log";
 const LIMIT = 400;
+let pending: string[] = [];
 export function readKeptLog(): string[] {
   try {
     const value = JSON.parse(localStorage.getItem(KEY) ?? "[]");
@@ -9,6 +10,8 @@ export function readKeptLog(): string[] {
 export function writeKeptLog(line: string): void {
   try {
     const stored = readKeptLog();
-    localStorage.setItem(KEY, JSON.stringify([...stored, line].slice(-LIMIT)));
-  } catch { /* private mode or quota */ }
+    const next = [...stored, ...pending, line].slice(-LIMIT);
+    localStorage.setItem(KEY, JSON.stringify(next));
+    pending = [];
+  } catch { pending.push(line); /* private mode or quota */ }
 }
