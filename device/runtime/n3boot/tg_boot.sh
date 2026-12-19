@@ -7,6 +7,9 @@
 #                      /vendor/tg_bootstrap.so once per boot: only when start at power-on is on
 #   tg_boot.sh arm     plant the /cache/upgrade_test saved command for the next boot
 #   tg_boot.sh disarm  remove it again (a saved command that is not ours is left alone)
+# While the modded UI runs, this launcher is the session: it holds $RUN/session.lock as tgd's
+# session does on the Goggles 3, so the Settings mod, the link and `tgd power` see one, and it
+# answers $RUN/power.req (reboot/off) through `tgd power-now` and $RUN/stop.req like $S/stop.
 # The trigger is the same pair of files tgd plants on the Goggles 3: the stock upgrade_test
 # reader consumes them on every boot, so boot mode plants the next pair before any early exit.
 # State in $S, written by the hosts and here:
@@ -37,6 +40,7 @@ TRIGGER_PROP=@trigger_property@
 PAYLOAD_MARKER=@payload_marker@
 PAYLOAD=@payload@
 BLOCK_MAX=@boot_block_max@
+TGD=@tgd@
 MODE=${1:-boot}
 PATH=$PATH:/system/bin:/system/xbin:/vendor/bin
 log() { echo "[boot $(date +%T)] $1" >> $LOG 2>/dev/null; }
@@ -329,13 +333,40 @@ record_crash() {
     echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $line" > $STATE/last_crash.tmp && mv -f $STATE/last_crash.tmp $STATE/last_crash
     log "$line"
 }
+# The session lock, held until the loop ends; dji_glasses was started before it, so it does not keep
+# it open. Without flock the power and stop requests of the mods are not taken (logged).
+if command -v flock >/dev/null 2>&1 && [ -w $RUN ] && exec 9> $RUN/session.lock && flock -x -n 9; then :
+else log "no session lock (flock): reboot and switch-off from the mods are not available"; fi
+# reboot|off from $RUN/power.req, "" when there is none or it is not valid; the file goes either way
+power_request() {
+    [ -f $RUN/power.req ] || return 0
+    pr=$(cat $RUN/power.req 2>/dev/null); rm -f $RUN/power.req
+    case "$pr" in reboot|off) echo "$pr" ;; *) log "ignoring invalid power request" ;; esac
+}
 t=0
 STOPPED=0
+POWER=""
 WHY=""
 CHECKED=0   # the health check was made
 DONE=0      # this boot start needs no verdict any more
 [ $MODE = boot ] || DONE=1
 while kill -0 $UI 2>/dev/null; do
+    POWER=$(power_request)
+    if [ -n "$POWER" ]; then
+        log "power $POWER requested"
+        [ $DONE = 1 ] || { put attempts $TRIED; last_boot "ok, $POWER after $t s"; rm -f "$LOCK/checking"; DONE=1; }
+        # as tgd does: our apps go, the UI stays and takes the shutdown like the stock one
+        reap_console_apps
+        if $TGD power-now $POWER >> $LOG 2>&1; then
+            STOPPED=1
+            log "power $POWER taken"
+            break
+        fi
+        log "power $POWER refused, stopping the mods instead"
+        POWER=""
+        touch $S/stop
+    fi
+    [ ! -f $RUN/stop.req ] || { rm -f $RUN/stop.req; touch $S/stop; }
     if [ -f $S/stop ]; then
         log "stop requested"
         STOPPED=1
@@ -367,6 +398,9 @@ while kill -0 $UI 2>/dev/null; do
     sleep 1
     t=$((t + 1))
 done
+exec 9>&- 2>/dev/null
+# the goggles are going down: init ends the UI, nothing to bring back
+[ $STOPPED = 0 ] || [ -z "$POWER" ] || exit 0
 wait $UI 2>/dev/null
 RC=$?
 log "modded UI exited rc=$RC"

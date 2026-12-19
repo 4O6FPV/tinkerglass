@@ -10,7 +10,7 @@ import { FLAT_STATE_DIR, clearFlatBootState, flatTgdStatus, refuseKilled, setFla
 import { readInstalledModsFrom } from "./mod/installed.ts";
 import { makePlan } from "./plan.ts";
 import { requireInstallable } from "./selinux.ts";
-import { suspect, tgdOk } from "./tgd.ts";
+import { suspect, tgd, type TgdResult } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
 const SESSION_TIMEOUT_MS = 20000;
@@ -29,12 +29,18 @@ async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner
   try { return await fn(channel.run); } finally { await channel.close(); }
 }
 
-/** `tgd config`, from a copy under /data: the ADB shell (su) may read the programs in /vendor but
- *  not execute them (measured on 01.00.0900). The copy is renewed when it differs. */
+/** tgd, from a copy under /data: the ADB shell (su) may read the programs in /vendor but not
+ *  execute them (measured on 01.00.0900). The copy is renewed when it differs. */
+function flatTgd(dev: Device, args: string): Promise<TgdResult> {
+  const { cfg } = layout(dev), bin = flatBinName(device.files.tgd, cfg), copy = `${cfg.data_current}/tgd`;
+  const renew = `cmp -s ${bin} ${copy} || ( umask 022; cp ${bin} ${copy}.$$ && chmod 755 ${copy}.$$ && mv -f ${copy}.$$ ${copy} )`;
+  return tgd(dev, args, `${renew}; TG_CURRENT_DIR=${cfg.data_current} ${copy}`);
+}
+
 async function config(dev: Device, args: string): Promise<Record<string, unknown>> {
-  const { cfg } = layout(dev), tgd = flatBinName(device.files.tgd, cfg), copy = `${cfg.data_current}/tgd`;
-  const renew = `cmp -s ${tgd} ${copy} || ( umask 022; cp ${tgd} ${copy}.$$ && chmod 755 ${copy}.$$ && mv -f ${copy}.$$ ${copy} )`;
-  return tgdOk(dev, `config ${args}`, `${renew}; TG_CURRENT_DIR=${cfg.data_current} ${copy}`);
+  const r = await flatTgd(dev, `config ${args}`);
+  if (!r.ok) throw new Error(r.error);
+  return r;
 }
 
 /** Start at power-on is the /cache sentinel command (arm/disarm) and the launcher's switch: on
@@ -144,6 +150,8 @@ export const flatBackend: Backend = {
   start,
   reload: start,
   stop: async (dev, log) => ({ ok: true, stopped: await stopFlatSession(dev, { log }) }),
+  // the launcher is the session: it holds the session lock and answers power.req (tg_boot.sh)
+  power: (dev, action) => flatTgd(dev, `power ${action}`),
 
   async enterUsbMode(dev, o) {
     o.log("tinkerglass USB mode is not available on the flat /vendor backend; keeping ADB");
