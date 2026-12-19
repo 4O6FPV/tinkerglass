@@ -548,7 +548,7 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
   `use` is for programs (`build.bins`); a preload cannot have it.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
-- The More menu shows only the core entries (tinkerglass, and entries a preload adds with the
+- The More menu (on the Goggles N3, which has none, the main menu) shows only the core entries (tinkerglass, and entries a preload adds with the
   menu service). The console's Mods list has one row per mod with a page, in name order; a row only opens the page (a mod's
   switch shows its state there, but is changed only on the page). The page starts with the mod's `menu` entries
   by `priority` (lower = higher up), then its status card if it has a `page` block (below), its settings and
@@ -595,7 +595,7 @@ version in `requires`.
 
 ## Home
 
-The tinkerglass console (core.settings) opens from More → tinkerglass or with the joystick pushed
+The tinkerglass console (core.settings) opens from More → tinkerglass (Goggles N3: tinkerglass in the main menu) or with the joystick pushed
 left on the home screen (with nothing of DJI's open; core.display's `console_key` setting turns
 that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
 and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches

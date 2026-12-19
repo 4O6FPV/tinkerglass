@@ -156,7 +156,7 @@ Result:
 
 - **`core.menu`** (`device/core/menu`). Entries come from mod manifests (`menu` blocks): the
   host writes them to the version's `menu` file, `core.menu` reads it at start; only core
-  entries go into DJI's More menu, the mods' are in the tinkerglass console. App mods
+  entries go into DJI's More menu (the Goggles N3 has none: its main menu), the mods' are in the tinkerglass console. App mods
   therefore need no `.so` at all. A tap starts the mod's binary with `posix_spawn` and `setsid`,
   no shell string. Mods that need dynamic entries call the `menu` service. `Postreload` is
   resolved by name (`MxBindableAbstractMenu_Postreload`), not by vtable slot, and there is no
@@ -520,7 +520,7 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 | Changes to DJI's own screens | only entries in DJI's menus (`core.menu`) and narrow hooks (`background`) | patching DJI's widget objects per mod breaks with every firmware and takes the stock UI down with it |
 
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
-settings app `core.settings` (More → tinkerglass, the only entry tinkerglass adds there, or LEFT
+settings app `core.settings` (More → tinkerglass, on the N3 tinkerglass in the main menu, the only entry tinkerglass adds there, or LEFT
 on the home screen: core.display's console key). It is a
 console with a rail of four categories: Home (read-only status: cards, a row per mod that
 declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Mods (one row per mod;

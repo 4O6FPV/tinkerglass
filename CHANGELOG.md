@@ -41,6 +41,7 @@ Newest first.
   a crash points at (`tg status`, the app), and no longer writes the stock menu's output to flash without
   end. `tg logs --since=session` works there.
 - Background runs on the Goggles N3.
+- The tinkerglass icon in the Goggles N3's main menu is no longer cut off at the sides.
 - An install on the Goggles N3 that is cut short leaves the stock menu instead of a mix of two versions, and
   a version that does not start is replaced by the previous one. Updates remove the files of earlier
   versions and dropped mods. Uninstalling removes everything of ours and no longer still
