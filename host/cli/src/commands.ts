@@ -355,17 +355,26 @@ register("logs", {
     const keep = (l: string) => !!l && (!mod || l.includes(` ${mod}[`)) && (!grep || grep.test(l)) &&
       (since === null || Date.parse(l.slice(0, 24)) >= since);
     if (a.flags.has("all")) {
-      let seen = (await timeline(dev, lines)).map((x) => x.line).filter(keep);
-      out(seen.join("\n"), { ok: true, lines: seen });
+      const identity = (line: string) => line.replace(/^\\d{4}-\\d{2}-\\d{2}T[^ ]+ /, "");
+      const emitted = new Map<string, number>();
+      const emitNew = (records: string[], initial = false) => {
+        const current = new Map<string, number>(), fresh: string[] = [];
+        for (const line of records) {
+          const id = identity(line), occurrence = current.get(id) ?? 0;
+          current.set(id, occurrence + 1);
+          if (initial || occurrence >= (emitted.get(id) ?? 0)) fresh.push(line);
+        }
+        for (const [id, count] of current) emitted.set(id, count);
+        for (const line of fresh) out(line, { line });
+        return fresh;
+      };
+      const initial = (await timeline(dev, lines)).map((x) => x.line).filter(keep);
+      emitNew(initial, true);
+      out(initial.join("\n"), { ok: true, lines: initial });
       if (!a.flags.has("follow") && !a.flags.has("f") && !a.pos.includes("-f")) return 0;
       for (;;) {
         await sleep(2000);
-        const now = (await timeline(dev, 200)).map((x) => x.line).filter(keep);
-        const last = seen[seen.length - 1];
-        const i = last ? now.lastIndexOf(last) : -1;
-        const fresh = i >= 0 ? now.slice(i + 1) : now;
-        for (const l of fresh) out(l, { line: l });
-        if (fresh.length) seen = now;
+        emitNew((await timeline(dev, 200)).map((x) => x.line).filter(keep));
       }
     }
     const filter = (t: string) => t.split("\n").filter(keep);
