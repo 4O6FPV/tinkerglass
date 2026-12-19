@@ -481,13 +481,15 @@ export class ControlLink {
     await this.ok({ $case: "journal", value: { text: text.replace(/[\r\n]/g, " ").slice(0, 299) } }, "journal");
   }
 
-  /** Run a one-shot shell command (`sh -c`, stdout and stderr merged). Never throws on non-zero exit. */
-  async shellExec(command: string, timeoutMs = 60_000): Promise<{ out: string; code: number }> {
+  /** Run a one-shot shell command (`sh -c`, stdout and stderr merged). Never throws on non-zero
+   *  exit. The goggles kill it after `limits.link_shell_exec_ms` and say so (Code.TIMEOUT); the
+   *  wait here is a little longer, so that answer arrives. */
+  async shellExec(command: string): Promise<{ out: string; code: number }> {
     const chunks: Uint8Array[] = [];
     let total = 0;
     const r = await this.request(
       { $case: "shellExec", value: { command } },
-      timeoutMs,
+      contract.limits.link_shell_exec_ms + 5000,
       "running a shell command",
       undefined,
       (d) => { chunks.push(d); total += d.length; },

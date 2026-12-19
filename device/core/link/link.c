@@ -31,8 +31,10 @@
  * One thread per interface: open the two endpoint files (ep1 host to goggles, ep2 goggles to
  * host; tg-usbd holds ep0), read one framed message per transfer, answer, repeat; reopen after
  * an error. A request is answered before the next one is read, so a client sees its answers in
- * order. Launch leaves core.menu a launch request (tg_request.h; the path of a menu tap) and
- * waits for the app to report ready (`ready` with its pid in its run dir).
+ * order; only a ShellExec runs in a thread of its own and answers when its command ends (clients
+ * match answers by id), so a long command holds up nothing else. Launch leaves core.menu a launch
+ * request (tg_request.h; the path of a menu tap) and waits for the app to report ready (`ready`
+ * with its pid in its run dir).
  *
  * --socket runs in the ADB shell's domain (su), the interfaces in the session's (dji_services): the
  * same code, other permissions. --socket first makes SELinux permissive (it refuses to serve when
@@ -108,6 +110,7 @@ typedef struct iface {
     int refused;                         /* its Hello had another protocol: nothing is served */
     atomic_int greeted;                  /* a client said Hello on this opening of the endpoints */
     pthread_mutex_t wmu;                 /* one writer at a time: answers and events */
+    atomic_uint gen;                     /* its client; changed under wmu when that client ends */
     atomic_uint topics;                  /* the subscription: 1 << Topic */
     char after[4][TGC_PATH_MAX];         /* a tgd command to start once the answer is out (argv[0] is the binary) */
     int after_n;
@@ -1156,43 +1159,6 @@ static void send_shell_data(iface *f, uint32_t id, uint32_t session, const uint8
     send_event(f, &ev);
 }
 
-static void do_shell_exec(const ctx *c, const tinkerglass_control_v1_ShellExec *q, response *r) {
-    int p[2];
-    if (pipe2(p, O_CLOEXEC) < 0) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "pipe: %s", strerror(errno));
-        return;
-    }
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(p[0]); close(p[1]);
-        set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "fork: %s", strerror(errno));
-        return;
-    }
-    if (pid == 0) {
-        reset_child_signals();
-        int dn = open("/dev/null", O_RDONLY);
-        if (dn >= 0) { dup2(dn, STDIN_FILENO); if (dn > 2) close(dn); }
-        dup2(p[1], STDOUT_FILENO);
-        dup2(p[1], STDERR_FILENO);
-        close(p[0]); close(p[1]);
-        execl(shell_bin(), "sh", "-c", q->command, (char *)NULL);
-        _exit(127);
-    }
-    close(p[1]);
-    uint8_t buf[8192];
-    for (;;) {
-        ssize_t n = read(p[0], buf, sizeof buf);
-        if (n < 0 && errno == EINTR && !g_term) continue;
-        if (n <= 0) break;
-        send_shell_data(c->f, c->id, 0, buf, (size_t)n, 0, 0);
-    }
-    close(p[0]);
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-    r->which_body = tinkerglass_control_v1_Response_shell_exit_tag;
-    r->body.shell_exit.exit_code = wait_exit_code(st);
-}
-
 static void *pty_reader(void *arg) {
     iface *f = arg;
     sigset_t s;
@@ -1367,7 +1333,10 @@ static void do_shell_close(iface *f, const tinkerglass_control_v1_ShellClose *q)
     if (match) pty_close(f);
 }
 
-static void handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *r) {
+static int do_shell_exec(const ctx *c, const tinkerglass_control_v1_ShellExec *q, response *r);
+
+/* 1: answered later, by the request's own thread (ShellExec) */
+static int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *r) {
     r->id = q->id;
     if (g_adb) tgc_legacy_data();     /* an install of 0.3.0 or older keeps its data elsewhere */
     ctx c = { f, q->id };
@@ -1395,7 +1364,7 @@ static void handle_request(iface *f, const tinkerglass_control_v1_Request *q, re
     case tinkerglass_control_v1_Request_switch_version_tag: do_switch(r); break;
     case tinkerglass_control_v1_Request_usb_tag: do_usb(&c, &q->body.usb, r); break;
     case tinkerglass_control_v1_Request_journal_tag: do_journal(&q->body.journal); break;
-    case tinkerglass_control_v1_Request_shell_exec_tag: do_shell_exec(&c, &q->body.shell_exec, r); break;
+    case tinkerglass_control_v1_Request_shell_exec_tag: return do_shell_exec(&c, &q->body.shell_exec, r);
     case tinkerglass_control_v1_Request_shell_open_tag: do_shell_open(f, &q->body.shell_open, r); break;
     case tinkerglass_control_v1_Request_shell_input_tag: do_shell_input(f, &q->body.shell_input, r); break;
     case tinkerglass_control_v1_Request_shell_resize_tag: do_shell_resize(f, &q->body.shell_resize, r); break;
@@ -1404,6 +1373,7 @@ static void handle_request(iface *f, const tinkerglass_control_v1_Request *q, re
         set_msg(r, tinkerglass_control_v1_Code_CODE_UNKNOWN_REQUEST,
                 "this tinkerglass version does not know that request (update the mods)");
     }
+    return 0;
 }
 
 /* ---- framing ------------------------------------------------------------------------------- */
@@ -1463,13 +1433,19 @@ static int encode_frame(uint8_t *dst, size_t cap, const server_msg *m, const cha
     return (int)(FRAME_HDR + n);
 }
 
-static int send_raw(iface *f, const uint8_t *buf, size_t len) {
-    pthread_mutex_lock(&f->wmu);
+/* under wmu */
+static int write_frame(iface *f, const uint8_t *buf, size_t len) {
     int rc = f->in < 0 ? -1 : write_all(f->in, buf, len);
     if (rc == 0 && !f->fifo && len % PACKET == 0) {
         ssize_t z = write(f->in, buf, 0);            /* a zero-length packet ends the transfer */
         (void)z;
     }
+    return rc;
+}
+
+static int send_raw(iface *f, const uint8_t *buf, size_t len) {
+    pthread_mutex_lock(&f->wmu);
+    int rc = write_frame(f, buf, len);
     pthread_mutex_unlock(&f->wmu);
     return rc;
 }
@@ -1535,6 +1511,170 @@ static void send_event(iface *f, const tinkerglass_control_v1_Event *ev) {
     m.which_body = tinkerglass_control_v1_ServerMessage_event_tag;
     m.body.event = *ev;
     send_msg(f, &m);
+}
+
+/* ---- one-shot shell commands: a thread each, so the interface keeps answering --------------- */
+
+#define EXECS_MAX TG_LIMIT_LINK_SHELL_EXECS_MAX
+#ifdef TG_HOST
+#define EXEC_MS (getenv("TG_TEST_SHELL_EXEC_MS") ? atol(getenv("TG_TEST_SHELL_EXEC_MS")) : (long)TG_LIMIT_LINK_SHELL_EXEC_MS)
+#else
+#define EXEC_MS ((long)TG_LIMIT_LINK_SHELL_EXEC_MS)
+#endif
+
+typedef struct exec_job {
+    iface *f;                            /* NULL: a free slot (under g_exec_mu) */
+    unsigned gen;                        /* f's client when it started: the only one it writes to */
+    uint32_t id;
+    int fd;                              /* the read end of the command's output */
+    pid_t pid;                           /* its process group; 0 once its thread reaps it (under g_exec_mu) */
+} exec_job;
+static exec_job g_exec[EXECS_MAX];
+static pthread_mutex_t g_exec_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* Checked under wmu: once f's client ended, its commands' last words go nowhere, whatever f->in is now. */
+static int send_job(const exec_job *j, const server_msg *m) {
+    static __thread uint8_t out[FRAME_HDR + PAYLOAD_MAX];
+    int len = encode_frame(out, sizeof out, m, j->f->name);
+    if (len < 0) return 0;
+    pthread_mutex_lock(&j->f->wmu);
+    int rc = atomic_load(&j->f->gen) == j->gen ? write_frame(j->f, out, (size_t)len) : -1;
+    pthread_mutex_unlock(&j->f->wmu);
+    return rc;
+}
+
+/* Streams the output, waits for the exit and answers; kills the group at the deadline, when the
+ * client ends or the server stops. The exited leader stays a zombie until pid is 0, so a kill
+ * never reaches a reused pid. */
+static void *exec_thread(void *arg) {
+    exec_job *j = arg;
+    sigset_t s;
+    sigfillset(&s);
+    pthread_sigmask(SIG_BLOCK, &s, NULL);
+    static __thread server_msg m;
+    tinkerglass_control_v1_ShellData *sd = &m.body.event.body.shell;
+    int64_t end = tgc_mono_ms() + EXEC_MS;
+    int fd = j->fd, exited = 0, late = 0, st = 0;
+    while (!exited && !g_term && atomic_load(&j->f->gen) == j->gen) {
+        int64_t left = end - tgc_mono_ms();
+        if (left <= 0) { late = 1; break; }
+        int wait = left > 200 ? 200 : (int)left;
+        if (fd >= 0) {
+            struct pollfd p = { .fd = fd, .events = POLLIN };
+            if (poll(&p, 1, wait) <= 0) continue;
+            memset(&m, 0, sizeof m);
+            ssize_t n = read(fd, sd->data.bytes, sizeof sd->data.bytes);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { close(fd); fd = -1; continue; }      /* the command closed its output */
+            m.which_body = tinkerglass_control_v1_ServerMessage_event_tag;
+            m.body.event.which_body = tinkerglass_control_v1_Event_shell_tag;
+            sd->id = j->id;
+            sd->data.size = (pb_size_t)n;
+            send_job(j, &m);
+        } else {
+            siginfo_t si;
+            memset(&si, 0, sizeof si);
+            int w = waitid(P_PID, (id_t)j->pid, &si, WEXITED | WNOHANG | WNOWAIT);
+            if ((w == 0 && si.si_pid) || (w < 0 && errno == ECHILD)) exited = 1;
+            else tgc_sleep_ms(wait < 50 ? wait : 50);
+        }
+    }
+    if (fd >= 0) close(fd);
+    pthread_mutex_lock(&g_exec_mu);
+    pid_t pid = j->pid;
+    if (!exited) kill(-pid, SIGKILL);
+    j->pid = 0;
+    pthread_mutex_unlock(&g_exec_mu);
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    memset(&m, 0, sizeof m);
+    m.which_body = tinkerglass_control_v1_ServerMessage_response_tag;
+    response *r = &m.body.response;
+    r->id = j->id;
+    if (late) {
+        set_msg(r, tinkerglass_control_v1_Code_CODE_TIMEOUT, "the command ran longer than %ld s and was killed", (EXEC_MS + 999) / 1000);
+    } else {
+        r->which_body = tinkerglass_control_v1_Response_shell_exit_tag;
+        r->body.shell_exit.exit_code = wait_exit_code(st);
+    }
+    if (exited || late) send_job(j, &m);
+    pthread_mutex_lock(&g_exec_mu);
+    j->f = NULL;
+    pthread_mutex_unlock(&g_exec_mu);
+    return NULL;
+}
+
+static int do_shell_exec(const ctx *c, const tinkerglass_control_v1_ShellExec *q, response *r) {
+    exec_job *j = NULL;
+    pthread_mutex_lock(&g_exec_mu);
+    for (int i = 0; i < EXECS_MAX && !j; i++) if (!g_exec[i].f) j = &g_exec[i];
+    if (j) *j = (exec_job){ .f = c->f };
+    pthread_mutex_unlock(&g_exec_mu);
+    if (!j) {
+        set_msg(r, tinkerglass_control_v1_Code_CODE_BUSY, "%d shell commands run already: try again when one ended", EXECS_MAX);
+        return 0;
+    }
+    int p[2];
+    pid_t pid = -1;
+    if (pipe2(p, O_CLOEXEC) < 0) {
+        set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "pipe: %s", strerror(errno));
+        goto fail;
+    }
+    pid = fork();
+    if (pid == 0) {
+        reset_child_signals();
+        setpgid(0, 0);
+        int dn = open("/dev/null", O_RDONLY);
+        if (dn >= 0) { dup2(dn, STDIN_FILENO); if (dn > 2) close(dn); }
+        dup2(p[1], STDOUT_FILENO);
+        dup2(p[1], STDERR_FILENO);
+        execl(shell_bin(), "sh", "-c", q->command, (char *)NULL);
+        _exit(127);
+    }
+    close(p[1]);
+    if (pid < 0) {
+        close(p[0]);
+        set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "fork: %s", strerror(errno));
+        goto fail;
+    }
+    setpgid(pid, pid);                   /* here too: the group exists before anyone kills it */
+    pthread_mutex_lock(&g_exec_mu);
+    j->gen = atomic_load(&c->f->gen);
+    j->id = c->id;
+    j->fd = p[0];
+    j->pid = pid;
+    pthread_mutex_unlock(&g_exec_mu);
+    pthread_t t;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    int ok = pthread_create(&t, &a, exec_thread, j) == 0;
+    pthread_attr_destroy(&a);
+    if (ok) return 1;
+    kill(-pid, SIGKILL);
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+    close(p[0]);
+    set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot start a thread for the command");
+fail:
+    pthread_mutex_lock(&g_exec_mu);
+    j->f = NULL;
+    pthread_mutex_unlock(&g_exec_mu);
+    return 0;
+}
+
+/* f's client went or said Hello again: its commands are killed, unanswered. f's serve thread only. */
+static void execs_end(iface *f) {
+    pthread_mutex_lock(&f->wmu);
+    atomic_fetch_add(&f->gen, 1);
+    pthread_mutex_unlock(&f->wmu);
+    pthread_mutex_lock(&g_exec_mu);
+    for (int i = 0; i < EXECS_MAX; i++)
+        if (g_exec[i].f == f && g_exec[i].pid > 0) kill(-g_exec[i].pid, SIGKILL);
+    pthread_mutex_unlock(&g_exec_mu);
+}
+
+static void client_ends(iface *f) {
+    pty_close(f);
+    execs_end(f);
 }
 
 #define TOPIC(t) (1u << tinkerglass_control_v1_Topic_##t)
@@ -1658,7 +1798,7 @@ static void serve(iface *f) {
         if (r == FRAME_IO) {
             /* a host's client leaving is the normal end, not worth a line */
             if (!g_term && (!g_adb || errno)) lg('I', "%s: closed (%s)", f->name, errno ? strerror(errno) : "end of input");
-            pty_close(f);
+            client_ends(f);
             return;
         }
         if (r == FRAME_BAD) {
@@ -1678,7 +1818,7 @@ static void serve(iface *f) {
             const tinkerglass_control_v1_Hello *h = &in.body.hello;
             lg('I', "%s: hello from \"%s\" (role %d, protocol %u)", f->name, h->client, (int)h->role,
                (unsigned)h->protocol);
-            pty_close(f);
+            client_ends(f);
             atomic_store(&f->topics, 0);
             out.which_body = tinkerglass_control_v1_ServerMessage_welcome_tag;
             tinkerglass_control_v1_Welcome *w = &out.body.welcome;
@@ -1703,7 +1843,7 @@ static void serve(iface *f) {
         }
         case tinkerglass_control_v1_ClientMessage_request_tag:
             out.which_body = tinkerglass_control_v1_ServerMessage_response_tag;
-            handle_request(f, &in.body.request, &out.body.response);
+            if (handle_request(f, &in.body.request, &out.body.response)) continue;   /* its thread answers */
             break;
         default:
             continue;                    /* a newer client's message this server does not know */
@@ -1712,11 +1852,11 @@ static void serve(iface *f) {
         run_after(f);                    /* a request that ends the session: once its answer is out */
         if (sent < 0) {
             if (!g_term) lg('I', "%s: write failed (%s)", f->name, strerror(errno));
-            pty_close(f);
+            client_ends(f);
             return;
         }
     }
-    pty_close(f);
+    client_ends(f);
 }
 
 static void *iface_thread(void *arg) {

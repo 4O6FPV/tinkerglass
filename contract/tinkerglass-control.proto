@@ -126,12 +126,14 @@ enum Code {
   CODE_NO_UI = 4;                   // the goggles' menu did not take the request, or no session runs
   CODE_ALREADY_RUNNING = 5;         // Launch without `replace` while the app runs; body says which
   CODE_FAILED = 6;                  // the app did not start, or exited during its start
-  CODE_TIMEOUT = 7;                 // the app started but did not report ready in time
+  CODE_TIMEOUT = 7;                 // the app started but did not report ready in time; a ShellExec
+                                    // that ran past its deadline (killed)
   CODE_DENIED = 8;                  // not allowed here (a write below /system or /vendor)
   CODE_NOT_FOUND = 9;               // no such file, or no such mod or setting
   CODE_IO = 10;                     // the goggles could not read or write (message says why)
   CODE_ENDING = 11;                 // done as far as this server sees it: the request ends the session
                                     // this server belongs to (the USB link), which closes next
+  CODE_BUSY = 12;                   // as many ShellExec run as the server allows: try again later
 }
 
 message Response {
@@ -573,8 +575,12 @@ message Progress {
 // One-shot command (`ShellExec`) and interactive PTY (`ShellOpen`/`Input`/`Resize`/`Close`).
 // Both stream output as `ShellData` events on this interface without a subscription.
 
-// Run `command` with `sh -c` (stdout and stderr merged). Output streams in `ShellData` events
-// with `id` = the request's id (`exited` false); `ShellExit` follows after the last chunk.
+// Run `command` with `sh -c` (stdout and stderr merged) in a process group of its own. Output
+// streams in `ShellData` events with `id` = the request's id; the answer (`ShellExit`) follows
+// after the last chunk. Other requests on the interface are answered meanwhile, so answers may
+// come out of order. At most `limits.link_shell_execs_max` run at once (CODE_BUSY beyond); one
+// that runs longer than `limits.link_shell_exec_ms` is killed with its group (CODE_TIMEOUT). A
+// client that says Hello again or leaves ends its commands the same way, unanswered.
 message ShellExec {
   string command = 1;
 }

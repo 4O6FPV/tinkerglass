@@ -993,6 +993,57 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     await l.close();
   });
 
+  test("a long command holds up nothing: status answers while it runs, out of order", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const t0 = Date.now();
+    const exec = l.shellExec("sleep 2; echo done");
+    await l.status();
+    await l.readFile("/proc/self/stat");
+    assert.ok(Date.now() - t0 < 1500, `status took ${Date.now() - t0} ms behind the command`);
+    assert.equal((await exec).out, "done\n");
+    await l.close();
+  });
+
+  /** A process that runs (not gone, not a zombie). */
+  const alive = (pid: number) => {
+    try { return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; }
+  };
+  const pidIn = (f: string) => Number(readFileSync(f, "utf8").trim());
+
+  test("the deadline kills a command with its whole process group and answers TIMEOUT", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r, LINK, { TG_TEST_SHELL_EXEC_MS: "1000" });
+    await l.hello(Role.CLI, "tg test", 4000);
+    const pidFile = join(r.dir, "bg.pid");
+    const t0 = Date.now();
+    await assert.rejects(l.shellExec(`sleep 30 & echo $! > ${pidFile}; wait`),
+      (e: LinkError) => e.code === Code.TIMEOUT && /longer than 1 s and was killed/.test(e.message));
+    assert.ok(Date.now() - t0 < 3000, `answered after ${Date.now() - t0} ms`);
+    await until(() => !alive(pidIn(pidFile)), 2000, "the background child to die");
+    assert.equal((await l.shellExec("echo still")).out, "still\n", "the link goes on");
+    await l.close();
+  });
+
+  test("at most limits.link_shell_execs_max commands at once (BUSY beyond); the client leaving kills them", async () => {
+    const r = makeRoot();
+    const { p, link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const max = device.limits.link_shell_execs_max;
+    const files = Array.from({ length: max }, (_, i) => join(r.dir, `exec${i}.pid`));
+    const running = files.map((f) => l.shellExec(`echo $$ > ${f}; exec sleep 30`));
+    for (const x of running) x.catch(() => {});
+    await until(() => files.every((f) => existsSync(f) && readFileSync(f, "utf8").endsWith("\n")), 3000, "the commands to start");
+    await assert.rejects(l.shellExec("true"), (e: LinkError) => e.code === Code.BUSY);
+    await l.status();
+    const pids = files.map(pidIn);
+    assert.ok(pids.every(alive));
+    await l.close();
+    await exited(p);
+    await until(() => !pids.some(alive), 3000, "the commands to be killed");
+  });
+
   test("an install as 0.3.0 left it: its settings' events before any request", async () => {
     const r = oldRoot("0.3.0");
     const { link: l } = await serverLink(r);
