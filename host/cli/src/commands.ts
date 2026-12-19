@@ -355,7 +355,7 @@ register("logs", {
     const keep = (l: string) => !!l && (!mod || l.includes(` ${mod}[`)) && (!grep || grep.test(l)) &&
       (since === null || Date.parse(l.slice(0, 24)) >= since);
     if (a.flags.has("all")) {
-      const identity = (line: string) => line.replace(/^\\d{4}-\\d{2}-\\d{2}T[^ ]+ /, "");
+      const identity = (line: string) => line.replace(/^\d{4}-\d{2}-\d{2}T[^ ]+ /, "");
       const emitted = new Map<string, number>();
       const emitNew = (records: string[], initial = false) => {
         const current = new Map<string, number>(), fresh: string[] = [];
@@ -365,6 +365,7 @@ register("logs", {
           if (initial || occurrence >= (emitted.get(id) ?? 0)) fresh.push(line);
         }
         for (const [id, count] of current) emitted.set(id, count);
+        while (emitted.size > 1000) emitted.delete(emitted.keys().next().value!);
         for (const line of fresh) out(line, { line });
         return fresh;
       };
