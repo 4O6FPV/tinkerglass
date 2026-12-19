@@ -10,12 +10,16 @@
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
   import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
+  import { theme } from "#web/theme.svelte.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
   onMount(() => {
+    const stopTheme = theme.start();
     updates.idle = () => !app.dev && !app.busy;   // nothing connected, nothing running: a switch costs nothing
     void updates.start();
+    return stopTheme;
   });
   // phones: the firmware warning stays on screen, its explanation opens on a tap
   let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
@@ -28,8 +32,12 @@
 <svelte:head>
   <title>tinkerglass</title>
   <!-- browser and installed-app title bar: the page background (app.css --bg; previews: --warn-soft) -->
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content={SOURCE === "preview" ? COLORS.warnSoft : COLORS.bg} />
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content={SOURCE === "preview" ? DARK.warnSoft : DARK.bg} />
+  {#if theme.mode === "system"}
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content={SOURCE === "preview" ? COLORS.warnSoft : COLORS.bg} />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content={SOURCE === "preview" ? DARK.warnSoft : DARK.bg} />
+  {:else}
+    <meta name="theme-color" content={themeColorFor(theme.mode, SOURCE === "preview")} />
+  {/if}
 </svelte:head>
 
 <div class="banners">
@@ -82,6 +90,15 @@
     <nav class="row">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
       <a class="hide-xs" href={resolve("/about")} aria-current={here("/about/")}>About</a>
+      <button
+        type="button"
+        class="theme-btn ghost"
+        onclick={() => theme.cycle()}
+        aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+        title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+      >
+        <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
+      </button>
     </nav>
   </div>
 </header>
@@ -157,6 +174,7 @@
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
   nav a:hover { color: var(--ink); background: var(--accent-soft); }
   nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+  .theme-btn { width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 8px; color: var(--muted); }
   .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
     background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
     transition: box-shadow 0.2s, transform 0.15s, filter 0.15s; }
@@ -193,6 +211,7 @@
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
     .brand { font-size: 0; gap: 0; }
     nav a { padding-inline: 10px; }
+    .theme-btn { width: 44px; height: 44px; }
     .app { padding-inline: 18px; }
   }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }

@@ -6,9 +6,14 @@ Newest first.
 
 ## Unreleased
 
+### Added
+
+- Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
+
 ### Changed
 
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
+- Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 
 ### Fixed
 

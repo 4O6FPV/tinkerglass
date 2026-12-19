@@ -13,6 +13,8 @@
   import { app } from "#web/app.svelte.ts";
   import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
   import { panelDocument, panelHeight } from "#web/panel-frame.ts";
+  import { PANEL_THEME_MESSAGE } from "#web/theme.ts";
+  import { theme } from "#web/theme.svelte.ts";
   import type { Manifest } from "#core/mod/manifest.ts";
   import appCss from "../../app.css?inline";
 
@@ -89,7 +91,7 @@
       current();
       const bytes = downloaded.files.get(downloaded.entry);
       if (!bytes) throw new Error("release has no panel entry");
-      html = panelDocument(new TextDecoder("utf-8", { fatal: true }).decode(bytes), appCss);
+      html = panelDocument(new TextDecoder("utf-8", { fatal: true }).decode(bytes), appCss, theme.mode);
       release = downloaded;
     } catch (e) {
       if (!destroyed && token === request) {
@@ -222,6 +224,7 @@
       frame.contentWindow.postMessage({
         type: "tinkerglass-panel", version: 1, manifest: $state.snapshot(release.manifest),
       }, "*", [channel.port2]);
+      frame.contentWindow.postMessage({ type: PANEL_THEME_MESSAGE, theme: theme.mode }, "*");
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       if (!liveMod) onerror?.(error);
@@ -236,6 +239,9 @@
   });
   $effect(() => {
     if (restartConfirm) cancelRestartButton?.focus();
+  });
+  $effect(() => {
+    frame?.contentWindow?.postMessage({ type: PANEL_THEME_MESSAGE, theme: theme.mode }, "*");
   });
   const panelChanged = (event: { id: string }) => {
     if (liveMod && event.id === mod.id) void open();
