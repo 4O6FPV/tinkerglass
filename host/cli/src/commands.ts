@@ -369,7 +369,7 @@ register("logs", {
         return fresh;
       };
       const initial = (await timeline(dev, lines)).map((x) => x.line).filter(keep);
-      emitNew(initial, true);
+      for (const line of initial) emitted.set(identity(line), (emitted.get(identity(line)) ?? 0) + 1);
       out(initial.join("\n"), { ok: true, lines: initial });
       if (!a.flags.has("follow") && !a.flags.has("f") && !a.pos.includes("-f")) return 0;
       for (;;) {
