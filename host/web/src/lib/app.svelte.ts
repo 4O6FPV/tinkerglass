@@ -36,7 +36,7 @@ import { collectReport } from "#core/report.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog } from "./keptlog.ts";
-import { linkCanTakeOver, transportAfterLoss } from "./transport.ts";
+import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
@@ -368,11 +368,7 @@ class App {
   /** `skipLink`: the session ended because this page stopped it — no Hello on an interface whose
    *  server is gone (it would hang for the write timeout and leave the claim behind). */
   private async fallBack(skipLink = false) {
-    // as things are when the link went (a reconnect meanwhile decides for itself)
-    const disconnected = this.disconnected;
-    const next = transportAfterLoss({ adbGranted: !!(await grantedAdbDevice().catch(() => undefined)), disconnected });
-    if (this.link || this.dev || this.busy) return;
-    if (next === "none") return;
+    if (this.link || this.dev || this.busy || this.disconnected) return;
     this.log(skipLink ? "the control link went with the session: connecting ADB"
       : "the control link went: connecting again (the link first, else ADB)");
     // the default order: the link once, then ADB; restore() does exactly that
