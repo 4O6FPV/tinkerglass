@@ -886,10 +886,11 @@ register("doctor", {
         add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.status}; latest ${fw.latest})`);
         add("selinux", true, "permissive");
         if (t) add("/vendor read-only", t.vendor_ro === true, t.vendor_ro === null ? "?" : t.vendor_ro ? "ro" : "rw");
-        const mounts = await g.link.diskUsage().catch(() => []);
-        const df = ["/vendor", "/data"].map((p) => mounts.find((m) => m.path === p)).filter((m) => !!m)
-          .map((m) => `${m.device} ${m.totalKb} ${m.usedKb} ${m.availKb} ${m.totalKb ? Math.ceil(m.usedKb * 100 / m.totalKb) : 0}% ${m.path}`);
-        add("free space", true, df.join(" "));
+        await g.link.diskUsage().then((mounts) => {
+          const df = ["/vendor", "/data"].map((p) => mounts.find((m) => m.path === p)).filter((m) => !!m)
+            .map((m) => `${m.device} ${m.totalKb} ${m.usedKb} ${m.availKb} ${m.totalKb ? Math.ceil(m.usedKb * 100 / m.totalKb) : 0}% ${m.path}`);
+          add("free space", true, df.join(" "));
+        }, (e: Error) => add("free space", false, e.message));
         if (s !== undefined) {
           add("tinkerglass", true, s ? `${s.version}${s.ram ? " (RAM try)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
           if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");
