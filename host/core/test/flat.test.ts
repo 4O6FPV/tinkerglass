@@ -73,6 +73,31 @@ test("flat plan maps preload libraries to /vendor and the rest to /data", async 
   assert.equal(flat.files.length, plan.files.length + 1); // + flat.index
 });
 
+test("permanent size estimates follow the selected backend and include each index once", async () => {
+  const bundle = await fixture();
+  for (const [platform, version] of [["zv902", "01.00.1600"], ["zv300", "01.00.0900"]]) {
+    const fw = firmwareInfo(version, platform);
+    const sizes = [];
+    for (const mods of [[], ["analog"]]) {
+      const plan = await makePlan(bundle, { mods, bootStart: false }, version, platform);
+      const bytes = await backendOf(fw).installBytes(plan, fw);
+      if (platform === "zv300") {
+        const flat = await makeFlatPlan(plan, fw);
+        for (const key of ["vendor", "data"] as const) {
+          const files = flat.files.filter((file) => file.dest.startsWith("/" + key + "/"));
+          assert.ok(files.length > 0);
+          assert.equal(bytes[key], files.reduce((total, file) => total + file.data.length, 0));
+        }
+      } else {
+        assert.equal(bytes.vendor, plan.files.reduce((total, f) => total + f.data.length, enc(plan.index).length));
+        assert.equal(bytes.data, 0);
+      }
+      sizes.push(bytes.vendor + bytes.data);
+    }
+    assert.ok(sizes[1] > sizes[0]);
+  }
+});
+
 test("flat plan refuses a versioned-only firmware", async () => {
   const bundle = await fixture();
   const plan = await makePlan(bundle, { mods: ["analog"], bootStart: false }, "01.00.1600", "zv902");
@@ -107,31 +132,6 @@ test("flat plan maps the boot starter, launcher and rc to /vendor", async () => 
   assert.ok(flat.index.includes("file vendor /vendor/tg_boot.sh 0755"));
   assert.ok(flat.index.includes("file vendor /vendor/tg_boot.rc 0644"));
   assert.ok(flat.index.includes("boot_rc /vendor/tg_boot.rc"));
-});
-
-test("permanent size estimates follow the selected backend and include each index once", async () => {
-  const bundle = await fixture();
-  for (const [platform, version] of [["zv902", "01.00.1600"], ["zv300", "01.00.0900"]]) {
-    const fw = firmwareInfo(version, platform);
-    const sizes = [];
-    for (const mods of [[], ["analog"]]) {
-      const plan = await makePlan(bundle, { mods, bootStart: false }, version, platform);
-      const bytes = await backendOf(fw).installBytes(plan, fw);
-      if (platform === "zv300") {
-        const flat = await makeFlatPlan(plan, fw);
-        for (const key of ["vendor", "data"] as const) {
-          const files = flat.files.filter((file) => file.dest.startsWith("/" + key + "/"));
-          assert.ok(files.length > 0);
-          assert.equal(bytes[key], files.reduce((total, file) => total + file.data.length, 0));
-        }
-      } else {
-        assert.equal(bytes.vendor, plan.files.reduce((total, f) => total + f.data.length, enc(plan.index).length));
-        assert.equal(bytes.data, 0);
-      }
-      sizes.push(bytes.vendor + bytes.data);
-    }
-    assert.ok(sizes[1] > sizes[0]);
-  }
 });
 
 test("bundle ingress rejects a mode outside the file allowlist", async () => {
