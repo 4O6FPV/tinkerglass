@@ -70,11 +70,11 @@ test("estimates use available blocks on the exact mount and round partial KB up"
   const vendor = { device: "v", mount: "/vendor", totalKb: 100, usedKb: 1, freeKb: 2 };
   const unrelated = { ...vendor, mount: "/data/media", freeKb: 500 };
   assert.deepEqual(storageEstimate({ vendor: 2049, data: 1 }, [vendor, unrelated]), [
-    { mount: "/vendor", sizeKb: 3, freeKb: 2, exceedsFree: true },
-    { mount: "/data", sizeKb: 1, freeKb: undefined, exceedsFree: false },
+    { mount: "/vendor", sizeKb: 3, freeKb: 2, remainingKb: -1, exceedsFree: true },
+    { mount: "/data", sizeKb: 1, freeKb: undefined, remainingKb: undefined, exceedsFree: false },
   ]);
   assert.deepEqual(storageEstimate({ vendor: 2048, data: 0 }, [vendor]), [
-    { mount: "/vendor", sizeKb: 2, freeKb: 2, exceedsFree: false },
+    { mount: "/vendor", sizeKb: 2, freeKb: 2, remainingKb: 0, exceedsFree: false },
   ]);
   assert.equal(storageEstimate({ vendor: 0, data: 1 }, [{ ...vendor, mount: "/data", freeKb: 0 }])[0].exceedsFree, true);
 });
@@ -83,4 +83,11 @@ test("partition descriptions distinguish app data from binaries and omit unknown
   assert.match(storagePurpose("/data"), /settings/);
   assert.match(storagePurpose("/vendor"), /binaries/);
   assert.equal(storagePurpose("/other"), "");
+});
+
+test("N3 storage margins stay separate across partitions", () => {
+  const disk = { device: "v", mount: "/vendor", totalKb: 100, usedKb: 90, freeKb: 10 };
+  const rows = storageEstimate({ vendor: 1025, data: 2049 }, [disk,
+    { ...disk, mount: "/data", device: "d", usedKb: 99, freeKb: 1 }]);
+  assert.deepEqual(rows.map((row) => row.remainingKb), [8, -2]);
 });

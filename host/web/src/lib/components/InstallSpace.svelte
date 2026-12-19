@@ -42,9 +42,13 @@
   <section class="small" aria-label="Permanent install size">
     <strong>Estimated permanent install · {size(Math.ceil((bytes.vendor + bytes.data) / 1024))}</strong>
     {#each rows as row (row.mount)}
-      <div class:warn={row.exceedsFree}>
+      <div class:warn={row.exceedsFree || row.remainingKb === 0}>
         <code>{row.mount}</code> · {size(row.sizeKb)} in files · {row.freeKb === undefined ? "free space unknown" : size(row.freeKb) + " free"}
-        {#if row.exceedsFree} · Larger than current free space{/if}
+        {#if row.remainingKb !== undefined}
+          {#if row.remainingKb < 0} · Short by {size(-row.remainingKb)}
+          {:else if row.remainingKb === 0} · No space left for temporary files
+          {:else} · {size(row.remainingKb)} left before overhead{/if}
+        {/if}
       </div>
     {/each}
     <div class="muted">File sizes before replacing existing files. Temporary copies, backups and logs can need extra space.</div>

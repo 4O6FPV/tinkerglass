@@ -112,7 +112,8 @@ export function storageEstimate(bytes: { vendor: number; data: number }, disks: 
     const mount = "/" + key;
     const freeKb = disks.find((d) => d.mount === mount)?.freeKb;
     const sizeKb = Math.ceil(bytes[key] / 1024);
-    return { mount, sizeKb, freeKb, exceedsFree: freeKb !== undefined && sizeKb > freeKb };
+    const remainingKb = freeKb === undefined ? undefined : freeKb - sizeKb;
+    return { mount, sizeKb, freeKb, remainingKb, exceedsFree: freeKb !== undefined && sizeKb > freeKb };
   });
 }
 
