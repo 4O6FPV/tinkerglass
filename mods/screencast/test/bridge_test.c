@@ -221,8 +221,8 @@ static void link_tests(void) {
     close(fd);
     rmdir(blocker);
     unlink(sock);
-    rmdir(run);
-    rmdir(dir);
+    status_remove();   /* the session's home status, written in TG_RUN_DIR */
+    assert(rmdir(run) == 0 && rmdir(dir) == 0);
     unsetenv("TG_RUN_ROOT");
     unsetenv("TG_RUN_DIR");
 }
