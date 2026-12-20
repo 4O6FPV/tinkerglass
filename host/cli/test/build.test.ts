@@ -2,7 +2,7 @@
 // and the version a build gets.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -72,6 +72,9 @@ test("builds of one tree at once (tg status in two terminals) each finish with a
   const out = mkdtempSync(join(tmpdir(), "tg-build-"));
   try {
     const root = join(import.meta.dirname, "../../..");
+    // --out=<dir> is the user's folder: its build/ is theirs, not an earlier version's
+    mkdirSync(join(out, "build"));
+    writeFileSync(join(out, "build", "keep"), "");
     await build(root, { out, only: ["background"] });   // objects cached: the next ones take a second
     // staggered: a build that starts while another one links is what broke the shared folder
     const runs = await Promise.all([0, 100, 200, 300, 400].map((ms) =>
@@ -81,6 +84,7 @@ test("builds of one tree at once (tg status in two terminals) each finish with a
       assert.ok(bundle.files.has(device.files.link), "the control server is in it");
     }
     assert.deepEqual(readdirSync(out).filter((f) => f.startsWith("build-")), [], "no staging folder left");
+    assert.ok(existsSync(join(out, "build", "keep")), "--out's own build/ is kept");
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
