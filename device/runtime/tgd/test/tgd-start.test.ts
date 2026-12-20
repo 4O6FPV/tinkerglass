@@ -57,6 +57,14 @@ describe("start", () => {
     }
   });
 
+  test("status, read by a program: a last JSON line tells hosts of v0.4.0 and earlier to update (temporary)", () => {
+    const res = tgd(makeRoot(), "status");
+    assert.equal(res.ok, true);
+    const j = JSON.parse(res.line) as { ok: boolean; error: string };
+    assert.equal(j.ok, false);
+    assert.match(j.error, /^tinkerglass \S+ on the goggles needs a newer tinkerglass app/);
+  });
+
   test("the battery comes from the MCU's report in dji_sys' log, the last line wins", () => {
     const r = makeRoot();
     const res = tgd(r, "status");

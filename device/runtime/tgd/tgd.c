@@ -103,6 +103,10 @@ static int cmd_status(void) {
     static tinkerglass_control_v1_TgdStatus st;
     tgd_status_fill(&st);
     status_text(&st);
+    /* TEMPORARY, remove in 0.6.0: hosts of v0.4.0 and earlier read `tgd status` over ADB as a JSON
+     * line and show its error; without it they say "no answer" */
+    if (!isatty(STDOUT_FILENO))
+        printf("{\"ok\":false,\"error\":\"tinkerglass %s on the goggles needs a newer tinkerglass app: update the app (or open the web app again)\"}\n", TG_BUILD_VERSION);
     return 0;
 }
 
