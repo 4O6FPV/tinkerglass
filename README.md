@@ -94,6 +94,8 @@ iPhone and iPad can't connect: iOS has no WebUSB.
 - **[Issues](https://github.com/tinkerglass-org/tinkerglass/issues):** bugs and feature requests. `./tg logs` output and your firmware version help a lot.
 - **[Discussions](https://github.com/tinkerglass-org/tinkerglass/discussions):** longer-form questions and proposals.
 
+The code is hosted on [github.com/tinkerglass-org](https://github.com/tinkerglass-org), with a mirror at [codeberg.org/tinkerglass](https://codeberg.org/tinkerglass).
+
 ## Development
 
 ```sh
