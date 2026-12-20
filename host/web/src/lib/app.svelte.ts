@@ -14,7 +14,7 @@ import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, 
 import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
-import { backendOf, installedModsOf, type HostOpts, type ServiceChannel } from "#core/backend.ts";
+import { backendOf, installedModsOf, partOf, type HostOpts, type ServiceChannel } from "#core/backend.ts";
 import type { SessionOpts, SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
@@ -30,7 +30,7 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { installsEnforcing, stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { blackboxLinkOn, enableAdb, UsbClaimError } from "#core/usb.ts";
-import { makeBlackboxServiceRunner } from "#core/n3service.ts";
+import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
@@ -177,9 +177,8 @@ class App {
     else if (!on && this.dev && this.link) void this.releaseAdb();
   }
 
-  /** What these goggles' backend does; the Goggles 3's while none are connected. */
-  get can() { return backendOf(this.fw).can; }
-  get bootRules() { return backendOf(this.fw).bootRules; }
+  /** These goggles' backend; the Goggles 3's while none are connected. */
+  get backend() { return backendOf(this.fw); }
 
   /** Sessions run as at boot, exactly as from ./tg (same core code). */
   private session(): SessionOpts & HostOpts {
@@ -400,14 +399,14 @@ class App {
         this.log("waiting for the goggles to come back in ADB mode…");
         // they re-enumerate within a few seconds; look twice a second. The N3 runs the switch twice
         // (its service channel does that to every command): wait until they stay for two seconds
-        const n3 = !!this.fw?.n3Adb;
+        const twice = !!this.fw?.blackbox;
         let seen: USBDevice | undefined, same = 0;
-        for (let i = 0; i < (n3 ? 60 : 30) && !dev; i++) {
+        for (let i = 0; i < (twice ? 60 : 30) && !dev; i++) {
           await sleep(500);
           const d = (await grantedAdbDevice().catch(() => undefined))?.raw;
           same = d && d === seen ? same + 1 : 0;
           seen = d;
-          try { if (d && same >= (n3 ? 4 : 0)) dev = await WebAdbDevice.connect(false, undefined, this.fw?.platform); } catch { /* settling */ }
+          try { if (d && same >= (twice ? 4 : 0)) dev = await WebAdbDevice.connect(false, undefined, this.fw?.platform); } catch { /* settling */ }
         }
         if (!dev) { this.needClick = true; this.screen = "start"; this.log("click Connect again to choose the goggles in ADB mode"); return; }
       }
@@ -812,8 +811,7 @@ class App {
       const bundle = confirmed?.prepared.bundle ?? await this.loadBundle();
       if (endsTry) {
         this.log("ending the temporary install");
-        const left = await tgd(this.dev!, "leave-ram");
-        if (!left.ok) throw new Error(left.error);
+        await partOf(this.dev!, "ram", "a temporary install").end(this.dev!);
         snapshot = await installedModsOf(this.dev!);
       }
       this.op = {
@@ -913,8 +911,7 @@ class App {
   /** End a temporary install now, as a restart would: the stock UI is back and the version on
    *  /vendor (if any) is current again. */
   endTry = () => this.guard("Ending the try", () => this.withAdb(async (dev) => {
-    const r = await tgd(dev, "leave-ram");
-    if (!r.ok) throw new Error(r.error);
+    await partOf(dev, "ram", "a temporary install").end(dev);
     this.status = await new AdbGoggles(dev).status();
   }));
 
@@ -988,16 +985,16 @@ class App {
 
   /** Opens the goggles' dji_services channel, for the backends that write through it. */
   private serviceChannel = async (): Promise<ServiceChannel> => {
-    if (!this.fw?.n3Adb) throw new Error(`${this.fw?.platform ?? "this platform"} has no n3_adb service channel configured`);
+    if (!this.fw?.blackbox) throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
     const usb = this.dev?.usb ?? this.usb;
     if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
     const h = await blackboxLinkOn(usb, this.log);
-    return { run: makeBlackboxServiceRunner(this.fw.n3Adb, h.link), close: h.close };
+    return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
   };
 
   switchUsb = () => this.guard("Switching USB", async () => {
     await this.withAdb(async (dev) => {
-      const d = await backendOf(dev.firmware).enterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
+      const d = await partOf(dev, "usbMode", "the tinkerglass USB mode").enter(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
       if (d !== dev) this.adopt(d as WebAdbDevice);
     });
     await this.refresh();
@@ -1050,8 +1047,9 @@ class App {
   start = () => this.guard("Starting", () => this.watched("restart", "Starting the mods",
     () => this.withAdb(async (dev) => {
       let d: Device = dev;
-      if (this.usbStock) {
-        d = await backendOf(dev.firmware).maybeEnterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
+      const { usbMode } = backendOf(dev.firmware);
+      if (this.usbStock && usbMode) {
+        d = await usbMode.enterIfWanted(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
         if (d !== dev) this.adopt(d as WebAdbDevice);
       }
       return backendOf(d.firmware).start(d, this.session());
@@ -1059,7 +1057,7 @@ class App {
 
   safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.withAdb(async (dev) => {
     const backend = backendOf(dev.firmware);
-    await backend.setSafeMode(dev, on);
+    await partOf(dev, "killSwitch", "pausing the mods").set(dev, on);
     if (!on) await this.watched("restart", "Starting the mods", () => backend.start(dev, this.session()));
     else this.status = await new AdbGoggles(dev).status();
   }));

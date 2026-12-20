@@ -3,9 +3,9 @@
 // WebUSB client). Works with navigator.usb in the browser and with the `usb`
 // package's WebUSB implementation in Node. Sends the firmware's known cmd_id
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
-import { detectPlatform, device as contract, firmwareInfo, n3AdbConfig, targetPlatform, type FirmwareInfo, type N3Adb } from "./contract.ts";
+import { detectPlatform, device as contract, firmwareInfo, targetPlatform, type FirmwareInfo, type BlackboxConfig } from "./contract.ts";
 import { DUML_PORTS, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
-import { makeUsbBlackboxLink, makeBlackboxServiceRunner, blackboxStatusExchange, type BlackboxLink } from "./n3service.ts";
+import { makeUsbBlackboxLink, makeBlackboxServiceRunner, blackboxStatusExchange, type BlackboxLink } from "./blackbox.ts";
 import { provisionBootAdb } from "./bootadb.ts";
 import { sleep } from "./device.ts";
 
@@ -25,8 +25,6 @@ export interface EnableOpts {
   allowScan?: boolean;
   /** how long the N3 gets to leave USB after its command gave no reply (tests) */
   switchMs?: number;
-  /** Override N3 detection (default: the handshake platform has an n3_adb config, i.e. zv300). */
-  isN3?: (hs: { device?: string; firmware?: string }) => boolean;
 }
 
 export class UsbClaimError extends Error {
@@ -126,13 +124,13 @@ async function sendUntilGone(usb: USB, d: USBDevice, pipe: Pipe, pkts: Uint8Arra
 }
 
 /** Run the N3's allowed ADB command over dji_blackbox; returns its cmd_id once it ran. */
-async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: string) => void, switchMs = 15000): Promise<number> {
+async function enableOverBlackbox(usb: USB, d: USBDevice, pipe: Pipe, cfg: BlackboxConfig, log: (s: string) => void, switchMs = 15000): Promise<number> {
   const link = makeUsbBlackboxLink(d as unknown as Parameters<typeof makeUsbBlackboxLink>[0], pipe.epOut, pipe.epIn);
   const opts = { timeoutMs: 8000, retries: 8, busyDelayMs: 400 };
   // a fresh unit has no tg-adb.sh: the allowed command would run nothing
-  await provisionBootAdb(makeBlackboxServiceRunner(n3, link, opts), (cmd) => blackboxStatusExchange(n3, link, cmd, opts), log);
+  await provisionBootAdb(makeBlackboxServiceRunner(cfg, link, opts), (cmd) => blackboxStatusExchange(cfg, link, cmd, opts), log);
 
-  log(`enabling ADB (N3 blackbox 0x${n3.cmd_set.toString(16)}/0x${n3.cmd_id.toString(16)})…`);
+  log(`enabling ADB (dji_blackbox 0x${cfg.cmd_set.toString(16)}/0x${cfg.cmd_id.toString(16)})…`);
   const before = await usb.getDevices().catch((): USBDevice[] => []), listed = before.includes(d);
   const had = new Set(before.filter(adbInterfacePresent));   // other goggles already in ADB mode
   let gone = false;
@@ -143,7 +141,7 @@ async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: 
     // can leave the gadget half-reconfigured.
     let st: number | null;
     try {
-      st = await blackboxStatusExchange(n3, link, n3.adb_command, { timeoutMs: 12000, retries: 0 });
+      st = await blackboxStatusExchange(cfg, link, cfg.adb_command, { timeoutMs: 12000, retries: 0 });
     } catch (e) {
       throw new Error(`could not send the N3 ADB command over USB: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -166,7 +164,7 @@ async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: 
     } else {
       throw new Error(`the goggles did not run the ADB command (status 0x${st.toString(16)}${st === 0xe0 ? ", no handler" : ""})`);
     }
-    return n3.cmd_id;
+    return cfg.cmd_id;
   } finally {
     usb.removeEventListener("disconnect", onDisc);
   }
@@ -216,13 +214,11 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     throw new Error("stopped before enabling ADB");
   }
 
-  // N3 handshake XML carries <device id="zv300">, whose platform config holds the
-  // dji_blackbox ADB command (no WMS cmd_id). opts.isN3 overrides the detection.
-  const useN3 = opts.isN3 ? opts.isN3({ device: hsDevice, firmware: fwVersion }) : fw.n3Adb !== null;
+  // goggles without a WMS cmd_id get ADB over dji_blackbox, where the contract has it (Goggles N3)
   let cmdId: number | null;
-  if (useN3) {
+  if (fw.blackbox) {
     try {
-      cmdId = await enableN3(usb, d, live, (fw.n3Adb ?? n3AdbConfig("zv300"))!, log, opts.switchMs);
+      cmdId = await enableOverBlackbox(usb, d, live, fw.blackbox, log, opts.switchMs);
     } catch (e) {
       try { await d.close(); } catch { /* ignore */ }
       throw e;

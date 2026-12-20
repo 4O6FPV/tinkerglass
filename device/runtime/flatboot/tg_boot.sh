@@ -19,7 +19,7 @@
 #   last_boot  what the last boot start did, as tgd writes it (host/core/src/bootstart.ts)
 # In $STATE, as on the Goggles 3: build, the firmware the hosts installed on; last_crash, what died and
 # which mod it was most likely, until a start stays healthy.
-# The build fills in the limits and the firmware's identity from contract/device.json (n3BootScript in
+# The build fills in the limits and the firmware's identity from contract/device.json (flatBootScript in
 # host/cli/src/build.ts).
 S=/data/local/tmp/tg
 LOG=$S/boot.log

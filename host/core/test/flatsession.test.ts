@@ -5,7 +5,7 @@ import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { blackboxServiceFrame, frame } from "../src/duml.ts";
 import { bootTriggerPayload, flatSessionStatus, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "../src/flatsession.ts";
-import { blackboxReplyPayload, makeBlackboxServiceRunner, makeUsbBlackboxLink, parseDumlFrames } from "../src/n3service.ts";
+import { blackboxReplyPayload, makeBlackboxServiceRunner, makeUsbBlackboxLink, parseDumlFrames } from "../src/blackbox.ts";
 import { backendOf } from "../src/backend.ts";
 
 function fakeDevice(fw = firmwareInfo("01.00.0900", "zv300")) {
@@ -115,7 +115,7 @@ test("a start waits for the last launcher to end; one that ended with the power 
 });
 
 test("parseDumlFrames and blackboxReplyPayload match the service reply", () => {
-  const n3 = firmwareInfo("01.00.0900", "zv300").n3Adb!;
+  const n3 = firmwareInfo("01.00.0900", "zv300").blackbox!;
   const req = blackboxServiceFrame("echo hi", 0x1234, n3);
   const reqFrames = parseDumlFrames(req);
   assert.equal(reqFrames.length, 1);
@@ -133,7 +133,7 @@ test("parseDumlFrames and blackboxReplyPayload match the service reply", () => {
 });
 
 test("makeBlackboxServiceRunner matches seq, retries busy and rejects no-handler", async () => {
-  const n3 = firmwareInfo("01.00.0900", "zv300").n3Adb!;
+  const n3 = firmwareInfo("01.00.0900", "zv300").blackbox!;
   const sent: number[] = [];
   let replyStatus = 0xd7;
   const link = {
@@ -169,7 +169,7 @@ test("makeBlackboxServiceRunner matches seq, retries busy and rejects no-handler
 });
 
 test("makeUsbBlackboxLink sends the frame and returns reply bytes", async () => {
-  const n3 = firmwareInfo("01.00.0900", "zv300").n3Adb!;
+  const n3 = firmwareInfo("01.00.0900", "zv300").blackbox!;
   const sent: Uint8Array[] = [];
   let seqSeen = 0;
   const usb = {
@@ -198,7 +198,7 @@ test("makeUsbBlackboxLink gives up on a write the goggles never take", async () 
 });
 
 test("makeUsbBlackboxLink keeps a slow reply (later than readMs) and does not lose it", async () => {
-  const n3 = firmwareInfo("01.00.0900", "zv300").n3Adb!;
+  const n3 = firmwareInfo("01.00.0900", "zv300").blackbox!;
   let seqSeen = 0;
   const usb = {
     async transferOut(_ep: number, data: Uint8Array) { seqSeen = parseDumlFrames(data)[0].seq; return {}; },
@@ -229,14 +229,14 @@ test("flat boot/session control functions use the flat backend", async () => {
   assert.deepEqual(await backend.setBootStart(dev, true, o), { ok: true, boot: "armed" });
   assert.deepEqual([has("BOOT"), has("DISABLED")], [true, false]);
   assert.ok(dev.files.has(`${device.paths.cache_dir}/${device.files.cache_block}`));
-  assert.deepEqual(await backend.setBootMode(dev, "off", o), { ok: true, boot: "off" });
+  assert.deepEqual(await backend.killSwitch!.setBootMode(dev, "off", o), { ok: true, boot: "off" });
   assert.deepEqual([has("BOOT"), has("DISABLED")], [false, false], "off is not the kill switch: a host can still start the mods");
   assert.ok(!dev.files.has(`${device.paths.cache_dir}/${device.files.cache_block}`));
-  await backend.setBootMode(dev, "never", o);
+  await backend.killSwitch!.setBootMode(dev, "never", o);
   assert.equal(has("DISABLED"), true);
-  assert.deepEqual(await backend.setBootMode(dev, "on", o), { ok: true, boot: "armed" });
+  assert.deepEqual(await backend.killSwitch!.setBootMode(dev, "on", o), { ok: true, boot: "armed" });
   assert.deepEqual([has("BOOT"), has("DISABLED")], [true, false]);
-  const safe = await backend.setSafeMode(dev, true);
+  const safe = await backend.killSwitch!.set(dev, true);
   assert.equal(safe.ok, true);
   assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), true);
   assert.deepEqual([opened, closed], [4, 4], "the service channel is opened for each start/arm/disarm");
@@ -244,21 +244,12 @@ test("flat boot/session control functions use the flat backend", async () => {
   await assert.rejects(backend.start(dev, { log: () => {} }), /needs the goggles' dji_services channel/);
 });
 
-test("enterUsbMode/maybeEnterUsbMode keep ADB on flat firmware and reloadSession restarts the flat UI", async () => {
+test("a reload or a start of a running flat session stops its UI and starts a new one", async () => {
   const fw = firmwareInfo("01.00.0900", "zv300"), backend = backendOf(fw);
   const { dev, runService } = fakeDevice();
   const service = async () => ({ run: runService, close: async () => {} });
   dev.firmware = fw;
   dev.permissive = false;
-  const logs: string[] = [];
-  let reconnects = 0;
-  const o = { log: (s: string) => logs.push(s), reconnect: async () => { reconnects++; return dev; }, release: async () => {} };
-  assert.equal(await backend.enterUsbMode(dev, o), dev);
-  assert.equal(await backend.maybeEnterUsbMode(dev, o), dev);
-  assert.equal(reconnects, 0);
-  assert.ok(logs.some((l) => l.includes("not available on the flat /vendor backend")));
-  assert.equal(dev.commands.filter((c) => c.includes("tgd")).length, 0);
-
   const r = await backend.reload(dev, { log: () => {}, service, healthTimeoutMs: 500 });
   assert.equal(r.ok, true);
   const launches = () => dev.commands.filter((c) => c.startsWith("SVC ") && c.includes("tg_boot.sh start")).length;

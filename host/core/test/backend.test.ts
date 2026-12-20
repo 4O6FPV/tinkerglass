@@ -6,7 +6,7 @@ import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../leftovers.ts";
-import { backendOf, logOf } from "../src/backend.ts";
+import { backendOf, logOf, partOf } from "../src/backend.ts";
 import { firmwareInfo } from "../src/contract.ts";
 import type { Device } from "../src/device.ts";
 
@@ -24,7 +24,7 @@ const imports = (text: string, module: string): string[] =>
 test("only the backends and the flat layout's own modules look at the layout", () => {
   const allowed = ["backend", "contract", "flat", "flatinstall", "flatsession", "selinux", "vendorpush"].map((m) => `core/src/${m}.ts`);
   const found = sources.filter((s) => /installLayout|vendor_flat/.test(s.text)).map((s) => s.path);
-  assert.deepEqual(found.filter((p) => !allowed.includes(p)), [], "ask backendOf(firmware) instead: an operation, or what it `can` do");
+  assert.deepEqual(found.filter((p) => !allowed.includes(p)), [], "ask backendOf(firmware) instead: an operation, or whether it has the part");
 });
 
 test("hosts reach the layout-dependent operations through a backend only", () => {
@@ -39,9 +39,7 @@ test("hosts reach the layout-dependent operations through a backend only", () =>
     if (path.startsWith("core/")) continue;
     assert.deepEqual(imports(text, "installed").filter((n) => n === "readInstalledMods"), [], `${path}: use installedModsOf`);
     assert.deepEqual(imports(text, "tgd").filter((n) => n === "status" || n === "start"), [], `${path}: use statusOf`);
-    // what is left of tgd in the hosts exists on the versioned layout only
-    for (const [, command] of text.matchAll(/\btgd(?:Ok)?\([^"`]*?, ["`]([a-z-]+)/g))
-      assert.ok(["leave-ram", "rollback", "usb"].includes(command), `${path}: tgd ${command} belongs in a backend`);
+    for (const [, command] of text.matchAll(/\btgd(?:Ok)?\([^"`]*?, ["`]([a-z-]+)/g)) assert.fail(`${path}: tgd ${command} belongs in a backend`);
   }
 });
 
@@ -51,8 +49,15 @@ test("the firmware picks the backend; unknown firmware gets the versioned one", 
   assert.equal(backendOf(null), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv902")), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv300")), n3, "an unknown N3 firmware is still an N3");
-  assert.deepEqual(g3.can, { ramInstall: true, usbMode: true });
-  assert.deepEqual(n3.can, { ramInstall: false, usbMode: false });
+});
+
+test("the optional parts: what each layout has, and an error that names the goggles", () => {
+  const parts = (platform: string) => { const b = backendOf(firmwareInfo(null, platform)); return [!!b.ram, !!b.usbMode, !!b.rollback, !!b.killSwitch, !!b.power]; };
+  assert.deepEqual(parts("zv902"), [true, true, true, true, true]);
+  assert.deepEqual(parts("zv300"), [false, false, false, true, true]);
+  const dev = { firmware: firmwareInfo("01.00.0900", "zv300") } as Device;
+  assert.throws(() => partOf(dev, "usbMode", "the tinkerglass USB mode"), /^Error: the tinkerglass USB mode is not available on the DJI Goggles N3$/);
+  assert.equal(partOf(dev, "power", "a reboot"), backendOf(dev.firmware).power);
 });
 
 test("reboot and switch-off go to each layout's tgd: the vendor one, or on the N3 its copy under /data", async () => {
@@ -66,10 +71,10 @@ test("reboot and switch-off go to each layout's tgd: the vendor one, or on the N
     return { dev, commands };
   };
   const g3 = calls("zv902", "01.00.1600");
-  assert.deepEqual(await backendOf(g3.dev.firmware).power(g3.dev, "reboot"), { ok: true });
+  assert.deepEqual(await backendOf(g3.dev.firmware).power!(g3.dev, "reboot"), { ok: true });
   assert.match(g3.commands[0], /^\/vendor\/tinkerglass\/current\/bin\/tgd power reboot /);
   const n3 = calls("zv300", "01.00.0900");
-  assert.deepEqual(await backendOf(n3.dev.firmware).power(n3.dev, "off"), { ok: true });
+  assert.deepEqual(await backendOf(n3.dev.firmware).power!(n3.dev, "off"), { ok: true });
   assert.doesNotMatch(n3.commands[0], /^\/vendor\/tinkerglass\//, "the N3 has no versioned tgd");
   assert.match(n3.commands[0], /cmp -s \/vendor\/tg_tgd \/data\/tinkerglass\/current\/tgd .*; TG_CURRENT_DIR=\/data\/tinkerglass\/current \/data\/tinkerglass\/current\/tgd power off /);
 });
@@ -80,7 +85,7 @@ test("a missing tgd on the N3 comes back as the error it is", async () => {
     async sh() { return { out: "cmp: /vendor/tg_tgd: No such file or directory\n", code: 1 }; },
     async push() {}, async pull() { return new Uint8Array(); },
   };
-  const r = await backendOf(dev.firmware).power(dev, "reboot");
+  const r = await backendOf(dev.firmware).power!(dev, "reboot");
   assert.equal(r.ok, false);
   assert.match(!r.ok ? r.error : "", /^tgd power: no answer \(.*No such file/);
 });

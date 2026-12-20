@@ -1,7 +1,7 @@
-// dji_services command transport for the N3 two-domain /vendor push (docs/t1-enforcing.md).
+// dji_services command transport for the N3 two-domain /vendor push (docs/architecture.md, "Two layouts, two backends").
 // Pure frame matching and a retrying ServiceRunner over an abstract raw link; the CLI/WebUSB
 // transports supply the USB read/write side.
-import type { N3Adb } from "./contract.ts";
+import type { BlackboxConfig } from "./contract.ts";
 import { blackboxServiceFrame, frame } from "./duml.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
@@ -34,13 +34,13 @@ export function parseDumlFrames(blob: Uint8Array): DumlFrame[] {
   return out;
 }
 
-/** Reply payload for a blackbox service request: sender=n3.target, receiver=n3.sender, same seq/set/id,
+/** Reply payload for a blackbox service request: sender=cfg.target, receiver=cfg.sender, same seq/set/id,
  *  and a reply's cmd type (a request's type | 0x80: 0x40 → 0xc0) — the plain ACK that answers the
  *  request's arrival has the same routing but no payload and must never pass as the reply. */
-export function blackboxReplyPayload(blob: Uint8Array, seq: number, n3: N3Adb): Uint8Array | null {
+export function blackboxReplyPayload(blob: Uint8Array, seq: number, cfg: BlackboxConfig): Uint8Array | null {
   for (const f of parseDumlFrames(blob)) {
-    if (f.sender === n3.target && f.receiver === n3.sender && f.seq === (seq & 0xffff) &&
-        f.cmdSet === n3.cmd_set && f.cmdId === n3.cmd_id && f.cmdType === (n3.cmd_type | 0x80) && f.payload.length)
+    if (f.sender === cfg.target && f.receiver === cfg.sender && f.seq === (seq & 0xffff) &&
+        f.cmdSet === cfg.cmd_set && f.cmdId === cfg.cmd_id && f.cmdType === (cfg.cmd_type | 0x80) && f.payload.length)
       return f.payload;
   }
   return null;
@@ -69,11 +69,11 @@ export function blackboxStatus(payload: Uint8Array | null): number | null {
 }
 
 /** The dji_blackbox control frame that clears a wedged exporter state: byte0 0x08 =
- *  log_export_cancel (0x02 = stop), per analog-n3's exp_blackbox_rce.py. The reply (when
+ *  log_export_cancel (0x02 = stop), per analog-cfg's exp_blackbox_rce.py. The reply (when
  *  one comes at all) is not matched to the request; the next command tells whether it
  *  worked. Pure. */
-export function blackboxControlFrame(byte0: number, seq: number, n3: N3Adb): Uint8Array {
-  const body = [n3.sender, n3.target, seq & 0xff, (seq >> 8) & 0xff, n3.cmd_type, n3.cmd_set, n3.cmd_id,
+export function blackboxControlFrame(byte0: number, seq: number, cfg: BlackboxConfig): Uint8Array {
+  const body = [cfg.sender, cfg.target, seq & 0xff, (seq >> 8) & 0xff, cfg.cmd_type, cfg.cmd_set, cfg.cmd_id,
     byte0, 0x02, 0x00, 0x03, ...new TextEncoder().encode("foo"), 0x00];
   return frame(body);
 }
@@ -88,14 +88,14 @@ const CMD_PACE_MS = 1100;
  *  reply to a `test -f` probe was taken for the ADB switch command's answer). Wraps
  *  at 64k frames, far beyond any session. */
 let seqCounter = 0;
-export function freshSeq(n3: N3Adb): number {
-  return (n3.seq + (++seqCounter)) & 0xffff;
+export function freshSeq(cfg: BlackboxConfig): number {
+  return (cfg.seq + (++seqCounter)) & 0xffff;
 }
 
 /** ServiceRunner over a BlackboxLink: sends blackboxServiceFrame with a fresh seq, waits for the matching
  *  reply, retries on busy/timeout, accepts 0x00 and 0xe8 (callers verify files themselves), paces
  *  commands apart and fires a cancel frame when the exporter wedges. */
-export function makeBlackboxServiceRunner(n3: N3Adb, link: BlackboxLink, opts: BlackboxRunnerOpts = {}): ServiceRunner {
+export function makeBlackboxServiceRunner(cfg: BlackboxConfig, link: BlackboxLink, opts: BlackboxRunnerOpts = {}): ServiceRunner {
   const timeoutMs = opts.timeoutMs ?? 10000;
   const retries = opts.retries ?? 5;
   const busyDelayMs = opts.busyDelayMs ?? 300;
@@ -104,10 +104,10 @@ export function makeBlackboxServiceRunner(n3: N3Adb, link: BlackboxLink, opts: B
   return async (cmd: string) => {
     let last = "no reply";
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const s = freshSeq(n3);
-      const frame = blackboxServiceFrame(cmd, s, n3);
+      const s = freshSeq(cfg);
+      const frame = blackboxServiceFrame(cmd, s, cfg);
       const blob = await link.exchange(frame, timeoutMs);
-      const payload = blob ? blackboxReplyPayload(blob, s, n3) : null;
+      const payload = blob ? blackboxReplyPayload(blob, s, cfg) : null;
       const st = blackboxStatus(payload);
       if (st === 0x00 || st === 0xe8) {
         await sleep(CMD_PACE_MS);   // let the exporter finish before the next command
@@ -118,8 +118,8 @@ export function makeBlackboxServiceRunner(n3: N3Adb, link: BlackboxLink, opts: B
       if (attempt + 1 >= cancelAfter && attempt < retries) {
         // a lost reply can wedge the exporter for good: nudge it with a cancel (and a stop),
         // then let the remaining attempts answer
-        await link.exchange(blackboxControlFrame(0x08, freshSeq(n3), n3), 3000).catch(() => null);
-        await link.exchange(blackboxControlFrame(0x02, freshSeq(n3), n3), 3000).catch(() => null);
+        await link.exchange(blackboxControlFrame(0x08, freshSeq(cfg), cfg), 3000).catch(() => null);
+        await link.exchange(blackboxControlFrame(0x02, freshSeq(cfg), cfg), 3000).catch(() => null);
       }
       if (attempt < retries) await sleep(busyDelayMs);
     }
@@ -131,7 +131,7 @@ export function makeBlackboxServiceRunner(n3: N3Adb, link: BlackboxLink, opts: B
  *  busy after the last retry), or null when nothing answered. A ServiceRunner accepts the
  *  first two alike and cannot answer questions; this can. Retries on busy like the runner. */
 export async function blackboxStatusExchange(
-  n3: N3Adb, link: BlackboxLink, cmd: string, opts: BlackboxRunnerOpts = {},
+  cfg: BlackboxConfig, link: BlackboxLink, cmd: string, opts: BlackboxRunnerOpts = {},
 ): Promise<number | null> {
   const timeoutMs = opts.timeoutMs ?? 10000;
   const retries = opts.retries ?? 5;
@@ -139,10 +139,10 @@ export async function blackboxStatusExchange(
   const sleep = opts.sleep ?? defaultSleep;
   let last: number | null = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const s = freshSeq(n3);
-    const frame = blackboxServiceFrame(cmd, s, n3);
+    const s = freshSeq(cfg);
+    const frame = blackboxServiceFrame(cmd, s, cfg);
     const blob = await link.exchange(frame, timeoutMs);
-    const payload = blob ? blackboxReplyPayload(blob, s, n3) : null;
+    const payload = blob ? blackboxReplyPayload(blob, s, cfg) : null;
     const st = blackboxStatus(payload);
     if (st !== null && st !== 0xd7) {
       await sleep(CMD_PACE_MS);   // the exporter needs the same reap time as for the runner

@@ -139,7 +139,7 @@
       </button>
       {#if reinstall}<button class="ghost" onclick={() => { app.screen = "overview"; void goto(resolve("/app")); }} disabled={!!app.busy}>Cancel</button>{/if}
       <!-- not when installed (outside previews): a try would hide the installed mods until the next restart -->
-      {#if (!reinstall || preview) && app.can.ramInstall}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
+      {#if (!reinstall || preview) && app.backend.ram}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
     </div>
     {/if}
     <p class="small muted">{selected - hidden} of {mods.length} selected. The display and menu services come with every install.</p>

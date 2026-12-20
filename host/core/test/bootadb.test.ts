@@ -73,7 +73,7 @@ test("another tool's boot-adb.sh is neither run nor touched", async () => {
   assert.equal(readFileSync(c.file, "utf8"), SCRIPT);
   assert.equal(readFileSync(theirs, "utf8"), text);
   assert.ok(!c.ran.some((cmd) => cmd.includes("boot-adb")), c.ran.join("\n"));
-  assert.equal(firmware.platforms.zv300.n3_adb.adb_command, `sh ${BOOT_ADB_FILE}`);
+  assert.equal(firmware.platforms.zv300.blackbox.adb_command, `sh ${BOOT_ADB_FILE}`);
 });
 
 test("a missing script is written whole, each line once, though every command runs twice", async () => {

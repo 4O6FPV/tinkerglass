@@ -359,7 +359,7 @@
                 ? "End try and apply this plan"
                 : "Apply this plan"}
           </button>{/if}
-        {#if app.can.ramInstall}<button
+        {#if app.backend.ram}<button
           onclick={() => apply(true)}
           disabled={busy ||
             adding ||

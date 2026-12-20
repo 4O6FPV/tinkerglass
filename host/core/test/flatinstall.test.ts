@@ -41,13 +41,13 @@ async function fixture(version = "0.1.0") {
 }
 
 const SOCKET = "/data/tinkerglass/run/display/ui-sound.sock";   // the UI made it: the ADB shell may not remove it
-const STATE = "/data/local/tmp/tg", LOCK = `${STATE}/launch.lock`, CURRENT = "/data/tinkerglass/current", GPS = "/vendor/lib64/gps.default.so";
+const STATE = "/data/local/tmp/tg", LOCK = `${STATE}/launch.lock`, CURRENT = "/data/tinkerglass/current", STOCK = "/vendor/lib64/libstock.so";
 const CACHE = "/cache/upgrade_test", TAG = `${CACHE}/upgrade_info`, BLOCK = `${CACHE}/UP_INFO_BLK_UP_TEST_SAVED_CMD`;
 
 /** An N3 as files. `cutAfter`: the cable is pulled after that many changes to the files; `starts`:
  *  whether the launcher brings the installed version up healthy. */
 function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
-  const files = new Map<string, Entry>([[GPS, { data: enc("stock-gps"), mode: "0644" }]]);
+  const files = new Map<string, Entry>([[STOCK, { data: enc("stock-lib"), mode: "0644" }]]);
   const commands: string[] = [];
   let rw = false, changes = 0;
   const state = { cutAfter: Infinity, firmware: "build-1" };
@@ -162,13 +162,13 @@ test("an install writes the programs and boot files to /vendor and the rest to /
   const res = await install(g, "0.1.0", ["analog"], false, { step: (s: string) => steps.push(s) });
   assert.equal(res.ok, true, res.error);
   assert.deepEqual(steps, ["check", "prepare", "upload", "commit", "start", "finish"]);
-  assert.deepEqual(vendor(g), [GPS, "/vendor/tg_analog.so", "/vendor/tg_boot.rc", "/vendor/tg_boot.sh", "/vendor/tg_bootstrap.so",
+  assert.deepEqual(vendor(g), [STOCK, "/vendor/tg_analog.so", "/vendor/tg_boot.rc", "/vendor/tg_boot.sh", "/vendor/tg_bootstrap.so",
     "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
   assert.equal(g.dev.files.get("/vendor/tg_loader.so")!.mode, "0644");
   assert.equal(g.dev.files.get("/vendor/tg_tgd")!.mode, "0755");
   assert.equal(g.dev.files.get("/vendor/tg_bootstrap.so")!.mode, "0644");
   assert.equal(g.dev.files.get("/vendor/tg_boot.rc")!.mode, "0644");
-  assert.equal(new TextDecoder().decode(g.dev.files.get(GPS)!.data), "stock-gps");
+  assert.equal(new TextDecoder().decode(g.dev.files.get(STOCK)!.data), "stock-lib");
   assert.deepEqual([res.status?.version, res.status?.session.running, res.status?.armed], ["0.1.0", true, false]);
   assert.ok(g.dev.commands.some((c) => c.includes("/data/tinkerglass/run") && c.includes("/data/tinkerglass/config")));
   assert.equal(g.dev.commands.filter((c) => /^mount -o/.test(c)).at(-1), "mount -o remount,ro /vendor");
@@ -183,14 +183,14 @@ test("start at power-on plants the /cache trigger, survives an update, and leave
   assert.equal((await N3.status(g.dev))?.boot_trigger, true);
   assert.equal(new TextDecoder().decode(g.dev.files.get(BLOCK)!.data), bootTriggerPayload(FW.flat!));
   assert.match(new TextDecoder().decode(g.dev.files.get(TAG)!.data), /^upgrade_tag:client_saved_cmd_size\nvalue:0x[0-9a-f]+\n$/);
-  assert.equal(new TextDecoder().decode(g.dev.files.get(GPS)!.data), "stock-gps");
+  assert.equal(new TextDecoder().decode(g.dev.files.get(STOCK)!.data), "stock-lib");
   const res = await install(g, "0.2.0", [], true);
   assert.deepEqual([res.ok, res.status?.version, res.status?.armed, res.status?.boot_trigger], [true, "0.2.0", true, true]);
   await N3.setBootStart(g.dev, false, { log: () => {}, service: g.service });
   const st = await N3.status(g.dev);
   assert.deepEqual([st?.armed, st?.boot_trigger], [false, false], "off removes the trigger");
   assert.ok(!g.dev.files.has(BLOCK));
-  assert.equal(new TextDecoder().decode(g.dev.files.get(GPS)!.data), "stock-gps");
+  assert.equal(new TextDecoder().decode(g.dev.files.get(STOCK)!.data), "stock-lib");
 });
 
 test("an install remembers its firmware; on another one start at power-on can't be turned on", async () => {
@@ -231,7 +231,7 @@ test("an update removes what dropped mods and cut-off pushes left, only ours, an
   const logs: string[] = [];
   const res = await install(g, "0.1.0", [], false, { log: (s: string) => logs.push(s) });
   assert.equal(res.ok, true);
-  assert.deepEqual(vendor(g), [GPS, "/vendor/tg_boot.rc", "/vendor/tg_boot.sh", "/vendor/tg_bootstrap.so",
+  assert.deepEqual(vendor(g), [STOCK, "/vendor/tg_boot.rc", "/vendor/tg_boot.sh", "/vendor/tg_bootstrap.so",
     "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd", "/vendor/tgx_not_ours"]);
   assert.ok(!g.dev.files.has(`${CURRENT}/mods/analog/old.jpg`));
   assert.ok(g.dev.files.has("/data/tinkerglass/config/analog.conf"), "settings stay");
@@ -254,7 +254,7 @@ test("a first install that does not start leaves the stock UI and start at power
   const g = goggles({ starts: () => false });
   const res = await install(g, "0.1.0", [], true);
   assert.deepEqual([res.ok, res.rolledBack, res.status?.session.running, res.status?.armed, res.status?.boot_trigger], [false, false, false, false, false]);
-  assert.equal(new TextDecoder().decode(g.dev.files.get(GPS)!.data), "stock-gps");
+  assert.equal(new TextDecoder().decode(g.dev.files.get(STOCK)!.data), "stock-lib");
 });
 
 test("a cable pulled at any point of an update never leaves a mix that counts as installed", async () => {
@@ -264,7 +264,7 @@ test("a cable pulled at any point of an update never leaves a mix that counts as
   await install(probe, "0.2.0", []);
   const last = probe.changes(), now = probe.programs();
   assert.ok(last - first > 10);
-  const complete = (g: Fake, version: Map<string, string>) => [...version].every(([f, data]) => f === GPS || g.programs().get(f) === data);
+  const complete = (g: Fake, version: Map<string, string>) => [...version].every(([f, data]) => f === STOCK || g.programs().get(f) === data);
   for (let cut = first; cut < last; cut++) {
     const g = goggles();
     await install(g, "0.1.0", ["analog"]);
@@ -309,8 +309,8 @@ test("uninstall disarms the trigger first, removes all of ours, and keeps DJI's 
   const order: string[] = [];
   const service = async () => ({ run: async (cmd: string) => { order.push(cmd); await g.svc(cmd); }, close: async () => {} });
   assert.deepEqual(await N3.uninstall(g.dev, false, { log: () => {}, service }), { left: null });
-  assert.deepEqual(vendor(g), [GPS]);
-  assert.equal(new TextDecoder().decode(g.dev.files.get(GPS)!.data), "stock-gps");
+  assert.deepEqual(vendor(g), [STOCK]);
+  assert.equal(new TextDecoder().decode(g.dev.files.get(STOCK)!.data), "stock-lib");
   assert.ok(order.findIndex((c) => c.includes("tg_boot.sh disarm")) < order.findIndex((c) => c.includes("rm -f '/vendor")));
   assert.ok(!g.dev.files.has(BLOCK), "the next boot does not load the boot rc");
   assert.equal(await N3.status(g.dev), null, "nothing counts as installed");

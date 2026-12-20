@@ -10,7 +10,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartChecking, failedStarts, bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { backendOf, installedModsOf, logOf, statusOf, type ServiceChannel } from "../../core/src/backend.ts";
+import { backendOf, installedModsOf, logOf, partOf, statusOf, type ServiceChannel } from "../../core/src/backend.ts";
 import { BOOT_MODES, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
@@ -382,22 +382,23 @@ register("logs", {
 /** The USB mode for a command that starts or keeps a session (the same code the web app runs):
  * a session on goggles in DJI's USB mode switches them first. */
 async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
-  return backendOf(dev.firmware).maybeEnterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
+  const { usbMode } = backendOf(dev.firmware);
+  return usbMode ? usbMode.enterIfWanted(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) }) : dev;
 }
 
 /** Opens the goggles' dji_services channel over USB, for the backends that write through it. */
 const serviceChannel = (a: Args, out: Out, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
-  if (!fw.n3Adb) throw new Error(`${fw.platform} has no n3_adb service channel configured`);
+  if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
   let usbMod: UsbModule;
   try { usbMod = (await import("usb")) as unknown as UsbModule; }
   catch { throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)"); }
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
-  const { makeBlackboxServiceRunner } = await import("../../core/src/n3service.ts");
+  const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
   const usb = new usbMod.WebUSB({ allowAllDevices: true });
   const d = pickGoggles(await usb.getDevices(), serial(a) ?? process.env.ANDROID_SERIAL);
   if (!d) throw new Error("the dji_services channel needs the goggles on USB");
   const h = await openBlackboxLink(usb, { pick: async () => d, log: progress(a, out) });
-  return { run: makeBlackboxServiceRunner(fw.n3Adb, h.link), close: h.close };
+  return { run: makeBlackboxServiceRunner(fw.blackbox, h.link), close: h.close };
 };
 
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
@@ -521,8 +522,7 @@ register(`${DEV}push`, {
       throw new Error("--undo cannot be combined with --preview or --confirm");
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connectDevice(serial(a));
-    requirePermissive(dev);   // unmounts the temporary install
-    const r = await tgdOk(dev, "leave-ram");
+    const r = await partOf(dev, "ram", "a temporary install").end(dev);
     out(r.ram ? "temporary install ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
       : "no temporary install was running", r);
     return 0;
@@ -542,7 +542,7 @@ register("uninstall", {
 });
 
 /** What boot start does by itself, for safety (the web app shows the same note, host/core). */
-const armedNote = (fw: FirmwareInfo) => `armed. ${bootStartText("with ./tg boot on", backendOf(fw).bootRules)}\n./tg status shows the last boot.`;
+const armedNote = (fw: FirmwareInfo) => `armed. ${bootStartText("with ./tg boot on", backendOf(fw).bootRules ?? "launcher")}\n./tg status shows the last boot.`;
 
 register("stop", {
   summary: "stop the mods; the stock UI comes back",
@@ -560,7 +560,7 @@ register("reboot", {
   usage: "tg reboot",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    const r = await backendOf(dev.firmware).power(dev, "reboot");
+    const r = await partOf(dev, "power", "a reboot")(dev, "reboot");
     out(r.ok ? "the goggles are rebooting" : `failed: ${r.error}`, r);
     return r.ok ? 0 : 1;
   },
@@ -571,7 +571,7 @@ register("shutdown", {
   usage: "tg shutdown",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    const r = await backendOf(dev.firmware).power(dev, "off");
+    const r = await partOf(dev, "power", "switching off")(dev, "off");
     out(r.ok ? "the goggles are switching off" : `failed: ${r.error}`, r);
     return r.ok ? 0 : 1;
   },
@@ -582,8 +582,7 @@ register("rollback", {
   usage: "tg rollback",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    requirePermissive(dev);   // remounts /vendor
-    const r = await tgdOk(dev, "rollback");
+    const r = await partOf(dev, "rollback", "tg rollback")(dev);
     out(`rolled back to ${r.current}; removed ${r.removed}; running mods are unchanged`, r);
     return 0;
   },
@@ -595,15 +594,15 @@ register(`${DEV}usb`, {
   run: async (a, out) => {
     const arg = a.pos[0];
     if (arg && !["on", "off", "switch"].includes(arg)) throw new Error("usage: tg dev usb [on|off|switch]");
-    const dev = await connectDevice(serial(a));
+    const dev = await connectDevice(serial(a)), usbMode = partOf(dev, "usbMode", "the tinkerglass USB mode");
     if (arg === "switch") {
       // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
-      const d = await backendOf(dev.firmware).enterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
-      const u = await tgdOk(d, "usb");
+      const d = await usbMode.enter(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
+      const u = await usbMode.setting(d);
       out(u.active ? `in the tinkerglass USB mode (sys.usb.config ${u.config})` : "not switched (see above)", u);
       return u.active ? 0 : 1;
     }
-    const r = await tgdOk(dev, arg ? `usb ${arg}` : "usb");
+    const r = await usbMode.setting(dev, arg ? arg === "on" : undefined);
     out(`USB mode ${r.enabled ? "on" : "off"} at boot start (${r.active ? "active now" : "not active now"}; sys.usb.config ${r.config})`, r);
     return 0;
   },
@@ -618,7 +617,9 @@ register("boot", {
     const dev = await connectDevice(serial(a));
     const s = await statusOf(dev).catch(() => null);
     if (mode === "on" && s?.ram) throw new Error("a temporary install is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
-    const r = await backendOf(dev.firmware).setBootMode(dev, mode, { log: progress(a, out), service: serviceChannel(a, out, deviceFirmware(dev)) });
+    const backend = backendOf(dev.firmware), o = { log: progress(a, out), service: serviceChannel(a, out, deviceFirmware(dev)) };
+    const r = mode === "never" || backend.killSwitch ? await partOf(dev, "killSwitch", "tg boot never").setBootMode(dev, mode, o)
+      : await backend.setBootStart(dev, mode === "on", o);
     if (mode === "on") await usbIfWanted(dev, a, out);
     out(mode === "on" ? armedNote(deviceFirmware(dev))
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"

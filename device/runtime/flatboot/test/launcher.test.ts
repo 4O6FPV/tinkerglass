@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { n3BootScript } from "../../../../host/cli/src/build.ts";
+import { flatBootScript } from "../../../../host/cli/src/build.ts";
 import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
 import { bootTriggerPayload, flatTriggerPresent } from "../../../../host/core/src/flatsession.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
@@ -14,12 +14,12 @@ import { linuxC } from "../../../../host/testing.ts";
 
 const { test, after } = linuxC;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const TMP = tmpDir("n3boot-");
+const TMP = tmpDir("flatboot-");
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-const SCRIPT = n3BootScript(ROOT);
-const HEALTH_S = 2;
 const FW = firmwareInfo("01.00.0900", "zv300");
+const SCRIPT = flatBootScript(ROOT, FW.flat!);
+const HEALTH_S = 2;
 const PAYLOAD = bootTriggerPayload(FW.flat!);
 
 /** `ui`: what the modded UI does: report healthy and stay, stay without a report, or end at once. */

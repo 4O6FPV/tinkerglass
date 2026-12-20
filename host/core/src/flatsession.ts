@@ -145,7 +145,7 @@ const readFile = async (dev: Device, path: string): Promise<string | null> => {
 };
 const read = (dev: Device, name: string) => readFile(dev, `${FLAT_STATE_DIR}/${name}`);
 
-/** The launcher's switches (device/runtime/n3boot/tg_boot.sh): BOOT, start at power-on is on;
+/** The launcher's switches (device/runtime/flatboot/tg_boot.sh): BOOT, start at power-on is on;
  *  DISABLED, the kill switch, no start at all. */
 async function setSwitch(dev: Device, name: "BOOT" | "DISABLED", on: boolean): Promise<void> {
   const path = shq(`${FLAT_STATE_DIR}/${name}`);

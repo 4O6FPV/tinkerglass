@@ -35,7 +35,7 @@
       "latest": "01.00.0900",
       "install": "vendor_flat",
       "session": "vendor_hook",
-      "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current; session vendor_hook = boot-time /vendor launcher instead of tgd start. Boot start uses the same /cache/upgrade_test saved-command trigger as the Goggles 3 to load /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which runs /vendor/tg_boot.sh. No stock library is patched. See docs/t1-enforcing.md.",
+      "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current; session vendor_hook = boot-time /vendor launcher instead of tgd start. Boot start uses the same /cache/upgrade_test saved-command trigger as the Goggles 3 to load /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which runs /vendor/tg_boot.sh. No stock library is patched. See docs/architecture.md, 'Two layouts, two backends'.",
       "install_flat": {
         "vendor_prefix": "/vendor/tg_",
         "loader": "/vendor/tg_loader.so",
@@ -50,8 +50,8 @@
       "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. ADB is enabled through the dji_blackbox command below instead.",
       "adb_cmd_id": null,
       "scan_cmd_ids": [],
-      "$comment_n3_adb": "Goggles N3 (zv300, fw 01.00.0900): no WMS ADB command; dji_blackbox (0x5d) 19/31 runs \"busybox df | grep <string>\" via system() as uid 0 in dji_services. Only sender 0x0a is answered (0x2a times out). Reply payload: 0x00 ok, 0xe8 grep miss (shell ran), 0xd7 busy, 0xe0 no handler.",
-      "n3_adb": {
+      "$comment_blackbox": "Goggles N3 (zv300, fw 01.00.0900): no WMS ADB command; dji_blackbox (0x5d) 19/31 runs \"busybox df | grep <string>\" via system() as uid 0 in dji_services. Only sender 0x0a is answered (0x2a times out). Reply payload: 0x00 ok, 0xe8 grep miss (shell ran), 0xd7 busy, 0xe0 no handler.",
+      "blackbox": {
         "sender": 10,
         "target": 93,
         "cmd_set": 25,

@@ -1,6 +1,6 @@
 // Boot start as people see it: what it does, when it turns itself off, and its state, in
 // one place for `tg boot`/`tg status` and the web app. The behaviour is tgd's (session.c, boot.c;
-// docs/safety.md) or, on the Goggles N3, the launcher's (n3boot/tg_boot.sh); the numbers come
+// docs/safety.md) or, on the Goggles N3, the launcher's (flatboot/tg_boot.sh); the numbers come
 // from the contract.
 import { device } from "./contract.ts";
 import type { TgdStatus } from "./tgd.ts";

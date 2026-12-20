@@ -1,7 +1,7 @@
 // The backend of the Goggles N3 (see backend.ts): SELinux stays enforcing there, so files go flat
 // into /vendor through dji_services, the rest to /data/tinkerglass/current, and a launcher starts
 // the mods. tgd is used for the mods' settings only, so that they keep their one writer.
-import type { Backend, BootOpts, HostOpts } from "./backend.ts";
+import type { Backend, BootOpts, HostOpts, KillSwitchPart } from "./backend.ts";
 import { device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { shq, shOk, type Device } from "./device.ts";
 import { flatBinName } from "./flat.ts";
@@ -67,7 +67,7 @@ const start: Backend["start"] = async (dev, o) => {
   return { ok: st.running, status: null };
 };
 
-const setSafeMode: Backend["setSafeMode"] = async (dev, on) => {
+const setKillSwitch: KillSwitchPart["set"] = async (dev, on) => {
   requireInstallable(dev);
   await setFlatKillSwitch(dev, on);
   if (on) await stopFlatSession(dev);
@@ -75,9 +75,6 @@ const setSafeMode: Backend["setSafeMode"] = async (dev, on) => {
 };
 
 export const flatBackend: Backend = {
-  can: { ramInstall: false, usbMode: false },
-  bootRules: "launcher",
-
   status: (dev) => flatTgdStatus(dev, layout(dev).fw),
   installedMods: (dev) => readInstalledModsFrom(() => flatBackend.status(dev),
     (path, limit) => shOk(dev, `head -c ${limit + 1} ${shq(path)}`), layout(dev).cfg),
@@ -155,27 +152,23 @@ export const flatBackend: Backend = {
   start,
   reload: start,
   stop: async (dev, log) => ({ ok: true, stopped: await stopFlatSession(dev, { log }) }),
-  // the launcher is the session: it holds the session lock and answers power.req (tg_boot.sh)
-  power: (dev, action) => flatTgd(dev, `power ${action}`),
-
-  async enterUsbMode(dev, o) {
-    o.log("tinkerglass USB mode is not available on the flat /vendor backend; keeping ADB");
-    return dev;
-  },
-  maybeEnterUsbMode: async (dev) => dev,
-
   setBootStart: bootStart,
-  async setBootMode(dev, mode, o) {
-    if (mode === "never") return setSafeMode(dev, true);
-    const r = await bootStart(dev, mode === "on", o);
-    await setFlatKillSwitch(dev, false);   // last: nothing starts while the rest is not settled
-    return r;
-  },
-  setSafeMode,
 
   getConfig: async (dev, mod) => (await config(dev, `get ${shq(mod)}`)).config as Record<string, string>,
   async setConfig(dev, mod, values) {
     const r = await config(dev, `set ${shq(mod)} ${Object.entries(values).map(([k, v]) => shq(`${k}=${v}`)).join(" ")}`);
     return { config: r.config as Record<string, string>, reload: !!r.reload };
   },
+
+  killSwitch: {
+    set: setKillSwitch,
+    async setBootMode(dev, mode, o) {
+      if (mode === "never") return setKillSwitch(dev, true);
+      const r = await bootStart(dev, mode === "on", o);
+      await setFlatKillSwitch(dev, false);   // last: nothing starts while the rest is not settled
+      return r;
+    },
+  },
+  // the launcher is the session: it holds the session lock and answers power.req (tg_boot.sh)
+  power: (dev, action) => flatTgd(dev, `power ${action}`),
 };

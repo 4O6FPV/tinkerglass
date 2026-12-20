@@ -470,7 +470,7 @@ static int cmd_power(const char *what) {
 }
 
 /* tgd power-now reboot|off: the session's own step, for a session that is not tgd's: the N3's
- * launcher (device/runtime/n3boot/tg_boot.sh) reads power.req and runs this in its domain, where
+ * launcher (device/runtime/flatboot/tg_boot.sh) reads power.req and runs this in its domain, where
  * init takes sys.powerctl. Hosts and mods use `power`. */
 static int cmd_power_now(const char *what) {
     if (!what || (strcmp(what, "reboot") && strcmp(what, "off"))) return tgd_fail("usage: tgd power-now reboot|off");

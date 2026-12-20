@@ -1,6 +1,6 @@
 // Flat /vendor install plan for firmware whose selinux policy stays enforcing (Goggles N3, zv300):
 // preload libraries and the boot files (rc, starter, launcher) live as flat files in /vendor (no new
-// dirs), everything else under /data/tinkerglass/current. Pure (no device access). See docs/t1-enforcing.md.
+// dirs), everything else under /data/tinkerglass/current. Pure (no device access). See docs/architecture.md, "Two layouts, two backends".
 import { sha256Hex } from "./bundle.ts";
 import { device, type FlatInstallConfig, type FirmwareInfo } from "./contract.ts";
 import type { Plan } from "./plan.ts";

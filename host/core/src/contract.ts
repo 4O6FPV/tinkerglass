@@ -33,7 +33,7 @@ interface PlatformFirmware {
   selinux_state?: string[];
   adb_cmd_id: number | null;
   scan_cmd_ids?: number[];
-  n3_adb?: {
+  blackbox?: {
     sender: number;
     target: number;
     cmd_set: number;
@@ -50,7 +50,7 @@ interface PlatformFirmware {
 }
 
 /** A platform's dji_blackbox ADB command (Goggles N3: no WMS ADB command). */
-export type N3Adb = NonNullable<PlatformFirmware["n3_adb"]>;
+export type BlackboxConfig = NonNullable<PlatformFirmware["blackbox"]>;
 
 const platforms = firmware.platforms as Record<string, PlatformFirmware>;
 
@@ -94,7 +94,7 @@ export interface FirmwareInfo {
   adbCmdId: number | null;
   scanCmdIds: number[];
   /** dji_blackbox ADB command config when the platform has one (zv300), else null */
-  n3Adb: N3Adb | null;
+  blackbox: BlackboxConfig | null;
   selinuxState: string[];
   selinuxEnforceOffset: number;
   /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902); "vendor_flat" = enforcing N3 flat /vendor files + boot launcher */
@@ -117,7 +117,7 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     latest: p?.latest ?? null,
     adbCmdId: p?.adb_cmd_id ?? null,
     scanCmdIds: p?.scan_cmd_ids ?? [],
-    n3Adb: p?.n3_adb ?? null,
+    blackbox: p?.blackbox ?? null,
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
     installLayout: p?.install === "vendor_flat" ? "vendor_flat" : "versioned",
@@ -170,6 +170,6 @@ export function firmwareFromIncremental(incremental: string, platform: string = 
 }
 
 /** The dji_blackbox ADB command config of a platform, or null when it has none. */
-export function n3AdbConfig(platform: string): N3Adb | null {
-  return platforms[platform]?.n3_adb ?? null;
+export function blackboxConfig(platform: string): BlackboxConfig | null {
+  return platforms[platform]?.blackbox ?? null;
 }
