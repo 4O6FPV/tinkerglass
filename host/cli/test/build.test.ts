@@ -71,6 +71,8 @@ test("a build is <version>-dev-<commit> unless TG_VERSION_SUFFIX says otherwise"
 
 test("builds of one tree at once (tg status in two terminals), also for other goggles, each finish with a whole bundle", { skip: !findNdk() && "no Android NDK", timeout: 300_000 }, async () => {
   const out = mkdtempSync(join(tmpdir(), "tg-build-"));
+  // build() sets TG_PLATFORM while it runs: overlapping builds for different goggles can leave another's
+  const platformBefore = process.env.TG_PLATFORM;
   try {
     const root = join(import.meta.dirname, "../../..");
     const headers = () => [join(root, "device/sdk/tg_contract.h"), join(root, "mods/background/gen/tg_background_contract.h")].map((f) => readFileSync(f, "utf8"));
@@ -91,6 +93,7 @@ test("builds of one tree at once (tg status in two terminals), also for other go
     assert.deepEqual(readdirSync(out).filter((f) => f.startsWith("build-")), [], "no staging folder left");
     assert.ok(existsSync(join(out, "build", "keep")), "--out's own build/ is kept");
   } finally {
+    if (platformBefore === undefined) delete process.env.TG_PLATFORM; else process.env.TG_PLATFORM = platformBefore;
     rmSync(out, { recursive: true, force: true });
   }
 });
@@ -112,12 +115,12 @@ test("a radio image built for other goggles gets their contract values, also thr
       'const unsigned probe __attribute__((used, section(".text.probe"))) = TG_PROBE_VALUE;\n');
     writeFileSync(join(mod, "img/probe.ld"), "SECTIONS { .text : { *(.text*) } }\n");
     genMod(mod, "imgtest", false, device.platform);   // the tree's copy is the Goggles 3's, as committed
-    for (const [platform, want] of [["zv300", 2222], [undefined, 1111]] as const) {
+    for (const [platform, want] of [["zv300", 2222], [device.platform, 1111]] as const) {
       const r = await build(root, { out, externalMod: mod, platform });
       const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
       const probe = [...bundle.files].find(([path]) => path.endsWith("/assets/probe.bin"))?.[1];
       assert.ok(probe, "the image is in the bundle");
-      assert.equal(new DataView(probe.buffer, probe.byteOffset).getUint32(0, true), want, `${platform ?? "default"} value`);
+      assert.equal(new DataView(probe.buffer, probe.byteOffset).getUint32(0, true), want, `${platform} value`);
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
