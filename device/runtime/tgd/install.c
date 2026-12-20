@@ -708,6 +708,13 @@ int cmd_uninstall(int purge) {
         tgc_path(p, sizeof p, gone[i]);
         tgc_rm_rf(p);
     }
+    /* what 0.4.0 and earlier kept in the data root, now in the temp folder */
+    static const char *const old[] = { "stage", "uploads" };
+    for (size_t i = 0; i < sizeof old / sizeof old[0]; i++) {
+        char p[TGC_PATH_MAX];
+        tgc_join(p, sizeof p, TG_PATH_DATA_ROOT, old[i]);
+        tgc_rm_rf(p);
+    }
     if (purge) {
         char p[TGC_PATH_MAX];
         tgc_path(p, sizeof p, TG_PATH_DATA_ROOT);
