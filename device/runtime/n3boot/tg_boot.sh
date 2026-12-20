@@ -334,8 +334,9 @@ record_crash() {
     log "$line"
 }
 # The session lock, held until the loop ends; dji_glasses was started before it, so it does not keep
-# it open. Without flock the power and stop requests of the mods are not taken (logged).
-if command -v flock >/dev/null 2>&1 && [ -w $RUN ] && exec 9> $RUN/session.lock && flock -x -n 9; then :
+# it open. The goggles' shell (mksh) keeps what exec opened from its commands: flock gets a copy, and
+# the lock stays with ours. Without flock the power and stop requests of the mods are not taken (logged).
+if command -v flock >/dev/null 2>&1 && [ -w $RUN ] && exec 9> $RUN/session.lock && flock -x -n 8 8>&9; then :
 else log "no session lock (flock): reboot and switch-off from the mods are not available"; fi
 # reboot|off from $RUN/power.req, "" when there is none or it is not valid; the file goes either way
 power_request() {

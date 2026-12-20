@@ -40,6 +40,8 @@ function goggles(name: string, ui: "healthy" | "silent" | "crash" | "init" | "no
   put(join(bin, "pkill"), `#!/bin/sh\nrm -f ${stock}\n`);
   // tgd power-now: written down, refused while ${root}/refuse exists
   put(join(bin, "tgd"), `#!/bin/sh\necho "$*" >> ${root}/power\n[ ! -e ${root}/refuse ] || exit 1\necho '{"ok":true}'\n`);
+  // mksh on the goggles does not pass a descriptor opened with exec on to a command
+  put(join(bin, "flock"), `#!/bin/sh\nexec 9>&-\nPATH=\${PATH#*:} exec flock "$@"\n`);
   put(join(bin, "setprop"), `#!/bin/sh\necho "$1 $2" >> ${root}/props\n[ "$2" = 1 ] && touch ${stock}\nexit 0\n`);
   put(join(bin, "ui"), `#!/bin/sh\necho run >> ${root}/starts\n` + {
     healthy: `echo "pid=$$ loaded=1 expected=1 frames=3 t=1" > ${data}/run/health\nexec sleep 30\n`,
