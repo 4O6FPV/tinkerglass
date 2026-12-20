@@ -20,11 +20,15 @@
     updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
     updates.busy = () => !!app.busy;
     void updates.start();
-    // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed:
-    // the browser's own "leave site?" box
-    const guard = (e: BeforeUnloadEvent) => { if (app.busy) e.preventDefault(); };
+    return stopTheme;
+  });
+  // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed: the
+  // browser's own "leave site?" box. Attached only while busy, a handler costs the page its bfcache.
+  $effect(() => {
+    if (!app.busy) return;
+    const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };   // returnValue: older browsers
     addEventListener("beforeunload", guard);
-    return () => { stopTheme(); removeEventListener("beforeunload", guard); };
+    return () => removeEventListener("beforeunload", guard);
   });
   // phones: the firmware warning stays on screen, its explanation opens on a tap
   let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);

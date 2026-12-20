@@ -327,13 +327,13 @@ class App {
    *  end up in `error`. Nested calls keep the outer label; `busy` clears when the last of
    *  several overlapping operations ends. */
   private active = 0;
-  private async guard(label: string, fn: () => Promise<void>) {
+  private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
     const outer = this.busy;
     if (!outer) { this.error = null; this.claimError = null; this.noneChosen = false; }
     this.busy = label;
     this.active++;
     // shared locks coexist: overlapping and nested calls each hold their own
-    try { await holdBusyLock(fn); } catch (e) {
+    try { await holdBusyLock(fn); return true; } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (e instanceof NoDeviceChosenError) { this.noneChosen = true; this.log(msg); return; }
       // disconnect() answered the device question: the refusal is the user's own, not an error
@@ -341,6 +341,7 @@ class App {
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
       else this.error = msg;   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
+      return false;
     } finally {
       this.busy = --this.active ? (outer ?? label) : null;
       // a link that could not be opened while an operation ran is tried again now; one that went
@@ -1218,12 +1219,12 @@ class App {
     if (!r.reload || !this.status?.session.running) return;
     if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
-  }).then(() => { if (!this.error) this.flashSaved(mod); });
+  }).then((ok) => { if (ok) this.flashSaved(mod); });
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
   setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {
     await this.g!.writeFile(dataPath(mod, file), data);
-  }).then(() => { if (!this.error) this.flashSaved(mod); });
+  }).then((ok) => { if (ok) this.flashSaved(mod); });
 
   /** Say "Saved" in the mod card's pill for a moment. The card swaps the text in place, so no
    *  layout changes; there is no "saving…" line that appears and moves the page. */
@@ -1264,7 +1265,7 @@ class App {
    *  boot start off (it does not arm). Turning it on waits for the check. */
   private bootOffRequested = false;
 
-  bootStart = (on: boolean): Promise<void> => {
+  bootStart = (on: boolean): Promise<unknown> => {
     if (!on && this.finalCheck && this.busy) {
       this.bootOffRequested = true;
       if (this.status) this.status = { ...this.status, armed: false };
