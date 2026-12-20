@@ -13,9 +13,11 @@ export function buildHostTgd(repo: string, out: string, platform?: string): void
   gen(repo, false);   // the contract header, as ./tg dev build writes it
   const header = platform ? [`${out}.contract.h`] : [];
   for (const h of header) writeFileSync(h, genHeader(platform));
+  const control = join(repo, "device/core/link/gen"), pb = join(repo, "device/lib/nanopb");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", ...header.flatMap((h) => ["-include", h]), "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
+    "-I", control, "-I", pb,
     "-o", out, ...tgdSources(repo, !!platform && !!firmwareInfo(null, platform).flat),
     join(repo, "device/runtime/common/tgc.c"),
   ], { stdio: "inherit" });
@@ -34,16 +36,25 @@ export function buildHostHub(repo: string, out: string): void {
   ], { stdio: "inherit" });
 }
 
+/** core.link's own sources (its mod.json lists the same) */
+const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c"];
+
+/** tgd's sources that core.link links in for the status (its mod.json lists the same) */
+const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb", "selinux"];
+
 /** The link (core.link) for the host: paths under $TG_ROOT; its endpoints are files (fifos in the
- *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. */
-export function buildHostLink(repo: string, out: string): void {
+ *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. `platform` as for buildHostTgd. */
+export function buildHostLink(repo: string, out: string, platform?: string): void {
   gen(repo, false);
+  const header = platform ? [`${out}.contract.h`] : [];
+  for (const h of header) writeFileSync(h, genHeader(platform));
   const link = join(repo, "device/core/link"), pb = join(repo, "device/lib/nanopb");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-    "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
-    "-I", join(link, "gen"), "-I", pb,
-    "-o", out, join(link, "link.c"), join(link, "gen/tinkerglass-control.pb.c"), join(repo, "device/runtime/common/tgc.c"),
+    "-Wno-format-truncation", "-std=gnu11", ...header.flatMap((h) => ["-include", h]), "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
+    "-I", join(link, "gen"), "-I", pb, "-I", join(repo, "device/runtime/tgd"),
+    "-o", out, ...LINK_SRC.map((f) => join(link, f)), join(link, "gen/tinkerglass-control.pb.c"), join(repo, "device/runtime/common/tgc.c"),
+    ...LINK_TGD_SRC.map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
     ...["pb_common", "pb_encode", "pb_decode"].map((f) => join(pb, `${f}.c`)), "-lpthread",
   ], { stdio: "inherit" });
 }

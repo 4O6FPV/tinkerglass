@@ -53,16 +53,19 @@ export function availableUpdates(mod: InstalledMod, choices: KnownMod[]): KnownM
   return updates.filter((choice) => choice.version === updates[0].version);
 }
 
-/** Installed without a release source (an install from before the marketplace): it must be migrated or removed. */
-export const isLegacyMod = (mod: InstalledMod): boolean => !mod.release && !mod.local;
+/** Installed without a release (legacy, or incompatible with this tinkerglass): replaced by a marketplace release, or removed. */
+export const needsReplacement = (mod: InstalledMod): boolean => !mod.release && !mod.local;
+
+/** Installed without a release source (an install from before the marketplace). */
+export const isLegacyMod = (mod: InstalledMod): boolean => needsReplacement(mod) && !mod.incompatible;
 
 export function marketplaceSelection(
   mod: KnownMod, selected: boolean, installed: InstalledMod[], requests: KnownMod[], removed: string[],
 ): { requests: KnownMod[]; removed: string[] } {
   const previous = installed.find((item) => item.id === mod.id);
   const next = requests.filter((item) => item.id !== mod.id);
-  // unselecting a mod that is installed from this source, locally, or as a legacy mod removes it
-  if (selected) return { requests: next, removed: previous && (isLegacyMod(previous) || !!previous.local || previous.release?.identity.source === mod.source.url)
+  // unselecting a mod that is installed from this source, locally, or without a release removes it
+  if (selected) return { requests: next, removed: previous && (needsReplacement(previous) || !!previous.local || previous.release?.identity.source === mod.source.url)
     ? [...new Set([...removed, mod.id])] : removed };
   return {
     requests: isInstalledRelease(mod, installed) ? next : [...next, mod],

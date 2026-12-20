@@ -221,13 +221,14 @@ Build and pack a standalone panel with:
 
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
-`restart()`, `requestRestart()`, `launch(menuIndex, args)` and `video.open/send/recv/close`. All operations are
+`restart()`, `requestRestart()`, `launch(menuIndex, args)` (answers the started app's `pid`) and
+`stream.open({ pid })/send/recv/close`. All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
 Builds flatten source asset globs, so use `assets/<basename>` for installed assets;
 `restart()` and `requestRestart()` ask the host to confirm before reloading the goggles' UI;
 `requestRestart()` returns `false` if cancelled. Configuration keys,
 data slots and menu entries are limited to the mod's manifest;
-data and video payloads have size limits. Video is exclusive to one panel. Close
+data and stream payloads have size limits; a panel has one stream at a time, to its own mod. Close
 the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
 Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform RAM
 limit. This exposes device files to panel code without confirmation; install panels you trust.
@@ -340,8 +341,11 @@ those tokens can read. Keep a token-enabled proxy on a trusted network; do not e
 private releases must remain private. See [proxy configuration](mod-proxy.md#configuration).
 
 `./tg mod installed` reads the current installed set and shows each mod's release source and
-digest, or marks it as legacy when no release metadata was indexed. Invalid or unreadable
-metadata is an error, not a legacy classification.
+digest, or marks it as legacy when no release metadata was indexed. Metadata that is intact but
+that this tinkerglass's schema rejects (a mod built for another version) marks the mod
+*incompatible*: no plan keeps it, a plan that brings the same mod ID replaces it (`--updates` from the
+repository it came from), and any other plan removes it and says so. Metadata that does not match the
+index (hash, size, files) or is not JSON stays an error.
 
 Preview a complete marketplace selection without changing the goggles:
 
@@ -427,7 +431,7 @@ Errors fail the check; warnings fail only with `--strict`:
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
 | `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
-| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config`, `TG_USB_*` or the SDK `usbvideo` library (tinkerglass USB mode is unavailable on N3) |
+| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3) |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
 | `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
@@ -510,6 +514,8 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `unit` such as `"%"`).
 - A mod has at most 32 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
+- The whole `mod.json` is at most 12 KiB as compact JSON (`limits.mod_manifest_max`): the install
+  keeps it on the goggles and clients get it whole in one control-link answer (`get_manifest`).
 - `string` settings are text fields in the app; the goggles have no keyboard, so the mod's page lists them
   read-only under "Set in the web app", at the foot of the page (a `secret` one only as set, not set or the default); with
   `"secret": true` (a password) the app's field is a password field and `tg config` hides the
@@ -546,9 +552,12 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
   card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
-- Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
-  interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
-  `use` is for programs (`build.bins`); a preload cannot have it.
+- Other SDK library for `use`: `nanopb` (protobuf runtime). `use` is for programs
+  (`build.bins`); a preload cannot have it.
+- A byte stream to a host client: `device/sdk/tg_stream.h`. The mod listens with
+  `tg_stream_listen("<id>")` (on `run/<id>/stream.sock`) and takes each stream with
+  `tg_stream_accept()`; a client opens it with `StreamOpen` on its connection (a panel with
+  `stream.open({ pid })`, the pid `launch()` answered, so only that instance answers). Read what arrives without delay: a mod that stops reading loses the stream.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
 - The More menu (on the Goggles N3, which has none, the main menu) shows only the core entries (tinkerglass, and entries a preload adds with the
   menu service). The console's Mods list has one row per mod with a page, in name order; a row only opens the page (a mod's

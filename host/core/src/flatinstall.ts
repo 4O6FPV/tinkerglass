@@ -3,15 +3,15 @@
 //   and nothing counts as installed: an install cut short never runs a mix of two versions.
 // - what is replaced is read before (readFlatSnapshot) and written back when the new version fails.
 // - files that belong to neither are removed only once the new version runs (sweepFlat).
-// Data files are written as su, /vendor through dji_services (vendorpush.ts).
+// Data files are written as su, /vendor through dji_services (vendorpush.ts). The caller stops the
+// session first: files in use must not be replaced.
 import { sha256Hex, type Bundle } from "./bundle.ts";
-import { BUILD_ID_SH, device, devPath, tgdPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
-import { retrying, shOk, shq, type Device } from "./device.ts";
+import { BUILD_ID_SH, device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
+import { pushFile, shOk, shq, type Device } from "./device.ts";
 import { FLAT_INDEX, flatIndexFiles, makeFlatPlan, type FlatPlan } from "./flat.ts";
-import { domainTgd, endOldLauncher, flatLayout as layout } from "./flatsession.ts";
+import { domainTgd } from "./flatsession.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { validVendorMode, pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
-import { status, tgdOk } from "./tgd.ts";
 
 type Log = (s: string) => void;
 
@@ -39,6 +39,12 @@ export interface FlatSnapshot {
 const indexPath = (cfg: FlatInstallConfig) => `${cfg.data_current}/${FLAT_INDEX}`;
 const inVendor = (f: { dest: string }) => f.dest.startsWith("/vendor/");
 
+function layout(fw: FirmwareInfo): FlatInstallConfig {
+  if (fw.installLayout !== "vendor_flat" || !fw.flat)
+    throw new Error(`${fw.platform} firmware ${fw.version ?? "unknown"} does not use the flat /vendor layout`);
+  return fw.flat;
+}
+
 /** Read the installed version back, to be able to return to it; null when there is none, or when a
  *  file is missing or is not the one its index names. */
 export async function readFlatSnapshot(dev: Device, fw: FirmwareInfo, log: Log = () => {}): Promise<FlatSnapshot | null> {
@@ -62,7 +68,7 @@ export async function readFlatSnapshot(dev: Device, fw: FirmwareInfo, log: Log =
     if (inVendor(f) && !validVendorMode(f.mode))
       throw new Error(`cannot restore ${f.dest} with mode ${f.mode}; update cancelled`);
   // a test build from before tgd ran here: nothing could start it again
-  return files.some((f) => f.dest === tgdPath(fw)) ? { index, files } : null;
+  return files.some((f) => f.dest === `${cfg.data_current}/${device.files.tgd}`) ? { index, files } : null;
 }
 
 /** The /vendor files that already are as `files` wants them, by what is really there: an install may
@@ -94,21 +100,12 @@ async function writeFlat(
   let done = 0;
   const wrote = (f: FlatFile) => progress(done += f.data.length, total);
   log(`writing ${todo.length} file(s)${same.size ? `; ${same.size} in /vendor are unchanged` : ""}…`);
-  for (const f of todo) if (!inVendor(f)) { await dev.push(f.dest, f.data, Number.parseInt(f.mode, 8)); wrote(f); }
+  for (const f of todo) if (!inVendor(f)) { await pushFile(dev, f.dest, f.data, Number.parseInt(f.mode, 8)); wrote(f); }
   const vendor = todo.filter(inVendor);
   await pushVendorFiles(dev, fw, vendor, run, log, { pushed: (i) => wrote(vendor[i]) });
   await shOk(dev, `umask 022; echo "${BUILD_ID_SH}" > ${shq(BUILD_FILE)}`);
-  await dev.push(`${indexPath(cfg)}.new`, version.index, 0o644);
+  await pushFile(dev, `${indexPath(cfg)}.new`, version.index);
   await shOk(dev, `sync && mv -f ${shq(`${indexPath(cfg)}.new`)} ${index} && sync`);
-}
-
-/** End the running session before its files are replaced or removed. */
-export async function stopSession(dev: Device, log: Log = () => {}): Promise<boolean> {
-  await endOldLauncher(dev, log);
-  if (!(await status(dev))?.session.running) return false;
-  log("stopping the running session…");
-  await retrying(dev, () => tgdOk(dev, "stop"), 4, log);
-  return true;
 }
 
 export async function installFlat(
@@ -124,7 +121,6 @@ export async function installFlat(
   const flat = await makeFlatPlan(plan, fw);
   const index = flat.files.find((f) => f.dest === indexPath(cfg));
   if (!index) throw new Error("the flat plan has no flat.index");
-  await stopSession(dev, log);
   const dirs: string[] = device.tree.data_dirs.map((k) => device.paths[k as keyof typeof device.paths]);
   for (const k of device.tree.mod_dirs) for (const d of flat.modDirs) dirs.push(`${device.paths[k as keyof typeof device.paths]}/${d}`);
   const version = { index: index.data, files: flat.files.filter((f) => f !== index) };
@@ -134,7 +130,6 @@ export async function installFlat(
 
 /** Return to the version read before a failed install. */
 export async function rollbackFlat(dev: Device, fw: FirmwareInfo, previous: FlatSnapshot, runService: ServiceRunner, log: Log = () => {}): Promise<void> {
-  await stopSession(dev, log);
   await writeFlat(dev, fw, previous, await unchangedVendorFiles(dev, previous.files), [], runService, log);
 }
 
@@ -171,16 +166,14 @@ export interface FlatUninstallResult {
  *  data stay. */
 export async function uninstallFlat(dev: Device, fw: FirmwareInfo, runService: ServiceRunner, opts: { log?: Log } = {}): Promise<FlatUninstallResult> {
   const log = opts.log ?? (() => {}), cfg = layout(fw);
-  await stopSession(dev, log);
-  const off = await domainTgd(dev, runService, "disarm");
   // without our files the trigger loads nothing: no reason to keep them
-  if (!off.ok) log(`warning: the boot trigger may stay until the next power-on: ${off.error}`);
+  await domainTgd(dev, cfg, runService, "disarm").catch((e: Error) => log(`warning: the boot trigger may stay until the next power-on: ${e.message}`));
   await shOk(dev, `rm -f ${shq(indexPath(cfg))} && sync`);
   const removed = await strayVendorFiles(dev, cfg, new Set());
   await removeVendorFiles(dev, fw, removed, runService, log);
   await shOk(dev, `rm -rf ${shq(cfg.data_current)}`);
   // the UI's own files: this shell may not remove its sockets, the UI's domain may
   await runService(`rm -rf ${shq(device.paths.run)}`);
-  await shOk(dev, `rm -rf ${[device.paths.state, device.paths.stage, device.paths.uploads].map(shq).join(" ")}`);
+  await shOk(dev, `rm -rf ${shq(device.paths.state)}`);
   return { removed };
 }

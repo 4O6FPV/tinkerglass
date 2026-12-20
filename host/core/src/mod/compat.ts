@@ -450,11 +450,6 @@ const RULES: CompatRule[] = [
           file: hit.source.path, line: hit.line,
           hint: "guard or disable USB-dependent code on N3; keep the mod usable without USB video/control endpoints",
         }));
-      const buildUnits = [ctx.manifest.build?.preload, ...Object.values(ctx.manifest.build?.bins ?? {})];
-      if (buildUnits.some((u) => u?.use?.includes("usbvideo")))
-        out.push(issue("n3.usb-mode", "error", "uses the SDK usbvideo library; tinkerglass USB mode is unavailable on N3", {
-          file: "mod.json", hint: "guard or disable USB video on N3; keep the mod usable without USB video/control endpoints",
-        }));
       for (const a of ctx.artifacts)
         if (findAscii(a.data, "/dev/usb-ffs"))
           out.push(issue("n3.usb-mode", "error", "built file contains /dev/usb-ffs (tinkerglass USB mode is unavailable on N3)", {

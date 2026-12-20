@@ -3,11 +3,12 @@ import { test } from "node:test";
 import type { Bundle, BundleMod } from "../src/bundle.ts";
 import { detectPlatform, device, firmwareFromBuild, firmwareFromIncremental, firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
+import type { LinkGoggles } from "../src/goggles.ts";
 import { frame, parseHandshake } from "../src/duml.ts";
 import { backendOf } from "../src/backend.ts";
 import { supportsPlatform, validateManifest } from "../src/mod/manifest.ts";
 import { defaultSelection, resolveSelection } from "../src/plan.ts";
-import { connected, detectDevicePlatform, devmemScript, requirePermissive, stayedEnforcing } from "../src/selinux.ts";
+import { connected, detectDevicePlatform, installsEnforcing, stayedEnforcing } from "../src/selinux.ts";
 
 function mockDevice(props: Record<string, string>, opts: { enforcing?: boolean; switchable?: boolean } = {}): Device & { commands: string[]; mode: "Enforcing" | "Permissive" } {
   const dev: Device & { commands: string[]; mode: "Enforcing" | "Permissive" } = {
@@ -110,25 +111,16 @@ test("firmware 01.00.0900 resolves to distinct entries on zv300 vs zv902", () =>
   assert.equal(firmwareFromIncremental("29024", "zv902"), null);
 });
 
-test("N3 stays enforcing without running devmem and refuses permissive-only operations clearly", async () => {
-  const dev = mockDevice(
-    { "ro.product.device": "e3t_zv300", "ro.dji.build.version": "", "ro.build.version.incremental": "29024" },
-    { enforcing: true, switchable: true },
-  );
-  await connected(dev);
-
-  assert.equal(dev.firmware?.platform, "zv300");
-  assert.equal(dev.firmware?.version, "01.00.0900");
-  assert.equal(dev.firmware?.status, "supported");
-  assert.equal(dev.firmware?.bootStart, true);
-  assert.equal(dev.permissive, false);
-  assert.equal(dev.mode, "Enforcing");
-  assert.ok(!dev.commands.some((c) => /devmem/.test(c)), "never runs devmem with no known zv300 addresses");
-  assert.equal(devmemScript(dev.firmware!), ":");
-
-  const msg = /^SELinux stays enforcing: zv300 firmware 01\.00\.0900 has no known selinux_state address; status, logs and the shell work, installing and starting the mods don't$/;
-  assert.match(stayedEnforcing(dev.firmware), msg);
-  assert.throws(() => requirePermissive(dev), { message: msg });
+test("a connection only records the firmware: the N3 installs under enforcing, the Goggles 3 do not", async () => {
+  const n3 = mockDevice({ "ro.product.device": "e3t_zv300", "ro.dji.build.version": "", "ro.build.version.incremental": "29024" });
+  await connected(n3);
+  assert.deepEqual([n3.firmware?.platform, n3.firmware?.version, n3.firmware?.status, n3.firmware?.bootStart], ["zv300", "01.00.0900", "supported", true]);
+  assert.equal(installsEnforcing(n3.firmware), true);
+  const g3 = mockDevice({ "ro.product.device": "e3t_zv902", "ro.dji.build.version": "10.00.67.17" });
+  await connected(g3);
+  assert.deepEqual([g3.firmware?.platform, g3.firmware?.version], ["zv902", "01.00.1600"]);
+  assert.equal(installsEnforcing(g3.firmware), false);
+  for (const dev of [n3, g3]) assert.deepEqual([dev.mode, dev.commands.filter((c) => !c.startsWith("getprop "))], ["Enforcing", []], "the switch is the server's");
 });
 
 test("schema-3 mods without a zv300 key are not offered or installable on N3", async () => {
@@ -148,13 +140,7 @@ test("schema-3 mods without a zv300 key are not offered or installable on N3", a
   assert.deepEqual(resolveSelection(b, ["both"], "01.00.0900", "zv300").warnings, []);
 
   let ops = 0;
-  const unused: Device = {
-    label: "unused",
-    permissive: false,
-    sh: async () => { ops++; throw new Error("unexpected"); },
-    push: async () => { ops++; throw new Error("unexpected"); },
-    pull: async () => { ops++; throw new Error("unexpected"); },
-  };
+  const unused = new Proxy({}, { get: () => { ops++; throw new Error("unexpected"); } }) as LinkGoggles;
   await assert.rejects(
     backendOf(firmwareInfo("01.00.0900", "zv300")).install(unused, b, { mods: ["g3only"], bootStart: false }, {
       firmware: firmwareInfo("01.00.0900", "zv300"), target: "ram", log: () => {},
@@ -164,29 +150,9 @@ test("schema-3 mods without a zv300 key are not offered or installable on N3", a
   assert.equal(ops, 0);
 });
 
-test("Goggles 3 (zv902) defaults and SELinux switch behaviour are unchanged", async () => {
+test("Goggles 3 (zv902) defaults are unchanged", () => {
   const fw = firmwareInfo("01.00.1600");
-  assert.equal(fw.platform, "zv902");
-  assert.equal(fw.status, "supported");
-  assert.equal(fw.latest, "01.00.1600");
-  assert.equal(fw.adbCmdId, 100);
-  assert.deepEqual(fw.selinuxState, ["0x17b6648", "0x17e6888"]);
-  assert.equal(fw.selinuxEnforceOffset, 1);
-  assert.equal(fw.bootStart, true);
-
-  assert.equal(
-    stayedEnforcing(fw),
-    "SELinux stays enforcing: firmware 01.00.1600 has no known selinux_state address; status, logs and the shell work, installing and starting the mods don't",
-  );
-
-  const dev = mockDevice(
-    { "ro.product.device": "e3t_zv902", "ro.dji.build.version": "10.00.67.17" },
-    { enforcing: true, switchable: true },
-  );
-  await connected(dev);
-  assert.equal(dev.firmware?.platform, "zv902");
-  assert.equal(dev.firmware?.version, "01.00.1600");
-  assert.equal(dev.permissive, true);
-  assert.equal(dev.mode, "Permissive");
-  assert.ok(dev.commands.some((c) => c.includes("0x17b6648") && c.includes("0x17e6888")));
+  assert.deepEqual([fw.platform, fw.status, fw.latest, fw.adbCmdId, fw.bootStart], ["zv902", "supported", "01.00.1600", 100, true]);
+  assert.deepEqual([fw.selinuxState, fw.selinuxEnforceOffset], [["0x17b6648", "0x17e6888"], 1]);
+  assert.match(stayedEnforcing(fw), /^SELinux stays enforcing: firmware 01\.00\.1600 has no known selinux_state address, .* Restart the goggles and connect again\.$/);
 });

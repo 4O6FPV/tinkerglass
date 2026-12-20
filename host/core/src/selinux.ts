@@ -1,38 +1,23 @@
-// SELinux for host connections: goggles that booted stock are made permissive once, when the ADB
-// connection opens (docs/safety.md, I8). `setenforce 0` is not allowed there; toolya's method
-// writes the enforce byte of the kernel's selinux_state through busybox devmem.
-import { detectPlatform, firmware, firmwareFromBuild, firmwareFromIncremental, firmwareInfo, targetPlatform, type FirmwareInfo } from "./contract.ts";
+// SELinux for host connections: goggles that booted stock are made permissive by the host's own
+// server (core.link --socket) before it serves, through the kernel's enforce byte (docs/safety.md,
+// I8); it refuses to serve when that does not take. The Goggles N3 stay enforcing, and their server
+// serves that way. Here: the firmware a connection records, and the refusal hosts show (once,
+// without retrying: a retry cannot change it).
+import { detectPlatform, firmwareFromBuild, firmwareFromIncremental, firmwareInfo, platformName, targetPlatform, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
 
-export type SelinuxMode = "Enforcing" | "Permissive" | "unknown";
-
-export async function selinuxMode(dev: Device): Promise<SelinuxMode> {
-  // The ADB root shell (u:r:su:s0) may not read the mode while enforcing: both
-  // getenforce and the sysfs file then say "Permission denied". A permissive
-  // kernel denies nothing, so a denial itself means enforcing (seen on fw 01.00.1600).
-  let denied = false;
-  for (let i = 0; i < 3; i++) {
-    const r = await dev.sh("getenforce 2>&1 || cat /sys/fs/selinux/enforce 2>&1");
-    const t = r.out.trim();
-    if (/^permissive$/i.test(t) || t === "0") return "Permissive";
-    if (/^enforcing$/i.test(t) || t === "1") return "Enforcing";
-    if (/permission denied/i.test(t)) denied = true;
-  }
-  return denied ? "Enforcing" : "unknown";
-}
-
-export function devmemScript(fw: FirmwareInfo): string {
-  if (!fw.selinuxState.length) return ":";
-  const addrs = fw.selinuxState.join(" ");
-  return `for A in ${addrs}; do V=$(busybox devmem $A 32 2>/dev/null) || continue; ` +
-    `case "$V" in ${firmware.selinux_signature.join("|")}) busybox devmem $(printf 0x%X $((A+${fw.selinuxEnforceOffset}))) 8 0x00; break;; esac; done`;
-}
-
-/** The one sentence for goggles that stayed enforcing: the warning when they connect and the
- *  error of every operation that needs permissive. */
+/** Why goggles that stayed enforcing are refused: everything of ours needs permissive (the
+ *  server may not run tgd in the session's domain, remount /vendor, write /cache or reach our tree). */
 export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
-  `SELinux stays enforcing: ${fw && fw.platform !== targetPlatform() ? `${fw.platform} ` : ""}firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
-  "status, logs and the shell work, installing and starting the mods don't";
+  `SELinux stays enforcing: ${fw && fw.platform !== targetPlatform() ? `${platformName(fw.platform)} ` : ""}firmware ${fw?.version ?? "unknown"} has no known selinux_state address, ` +
+  "so tinkerglass cannot switch it to permissive and does not work with these goggles. " +
+  (fw?.status === "supported" ? "Restart the goggles and connect again."
+    : `It is tested on firmware ${fw?.latest ?? "?"}: update the goggles to it with DJI Fly, or wait for a tinkerglass that knows this firmware.`);
+
+/** The host's server refused to serve: SELinux stayed enforcing (it said `enforcing`, exit 3). */
+export class StaysEnforcing extends Error {
+  constructor(fw: FirmwareInfo | undefined) { super(stayedEnforcing(fw)); this.name = "StaysEnforcing"; }
+}
 
 /** The goggles' platform from their Android product properties. The hint, from the last DUML handshake,
  *  counts only when they say nothing: with two goggles it can be about the other ones. */
@@ -43,57 +28,16 @@ export async function detectDevicePlatform(dev: Device, hint?: string | null): P
   return fromName ?? detectPlatform(hint) ?? targetPlatform();
 }
 
-/** Once per ADB connection: records the firmware and makes SELinux permissive until the next
- *  reboot; `dev.permissive` is false when the switch did not take. Both are set only once it
- *  finished, so a transport can mark the mode unknown (`permissive` false, no `firmware`). */
+/** Once per ADB connection: records the firmware. `firmware` is set only once it finished, so a
+ *  transport can mark a connection that is not set up yet (no `firmware`). */
 export async function connected(dev: Device, platformHint?: string | null): Promise<void> {
   const platform = await detectDevicePlatform(dev, platformHint);
-  const build = (await dev.sh("getprop ro.dji.build.version")).out.trim();
-  let version = firmwareFromBuild(build, platform);
-  if (!version) {
-    const incremental = (await dev.sh("getprop ro.build.version.incremental")).out.trim();
-    version = firmwareFromIncremental(incremental, platform);
-  }
-  const fw = firmwareInfo(version, platform);
-  let permissive = (await selinuxMode(dev)) === "Permissive";
-  if (!permissive && fw.selinuxState.length) {
-    await dev.sh(devmemScript(fw));
-    permissive = (await settled(dev, "Permissive")) === "Permissive";
-  }
-  dev.firmware = fw;
-  dev.permissive = permissive;
+  const version = firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim(), platform)
+    ?? firmwareFromIncremental((await dev.sh("getprop ro.build.version.incremental")).out.trim(), platform);
+  dev.firmware = firmwareInfo(version, platform);
 }
 
-/** Refuses on goggles that stayed enforcing (`su` may not `runcon` into the session's domain,
- *  remount /vendor or write /cache), and while the mode is unknown. */
-export function requirePermissive(dev: Device): void {
-  if (dev.permissive !== false) return;
-  throw new Error(dev.firmware ? stayedEnforcing(dev.firmware)
-    : "the SELinux mode is not known: the ADB connection did not finish opening; reconnect");
-}
-
-/** True when this firmware installs without permissive mode: a flat /vendor layout with the
- *  two-domain push (Goggles N3, contract/firmware.json install: vendor_flat). */
+/** These goggles install and run the mods under enforcing (the Goggles N3, contract/firmware.json
+ *  install: vendor_flat). */
 export const installsEnforcing = (fw: FirmwareInfo | null | undefined): boolean =>
   fw?.installLayout === "vendor_flat" && fw.flat !== null;
-
-/** Guard for installs/starts: permissive mode or an enforcing-backend firmware; any other
- *  enforcing connection is refused with the same message as requirePermissive. */
-export function requireInstallable(dev: Device): void {
-  if (dev.permissive !== false) return;
-  if (installsEnforcing(dev.firmware)) return;
-  requirePermissive(dev);
-}
-
-/** The mode after a switch. Right after it the shell's answers can get lost for a few seconds
- * (the ADB shell's writes to adbd's socket were refused under enforcing), so
- * look again before giving up. */
-async function settled(dev: Device, want: SelinuxMode): Promise<SelinuxMode> {
-  let mode: SelinuxMode = "unknown";
-  for (let i = 0; i < 30; i++) {
-    mode = await selinuxMode(dev).catch(() => "unknown" as const);
-    if (mode === want) break;
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  return mode;
-}

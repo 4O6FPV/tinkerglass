@@ -1,13 +1,11 @@
-// Flat /vendor plan (enforcing N3 backend) and installability guard tests.
+// Flat /vendor plan (enforcing N3 backend) tests.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
-import type { Device } from "../src/device.ts";
 import { makeFlatPlan, parseFlatIndex } from "../src/flat.ts";
 import { validateManifest, type Manifest } from "../src/mod/manifest.ts";
 import { makePlan } from "../src/plan.ts";
-import { installsEnforcing, requireInstallable } from "../src/selinux.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
@@ -77,22 +75,6 @@ test("flat plan refuses a versioned-only firmware", async () => {
   const bundle = await fixture();
   const plan = await makePlan(bundle, { mods: ["analog"], bootStart: false }, "01.00.1600", "zv902");
   await assert.rejects(() => makeFlatPlan(plan, firmwareInfo("01.00.1600", "zv902")), /does not use the flat \/vendor layout/);
-});
-
-test("requireInstallable accepts only permissive or flat-layout firmware", () => {
-  const n3 = firmwareInfo("01.00.0900", "zv300");
-  const g3 = firmwareInfo("01.00.1600", "zv902");
-  assert.equal(installsEnforcing(n3), true);
-  assert.equal(installsEnforcing(g3), false);
-  const dev = (firmware: ReturnType<typeof firmwareInfo>, permissive: boolean): Device => ({
-    label: "mock", permissive, firmware,
-    async sh() { return { out: "", code: 0 }; },
-    async push() {},
-    async pull() { return new Uint8Array(); },
-  });
-  assert.doesNotThrow(() => requireInstallable(dev(n3, false)));
-  assert.doesNotThrow(() => requireInstallable(dev(g3, true)));
-  assert.throws(() => requireInstallable(dev(g3, false)), /SELinux stays enforcing/);
 });
 
 test("flat plan maps the boot starter and rc to /vendor", async () => {

@@ -234,7 +234,12 @@ export function sdkCompatible(release: string, app: string = device.sdk): boolea
   return valid(release) === release && valid(app) === app && major(release) === major(app) && lte(release, app);
 }
 
-export class IncompatibleModSdkError extends Error {}
+/** A release this host cannot load: built with an incompatible SDK, or a release.json or manifest that this host's
+ *  schemas reject (an older or newer format). */
+export class IncompatibleModError extends Error {}
+
+const incompatible = (error: unknown) =>
+  new IncompatibleModError(error instanceof Error ? error.message : String(error), { cause: error });
 
 /** Unpack untrusted release data with bounded sizes before validating every listed file. */
 export async function readModRelease(zip: Uint8Array, tag?: string): Promise<ModRelease> {
@@ -243,11 +248,14 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
   const { raw, names } = unzipBounded(zip, maxBytes);
   if (!raw["release.json"]) throw new Error("release.json missing");
   const value: unknown = JSON.parse(strFromU8(raw["release.json"]));
-  validateReleaseSchema(value);
+  try { validateReleaseSchema(value); }
+  catch (error) { throw incompatible(error); }
   if (!sdkCompatible(value.sdk))
-    throw new IncompatibleModSdkError(`release.json: SDK ${value.sdk} is not compatible with ${device.sdk} (same major, not newer)`);
-  const manifest = validateManifest(value.manifest, "release manifest");
-  if (manifest.schema !== 3) throw new Error("standalone mod requires a schema 3 manifest");
+    throw new IncompatibleModError(`release.json: SDK ${value.sdk} is not compatible with ${device.sdk} (same major, not newer)`);
+  let manifest: Manifest;
+  try { manifest = validateManifest(value.manifest, "release manifest"); }
+  catch (error) { throw incompatible(error); }
+  if (manifest.schema !== 3) throw new IncompatibleModError("standalone mod requires a schema 3 manifest");
   if (tag !== undefined && tag !== manifest.version && tag !== `v${manifest.version}`)
     throw new Error(`release tag ${tag} does not match mod version ${manifest.version}`);
   if (!!manifest.web?.panel !== (value.panel !== undefined))

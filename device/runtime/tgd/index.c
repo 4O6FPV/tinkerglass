@@ -50,7 +50,7 @@ static int flat_fields(char **tok, int *nt) {
         tok[2] = tok[3];
         tok[3] = file;
     } else if (*nt == 3 && !strcmp(tok[0], "preload")) *nt = 2;
-    else if (*nt == 2 && (!strcmp(tok[0], "layout") || !strcmp(tok[0], "data") || !strcmp(tok[0], "boot_so"))) return 0;
+    else if (*nt == 2 && (!strcmp(tok[0], "layout") || !strcmp(tok[0], "data") || !strcmp(tok[0], "boot_so") || !strcmp(tok[0], "boot_script"))) return 0;
     return 1;
 }
 #else
@@ -61,6 +61,16 @@ static int flat_fields(char **tok, int *nt) {
 #define FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); goto bad; } while (0)
 
 int idx_load(idx_t *x, const char *path, char *err, int errlen) {
+    if (idx_read(x, path, err, errlen) < 0) return -1;
+    if (strcmp(x->sdk, TG_SDK_VERSION) != 0) {
+        snprintf(err, (size_t)errlen, "index SDK %s, runtime SDK %s", x->sdk, TG_SDK_VERSION);
+        idx_free(x);
+        return -1;
+    }
+    return 0;
+}
+
+int idx_read(idx_t *x, const char *path, char *err, int errlen) {
     memset(x, 0, sizeof *x);
     x->files = calloc(IDX_MAX_FILES, sizeof(idx_file));
     if (!x->files) { snprintf(err, (size_t)errlen, "out of memory"); return -1; }
@@ -144,12 +154,16 @@ int idx_load(idx_t *x, const char *path, char *err, int errlen) {
     f = NULL;
     if (!have_header) FAIL("empty index");
     if (!x->version[0] || !x->id[0]) FAIL("missing version or id");
+#ifdef TG_FLAT   /* test builds of 2026-12 had neither it nor a tgd: readable, for an update; idx_load refuses to start them */
+    const int old = !x->sdk[0];
+#else
+    const int old = 0;
     if (!x->sdk[0]) FAIL("missing SDK version");
-    if (strcmp(x->sdk, TG_SDK_VERSION) != 0) FAIL("index SDK %s, runtime SDK %s", x->sdk, TG_SDK_VERSION);
+#endif
     if (x->npreload < 1 || strcmp(x->preload[0], IDX_LOADER)) FAIL("first preload must be the loader");
     for (int i = 0; i < x->npreload; i++)
         if (!idx_find(x, x->preload[i])) FAIL("preload %s not in files", x->preload[i]);
-    if (!idx_find(x, IDX_TGD)) FAIL("index lacks %s", IDX_TGD);
+    if (!old && !idx_find(x, IDX_TGD)) FAIL("index lacks %s", IDX_TGD);
     if (x->rc[0] && !idx_find(x, x->rc)) FAIL("boot_rc %s not in files", x->rc);
     return 0;
 bad:

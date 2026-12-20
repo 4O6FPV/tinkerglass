@@ -2,7 +2,7 @@
 // preload libraries, programs and the boot files (rc, starter) live as flat files in /vendor (no new
 // dirs), everything else under /data/tinkerglass/current. Pure (no device access). See docs/architecture.md, "Two layouts, two backends".
 import { sha256Hex } from "./bundle.ts";
-import { device, tgdPath, type FlatInstallConfig, type FirmwareInfo } from "./contract.ts";
+import { device, type FlatInstallConfig, type FirmwareInfo } from "./contract.ts";
 import type { Plan } from "./plan.ts";
 import { dirName } from "./mod/manifest.ts";
 import { flatVendorPath } from "./vendorpush.ts";
@@ -208,7 +208,7 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
       sha256 = await sha256Hex(data);
     }
     files.push({ path: f.path, dest, data, mode: f.entry.mode, sha256, kind: vdest ? "vendor" : "data" });
-    if (f.path === device.files.tgd) files.push({ path: f.path, dest: tgdPath(fw), data, mode: f.entry.mode, sha256, kind: "data" });
+    if (f.path === device.files.tgd) files.push({ path: f.path, dest: `${cfg.data_current}/${f.path}`, data, mode: f.entry.mode, sha256, kind: "data" });
   }
   for (const p of preload) {
     if (!plan.files.some((f) => f.path === p.src)) throw new Error(`plan has no file for preload ${p.src}`);

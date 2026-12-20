@@ -2,7 +2,7 @@
 // and write the bundle (out/tinkerglass-<version>.zip). Every ELF is checked for
 // allowed dependencies; the total code size is checked against the budget.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
@@ -35,7 +35,7 @@ export function checkBootRc(rc: string): void {
   const u = device.usb;
   const want = [
     ...[...Object.values(u.functions), ...Object.values(u.placeholders)].flatMap((f) => [`functions/ffs.${f} `, `mount functionfs ${f} /dev/usb-ffs/${f} `]),
-    `on property:sys.usb.config=${u.config_mode}\n`, `setprop dji.tinkerglass.usb_layout ${u.config_mode}\n`, `setprop dji.tinkerglass.pong ${u.config_mode}\n`, `configuration "${u.config_mode}"`, `bcdDevice ${u.mode_bcd}`, `${device.paths.current}/${device.files.usbd}`,
+    `on property:sys.usb.config=${u.config_mode}\n`, `setprop dji.tinkerglass.usb_layout ${u.layout}\n`, `setprop dji.tinkerglass.pong ${u.layout}\n`, `configuration "${u.config_mode}"`, `bcdDevice ${u.mode_bcd}`, `${device.paths.current}/${device.files.usbd}`,
   ];
   const missing = want.filter((w) => !rc.includes(w));
   if (missing.length) throw new Error(`device/runtime/boot/boot.rc does not match contract usb.*: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
@@ -47,7 +47,9 @@ export function ndkMissing(): string {
   return "the Android NDK (r25 or newer) is not installed; it is only needed to compile the code that runs on the goggles. " +
     "Install it with Android Studio (SDK Manager → NDK) or sdkmanager 'ndk;27.1.12297006', or download it from " +
     "https://developer.android.com/ndk/downloads and unpack it to " + where + " (or set ANDROID_NDK_HOME). " +
-    "Without it: tg web and tg dev push --pr=<n> use the bundle CI built (needs gh).";
+    "Without it: tg web and the commands that read the goggles (status, config, network, logs, doctor) use the bundle " +
+    "CI built for this commit (needs gh, and the commit pushed with CI done; downloaded once per commit), and tg dev push " +
+    "and install take one with --pr=<n> or a zip with --bundle=<zip>.";
 }
 
 export function findNdk(): string | null {
@@ -210,9 +212,9 @@ export function buildVersion(root: string): string {
 }
 
 /** tgd's sources: the flat layout's build (TG_FLAT in the contract header) has no installer of its
- *  own, no USB mode and no switch to permissive. */
+ *  own and no switch to permissive. */
 export const tgdSources = (root: string, flat: boolean): string[] =>
-  ["boot", "cores", "index", "plat", "session", "tgd", "tree", ...(flat ? ["flat"] : ["install", "selinux", "usb"])].map((f) => join(root, `device/runtime/tgd/${f}.c`));
+  ["boot", "cores", "index", "plat", "session", "state", "tgd", "tree", "usb", ...(flat ? [] : ["install", "selinux"])].map((f) => join(root, `device/runtime/tgd/${f}.c`));
 
 /** boot.flat.rc repeats the flat boot file paths and the trigger property; fail the build on drift. */
 export function checkFlatBootRc(rc: string, cfg: FlatInstallConfig): void {
@@ -228,9 +230,23 @@ export function checkFlatBootRc(rc: string, cfg: FlatInstallConfig): void {
   if (missing.length) throw new Error(`device/runtime/boot/boot.flat.rc does not match contract: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
 }
 
-/** Build for `platform` (default: the target platform). The generated headers are left as committed,
- *  for the Goggles 3, also after a build for other goggles. */
-export async function build(root: string, opts: BuildOpts & { platform?: string } = {}): Promise<BuildResult> {
+type BuildOpts = {
+  /** the goggles to build for (default: the target platform) */
+  platform?: string;
+  out?: string;
+  only?: string[];
+  experimental?: boolean;
+  noCache?: boolean;
+  externalMod?: string;
+  coreOnly?: boolean;
+  includeLocalReleases?: boolean;
+  log?: (s: string) => void;
+};
+
+/** Builds of one tree may run at once (every tg command that reads the goggles builds the server):
+ *  each stages in a folder of its own, and the zip and bundle.json appear whole. The generated
+ *  headers are left as committed, for the Goggles 3, also after a build for other goggles. */
+export async function build(root: string, opts: BuildOpts = {}): Promise<BuildResult> {
   const before = process.env.TG_PLATFORM;
   const target = (id: string | undefined) => { if (id === undefined) delete process.env.TG_PLATFORM; else process.env.TG_PLATFORM = id; };
   if (opts.platform) target(opts.platform);
@@ -248,9 +264,27 @@ export async function build(root: string, opts: BuildOpts & { platform?: string 
   } finally { target(before); }
 }
 
-type BuildOpts = { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void };
-
 async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> {
+  const out = opts.out ?? join(root, "out");
+  mkdirSync(out, { recursive: true });
+  // the shared folder of earlier versions, only in our own output folder: --out=<dir> may be anyone's
+  if (!opts.out) rmSync(join(out, "build"), { recursive: true, force: true });
+  const work = mkdtempSync(join(out, "build-"));
+  try {
+    return await buildIn(root, out, work, opts);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** Written next to its place and renamed: a concurrent build's reader never sees half a file. */
+function writeWhole(path: string, data: string | Uint8Array) {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, data);
+  renameSync(tmp, path);
+}
+
+async function buildIn(root: string, out: string, work: string, opts: BuildOpts): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
   const mods = selectBuildMods(root, opts);
   // Generated contract header and platform protobuf code must be current.
@@ -263,12 +297,8 @@ async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> 
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
   const version = buildVersion(root);
-  const out = opts.out ?? join(root, "out");
-  mkdirSync(out, { recursive: true });
-  const buildDir = mkdtempSync(join(out, ".tinkerglass-build-"));
-  try {
-  const stage = join(buildDir, "files");
-  const objs = join(buildDir, "tmp");
+  const stage = join(work, "files");
+  const objs = join(work, "tmp");
   mkdirSync(stage, { recursive: true });
   mkdirSync(objs, { recursive: true });
 
@@ -312,7 +342,10 @@ async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> 
   // runtime
   say("runtime");
   const { flat } = firmwareInfo(null);
-  compile("exe", device.files.tgd, [...tgdSources(root, !!flat), join(common, "tgc.c")], { libs: ["dl"] });
+  // tgd fills the control protocol's TgdStatus struct (state.c, shared with core.link): headers only
+  const pb = join(root, "device/lib/nanopb");
+  compile("exe", device.files.tgd, [...tgdSources(root, !!flat), join(common, "tgc.c")],
+    { cflags: ["-I", pb, "-I", join(root, "device/core/link/gen")], libs: ["dl"] });
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
   if (flat) {
@@ -346,14 +379,8 @@ async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> 
       libs.push("dl", "m");
     }
     if (unit.use?.includes("nanopb")) {         // protobuf runtime (device/lib/nanopb, zlib licence)
-      const pb = join(root, "device/lib/nanopb");
       all.push(join(pb, "pb_common.c"), join(pb, "pb_encode.c"), join(pb, "pb_decode.c"));
       cflags.push("-I", pb);
-    }
-    if (unit.use?.includes("usbvideo")) {       // the USB video interface (PC Display, Screen Cast)
-      const uv = join(root, "device/lib/usbvideo");
-      all.push(join(uv, "usbvideo.c"));
-      cflags.push("-I", uv);
     }
     cflags.push(...contractInclude(dir));     // last: a header in gen/ cannot shadow a library's
     return [all, { ...unit, cflags, libs }];
@@ -462,8 +489,8 @@ async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> 
   }
   const zip = writeBundle(meta, data);
   const zipPath = join(out, bundleFileName(targetPlatform(), version));
-  writeFileSync(zipPath, zip);
-  writeFileSync(join(out, "bundle.json"), JSON.stringify(meta, null, 2) + "\n");
+  writeWhole(zipPath, zip);
+  writeWhole(join(out, "bundle.json"), JSON.stringify(meta, null, 2) + "\n");
   return {
     version,
     zip: relative(root, zipPath),
@@ -472,7 +499,6 @@ async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> 
     mods: meta.mods.map((m) => m.manifest.id),
     warnings,
   };
-  } finally { rmSync(buildDir, { recursive: true, force: true }); }
 }
 
 /** Build the standalone archives of an external checkout, one for each goggles model it supports (or for `only`),

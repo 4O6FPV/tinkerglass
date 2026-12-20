@@ -28,8 +28,8 @@ Newest first.
   not run or did not switch USB. A `boot-adb.sh` of another tool is neither run nor changed.
 - The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
   update keeps them and the plan shows what it removes. "Try until restart" is not offered there.
-- Settings and logs work on the Goggles N3: `tgd` runs from a copy under `/data`, as its ADB shell may not
-  execute programs in `/vendor`, and the log files are read directly.
+- Status, settings, files and logs of the Goggles N3 go through the same control protocol as the Goggles 3's:
+  `tg` and the app run their own server there over ADB, with SELinux left enforcing.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
 - Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
@@ -42,7 +42,7 @@ Newest first.
   end. `tg logs --since=session` works there.
 - `tg reboot`, `tg shutdown` and the Settings app's reboot and switch-off work on the Goggles N3.
 - Restarting the mods and settings that need a restart take effect on the Goggles N3: a running session
-  is stopped and started again, where it was left as it was.
+  reloads its UI.
 - Background runs on the Goggles N3.
 - The Goggles N3's menu no longer crashes within seconds of some starts, which left the stock menu without mods:
   the workaround for a fault in DJI's flight tutorial now covers the N3 too.
@@ -70,6 +70,10 @@ Newest first.
 ### Changed
 
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
+- USB mode: two identical link interfaces (9 and 10) instead of control 0, control 1 and video
+  (bcdDevice 0x0542); hosts claim the lowest free one, the web app only the first (held by another
+  tab, browser or program, it stays on ADB). PC Display 0.6.0 and Screen Cast 0.5.0 stream over the control link (`tg_stream.h`), on
+  the client's one connection, also over ADB, and can run at the same time.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 - Web app and `tg mod apply`: a reviewed plan is now "applied", not "installed", since it can also remove mods.
 
@@ -80,7 +84,7 @@ Newest first.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
 
-### SDK 1.5.0
+### SDK 1.6.0
 
 - `tg_sym` and `tg_sym_next` in [tg_sym.h](device/sdk/tg_sym.h): symbol lookup that also finds
   libraries loaded with `RTLD_LOCAL` (Goggles N3's `libew_gls.so`), where `dlsym(RTLD_DEFAULT)` and
@@ -90,6 +94,18 @@ Newest first.
 - `tg_ui_color`, `tg_ui_corner` and `tg_ui_style` in [tg_ui.h](device/lib/ui/tg_ui.h): read the
   palette role colors and shapes in effect, so an app that draws its own screens (the text, cards
   and rows of a `tg_ui_pane` page) follows the theme like the toolkit does.
+
+### SDK 1.5.0
+
+- [tg_stream.h](device/sdk/tg_stream.h): a mod offers byte streams to host clients
+  (`tg_stream_listen`, `tg_stream_accept`): a client opens one on its connection to the goggles
+  (`StreamOpen` with the mod's id) and the mod sees a connected socket, without a USB interface
+  of its own.
+- **Breaking**, deliberately in a minor version (its only users were tinkerglass' own PC Display
+  and Screen Cast, updated with it). Removed: the `usbvideo` library (`tg_usbvideo.h`,
+  `use: ["usbvideo"]`) and the USB video interface it opened; a mod streams with tg_stream.h
+  instead. The panel API's `video` is now `stream` (`stream.open()` opens a stream to the panel's
+  own mod).
 
 ### SDK 1.4.0
 
@@ -114,6 +130,19 @@ Newest first.
 - Restyled warning/error log rows, Home alerts, and diagnostic detail modals onto a protected dark
   surface (`#0c1416`) with a colored left stripe and high-contrast text so diagnostics stay
   legible under any theme.
+
+### core.link 1.2.0
+
+- Streams: `StreamOpen` relays a byte stream between a client and a mod's stream socket
+  (tg_stream.h) on a channel of the client's connection; `StreamClose`, and `StreamClosed` when the
+  mod ends it or stops reading. A reader per connection takes the stream bytes, so a stream never
+  waits on a request.
+- The two link interfaces are identical (`ff/54/01`, "link 0" and "link 1" in the log): hosts claim
+  the lowest free one; `Welcome` no longer says which interface it is.
+- `GetManifest` (was `GetSchema`) answers with the mod's installed `mod.json`, whole and as is, for
+  any installed mod: a client shows settings, help, secrets and conditions, and any later field, from
+  it. The install writes each mod's to `manifests/<id>.json`; a `mod.json` may be at most
+  12 KiB as compact JSON (`limits.mod_manifest_max`).
 
 ### core.settings 1.6.0
 

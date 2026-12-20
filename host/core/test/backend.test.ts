@@ -6,9 +6,9 @@ import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../leftovers.ts";
-import { backendOf, logOf, partOf } from "../src/backend.ts";
+import { backendOf, requirePart } from "../src/backend.ts";
 import { firmwareInfo } from "../src/contract.ts";
-import type { Device } from "../src/device.ts";
+import type { LinkGoggles } from "../src/goggles.ts";
 
 const HOST = resolve(fileURLToPath(import.meta.url), "../../..");
 const sources = ["core/src", "cli/src", "web/src"].flatMap((dir) =>
@@ -28,77 +28,42 @@ test("only the backends and the flat layout's own modules look at the layout", (
 });
 
 test("hosts reach the layout-dependent operations through a backend only", () => {
-  const free = ["BOOT_MODES", "usbSwitchWanted", "writeData"];
+  // what a layout without the part never reaches (requirePart, `backend.usbMode`), or is no operation
+  const free = ["BOOT_MODES", "canSwitch", "enterUsbMode", "maybeEnterUsbMode", "usbSwitchWanted"];
   for (const { path, text } of sources) {
     if (path === "core/src/backend.ts") continue;
-    if (path !== "core/src/flatbackend.ts")   // a backend itself: it shares what tgd does on both
+    if (path !== "core/src/flatbackend.ts")   // a backend itself: it shares what the server does on both
       assert.deepEqual(imports(text, "install").filter((n) => !free.includes(n)), [], `${path} imports from install.ts`);
     if (!path.startsWith("core/src/flat"))
       assert.deepEqual([...imports(text, "flatbackend"), ...imports(text, "flatinstall"), ...imports(text, "flatsession")], [], path);
-    if (!["core/src/install.ts", "core/src/tgd.ts", "core/src/flatbackend.ts"].includes(path))
-      assert.deepEqual(imports(text, "tgd").filter((n) => n === "log"), [], `${path}: use logOf`);
     if (path.startsWith("core/")) continue;
-    assert.deepEqual(imports(text, "installed").filter((n) => n === "readInstalledMods"), [], `${path}: use installedModsOf`);
-    assert.deepEqual(imports(text, "tgd").filter((n) => n === "status" || n === "start"), [], `${path}: use statusOf`);
-    for (const [, command] of text.matchAll(/\btgd(?:Ok)?\([^"`]*?, ["`]([a-z-]+)/g)) assert.fail(`${path}: tgd ${command} belongs in a backend`);
+    assert.doesNotMatch(text, /\.link\.(start|setBoot|commit|settle|revert|uninstall)\(/, `${path}: ask a backend`);
   }
 });
 
 test("the firmware picks the backend; unknown firmware gets the versioned one", () => {
   const g3 = backendOf(firmwareInfo("01.00.1600", "zv902")), n3 = backendOf(firmwareInfo("01.00.0900", "zv300"));
-  assert.notEqual(g3, n3);
+  assert.notEqual(g3.ram, n3.ram);
   assert.equal(backendOf(null), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv902")), g3);
-  assert.equal(backendOf(firmwareInfo(null, "zv300")), n3, "an unknown N3 firmware is still an N3");
+  assert.equal(backendOf(firmwareInfo(null, "zv300")).ram, n3.ram, "an unknown N3 firmware is still an N3");
 });
 
 test("the optional parts: what each layout has, and an error that names the goggles", () => {
-  const parts = (platform: string) => { const b = backendOf(firmwareInfo(null, platform)); return [!!b.ram, !!b.usbMode, !!b.rollback, !!b.killSwitch, !!b.power]; };
-  assert.deepEqual(parts("zv902"), [true, true, true, true, true]);
-  assert.deepEqual(parts("zv300"), [false, false, false, true, true]);
-  const dev = { firmware: firmwareInfo("01.00.0900", "zv300") } as Device;
-  assert.throws(() => partOf(dev, "usbMode", "the tinkerglass USB mode"), /^Error: the tinkerglass USB mode is not available on the DJI Goggles N3$/);
-  assert.equal(partOf(dev, "power", "a reboot"), backendOf(dev.firmware).power);
-});
-
-test("reboot and switch-off go to each layout's tgd: the vendor one, or on the N3 its copy under /data", async () => {
-  const calls = (platform: "zv902" | "zv300", version: string) => {
-    const commands: string[] = [];
-    const dev: Device = {
-      label: `fake-${platform}`, firmware: firmwareInfo(version, platform), permissive: platform === "zv902",
-      async sh(cmd) { commands.push(cmd); return { out: '{"ok":true}\n', code: 0 }; },
-      async push() {}, async pull() { return new Uint8Array(); },
-    };
-    return { dev, commands };
-  };
-  const g3 = calls("zv902", "01.00.1600");
-  assert.deepEqual(await backendOf(g3.dev.firmware).power!(g3.dev, "reboot"), { ok: true });
-  assert.match(g3.commands[0], /^\/vendor\/tinkerglass\/current\/bin\/tgd power reboot /);
-  const n3 = calls("zv300", "01.00.0900");
-  assert.deepEqual(await backendOf(n3.dev.firmware).power!(n3.dev, "off"), { ok: true });
-  assert.doesNotMatch(n3.commands[0], /^\/vendor\/tinkerglass\//, "the N3 has no versioned tgd");
-  assert.match(n3.commands[0], /^\/data\/tinkerglass\/current\/bin\/tgd power off /);
-});
-
-test("a missing tgd on the N3 comes back as the error it is", async () => {
-  const dev: Device = {
-    label: "fake-n3", firmware: firmwareInfo("01.00.0900", "zv300"), permissive: false,
-    async sh() { return { out: "sh: /data/tinkerglass/current/bin/tgd: No such file or directory\n", code: 1 }; },
-    async push() {}, async pull() { return new Uint8Array(); },
-  };
-  const r = await backendOf(dev.firmware).power!(dev, "reboot");
-  assert.equal(r.ok, false);
-  assert.match(!r.ok ? r.error : "", /^tgd power: no answer \(.*No such file/);
+  const parts = (platform: string) => { const b = backendOf(firmwareInfo(null, platform)); return [b.ram, b.usbMode, b.rollback]; };
+  assert.deepEqual(parts("zv902"), [true, true, true]);
+  assert.deepEqual(parts("zv300"), [false, false, false]);
+  assert.throws(() => requirePart(firmwareInfo("01.00.0900", "zv300"), "usbMode", "the tinkerglass USB mode"), /^Error: the tinkerglass USB mode is not available on the DJI Goggles N3$/);
+  requirePart(null, "rollback", "a rollback");
 });
 
 test("the Goggles 3 backend never opens the service channel", async () => {
-  const commands: string[] = [];
-  const dev: Device = {
-    label: "fake-g3", firmware: firmwareInfo("01.00.1600", "zv902"), permissive: true,
-    async sh(cmd) { commands.push(cmd); return { out: "TG_NO_TGD", code: 0 }; },
-    async push() {}, async pull() { return new Uint8Array(); },
-  };
-  const service = async () => { throw new Error("opened the service channel"); };
-  await backendOf(dev.firmware).uninstall(dev, false, { log: () => {}, service });
-  assert.ok(commands.length > 0);
+  let asked = "";
+  const status = { installed: false, session: { running: false } };
+  const g = { via: "adb", status: async () => status, link: { lost: null, async uninstall() { asked += "uninstall "; return { message: "removed", uninstalled: { left: 0 } }; }, async setBoot() { asked += "boot"; return { message: "off" }; } } } as unknown as LinkGoggles;
+  const o = { log: () => {}, service: async () => { throw new Error("opened the service channel"); } };
+  const g3 = backendOf(firmwareInfo("01.00.1600", "zv902"));
+  await g3.uninstall(g, false, o);
+  await g3.setBootMode(g, "off", o);
+  assert.equal(asked, "uninstall boot");
 });

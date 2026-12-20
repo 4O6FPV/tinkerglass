@@ -18,6 +18,7 @@ import { device, KNOWN_PLATFORMS, platformName, targetPlatform } from "../../cor
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { isCore } from "../../core/src/mod/manifest.ts";
 import { build, findNdk, localBuildModDirs, selectBuildMods } from "./build.ts";
+import { headCiBundle } from "./ci.ts";
 import { watchLocalMods } from "./local-watch.ts";
 import { proxyOptions } from "./proxy-options.ts";
 import { ROOT, register, type Args } from "./registry.ts";
@@ -157,20 +158,6 @@ async function placeBundles(zips: string[], coreOnly: boolean): Promise<void> {
   for (const [name, data] of files) writeFileSync(join(dir, name), data);
 }
 
-/** The bundle for these goggles from the "bundle" artifact of the successful CI run for a commit. */
-export function ciBundle(sha: string, repo: string[] = [], platform = targetPlatform()): string {
-  const runs = JSON.parse(execFileSync("gh", ["run", "list", ...repo, "--commit", sha, "--workflow", "ci.yml",
-    "--json", "databaseId,conclusion"]).toString()) as { databaseId: number; conclusion: string }[];
-  const run = runs.find((r) => r.conclusion === "success");
-  if (!run) throw new Error(`no successful CI run for ${sha.slice(0, 8)}`);
-  const dir = mkdtempSync(join(tmpdir(), "tg-ci-"));
-  execFileSync("gh", ["run", "download", String(run.databaseId), ...repo, "-n", "bundle", "-D", dir]);
-  const other = KNOWN_PLATFORMS.filter((id) => id !== device.platform), suffix = (f: string) => other.find((id) => f.endsWith(`-${id}.zip`)) ?? device.platform;
-  const zip = readdirSync(dir).find((f) => f.endsWith(".zip") && suffix(f) === platform);
-  if (!zip) throw new Error(`the CI run has no bundle artifact for ${platformName(platform)}`);
-  return join(dir, zip);
-}
-
 /** Download an artifact of the newest successful CI run of a PR into a temp dir. */
 function prArtifact(pr: string, name: string, repo: string[]): { dir: string; sha: string } {
   const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"]).toString().trim();
@@ -266,9 +253,8 @@ register("web", {
         out("building the mods…");
         for (const platform of platforms) zips.push(join(ROOT, (await build(ROOT, { platform, coreOnly: staticBuild, experimental: a.flags.has("experimental"), log: a.json ? undefined : (s) => out(`  ${s}`) })).zip));
       } else {
-        const sha = execFileSync("git", ["-C", ROOT, "rev-parse", "HEAD"]).toString().trim();
-        out(`no Android NDK: using the CI bundle of ${sha.slice(0, 8)}…`);
-        for (const platform of platforms) zips.push(ciBundle(sha, [], platform));
+        out("no Android NDK: using the CI bundle of this commit…");
+        for (const platform of platforms) zips.push(headCiBundle(ROOT, undefined, platform).zip);
       }
     }
     await placeBundles(zips, staticBuild);

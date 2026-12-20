@@ -5,9 +5,9 @@
 | Tool | Why |
 |---|---|
 | Node ≥ 24 and pnpm | host code, web app, `./tg` (`pnpm install` once) |
-| Android NDK r25+ | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `./tg web` and `./tg dev push --pr=<n>` use the bundle CI built |
+| Android NDK r25+ | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `./tg web`, `./tg dev push --pr=<n>` and the commands that read the goggles (`./tg status`, `config`, `network`, `logs`, `doctor`) use the bundle CI built (for the reads and `tg web`: of this commit, so it must be pushed with CI done; downloaded once per commit into `out/cache/ci`), or `--bundle=<zip>` |
 | adb (platform-tools) | talking to the goggles from the CLI |
-| gh | `./tg dev push --pr=<n>`, `./tg web` without an NDK |
+| gh | `--pr=<n>`; `./tg web` and the reads without an NDK |
 | a C compiler on Linux, or Docker/Podman | the host tests of the C code (`tgd`, hub, link, core modules, bridge): `./tg dev test` runs them natively on Linux with a C compiler, elsewhere in a container (`host/dev/Dockerfile`); without either they are reported as skipped |
 
 `./tg doctor` says what is missing (and checks the goggles when connected). Without the NDK you can still work on the web app: `./tg web`
@@ -70,7 +70,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); the PR site uses a core-only bundle |
 | `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection) |
-| `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
+| `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles. `status`, `config`, `network`, `logs` (not `-f`) and `doctor`'s goggles part read through the control protocol over ADB: this tree's server, or `--bundle=<zip>` / `--pr=<n>`. With an NDK it is built and kept in `out/cache/server` with a hash of `device/`, `contract/`, the build version and the NDK, so an unchanged tree builds nothing; without one it is the CI bundle's of this commit |
 | `./tg mod installed` | read installed mod release identities; identify legacy mods |
 | `./tg mod list [--sort=downloads\|stars] [--mod-proxy=<url>] [--allow-untrusted] [--trust=provenance\|org\|maintainer]` | list trusted marketplace mods: built in `tinkerglass-org` or trusted by maintainers. `--allow-untrusted` lists all, `--trust` keeps those with that verified attestation |
 | `./tg mod plan --bundle=<core-only zip> [URL-or-ZIP... \| --updates] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-untrusted]` | preview a complete marketplace selection without changing goggles; releases must be trusted unless `--allow-untrusted` (also for `mod apply`, `mod fetch`, `dev push`) |
@@ -79,7 +79,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev panel --dir=<mod checkout>` | build a standalone web panel into `out/panels/<id>` |
 | `./tg dev push [mod or repository URL ...] [--experimental] [--mod-proxy=<url>] [--preview\|--confirm=<hash>] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
 | `./tg dev push --undo` | end the temporary install now, as a restart would: stock UI back, the version on `/vendor` current again |
-| `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
+| `./tg install [--mods=a,b] [--boot-start] [--pr=<n>]` | real install on `/vendor` |
 | `./tg start [--full]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
 | `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
 | `./tg reboot` | reboot the goggles: the running session stops its hub, link and apps and sets `sys.powerctl reboot` (refused to the ADB shell). The mods come back as they were, without a RAM try. The web app asks the same session over the control link (`power`) |
@@ -92,7 +92,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev snap [file.png] [--scale=2] [--ui]` / `./tg dev shell [cmd]` | screenshot of what the panel shows (FPV video, front cameras, UI), the display controller's planes (video, both UI layers) read from `/dev/mem` and blended on the PC from its register state (`/proc/display/regcfg`: addresses, strides, crop, alpha, colour matrix). The output names display effects the blend cannot draw (dimming, peaking, zebra, …); read-only, no session needed, at the panel's mode (1920x1080 or 1280x720); a moving video may tear. `--ui`: the UI canvas alone through core.display (needs a session; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png] [--ui]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards (the panel; `--ui`: the UI canvas alone) |
 | `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
-| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
+| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also the temp folder `/data/tinkerglass/tmp` and `/data/local/tmp/tinkerglass-*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 ### Local mod checkouts
 
@@ -174,8 +174,8 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
 
 - Your own checkout: `./tg web` (one command), then Connect and "Just try it" in the browser,
   or `./tg dev push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
-  each screen with made-up state (`install`, `upload`, `settle`, `health`, `final`, `overview`,
-  `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `natartos`, `connecting`,
+  each screen with made-up state (`install`, `upload`, `writing`, `settle`, `health`, `final`, `overview`,
+  `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `connecting`,
   `needclick`, `disconnected`, `cast`, `network`, `network-join`). The last three show Screen Cast
   playing a recorded liveview and the Network panel (a default hotspot, or join for `network-join`).
   Run `./tg web --experimental` and put a `tg screencast --out` recording at
@@ -307,17 +307,23 @@ real deploy.
 The CLI and the web app share this code (`host/core`, `startSession` and `install`). Every
 session the host starts (`push`, `install`, `start`, `config`, the app) runs `tgd`, the modded UI, its
 mods and the apps in the stock UI's SELinux domain (`dji_services`), the domain they get at boot:
-the shell switches with `runcon`.
+core.link starts `tgd start` in that domain for the `start` request.
 
-SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8): a tinkerglass boot
-is, and the host switches goggles that booted stock (BACK bypass, boot start off) once, when its
-ADB connection opens (`tg`'s `connectDevice`, the app's ADB connect and reconnect); only a reboot
-switches back. Everything after that assumes permissive (`runcon`, which `su` may not do under
-enforcing; commits; `/cache` writes; the kernel log). Where no known `selinux_state` address
-matches, the connection stays enforcing: status, logs, the support report and the shell work
-(status and `logs --all` say what they could not read: the boot state, the `/cache` trigger, the kernel log);
-install, start, boot start `on`/`off`, uninstall, rollback, `--undo` and the USB switch refuse;
-the kill switch (`never`, a state file) is still tried. The control link needs no switch. Only
+Every change is a control request that core.link answers by running `tgd <command>`
+([architecture.md](architecture.md), "Changes: requests that run tgd"). The same commands work by
+hand from `./tg dev shell`, for debugging: `tgd help` lists them, each prints one line and exits
+0 (done), 1 (failed), 2 (usage) or 3 (partly done); `tgd status` prints `name: value` lines.
+`--verbose` on `tg install`, `uninstall` and the other changes shows tgd's log lines as they come.
+
+On the Goggles 3 SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8; the
+Goggles N3 stay enforcing, [architecture.md](architecture.md), "Two layouts, two backends"): a tinkerglass boot
+is, and the host's own server (`tinkerglass_link --socket`) switches goggles that booted stock
+(BACK bypass, boot start off) once, when it starts; only a reboot switches back. Everything after
+that assumes permissive (the session's domain, which `su` may not enter under enforcing;
+commits; `/cache` writes; the kernel log; the tree; the server's socket). Where no known
+`selinux_state` address matches, the goggles stay enforcing, the server exits with `enforcing`
+and the host refuses with why, once (`StaysEnforcing`: firmware without a known address; update
+the goggles to the tested firmware, or wait for a tinkerglass that knows it). Only
 the boot path itself (trigger, init, charger boots, timing) still needs a power-cycle.
 
 ### Driving the UI
@@ -391,7 +397,7 @@ The same calls drive the app's Remote panel (Developer mode).
 ## Tests
 
 `./tg dev test` runs the platform's host tests (`pnpm test`). On Linux with a C compiler it
-runs them here; elsewhere in the container of `host/dev/Dockerfile` (Node, pnpm, gcc; Docker or
+runs them here; elsewhere in the container of `host/dev/Dockerfile` (Node, pnpm, gcc, git; Docker or
 Podman), which gets the checkout read-only and tests a copy, so nothing in the tree changes and
 this machine's `node_modules` never meet the container's (pnpm's store is a volume,
 `tinkerglass-dev-pnpm-store`). `--native` runs here regardless, `--container` forces the

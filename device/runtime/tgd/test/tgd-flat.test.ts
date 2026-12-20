@@ -1,5 +1,5 @@
 // Host tests for tgd as it is built for the flat layout (Goggles N3): the session and the boot
-// gates are the ones of the other files here, so these cover what differs (flat.c, index.c).
+// gates are the ones of the other files here, so these cover what differs (TG_FLAT).
 // Run: pnpm test (or tsx --test device/runtime/tgd/test/tgd-flat.test.ts)
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -11,6 +11,7 @@ import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
 import { describeLeftovers, killAll, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
 import { linuxC } from "../../../../host/testing.ts";
 import { buildHostTgd, fakeEnv, makeFakeRoot, MEM_B } from "./hostbuild.ts";
+import { parseStatus } from "./tgd.fixture.ts";
 
 const { test, before, after, afterEach } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -55,9 +56,9 @@ function goggles(opts: { index?: (text: string) => string } = {}) {
     dir, env, put,
     read: (path: string) => existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : "",
     has: (path: string) => existsSync(join(dir, path)),
-    tgd(...args: string[]): { ok: boolean; [k: string]: any } {
+    tgd(...args: string[]): { ok: boolean; line: string; [k: string]: any } {
       const p = spawnSync(TGD, args, { env, encoding: "utf8", timeout: 20000 });
-      return JSON.parse(p.stdout.trim().split("\n").pop() || "{}");
+      return { ok: p.status === 0, line: p.stdout.trim().split("\n").pop() ?? "", ...(args[0] === "status" ? parseStatus(p.stdout) : {}) };
     },
     session(mode: "boot" | "start"): ChildProcess {
       const c = spawn(TGD, [mode], { env, stdio: "ignore" });
@@ -79,7 +80,7 @@ async function until(what: string, f: () => boolean, ms = 8000) {
 
 test("a boot start runs the flat files in the stock UI's place, SELinux untouched, and a stop gives the UI back", async () => {
   const g = goggles();
-  assert.deepEqual(g.tgd("arm"), { ok: true });
+  assert.equal(g.tgd("arm").ok, true);
   assert.match(g.read(BLOCK), new RegExp(`setprop ctl\\.loadrc ${FLAT.boot_rc};`));
   rmSync(join(g.dir, BLOCK));                                    // the stock reader consumed it
   const c = g.session("boot");
@@ -87,8 +88,8 @@ test("a boot start runs the flat files in the stock UI's place, SELinux untouche
   const v = (path: string) => join(g.dir, path);
   assert.match(g.read("/ui.log"), new RegExp(` preload=${v("/vendor/tg_loader.so")}:${v("/vendor/tg_core_display.so")}:${v("/vendor/tg_demo.so")} expect=2 current=${CURRENT}\n`));
   const s = g.tgd("status");
-  assert.deepEqual([s.installed, s.version, s.dir, s.stock_ui, s.armed, s.boot_trigger, s.attempts, s.ram, s.usb], [true, "0.1.0", CURRENT, "stopped", true, true, 0, false, undefined]);
-  assert.deepEqual(s.mods.map((m: { id: string }) => m.id), ["core.display", "demo"]);
+  assert.deepEqual([s.installed, s.version, s.dir, s.stock_ui, s.armed, s.boot_trigger, s.attempts, s.ram, s.usb], [true, "0.1.0", CURRENT, "stopped", true, true, "0 of 2", false, "off at boot start, not active now"]);
+  assert.deepEqual(s.mods, ["core.display 1.0.0 (core)", "demo 1.0.0"]);
   assert.equal(g.lastBoot(), "ok");
   const mem = readFileSync(join(g.dir, "dev/mem"));
   assert.equal(mem.readUInt32LE(MEM_B), 0x01000100, "still enforcing");
@@ -143,17 +144,21 @@ test("an install that was cut off has no index: not installed, and nothing start
   g.tgd("arm");
   rmSync(join(g.dir, `${CURRENT}/flat.index`));
   const s = g.tgd("status");
-  assert.deepEqual([s.installed, s.index_error, s.dir], [false, undefined, undefined]);
+  assert.deepEqual([s.installed, s.index_error, s.dir], [false, undefined, null]);
   assert.equal(await ended(g.session("boot")), 0);
   assert.deepEqual([g.read("/ui.log"), g.stockTouched()], ["", false]);
-  assert.match(g.tgd("start").error, /cannot open index/);
+  assert.match(g.tgd("start").line, /cannot open index/);
 });
 
 test("an index of another layout, SDK or with files elsewhere is refused", () => {
   const error = (edit: (text: string) => string) => goggles({ index: edit }).tgd("status").index_error;
   assert.match(error((t) => t.replace("tinkerglass-flat", "tinkerglass-index")), /not an index/);
-  assert.match(error((t) => t.replace(`sdk ${device.sdk}\n`, "")), /missing SDK version/);
-  assert.match(error((t) => t.replace(`sdk ${device.sdk}`, "sdk 0.0.1")), /index SDK 0\.0\.1/);
+  // readable, so that an update can keep its mods, but not started
+  for (const [sdk, said] of [["", /index SDK , runtime SDK/], ["sdk 0.0.1\n", /index SDK 0\.0\.1/]] as const) {
+    const g = goggles({ index: (t) => t.replace(`sdk ${device.sdk}\n`, sdk) });
+    assert.equal(g.tgd("status").installed, true);
+    assert.match(g.tgd("start").line, said);
+  }
   for (const path of ["/system/lib64/x.so", "vendor/tg_demo.so", "/vendor/lib64/x.so", `${CURRENT}/../x`])
     assert.match(error((t) => t.replace("file vendor /vendor/tg_demo.so", `file vendor ${path}`)), /bad path/, path);
   assert.match(error((t) => t.replace("preload /vendor/tg_loader.so lib/loader.so\n", "")), /first preload must be the loader/);
@@ -169,7 +174,7 @@ test("a crash names the mod of a flat library; boot start pauses after the limit
     await ended(g.session("boot"));
     const s = g.tgd("status");
     assert.match(s.last_crash, new RegExp(`suspect=${who.replace(".", "\\.")};`));
-    assert.deepEqual([s.stock_ui, s.attempts, s.session.running], ["running", 1, false]);
+    assert.deepEqual([s.stock_ui, s.attempts, s.session.running], ["running", "1 of 2", false]);
     if (who !== "demo") continue;
     await ended(g.session("boot"));
     assert.equal(g.lastBoot(), "failed: boot start paused until `tg arm`");

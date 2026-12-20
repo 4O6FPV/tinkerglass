@@ -360,7 +360,4 @@ test("repo optional mods report the expected N3 findings", () => {
   const background = checkModDir(join(REPO, "mods/background"));
   assert.equal(background.ok, true, JSON.stringify(background.issues));
   assert.deepEqual(ruleIds(background), []);
-
-  const pc = checkModDir(join(REPO, "mods/pcdisplay"));
-  assert.ok(byRule(pc, "n3.usb-mode").some((i) => i.file === "mod.json"));
 });

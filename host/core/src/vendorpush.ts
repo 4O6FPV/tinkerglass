@@ -4,7 +4,7 @@
 //   3. dji_services (through the blackbox channel): cp stage tmp, sync, mv tmp dest, chmod, sync, rm stage
 //   4. su: read the file back and compare with the host copy, then mount -o remount,ro /vendor
 // Pure command planning + a small executor over Device and a service-runner callback (unit-testable).
-import { shq, type Device } from "./device.ts";
+import { pushFile, shq, type Device } from "./device.ts";
 import type { FirmwareInfo } from "./contract.ts";
 
 export interface VendorFile {
@@ -136,7 +136,7 @@ export async function pushVendorFiles(
       const { stage, tmp } = uniqueStagePaths(cfg.stage_dir, f.dest);
       const mode = f.mode ?? "0644";
       log(`staging ${f.dest} (${f.data.length} B) at ${stage}`);
-      await dev.push(stage, f.data, 0o644);
+      await pushFile(dev, stage, f.data);
       log(`dji_services: installing ${f.dest}`);
       const scmd = serviceInstallCommand(stage, f.dest, mode, tmp);
       if (!serviceCommandFits(scmd, fw.blackbox))

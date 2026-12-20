@@ -131,10 +131,9 @@ export const devPath = (dir: keyof typeof device.paths, name?: string) =>
  *  keeps it in state/build; tgd starts nothing at power-on on another one. */
 export const BUILD_ID_SH = device.init.build_properties.map((p) => `$(getprop ${p})`).join("|");
 
-/** tgd as the ADB shell runs it: the installed one, or on the flat layout a copy under /data, as that
- *  shell may not execute the programs in /vendor there (measured on zv300 01.00.0900). */
-export const tgdPath = (fw: FirmwareInfo | null | undefined): string =>
-  `${fw?.flat ? fw.flat.data_current : device.paths.current}/${device.files.tgd}`;
+/** The flat layout whose directory this is (a status' `dir`), null for a versioned install's. */
+export const flatLayoutAt = (dir: string | undefined): FlatInstallConfig | null =>
+  Object.values(platforms).find((p) => p.install_flat?.data_current === dir)?.install_flat ?? null;
 
 /** The command for an interactive root shell (web terminal, `tg dev shell` without a command).
  * DJI's /system/etc/mkshrc, which every interactive mksh runs, loops on `check_secure_debug` on

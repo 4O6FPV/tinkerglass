@@ -1,13 +1,12 @@
 // The installed mods, their panels and settings as read back from the flat layout (Goggles N3).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installedModsOf as readInstalledMods } from "../src/backend.ts";
 import { sha256Hex, type Bundle, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
-import type { Device } from "../src/device.ts";
+import type { LinkGoggles } from "../src/goggles.ts";
 import { makeFlatPlan, parseFlatIndex, type FlatPlan } from "../src/flat.ts";
 import { composeLocalMods, readLocalModRelease, type LocalModRelease } from "../src/mod/compose.ts";
-import { installedPath, readInstalledLocalMod, readInstalledPanel } from "../src/mod/installed.ts";
+import { installedPath, readInstalledLocalMod, readInstalledMods, readInstalledPanel } from "../src/mod/installed.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { planMarketplace } from "../src/mod/plan.ts";
 import { writeModRelease } from "../src/mod/release.ts";
@@ -48,25 +47,18 @@ async function localMod(): Promise<LocalModRelease> {
   }, new Map(native.map(([path]) => [path, enc(path)])), new Map([["index.html", enc(html)]])));
 }
 
-async function installed(): Promise<{ platform: Bundle; mod: LocalModRelease; flat: FlatPlan; files: Map<string, Uint8Array>; dev: Device }> {
+async function installed(): Promise<{ platform: Bundle; mod: LocalModRelease; flat: FlatPlan; files: Map<string, Uint8Array>; dev: LinkGoggles }> {
   const platform = await platformBundle(), mod = await localMod();
   const bundle = await composeLocalMods(platform, [mod]);
   const flat = await makeFlatPlan(await makePlan(bundle, { mods: ["alpha"], bootStart: false }, fw.version, fw.platform), fw);
   const files = new Map(flat.files.map((f) => [f.dest, f.data]));
-  const dev: Device = {
-    label: "fake-n3", firmware: fw,
-    async sh(cmd) {
-      if (cmd.includes("/bin/tgd status")) {
-        const index = parseFlatIndex(new TextDecoder().decode(files.get("/data/tinkerglass/current/flat.index") ?? new Uint8Array()));
-        return { out: JSON.stringify({ ok: true, installed: !!index, dir: "/data/tinkerglass/current", version: index?.version, mods: index?.mods, session: { running: false } }), code: 0 };
-      }
-      const head = /^head -c (\d+) '([^']+)'$/.exec(cmd);
-      const data = head && files.get(head[2]);
-      return data ? { out: new TextDecoder().decode(data.subarray(0, Number(head[1]))), code: 0 } : { out: "", code: 1 };
+  const dev = {
+    async status() {
+      const index = parseFlatIndex(new TextDecoder().decode(files.get("/data/tinkerglass/current/flat.index") ?? new Uint8Array()));
+      return index ? { installed: true, dir: "/data/tinkerglass/current", version: index.version, mods: index.mods, session: { running: false } } : null;
     },
-    async push() {},
-    async pull(path) { const d = files.get(path); if (!d) throw new Error(`no ${path}`); return d; },
-  };
+    link: { async readWhole(path: string, limit: number) { return files.get(path)?.subarray(0, limit) ?? null; } },
+  } as unknown as LinkGoggles;
   return { platform, mod, flat, files, dev };
 }
 
