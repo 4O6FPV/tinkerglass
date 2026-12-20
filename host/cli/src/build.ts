@@ -208,6 +208,22 @@ export function buildVersion(root: string): string {
   return `${base}-${suffix}`;
 }
 
+/** The loader finds a mod by dlsym: a library built with -fvisibility=hidden whose entry point or TG_MOD
+ *  symbols are not exported loads, logs "not a tinkerglass module" on the goggles and never runs. */
+export function checkPreloadExports(path: string, dynSyms: string): void {
+  const exported = new Map<string, string>();
+  for (const row of dynSyms.split("\n")) {
+    const [, , , type, bind, visibility, section, name] = row.trim().split(/\s+/);
+    if (name && /^\d+$/.test(section) && bind !== "LOCAL" && visibility !== "HIDDEN") exported.set(name, type);
+  }
+  const init = `define it with __attribute__((visibility("default")))`, mod = `declare the mod with TG_MOD("<id>")`;
+  const wanted: [string, string, string][] = [["tg_mod_init", "FUNC", init], ["tg_mod_id", "OBJECT", mod],
+    ["tg_mod_sdk_major", "OBJECT", mod], ["tg_mod_sdk_minor", "OBJECT", mod], ["tg_mod_sdk_patch", "OBJECT", mod]];
+  for (const [name, type, fix] of wanted) {
+    if (exported.get(name) !== type) throw new Error(`${path} does not export ${name}: ${fix}`);
+  }
+}
+
 export async function build(
   root: string,
   opts: { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void } = {},
@@ -264,6 +280,8 @@ export async function build(
       for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
         if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${relOut} needs ${m[1]}, which is not allowed`);
       if (/TEXTREL/.test(dyn)) throw new Error(`${relOut} has text relocations`);
+      if (kind === "lib" && relOut !== device.files.loader)
+        checkPreloadExports(relOut, execFileSync(tc.readelf, ["--dyn-syms", "--wide", dst], { encoding: "utf8" }));
       return `  ${relOut} (${statSync(dst).size} bytes)`;
     })());
     jobs[jobs.length - 1].catch(() => {});   // reported after allSettled below

@@ -9,6 +9,8 @@ Newest first.
 ### Added
 
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
+- `tg dev build` refuses a preloaded mod library that does not export `tg_mod_init` or `TG_MOD`'s
+  symbols; the loader would skip it on the goggles.
 
 ### Changed
 

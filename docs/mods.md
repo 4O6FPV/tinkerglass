@@ -605,6 +605,7 @@ UI; mods/pcdisplay writes one while its bridge serves a PC. The host tests in
 #include "tg.h"
 TG_MOD("my_mod");
 
+__attribute__((visibility("default")))      /* mods build with -fvisibility=hidden */
 int tg_mod_init(const tg_host *h) {           /* called once, in preload order */
     char v[8] = "";
     h->cfg_get(NULL, "enabled", v, sizeof v);     /* the default when it is not set */
@@ -619,6 +620,9 @@ int tg_mod_init(const tg_host *h) {           /* called once, in preload order *
 Rules:
 
 - Everything happens in `tg_mod_init`; no constructors (their order is undefined).
+- Everything the loader looks up by name (`tg_mod_init`, `tg_mod_changed`) is exported with default
+  visibility; `TG_MOD` does that for its own symbols. `./tg dev build` refuses a library without
+  `tg_mod_init` or `TG_MOD`'s symbols in its dynamic symbol table.
 - Hooks run on the UI's threads: no blocking I/O, no sleeping, no locks the UI might hold.
 - Interposed functions (`open`, `ioctl`, …) must also work in processes where `tg_mod_init` was
   never called: `dji_glasses`' children inherit `LD_PRELOAD`. Resolve the real function lazily.

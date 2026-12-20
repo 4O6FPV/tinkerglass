@@ -1,5 +1,5 @@
 // Which mods a bundle carries (--experimental opts alpha in for both tg web and tg dev build),
-// and the version a build gets.
+// the version a build gets, and the symbols a preloaded library must export.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Manifest } from "#core/mod/manifest.ts";
-import { buildVersion, modsForBuild } from "../src/build.ts";
+import { buildVersion, checkPreloadExports, modsForBuild } from "../src/build.ts";
+
+// llvm-readelf --dyn-syms --wide of a stripped NDK library with TG_MOD and an exported tg_mod_init
+const DYNSYM = `
+Symbol table '.dynsym' contains 9 entries:
+   Num:    Value          Size Type    Bind   Vis       Ndx Name
+     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT   UND
+     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT   UND __cxa_finalize@LIBC
+     4: 0000000000001698    20 FUNC    GLOBAL DEFAULT    12 tg_mod_init
+     5: 0000000000000530     2 OBJECT  GLOBAL DEFAULT     9 tg_mod_id
+     6: 0000000000000534     4 OBJECT  GLOBAL DEFAULT     9 tg_mod_sdk_major
+     7: 0000000000000538     4 OBJECT  GLOBAL DEFAULT     9 tg_mod_sdk_minor
+     8: 000000000000053c     4 OBJECT  GLOBAL DEFAULT     9 tg_mod_sdk_patch
+`;
+const initRow = /^.* tg_mod_init$/m;
+
+test("a preloaded library must export tg_mod_init and TG_MOD's symbols, which the loader looks up by name", () => {
+  checkPreloadExports("mod.so", DYNSYM);
+  const without = (re: RegExp) => DYNSYM.replace(re, "");
+  // with -fvisibility=hidden a tg_mod_init without the attribute is not in .dynsym at all
+  assert.throws(() => checkPreloadExports("mod.so", without(initRow)), /mod\.so does not export tg_mod_init: define it with __attribute__/);
+  for (const row of [
+    "     4: 0000000000000000     0 FUNC    GLOBAL DEFAULT   UND tg_mod_init",
+    "     4: 0000000000001698    20 OBJECT  GLOBAL DEFAULT    12 tg_mod_init",
+  ]) assert.throws(() => checkPreloadExports("mod.so", DYNSYM.replace(initRow, row)), /does not export tg_mod_init/, row);
+  // dlsym finds these
+  checkPreloadExports("mod.so", DYNSYM.replace(initRow, "     4: 0000000000001698    20 FUNC    WEAK   PROTECTED 12 tg_mod_init"));
+  assert.throws(() => checkPreloadExports("mod.so", without(/^.* tg_mod_sdk_minor$/m)), /does not export tg_mod_sdk_minor: declare the mod with TG_MOD/);
+});
 
 const mod = (id: string, experimental = false) =>
   ({ dir: id, manifest: { id, experimental } as Manifest });
