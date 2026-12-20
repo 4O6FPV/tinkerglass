@@ -29,7 +29,8 @@ test("the web app uses one transport at a time, and only the goggles it is conne
         if (specifier === "./update.svelte.ts") return moduleUrl('export const BUSY_LOCK = "test";');
         if (specifier === "./connection.svelte.ts") return moduleUrl("export const connection = {};");
         if (specifier === "./webadb.ts") return moduleUrl(`export const WebAdbDevice = { connect: (...a) => globalThis.adbConnect(...a) };
-          export const grantedAdbDevice = async () => globalThis.adbGranted();`);
+          export const grantedAdbDevice = async () => globalThis.adbGranted();
+          export const sameUsbDevice = (a, b) => a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);`);
         if (specifier === "#core/adblink.ts") return moduleUrl("export const serverOf = () => ({}); export const connectAdb = async (dev) => dev.serve();");
         if (specifier === "#core/link.ts") return moduleUrl(`export * from ${JSON.stringify(linkUrl.href)};
           export const connectLink = async (usb, _role, _client, opts) => usb.connect(opts);`);
