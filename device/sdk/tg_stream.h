@@ -55,11 +55,11 @@ static inline int tg_stream_listen(const char *mod) {
 }
 
 /* The next stream on `fd` (tg_stream_listen's): its socket (blocking, close-on-exec), or -1 with
- * errno, ETIMEDOUT after timeout_ms (< 0: wait for ever). */
+ * errno, ETIMEDOUT after timeout_ms (< 0: wait for ever), EINTR when a signal came first (a mod's
+ * SIGTERM handler then gets to stop it). */
 static inline int tg_stream_accept(int fd, int timeout_ms) {
     struct pollfd p = { fd, POLLIN, 0 };
-    int r;
-    do r = poll(&p, 1, timeout_ms); while (r < 0 && errno == EINTR);
+    int r = poll(&p, 1, timeout_ms);
     if (r == 0) errno = ETIMEDOUT;
     if (r <= 0) return -1;
     int c;

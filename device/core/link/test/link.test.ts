@@ -1362,7 +1362,7 @@ async function recvN(s: { recv(): Promise<Uint8Array> }, n: number): Promise<Buf
 }
 
 /** The test mod of mod_stream.c in its own process (tg_stream.h), listening once this resolves. */
-async function modStream(r: Root, mode: "timeout" | "echo" | "flood" | "full", mod = "demo") {
+async function modStream(r: Root, mode: "timeout" | "signal" | "echo" | "flood" | "full", mod = "demo") {
   const p = spawn(MOD_STREAM, [mod, mode], { env: { ...r.env, TG_RUN_ROOT: r.run }, stdio: ["ignore", "pipe", "inherit"] });
   procs.push(p);
   let out = "";
@@ -1571,6 +1571,12 @@ describe("core.link streams", { timeout: 120_000 }, () => {
     const waiting = await modStream(r, "timeout");
     await exited(waiting.p);
     assert.equal(waiting.out(), "listening\ntimeout\n");
+    const signalled = await modStream(r, "signal");
+    const t0 = Date.now();
+    signalled.p.kill("SIGUSR2");
+    await exited(signalled.p);
+    assert.equal(signalled.out(), "listening\neintr\n");
+    assert.ok(Date.now() - t0 < 2000, "a signal ends the wait");
     const echo = await modStream(r, "echo");
     const l = await connect(r, 0);
     await l.hello(Role.WEB_APP, "test", 4000);
