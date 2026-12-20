@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AdbDaemonTransport } from "@yume-chan/adb";
-import { AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
+import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import { HANDSHAKE_MS, WebAdbDevice } from "../src/lib/webadb.ts";
 import { pushFile } from "#core/device.ts";
 
@@ -96,6 +96,46 @@ test("an ADB handshake that gets no answer is tried once more on a reset connect
   await unanswered(2);
   await assert.rejects(second, /did not answer/);
   assert.equal(calls.at(-1), "close");
+});
+
+test("a connection that breaks while the goggles settle is made again; one in use elsewhere is not", async (t) => {
+  let closed = 0, asked = 0, error: Error | null = new Error("The transfer was cancelled.");
+  const goggles = () => ({ serial: "goggles-a", raw: { vendorId: 1, serialNumber: "goggles-a", async close() { closed++; } },
+    async connect() { if (error instanceof AdbDaemonWebUsbDevice.DeviceBusyError) { asked++; throw error; } return {}; } });
+  let granted = [goggles()];
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: { async getDevices() { return granted; } } });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+  t.mock.method(WebAdbDevice.prototype, "sh", async (cmd: string) => ({ code: 0, out: cmd.startsWith("getenforce") ? "Permissive" : "" }));
+  t.mock.method(AdbDaemonTransport, "authenticate", async () => {
+    asked++;
+    if (error) { const e = error; error = null; granted = [goggles()]; throw e; }
+    return { serial: "goggles-a", clientFeatures: [], async close() {} };
+  });
+  const dev = await WebAdbDevice.connect(false);
+  assert.deepEqual([asked, closed], [2, 1]);
+  assert.equal(dev.usb, granted[0].raw, "the device they came back as");
+  asked = 0;
+  error = new AdbDaemonWebUsbDevice.DeviceBusyError(new Error("busy"));
+  await assert.rejects(WebAdbDevice.connect(false), /in use by another program/);
+  assert.equal(asked, 1);
+});
+
+test("goggles that leave during the first connection are not swapped for others that are granted", async (t) => {
+  const goggles = (serial: string) => ({ serial, raw: { vendorId: 1, serialNumber: serial, async close() {} }, async connect() { return {}; } });
+  const a = goggles("goggles-a"), b = goggles("goggles-b");
+  let granted = [a, b];
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: { async getDevices() { return granted; } } });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+  const asked: string[] = [];
+  t.mock.method(AdbDaemonTransport, "authenticate", async ({ serial }: { serial: string }) => {
+    asked.push(serial);
+    granted = [b];
+    throw new Error("The transfer was cancelled.");
+  });
+  await assert.rejects(WebAdbDevice.connect(false), /left USB while connecting/);
+  assert.deepEqual(asked, ["goggles-a"]);
 });
 
 test("pushFile gives the pushed file its mode: this firmware's adbd forces 0644 on /data paths", async (t) => {

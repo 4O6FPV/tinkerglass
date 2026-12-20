@@ -1,5 +1,5 @@
 import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "../bundle.ts";
-import { device } from "../contract.ts";
+import { device, targetPlatform } from "../contract.ts";
 import type { GitHubRelease } from "../github-mod.ts";
 import { isCore } from "./manifest.ts";
 import { releaseIdentity, verifyModReleaseIdentity, type ModReleaseIdentity } from "./identity.ts";
@@ -220,6 +220,7 @@ export async function planLocalMods(
     sources: MarketplaceRequest[];
     readLatest: (source: ModSource, selection?: MarketplaceRequestSelection) => Promise<GitHubRelease>;
   },
+  devicePlatform: string = targetPlatform(),
 ): Promise<LocalPlan> {
   if (localBundle.source !== "local") throw new Error("local development requires a local bundle");
   const selected = new Set(localIds);
@@ -243,7 +244,7 @@ export async function planLocalMods(
   const base = await composeMods(platform, releases);
   for (const mod of local) retainedLocal.push(await localBuildRelease(localBundle, mod));
   const bundle = await composeLocalMods(base, retainedLocal);
-  const plan = await makePlan(bundle, { mods: [...retained.map((mod) => mod.id), ...requested.keys(), ...localIds], bootStart: false }, firmware);
+  const plan = await makePlan(bundle, { mods: [...retained.map((mod) => mod.id), ...requested.keys(), ...localIds], bootStart: false }, firmware, devicePlatform);
   if (!fitsRamInstall(plan))
     throw new Error("install exceeds RAM size limit");
   plan.warnings.push(...dropped.map(incompatibleNote));
@@ -285,6 +286,7 @@ export async function planMarketplaceUpdates(
   readExact: (source: ModSource, identity: ModReleaseIdentity) => Promise<GitHubRelease>,
   readLatest: (source: ModSource, selection?: MarketplaceUpdateSelection) => Promise<GitHubRelease>,
   readLocal?: (mod: InstalledMod) => Promise<LocalModRelease>,
+  devicePlatform: string = targetPlatform(),
 ): Promise<MarketplacePlan> {
   const removed = new Set(remove);
   const legacy = (installed?.mods ?? []).filter((mod) => !removed.has(mod.id) && !mod.release && !mod.local && !mod.incompatible);
@@ -332,7 +334,7 @@ export async function planMarketplaceUpdates(
   };
   const selection = validateMarketplaceInput(platform, installed, remove);
   const requested = await resolveRequestedMods(sources, readUpdate, trustedReleases);
-  return planMarketplaceResolved(platform, installed, requested, selection, firmware, readExact, [], readLocal);
+  return planMarketplaceResolved(platform, installed, requested, selection, firmware, readExact, [], readLocal, devicePlatform);
 }
 
 async function retainedLocalMods(mods: InstalledMod[], readLocal?: (mod: InstalledMod) => Promise<LocalModRelease>): Promise<LocalModRelease[]> {
@@ -369,6 +371,7 @@ async function planMarketplaceResolved(
   readExact: (source: ModSource, identity: ModReleaseIdentity) => Promise<GitHubRelease>,
   local: LocalModRelease[] = [],
   readLocal?: (mod: InstalledMod) => Promise<LocalModRelease>,
+  devicePlatform: string = targetPlatform(),
 ): Promise<MarketplacePlan> {
   const { previous, removed } = selection;
   for (const id of requested.keys()) {
@@ -392,7 +395,7 @@ async function planMarketplaceResolved(
   const locals = [...await retainedLocalMods(retained, readLocal), ...requestedLocal.values()];
   releases.push(...requested.values());
   const bundle = await composeLocalMods(await composeMods(platform, releases), locals);
-  const plan = await makePlan(bundle, { mods: [...releases.map((release) => release.mod.meta.manifest.id), ...locals.map((item) => item.mod.meta.manifest.id)], bootStart: false }, firmware);
+  const plan = await makePlan(bundle, { mods: [...releases.map((release) => release.mod.meta.manifest.id), ...locals.map((item) => item.mod.meta.manifest.id)], bootStart: false }, firmware, devicePlatform);
   const changes: MarketplaceChange[] = [];
   for (const mod of installed?.mods ?? []) {
     const from = installedIdentity(mod);
@@ -441,8 +444,9 @@ export async function planMarketplace(
   readLatest: (source: ModSource, selection?: MarketplaceRequestSelection) => Promise<GitHubRelease>,
   local: LocalModRelease[] = [],
   readLocal?: (mod: InstalledMod) => Promise<LocalModRelease>,
+  devicePlatform: string = targetPlatform(),
 ): Promise<MarketplacePlan> {
   const selection = validateMarketplaceInput(platform, installed, remove);
   const requested = await resolveRequestedMods(sources, readLatest);
-  return planMarketplaceResolved(platform, installed, requested, selection, firmware, readExact, local, readLocal);
+  return planMarketplaceResolved(platform, installed, requested, selection, firmware, readExact, local, readLocal, devicePlatform);
 }

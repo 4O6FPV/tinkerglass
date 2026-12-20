@@ -6,6 +6,63 @@ Newest first.
 
 ## Unreleased
 
+### Tooling
+
+- `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK
+  ranges, N3 source rules (hard-coded paths, SELinux/kernel-memory access, `/vendor` writes,
+  data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
+  preload exports, embedded SDK), with `--json`, `--strict`, `--list-rules` and a reusable
+  `COMPAT_RULES` API ([docs/mods.md](docs/mods.md)).
+
+### Goggles N3
+
+- Goggles N3 (`zv300`, supported firmware `01.00.0900`) core support on the enforcing flat backend: executables
+  and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
+  in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
+  `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
+  `/vendor/tg_bootstrap.so` preloaded, which becomes `tgd boot`: the same supervisor, boot gates and BACK
+  bypass as on the Goggles 3. DJI's libraries stay untouched. Install, uninstall, status, session start/stop and the CLI and web runner paths use this
+  backend; the Goggles 3 path is unchanged.
+- Root ADB on Goggles N3 through the `dji_blackbox` DUML command. `tg` and the app write the
+  `/data/dji/tg-adb.sh` it runs when there is none (whole or not at all) and report a command that did
+  not run or did not switch USB. A `boot-adb.sh` of another tool is neither run nor changed.
+- The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
+  update keeps them and the plan shows what it removes. "Try until restart" is not offered there.
+- Status, settings, files and logs of the Goggles N3 go through the same control protocol as the Goggles 3's:
+  `tg` and the app run their own server there over ADB, with SELinux left enforcing.
+- `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
+  controller on USB no longer gets in the way.
+- Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
+  the Goggles 3 has: two in a row pause it and the stock menu stays. Turning it on plants the same
+  `/cache/upgrade_test` trigger the Goggles 3 uses; turning it off or pausing removes it, and a saved
+  command of DJI's is never overwritten or removed. No stock library is patched. "Off" no longer also
+  blocks starting the mods by hand.
+- The Goggles N3 starts no mods at power-on after a firmware change until the next install, names the mod
+  a crash points at (`tg status`, the app), and no longer writes the stock menu's output to flash without
+  end. `tg logs --since=session` works there.
+- `tg reboot`, `tg shutdown` and the Settings app's reboot and switch-off work on the Goggles N3.
+- Restarting the mods and settings that need a restart take effect on the Goggles N3: a running session
+  reloads its UI.
+- Background runs on the Goggles N3.
+- The Goggles N3's menu no longer crashes within seconds of some starts, which left the stock menu without mods:
+  the workaround for a fault in DJI's flight tutorial now covers the N3 too.
+- The tinkerglass icon in the Goggles N3's main menu is no longer cut off at the sides.
+- An install on the Goggles N3 that is cut short leaves the stock menu instead of a mix of two versions, and
+  a version that does not start is replaced by the previous one. Updates remove the files of earlier
+  versions and dropped mods. Uninstalling removes everything of ours and no longer still
+  shows as installed; `--purge` also removes settings and data.
+- Reconnect in the app also works after the goggles were switched off and on: it switches ADB on again.
+- Connecting to a Goggles N3 that just started takes one click: the app waits for a late switch to ADB and
+  tries again when the first connection breaks.
+- The site, CI and releases carry a build for each goggles model, the app loads the one for the connected
+  goggles, and a build for another model is refused before anything is written. `tg install` builds for
+  the goggles that are connected.
+- `tg dev pack` and the mod release workflow build one archive for each goggles model a mod supports, and each
+  archive names its model only, so a mod built for the Goggles 3 is never offered on the N3. `tg mod` and the app
+  take the one for the connected goggles.
+- Per-platform firmware matrix and contract values; `tg dev build --platform=<id>` selects the target
+  platform, and mod image units may set `cflags` and `ldflags`.
+
 ### Added
 
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
@@ -27,8 +84,21 @@ Newest first.
 
 ### Fixed
 
+- `core.menu`: menu icons copy the stock bitmap's frame count, so an entry's icon stays visible when its
+  row is selected on the Goggles N3 main sidebar.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
+
+### SDK 1.6.0
+
+- `tg_sym` and `tg_sym_next` in [tg_sym.h](device/sdk/tg_sym.h): symbol lookup that also finds
+  libraries loaded with `RTLD_LOCAL` (Goggles N3's `libew_gls.so`), where `dlsym(RTLD_DEFAULT)` and
+  `dlsym(RTLD_NEXT)` return NULL. It tries dlsym first (unchanged on Goggles 3), then
+  `dlopen(RTLD_NOLOAD)` on each loaded object, then a raw `DT_GNU_HASH`/`DT_HASH` symbol-table
+  search. Header-only; core.menu and core.display use it.
+- `tg_ui_color`, `tg_ui_corner` and `tg_ui_style` in [tg_ui.h](device/lib/ui/tg_ui.h): read the
+  palette role colors and shapes in effect, so an app that draws its own screens (the text, cards
+  and rows of a `tg_ui_pane` page) follows the theme like the toolkit does.
 
 ### SDK 1.5.0
 

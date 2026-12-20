@@ -9,7 +9,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { readBundle } from "../../core/src/bundle.ts";
+import { bundleFileName, readBundle } from "../../core/src/bundle.ts";
+import { device } from "../../core/src/contract.ts";
 import { isCore } from "../../core/src/mod/manifest.ts";
 import { checkManifest, readPng } from "./checks.ts";
 import { fakeWorker } from "./fakeworker.ts";
@@ -73,8 +74,13 @@ test("built site: app, worker and bundle are one pair", { skip }, async () => {
 test("built site: bundle contains only core modules", {
   skip: skip || (process.env.TG_SITE_TEST !== "1" && !process.env.TG_SITE && "site validation not requested"),
 }, async () => {
-  const bundle = await readBundle(read("bundle/tinkerglass.zip"), "local");
-  assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)));
+  const zips = files().filter((f) => /^bundle\/tinkerglass.*\.zip$/.test(f));
+  assert.ok(zips.includes("bundle/tinkerglass.zip"));
+  for (const f of zips) {
+    const bundle = await readBundle(read(f), "local");
+    assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)), f);
+    assert.equal(f, `bundle/${bundleFileName(bundle.meta.platform ?? device.platform)}`, "each bundle is under its own platform's name");
+  }
 });
 
 test("built site: installable manifest with existing icons, linked from every page", { skip }, () => {

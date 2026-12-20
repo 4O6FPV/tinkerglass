@@ -33,6 +33,13 @@ int tgd_fail(const char *fmt, ...) {
 int tgd_current_dir(char *out, int n) {
     char cur[TGC_PATH_MAX], target[TGC_PATH_MAX];
     out[0] = 0;
+#ifdef TG_FLAT
+    /* one set of files, in place: the directory itself, or none without an index (an install was cut off) */
+    (void)target;
+    PJ(cur, TG_PATH_CURRENT, TG_FILE_INDEX);
+    if (tgc_exists(cur)) snprintf(out, (size_t)n, "%s", TG_PATH_CURRENT);
+    return 0;
+#endif
     P(cur, TG_PATH_CURRENT);
     ssize_t r = readlink(cur, target, sizeof target);
     if (r < 0) return errno == ENOENT ? 0 : -1;
@@ -44,9 +51,21 @@ int tgd_current_dir(char *out, int n) {
     return 0;
 }
 
+int tgd_version_path(char *out, size_t n) {
+    char cur[128];
+    if (tgd_current_dir(cur, sizeof cur) < 0 || !cur[0]) return -1;
+    if (cur[0] == '/') tgc_path(out, n, cur);
+    else tgc_join(out, n, TG_PATH_VENDOR_ROOT, cur);
+    return 0;
+}
+
 int tgd_lock_vendor(int flags) {
     char vm[TGC_PATH_MAX];
+#ifdef TG_FLAT
+    tgc_path(vm, sizeof vm, TG_PATH_DATA_ROOT);   /* ours; under enforcing nothing is known of /vendor's lock */
+#else
     tgc_path(vm, sizeof vm, TG_PATH_VENDOR_MOUNT);
+#endif
     int fd = open(vm, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) return -1;
     while (flock(fd, flags) < 0)
@@ -217,7 +236,7 @@ void tgd_status_fill(tgd_status *st) {
 
     P(p, TG_PATH_BOOT_RC);
     st->boot_start_installed = tgc_exists(p);
-    st->boot_trigger = boot_trigger_present();
+    if ((st->has_boot_trigger = boot_trigger_readable())) st->boot_trigger = boot_trigger_present();
     PJ(p, TG_PATH_STATE, TG_FILE_ARMED);
     st->armed = tgc_exists(p);
     PJ(p, TG_PATH_STATE, TG_FILE_DISABLED);

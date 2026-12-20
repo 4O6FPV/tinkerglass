@@ -1,5 +1,6 @@
 import { sha256Hex, type FileEntry } from "../bundle.ts";
-import { device } from "../contract.ts";
+import { device, flatLayoutAt } from "../contract.ts";
+import { FLAT_INDEX, flatIndexFiles, parseFlatIndex } from "../flat.ts";
 import type { LinkGoggles } from "../goggles.ts";
 import type { GitHubRelease } from "../github-mod.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
@@ -41,6 +42,13 @@ export interface InstalledMods {
   version: string;
   ram?: boolean;
   mods: InstalledMod[];
+  /** flat layout (Goggles N3) only: the mod files that are not below `dir`, by bundle path */
+  flat?: Record<string, string>;
+}
+
+/** Where an installed file is on the goggles. */
+export function installedPath(snapshot: Pick<InstalledMods, "dir" | "flat">, path: string): string {
+  return snapshot.flat ? snapshot.flat[path] ?? `${snapshot.dir}/${path}` : `${device.paths.vendor_root}/${snapshot.dir}/${path}`;
 }
 
 function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
@@ -73,15 +81,23 @@ export async function readInstalledModsFrom(
   if (!current) return null;
   if (current.index_error) throw new Error(`installed index: ${current.index_error}`);
   if (!current.installed) return null;
-  if (!current.dir || !/^v[A-Za-z0-9._+-]{1,63}-[0-9a-f]{8}$/.test(current.dir) ||
+  const flat = flatLayoutAt(current.dir);
+  if (!current.dir || !(flat || /^v[A-Za-z0-9._+-]{1,63}-[0-9a-f]{8}$/.test(current.dir)) ||
       !current.version || !Array.isArray(current.mods))
     throw new Error("invalid installed status");
-  const root = `${device.paths.vendor_root}/${current.dir}`;
-  const index = await bounded(`${root}/${device.files.index}`, (device.limits.max_files + 256) * 1024);
+  const root = flat ? current.dir : `${device.paths.vendor_root}/${current.dir}`;
+  const index = await bounded(`${root}/${flat ? FLAT_INDEX : device.files.index}`, (device.limits.max_files + 256) * 1024);
   const files = new Map<string, { hash: string; size: number; mode: string; label: string }>();
+  const flatFiles = flat && flatIndexFiles(index, flat), flatPaths: Record<string, string> = {};
   const indexMods: { id: string; version: string; kind: string }[] = [];
   let version = "", id = "", header = false;
-  for (const line of index.split("\n")) {
+  if (flatFiles) {
+    const info = parseFlatIndex(index);
+    if (!info) throw new Error("invalid installed index header");
+    ({ version, id } = info);
+    indexMods.push(...info.mods);
+    header = true;
+  } else for (const line of index.split("\n")) {
     if (!line) continue;
     const fields = line.split(" ");
     if (!header) {
@@ -102,12 +118,20 @@ export async function readInstalledModsFrom(
     }
   }
   if (!header || version !== current.version || !/^[0-9a-f]{8}$/.test(id) ||
-      current.dir !== `v${version}-${id}` || indexMods.length !== current.mods.length ||
+      (!flat && current.dir !== `v${version}-${id}`) || indexMods.length !== current.mods.length ||
       indexMods.some((mod, i) => mod.id !== current.mods![i].id || mod.version !== current.mods![i].version ||
         mod.kind !== current.mods![i].kind))
     throw new Error("installed index does not match status");
+  // a flat index has no labels, and its id covers the menu before its paths were rewritten
+  const find = (path: string, label: string) => {
+    const entry = flatFiles?.find(path);
+    if (!entry) return files.get(path);
+    if (entry.dest !== `${root}/${path}`) flatPaths[path] = entry.dest;
+    return { ...entry, label };
+  };
+  const indexedPaths = [...(flatFiles?.files ?? files).keys()];
   const list = [...files].map(([path, file]) => `${path} ${file.hash}\n`).join("");
-  if ((await sha256Hex(new TextEncoder().encode(list))).slice(0, 8) !== id)
+  if (!flat && (await sha256Hex(new TextEncoder().encode(list))).slice(0, 8) !== id)
     throw new Error("installed index identity mismatch");
   const mods: InstalledMod[] = [];
   const seen = new Set<string>();
@@ -118,7 +142,7 @@ export async function readInstalledModsFrom(
     seen.add(mod.id);
     if (mod.kind === "core") continue;
     const path = `mods/${mod.id}/${device.files.mod_release}`;
-    const entry = files.get(path);
+    const entry = find(path, "file");
     if (!entry) { mods.push({ id: mod.id, version: mod.version, release: null }); continue; }
     if (entry.mode !== "0644" || entry.label !== "file" || entry.size > device.limits.ram_bytes)
       throw new Error(`invalid installed metadata entry for ${mod.id}`);
@@ -134,7 +158,7 @@ export async function readInstalledModsFrom(
       const entryFor = (file: Record<string, unknown>, filePath: string, panel = false): FileEntry => {
         if (paths.has(filePath))
           throw new Error(data.local === true ? `invalid local file for ${mod.id}` : `invalid installed files for ${mod.id}`);
-        const indexed = files.get(filePath);
+        const indexed = find(filePath, panel ? "file" : String(file.label));
         if (!indexed || indexed.hash !== file.sha256 || indexed.size !== file.size ||
             indexed.mode !== (panel ? "0644" : file.mode) || indexed.label !== (panel ? "file" : file.label) ||
             (indexed.mode !== "0644" && indexed.mode !== "0755") ||
@@ -184,14 +208,14 @@ export async function readInstalledModsFrom(
           throw new Error(`installed local identity mismatch for ${mod.id}`);
         const images: FileEntry[] = (manifest.images ?? []).map((image) => {
           const imagePath = `mods/${mod.id}/${device.files.mod_images}/${image}`;
-          const indexed = files.get(imagePath);
+          const indexed = find(imagePath, "file");
           if (!indexed || indexed.mode !== "0644" || indexed.label !== "file" || indexed.size > device.limits.ram_bytes ||
               paths.has(imagePath)) throw new Error(`invalid local image for ${mod.id}: ${image}`);
           paths.add(imagePath);
           return { path: imagePath, sha256: indexed.hash, size: indexed.size, mode: "0644", label: "file" };
         });
         if (!!manifest.web?.panel !== !!panel ||
-            [...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
+            indexedPaths.some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
           throw new Error(`unlisted local file or panel mismatch for ${mod.id}`);
         mods.push({ id: mod.id, version: mod.version, release: null,
           local: { sha256: data.sha256, meta: { schema: 1, sdk: meta.sdk, manifest, files: localFiles, ...(panel ? { panel } : {}) },
@@ -226,7 +250,7 @@ export async function readInstalledModsFrom(
           panelPaths.add(file.path);
           const path = `mods/${mod.id}/${device.files.mod_panel}/${file.path}`;
           if (path.length > device.limits.max_path || paths.has(path)) throw new Error(`invalid panel path for ${mod.id}`);
-          const indexed = files.get(path);
+          const indexed = find(path, "file");
           if (indexed) {
             if (indexed.hash !== file.sha256 || indexed.size !== file.size || indexed.mode !== "0644" || indexed.label !== "file")
               throw new Error(`installed panel metadata mismatch for ${path}`);
@@ -247,7 +271,7 @@ export async function readInstalledModsFrom(
         throw new Error(`installed release identity mismatch for ${mod.id}`);
 
       if (!!manifest.web?.panel !== !!panel) throw new Error(`installed panel mismatch for ${mod.id}`);
-      if ([...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
+      if (indexedPaths.some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
         throw new Error(`unlisted installed file for ${mod.id}`);
       mods.push({ id: mod.id, version: mod.version, release: { identity, manifest, files: releaseFiles, ...(panel ? { panel } : {}) } });
     } catch (error) {
@@ -258,7 +282,7 @@ export async function readInstalledModsFrom(
     }
   }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
-  return { dir: current.dir, version: current.version, ram: !!current.ram, mods };
+  return { dir: current.dir, version: current.version, ram: !!current.ram, mods, ...(flat ? { flat: flatPaths } : {}) };
 }
 
 /** Read only the indexed panel files, without downloading the release or device binaries. */
@@ -273,12 +297,12 @@ export async function readInstalledPanel(
   if (!manifest || !panel) throw new Error("installed panel is unavailable; reinstall the mod");
   if (mod.release?.panel && !mod.release.panel.stored)
     throw new Error("panel is not stored on the goggles; reinstall the mod");
-  const root = `${device.paths.vendor_root}/${snapshot.dir}/mods/${mod.id}/${device.files.mod_panel}`;
+  const root = `mods/${mod.id}/${device.files.mod_panel}`;
   const files = new Map<string, Uint8Array>();
   let total = 0;
   for (const file of panel.files) {
     if ((total += file.size) > device.limits.ram_bytes) throw new Error("installed panel exceeds size limit");
-    const bytes = await read(`${root}/${file.path}`, file.size);
+    const bytes = await read(installedPath(snapshot, `${root}/${file.path}`), file.size);
     if (!bytes || bytes.length !== file.size || await sha256Hex(bytes) !== file.sha256)
       throw new Error(`installed panel hash mismatch for ${file.path}`);
     files.set(file.path, bytes);
@@ -295,7 +319,6 @@ export async function readInstalledLocalMod(
 ): Promise<LocalModRelease> {
   if (!mod.local) throw new Error(`no local release for ${mod.id}`);
   const { meta, sha256 } = mod.local;
-  const root = `${device.paths.vendor_root}/${snapshot.dir}`;
   const fileData = new Map<string, Uint8Array>();
   const panelData = new Map<string, Uint8Array>();
   const imageData = new Map<string, Uint8Array>();
@@ -303,7 +326,7 @@ export async function readInstalledLocalMod(
   const take = async (path: string, file: { size: number; sha256: string }): Promise<Uint8Array> => {
     if (!Number.isSafeInteger(file.size) || file.size < 0 || (total += file.size) > device.limits.ram_bytes)
       throw new Error(`local mod exceeds size limit: ${mod.id}`);
-    const bytes = await read(`${root}/${path}`, file.size);
+    const bytes = await read(installedPath(snapshot, path), file.size);
     if (!bytes || bytes.length !== file.size || await sha256Hex(bytes) !== file.sha256)
       throw new Error(`installed file hash mismatch for ${path}`);
     return bytes;

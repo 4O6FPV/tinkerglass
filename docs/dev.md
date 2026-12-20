@@ -62,10 +62,11 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 
 | Command | Does |
 |---|---|
-| `./tg dev build [--only=a,b] [--experimental] [--no-cache]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). Tracked alpha mods require `--experimental` or `--only`; local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds) |
+| `./tg dev build [--only=a,b] [--experimental] [--no-cache] [--platform=<id>]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). Tracked alpha mods require `--experimental` or `--only`; local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds). `--platform=<id>` builds for another DJI platform (`TG_PLATFORM`): generated contracts carry `TG_PLATFORM` and that platform's SELinux addresses, and per-platform mod contract values take that platform's |
 | `./tg dev build --core-only` | build a platform-only bundle for marketplace composition, excluding local mods |
-| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; local checkouts are included when building with the NDK |
+| `./tg web [--bundle=zip[,zip]\|--platform=<id,...>] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; local checkouts are included when building with the NDK |
 | `./tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it; without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
+| `./tg dev check [mod ...] [--dir=<checkout>] [--release=<zip>] [--target=n3\|g3] [--strict] [--list-rules]` | static compatibility check for mods (default N3): manifest platform/SDK ranges, N3 source hazards and built ELF architecture/dependencies/exports/SDK; no goggles, adb or NDK needed; exit 1 on errors (`--strict` also on warnings), `--json` for CI |
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); the PR site uses a core-only bundle |
 | `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection) |
@@ -314,7 +315,8 @@ hand from `./tg dev shell`, for debugging: `tgd help` lists them, each prints on
 0 (done), 1 (failed), 2 (usage) or 3 (partly done); `tgd status` prints `name: value` lines.
 `--verbose` on `tg install`, `uninstall` and the other changes shows tgd's log lines as they come.
 
-SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8): a tinkerglass boot
+On the Goggles 3 SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8; the
+Goggles N3 stay enforcing, [architecture.md](architecture.md), "Two layouts, two backends"): a tinkerglass boot
 is, and the host's own server (`tinkerglass_link --socket`) switches goggles that booted stock
 (BACK bypass, boot start off) once, when it starts; only a reboot switches back. Everything after
 that assumes permissive (the session's domain, which `su` may not enter under enforcing;

@@ -57,7 +57,7 @@ export function bootStartPause(s: TgdStatus | null): string | null {
   if (failed >= s.attempts_max)
     return `${count(failed)} starts in a row didn't run ${device.limits.health_check_s} s without trouble`;
   if (s.build.installed && s.build.current !== s.build.installed) return "the goggles' firmware changed since the install";
-  if (!s.boot_trigger) return "the boot hook is missing (DJI cleared the cache)";
+  if (s.boot_trigger === false) return "the boot trigger is missing (DJI cleared the cache or updated the goggles)";
   return null;
 }
 
