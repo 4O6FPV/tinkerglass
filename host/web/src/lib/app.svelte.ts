@@ -226,6 +226,8 @@ class App {
     }
     await this.closeLink();
     this.log("the control link did not come back: using ADB");
+    // the caller closed the link it had (Conn.relink): a server cached for ADB is that one
+    this.dropServer();
     if (!this.dev) this.adopt(await WebAdbDevice.connect(false, this.usb ?? undefined));
     return this.overAdb(this.dev!);
   };
