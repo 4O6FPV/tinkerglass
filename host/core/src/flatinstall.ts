@@ -9,7 +9,7 @@ import { sha256Hex, type Bundle } from "./bundle.ts";
 import { BUILD_ID_SH, device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
 import { pushFile, shOk, shq, type Device } from "./device.ts";
 import { FLAT_INDEX, flatIndexFiles, makeFlatPlan, type FlatPlan } from "./flat.ts";
-import { domainTgd } from "./flatsession.ts";
+import { domainTgd, domainTgdFallback } from "./flatsession.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { validVendorMode, pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
 
@@ -175,5 +175,6 @@ export async function uninstallFlat(dev: Device, fw: FirmwareInfo, runService: S
   // the UI's own files: this shell may not remove its sockets, the UI's domain may
   await runService(`rm -rf ${shq(device.paths.run)}`);
   await shOk(dev, `rm -rf ${shq(device.paths.state)}`);
+  await dev.sh(`rm -f ${shq(domainTgdFallback)}`);   // tgd's answer, where it went without our run folder
   return { removed };
 }

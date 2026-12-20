@@ -6,6 +6,8 @@ import { shOk, shq, sleep, type Device } from "./device.ts";
 import { flatBinName } from "./flat.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
+export const domainTgdFallback = `${device.paths.shell_tmp}/tinkerglass-host.out`;
+
 /** Runs `tgd <args>` there and returns the line it prints; throws with that line when it fails. The
  *  channel answers with a status only and runs a command twice, so the output comes back in a file
  *  that appears complete, tgd's exit code last. It is in our run folder, or where that is missing
@@ -13,7 +15,7 @@ import type { ServiceRunner } from "./vendorpush.ts";
  *  tgd at all when it cannot open the file. */
 export async function domainTgd(dev: Device, cfg: FlatInstallConfig, run: ServiceRunner, args: string): Promise<string> {
   const ours = (await dev.sh(`test -d ${shq(device.paths.run)}`)).code === 0;
-  const bin = flatBinName(device.files.tgd, cfg), out = ours ? devPath("run", "host.out") : `${device.paths.shell_tmp}/tinkerglass-host.out`;
+  const bin = flatBinName(device.files.tgd, cfg), out = ours ? devPath("run", "host.out") : domainTgdFallback;
   await shOk(dev, `rm -f ${shq(out)}`);
   await run(`(${bin} ${args}; echo $?) </dev/null > ${out}.$$ 2>&1; mv -f ${out}.$$ ${out}`);
   for (let i = 0; i < 20; i++) {

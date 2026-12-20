@@ -324,6 +324,7 @@ test("uninstall removes the boot trigger also when our run folder is gone", asyn
   assert.ok(!g.dev.files.has(TRIGGER), logs.join("\n"));
   assert.ok(!logs.some((l) => /warning: the boot trigger may stay/.test(l)), logs.join("\n"));
   assert.ok(g.dev.commands.some((c) => c.startsWith("cat '/data/local/tmp/tinkerglass-host.out'")));
+  assert.ok(!g.dev.files.has("/data/local/tmp/tinkerglass-host.out"), "and its answer file is removed");
 });
 
 test("an install is refused before it changes anything: RAM, the kill switch, no service channel", async () => {
