@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { compileModule } from "svelte/compiler";
 import ts from "typescript";
 import type { Bundle } from "#core/bundle.ts";
-import { USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
+import { InterfaceBusy, LinkError, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
+import { StaysEnforcing } from "#core/selinux.ts";
 import type { WebAdbDevice } from "../src/lib/webadb.ts";
 
 // The page's two transports, faked: the control link on a USBDevice (`connectControl`), ADB
@@ -28,7 +29,8 @@ test("the web app uses one transport at a time, and only the goggles it is conne
         if (specifier === "./update.svelte.ts") return moduleUrl('export const BUSY_LOCK = "test";');
         if (specifier === "./connection.svelte.ts") return moduleUrl("export const connection = {};");
         if (specifier === "./webadb.ts") return moduleUrl(`export const WebAdbDevice = { connect: (...a) => globalThis.adbConnect(...a) };
-          export const grantedAdbDevice = async () => globalThis.adbGranted();`);
+          export const grantedAdbDevice = async () => globalThis.adbGranted();
+          export const sameUsbDevice = (a, b) => a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);`);
         if (specifier === "#core/adblink.ts") return moduleUrl("export const serverOf = () => ({}); export const connectAdb = async (dev) => dev.serve();");
         if (specifier === "#core/link.ts") return moduleUrl(`export * from ${JSON.stringify(linkUrl.href)};
           export const connectControl = async (usb) => usb.connect();`);
@@ -67,10 +69,17 @@ test("the web app uses one transport at a time, and only the goggles it is conne
   }
   class Usb {
     vendorId = 1;
+    connects = 0;
     configurations = [{ interfaces: [{ alternates: [{ interfaceClass: USB_CLASS, interfaceSubclass: USB_SUBCLASS,
       interfaceProtocol: USB_PROTOCOL.control0 }] }] }];
+    /** model a link whose server is gone (a stopped session): no Hello answer */
+    fail = false;
     constructor(readonly serialNumber: string) {}
-    async connect() { return new Link(`usb-${this.serialNumber}`, true); }
+    async connect() {
+      this.connects++;
+      if (this.fail) throw new Error("control 0: no answer");
+      return new Link(`usb-${this.serialNumber}`, true);
+    }
   }
   class AdbFixture {
     closes = 0;
@@ -90,6 +99,8 @@ test("the web app uses one transport at a time, and only the goggles it is conne
   const { app } = await import("../src/lib/app.svelte.ts");
   app.bundle = {} as Bundle;
   const password = async () => (await app.g?.getConfig("network"))?.ap_psk;
+  const grant = (...devices: unknown[]) =>
+    Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return devices; }, addEventListener() {} } });
   const loseLink = () => {
     app.disconnected = true;
     assert.ok(emit);
@@ -136,13 +147,14 @@ test("the web app uses one transport at a time, and only the goggles it is conne
   goggles.running = true;
   await app.refresh();
 
-  // developer mode stays on ADB; leaving it goes back to the link
+  // developer mode stays on the control link (all dev tools go through the protocol too)
   await app.adb(async () => {});
   assert.equal(app.g?.via, "usb");
   app.setDevMode(true);
   await idle();
-  assert.equal(app.link, null);
-  assert.equal(app.g?.via, "adb");
+  assert.notEqual(app.link, null);
+  assert.equal(app.dev, null);
+  assert.equal(app.g?.via, "usb");
   app.setDevMode(false);
   await idle();
   assert.equal(app.dev, null);
@@ -179,5 +191,111 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       assert.equal(adb.closes, 2);
       await app.disconnect();
     }
+  });
+  await t.test("a lost link connects again in the default order; a working ADB is kept until Reconnect", async () => {
+    const tick = () => (app as unknown as { healthTick(): Promise<void> }).healthTick();
+    app.disconnected = false;
+    await app.reconnect();
+    assert.equal(app.g?.via, "usb");
+    goggles.running = false;
+    b.fail = true;               // the server is gone with the session
+    assert.ok(emit);
+    emit({ $case: "closing", closing: { reason: "fixture" } });
+    for (let i = 0; i < 400 && app.g?.via !== "adb"; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(app.g?.via, "adb", "the link failed first, then ADB answered");
+    assert.equal(app.link, null);
+    assert.equal(app.status?.session.running, false);
+    goggles.running = true;
+    b.fail = false;              // the link is back...
+    await tick();
+    assert.equal(app.g?.via, "adb", "...but a working ADB is not switched");
+    await app.reconnect();       // ...until Reconnect: the default order takes the link
+    assert.equal(app.g?.via, "usb");
+    await app.disconnect();
+  });
+
+  await t.test("goggles that stay enforcing are refused at once, with the reason, and not retried", async () => {
+    let serves = 0;
+    fx.adbConnect = async (_exact, usb) => {
+      const d = new AdbFixture((usb as Usb | undefined) ?? b);
+      d.serve = async () => { serves++; throw new StaysEnforcing(undefined); };
+      adbs.push(d);
+      return d;
+    };
+    app.disconnected = false;
+    const adb = await fx.adbConnect(false, b) as AdbFixture;
+    serves = 0;
+    app.dev = asAdb(adb);
+    app.usb = b as unknown as USBDevice;
+    await app.refresh().catch(() => {});
+    assert.match(app.error ?? "", /SELinux stays enforcing/);
+    assert.equal(app.dev, null, "the page let go of the goggles");
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(serves, 1, "one server start, no retry");
+    app.error = null;
+  });
+
+  await t.test("a control interface held by another program stays on ADB and is not retried", async () => {
+    class BusyUsb extends Usb {
+      connects = 0;
+      async connect(): Promise<never> {
+        this.connects++;
+        throw new InterfaceBusy("The goggles' control 0 interface is in use by another program");
+      }
+    }
+    const busy = new BusyUsb("busy");
+    fx.adbConnect = async (_exact, usb) => { const d = new AdbFixture((usb as Usb | undefined) ?? b); adbs.push(d); return d; };
+    grant(busy);
+    app.disconnected = false;
+    app.dev = asAdb(new AdbFixture(b));
+    app.usb = busy as unknown as USBDevice;
+    await (app as unknown as { releaseAdb(d: USBDevice): Promise<void> }).releaseAdb(busy as unknown as USBDevice);
+    assert.match(app.linkBusy ?? "", /in use by another program/);
+    assert.equal(busy.connects, 1);
+    assert.equal(app.dev, asAdb(adbs.at(-1)!), "back on ADB");
+    const tick = () => (app as unknown as { healthTick(): Promise<void> }).healthTick();
+    await tick();
+    await tick();
+    assert.equal(busy.connects, 1, "health polls do not retry a busy interface");
+    await app.reconnect();
+    assert.equal(busy.connects, 2, "Reconnect tries the link once");
+    assert.equal(app.dev, asAdb(adbs.at(-1)!), "still on ADB");
+    await app.disconnect();
+    grant(b);
+  });
+
+  await t.test("a link that went with a session this page stopped goes straight to ADB", async () => {
+    grant(b);
+    app.disconnected = false;
+    await app.reconnect();
+    assert.equal(app.g?.via, "usb");
+    b.connects = 0;
+    (app as unknown as { ended: boolean }).ended = true;
+    assert.ok(emit);
+    emit({ $case: "closing", closing: { reason: "fixture" } });
+    for (let i = 0; i < 400 && app.g?.via !== "adb"; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(app.g?.via, "adb");
+    assert.equal(b.connects, 0, "no Hello on an interface whose server went with the session");
+    await app.disconnect();
+  });
+
+  await t.test("a link closed by a USB state change is retried, not reported as another program", async () => {
+    class StateUsb extends Usb {
+      connects = 0;
+      async connect(): Promise<never> {
+        this.connects++;
+        throw new LinkError("The goggles' control 0 interface stayed busy with a USB state change: …");
+      }
+    }
+    const state = new StateUsb("state");
+    grant(state);
+    app.disconnected = false;
+    app.dev = asAdb(new AdbFixture(b));
+    app.usb = state as unknown as USBDevice;
+    await (app as unknown as { releaseAdb(d: USBDevice): Promise<void> }).releaseAdb(state as unknown as USBDevice);
+    assert.equal(app.linkBusy, null, "no 'held by another program' note for this page's own USB state change");
+    assert.equal(app.dev, null, "let go of ADB to retry the link");
+    await app.disconnect();
+    grant(b);
   });
 });

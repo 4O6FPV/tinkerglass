@@ -51,12 +51,12 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
     boot_start_installed: true, boot_trigger: false, armed: false, disabled: false, attempts: 0, attempts_max: 2,
     build: { current: "10.00.67.17", installed: "10.00.67.17" }, last_boot: null, last_crash: null,
     session: running ? {
-      running: true, info: { mode: SessionMode.START, tgdPid: 100, uiPid: 200, startedMs: Date.now() - 40000, healthy, dir: "v0.1.0" },
+      running: true, info: { mode: SessionMode.START, tgdPid: 100, uiPid: 200, startedMs: Date.now() - 40000, healthy, dir: "v0.1.0", tgdVersion: "0.1.0" },
       health: { pid: 200, loaded: 4, expected: 4, frames: 310, seconds: 30 },
     }
       : { running: false, info: null, health: null },
     stock_ui: running ? "stopped" : "running", vendor_ro: true, ram: false, tree: null,
-    battery: { soc: 82, charging: true, temp_c10: 275 }, ...p,
+    battery: { soc: 82, charging: true, temp_c10: 275 }, usb: { enabled: true, active: true, restart: false }, ...p,
   };
 }
 
@@ -77,12 +77,19 @@ export async function demo(name: string) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
     case "needclick": app.needClick = true; break;
     case "install": connect(); app.status = null; app.screen = "install"; break;
-    case "natartos": connect(); app.status = null; app.legacy = { present: true, running: false, version: "1.4", leftovers: true }; app.screen = "install"; break;
     case "fwdialog": connect(); app.status = null; app.screen = "install"; app.fwQuestion = { fw: firmwareInfo("01.00.1500"), when: "install", answer: () => {} }; break;
     case "upload": {
       connect(); app.screen = "working"; app.busy = "Installing"; app.op = { kind: "install", title: "Installing tinkerglass" };
       const t = timeline(["check", "prepare", "upload", "commit", "start", "health"], now - 7000, { totalHint: 420_000 });
       t.step = "upload"; t.stepAt = now - 2500; t.upload = { done: 260_000, total: 420_000, firstAt: now - 2400, firstDone: 20_000 };
+      app.progress = t;
+      break;
+    }
+    case "writing": {
+      connect(); app.screen = "working"; app.busy = "Installing"; app.op = { kind: "install", title: "Installing tinkerglass" };
+      const t = timeline(["check", "prepare", "upload", "commit", "start", "health"], now - 12000, { totalHint: 420_000 });
+      t.step = "commit"; t.stepAt = now - 2000; t.upload = { done: 420_000, total: 420_000, firstAt: now - 9000, firstDone: 0 };
+      t.writing = true; t.detail = "tgd: writing /vendor/tinkerglass/current"; t.detailAt = now;
       app.progress = t;
       break;
     }
@@ -119,8 +126,9 @@ export async function demo(name: string) {
     case "crash": connect(); app.status = status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=pcdisplay; breadcrumb init" }, false); app.screen = "overview"; break;
     case "update": connect(); app.status = status({ version: "0.0.9", armed: true, last_boot: "2026-11-22T19:02:11.000Z bypassed: BACK at power-on" }); app.screen = "overview"; break;
     case "error": connect(); app.status = status(); app.screen = "overview"; app.error = "The mods started, but stopped before their final check (most likely pcdisplay). The previous version is back."; break;
+    case "link-busy": connect(); app.status = status(); app.screen = "overview"; app.linkBusy = "The goggles' control 0 interface is in use by another program"; break;
     case "busy": app.error = "The goggles' ADB is in use by another program; close it, then Connect again:\n" +
-      "- an adb server: run adb kill-server (Android Studio and scrcpy start one)\n- another tab or window with this app"; break;
+      "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n- Another tab or window with tinkerglass"; break;
     case "disconnected": app.disconnected = true; break;
     case "mod-update": {
       // the same tinkerglass version, an older mod on the goggles

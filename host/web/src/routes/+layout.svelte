@@ -17,7 +17,7 @@
 
   onMount(() => {
     const stopTheme = theme.start();
-    updates.idle = () => !app.dev && !app.busy;   // nothing connected, nothing running: a switch costs nothing
+    updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
     void updates.start();
     return stopTheme;
   });

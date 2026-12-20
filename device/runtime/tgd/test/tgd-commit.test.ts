@@ -293,7 +293,8 @@ describe("commit", () => {
     const p = spawnSync(TGD, ["commit", stage(r, { version: "0.2.0" })], {
       env: { ...r.env, TG_TEST_REMOUNT_FAIL: "1" }, encoding: "utf8",
     });
-    assert.match(p.stdout, /"ok":false/);
+    assert.equal(p.status, 1);
+    assert.match(p.stdout, /cannot remount/);
     assert.equal(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), before);
   });
 
@@ -321,7 +322,8 @@ describe("commit", () => {
     const a = tgd(r, "commit", stage(r, { version: "0.1.0", rcData: "on property:dji.tinkerglass.usb=1\n" })).dir;
     const b = tgd(r, "commit", stage(r, { version: "0.2.0", rcData: "on property:dji.tinkerglass.usb=2\n" })).dir;
     assert.equal(readFileSync(rc, "utf8"), "on property:dji.tinkerglass.usb=2\n");
-    assert.deepEqual(tgd(r, "revert", String(b), installId(r), String(a)), { ok: true, swapped: true, current: a });
+    const rvr = tgd(r, "revert", String(b), installId(r), String(a));
+    assert.deepEqual([rvr.ok, rvr.swapped, rvr.current], [true, true, a]);
     assert.equal(readFileSync(rc, "utf8"), "on property:dji.tinkerglass.usb=1\n");
     assert.ok(!existsSync(rc + ".new"));
     assert.ok(vendorRo(r));
@@ -331,7 +333,8 @@ describe("commit", () => {
     const withRc = tgd(n, "commit", stage(n, { version: "0.2.0" })).dir;
     assert.equal(tgd(n, "arm").ok, true);
     assert.equal(triggerPresent(n), true);
-    assert.deepEqual(tgd(n, "revert", String(withRc), installId(n), String(plain)), { ok: true, swapped: true, current: plain });
+    const rvn = tgd(n, "revert", String(withRc), installId(n), String(plain));
+    assert.deepEqual([rvn.ok, rvn.swapped, rvn.current], [true, true, plain]);
     assert.ok(!existsSync(join(n.dir, "vendor/tinkerglass/boot.rc")));
     assert.equal(triggerPresent(n), false, "no trigger armed for the removed rc");
     assert.equal(tgd(n, "status").armed, false);
@@ -391,7 +394,8 @@ describe("commit", () => {
       const b = tgd(r, "commit", stage(r, { version: "0.2.0" })).dir;
       assert.equal(tgd(r, "finalize").ok, true);
       const c = tgd(r, "commit", stage(r, { version: "0.3.0" })).dir;
-      assert.deepEqual(tgd(r, "revert", String(c), installId(r), String(b)), { ok: true, swapped: true, current: b });
+      const rv = tgd(r, "revert", String(c), installId(r), String(b));
+      assert.deepEqual([rv.ok, rv.swapped, rv.current], [true, true, b]);
       assert.deepEqual(tgd(r, "status").other_versions, [a]);
       assert.ok(maps().includes(mapped + "\n"));
       assert.ok(vendorRo(r));
@@ -411,7 +415,8 @@ describe("commit", () => {
     assert.equal(full.ok, false);
     assert.match(String(full.error), /not enough space/);
     assert.ok(published(r, a));
-    assert.deepEqual(tgd(r, "revert", String(b), installId(r), String(a)), { ok: true, swapped: true, current: a });
+    const rv = tgd(r, "revert", String(b), installId(r), String(a));
+    assert.deepEqual([rv.ok, rv.swapped, rv.current], [true, true, a]);
     assert.ok(!published(r, b));
     const c = tgd(small, "commit", stage(r, { version: "0.3.0", ...pad }));
     assert.equal(c.ok, true, JSON.stringify(c));
@@ -433,7 +438,7 @@ describe("commit", () => {
       assert.equal(remounts(r), before, "and has not touched /vendor");
       writeFileSync(release, "");
       assert.equal(await exited(fin), 0);
-      assert.match(outp, /"ok":true/);
+      assert.match(outp, /^kept v/);
     } finally { writeFileSync(release, ""); await exited(holder); }
   });
 
@@ -559,7 +564,8 @@ describe("commit", () => {
     rmSync(cfg, { recursive: true });
     writeFileSync(cfg, "not a directory");
     const p = spawnSync(join(r.dir, "vendor/tinkerglass", String(v), "bin/tgd"), ["uninstall", "--purge"], { env: r.env, encoding: "utf8" });
-    assert.match(p.stdout, /"ok":true/, p.stdout + p.stderr);
+    assert.equal(p.status, 0, p.stdout + p.stderr);
+    assert.match(p.stdout, /^removed with config and data/);
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass")), "the temp folder with it");
   });
 
@@ -567,7 +573,8 @@ describe("commit", () => {
     const r = makeRoot();
     const v = tgd(r, "commit", stage(r, { binaries: { "bin/tgd": readFileSync(TGD) } })).dir;
     const p = spawnSync(join(r.dir, "vendor/tinkerglass", String(v), "bin/tgd"), ["uninstall"], { env: r.env, encoding: "utf8" });
-    assert.match(p.stdout, /"ok":true/, p.stdout + p.stderr);
+    assert.equal(p.status, 0, p.stdout + p.stderr);
+    assert.match(p.stdout, /^removed; config and data kept/);
     assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass/tmp")), "no copy left: the temp folder is not user data");
     assert.ok(existsSync(join(r.dir, "data/tinkerglass/config")));
@@ -648,7 +655,7 @@ describe("commit", () => {
     const ffs = join(r.dir, "dev/usb-ffs");
     mkdirSync(join(ffs, device.usb.functions.control0), { recursive: true });
     assert.equal(tgd(r, "usb").restart, true);
-    assert.equal((tgd(r, "status").usb as { restart: boolean }).restart, true);
+    assert.match(String(tgd(r, "status").usb), /older boot\.rc is loaded/);
     const old = tgd(r, "usb", "switch");
     assert.equal(old.ok, false);
     assert.match(String(old.error), /older boot\.rc is loaded; restart the goggles once/);
@@ -659,7 +666,7 @@ describe("commit", () => {
     assert.equal(tgd(r, "usb").restart, true, "the previous layout's rc");
     writeFileSync(join(r.dir, "props/dji.tinkerglass.usb_layout"), device.usb.config_mode);
     assert.equal(tgd(r, "usb").restart, false);
-    assert.equal((tgd(r, "status").usb as { restart: boolean }).restart, false);
+    assert.doesNotMatch(String(tgd(r, "status").usb), /older boot\.rc/);
     const now = tgd(r, "usb", "switch");
     assert.deepEqual([now.ok, now.switching], [true, true]);
   });
@@ -678,7 +685,7 @@ describe("commit", () => {
         if (read(r, "props/dji.tinkerglass.ping").trim() === "1" && read(r, "props/dji.tinkerglass.pong").trim() === "0")
           writeFileSync(join(r.dir, "props/dji.tinkerglass.pong"), pong);
       }, 20);
-      c.on("exit", () => { clearInterval(t); done(JSON.parse(out.trim().split("\n").pop() ?? "{}")); });
+      c.on("exit", (code) => { clearInterval(t); done({ ok: code === 0, error: out.trim().split("\n").pop() }); });
     });
     const old = await run("1");
     assert.equal(old.ok, false);

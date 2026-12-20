@@ -9,9 +9,10 @@
 // from here; the host tests run them against core.link's nanopb code (device/core/link/test).
 import { device as contract } from "./contract.ts";
 import {
-  ClientMessage, Code, PowerAction, Protocol, ServerMessage,
-  type Config, type ConfigSet, type Event, type FileData, type Launch, type Launched,
-  type ModSchema, type Mount, type Request, type Response, type Role, type Setting, type Status, type Topic, type Welcome,
+  BootMode, ClientMessage, Code, PowerAction, Protocol, ServerMessage, UsbAction,
+  type Committed, type Config, type ConfigSet, type Event, type FileData, type Launch, type Launched,
+  type ModSchema, type Mount, type Progress, type Request, type Response, type Role, type Rolled, type Setting, type ShellData, type Status, type Topic,
+  type Uninstalled, type UsbState, type Welcome,
 } from "./gen/tinkerglass-control.ts";
 
 export * from "./gen/tinkerglass-control.ts";
@@ -23,8 +24,32 @@ export const PAYLOAD_MAX = contract.limits.link_payload_max;
 /** The protocol this client speaks: the schema's highest. It talks only to a server of the same
  *  one; goggles that answer with an older one need an update first (OutdatedGoggles). */
 export const PROTOCOL = Math.max(...Object.values(Protocol)) as Protocol;
+/** The room the server has for a request's fields, by `<request>.<field>` (`#`: entries of a list),
+ *  as device/core/link/nanopb.options gives it (link-limits.test.ts compares them). A longer field
+ *  makes the whole request undecodable there, so it would go unanswered until its timeout. A
+ *  string takes one byte less (nanopb's terminator). */
+export const FIELD_MAX: Readonly<Record<string, number>> = {
+  "launch.entry": 64, "launch.args": 64, "launch.args#": 12,
+  "getConfig.mod": 64, "getSchema.mod": 64,
+  "setConfig.mod": 64, "setConfig.values#": 32, "setConfig.values.key": 40, "setConfig.values.value": 96,
+  "readFile.path": 256, "writeFile.path": 256, "writeFile.data": 12288,
+  "commit.stage": 200, "settle.dir": 96, "settle.installId": 33,
+  "revert.dir": 96, "revert.installId": 33, "revert.previous": 96, "journal.text": 300,
+  "shellExec.command": 8192, "shellOpen.command": 8192, "shellOpen.term": 32, "shellInput.data": 4096,
+};
+
 /** bytes per ReadFile/WriteFile piece (the server's limit) */
-export const FILE_CHUNK = 12 * 1024;
+export const FILE_CHUNK = FIELD_MAX["writeFile.data"];
+/** WriteFile pieces in flight at once: the server takes them in order on its one stream, so a
+ *  window only saves the round trips (measured: see docs/architecture.md, "Uploads"). */
+export const WRITE_WINDOW = 8;
+
+/** How long each request may take on the goggles (its name is in the error when it does not
+ *  answer in time). The changes run tgd; a commit copies the whole bundle and syncs /vendor. */
+export const TIMEOUTS = {
+  read: 8_000, write: 10_000, start: 30_000, stop: 40_000, boot: 20_000, commit: 180_000,
+  settle: 60_000, revert: 90_000, uninstall: 120_000, usb: 20_000,
+} as const;
 
 /** USB interface protocols of the tinkerglass interfaces (class ff, subclass 54). */
 export const USB_CLASS = 0xff;
@@ -95,6 +120,27 @@ export class LinkError extends Error {
   constructor(message: string, code?: Code) { super(message); this.code = code; }
 }
 
+/** A request did not get its answer in time; `request` names it. */
+export class RequestTimeout extends LinkError {
+  readonly request: string;
+  constructor(request: string, ms: number) {
+    super(`${request}: the goggles did not answer the request in time (${ms < 1000 ? `${ms} ms` : `${Math.round(ms / 1000)} s`})`);
+    this.request = request;
+  }
+}
+
+/** What a request that runs tgd reports while it runs: a line of tgd's log, and whether /vendor
+ *  or the boot trigger is being written now (no power-off then). */
+export type OnProgress = (step: string, writing: boolean) => void;
+
+/** A control interface is claimed by another program (another tab, DJI Assistant, eyepiece-pc):
+ *  a retry cannot help until it lets go, so hosts say so instead of falling back and forth. */
+export class InterfaceBusy extends LinkError {}
+
+/** The answer to a request that ends the session the USB link belongs to (Code.ENDING): tgd runs
+ *  after it, the link closes on the way. */
+export interface Done { message: string; ending: boolean }
+
 /** The goggles run a tinkerglass whose control protocol is older than this client's: update
  *  them first (over ADB), the link is not used until then. */
 export class OutdatedGoggles extends LinkError {
@@ -109,13 +155,46 @@ export class OutdatedGoggles extends LinkError {
 
 const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
   new Promise<T>((ok, fail) => {
-    const t = setTimeout(() => fail(new LinkError(what)), ms);
+    const t = setTimeout(() => fail(new RequestTimeout(what, ms)), ms);
     p.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); fail(e); });
   });
 
 const send = (m: ClientMessage) => frame(ClientMessage.encode(m).finish());
 
+const utf8 = new TextEncoder();
+
+/** What of a request the server could not decode, or null. */
+function overLimit(body: NonNullable<Request["body"]>): string | null {
+  const check = (key: string, v: unknown): string | null => {
+    if (Array.isArray(v)) {
+      const n = FIELD_MAX[`${key}#`];
+      if (n !== undefined && v.length > n) return `${key.split(".").pop()} has ${v.length} entries; the goggles take at most ${n}`;
+      for (const x of v) { const p = check(key, x); if (p) return p; }
+    } else if (typeof v === "string" || v instanceof Uint8Array) {
+      const max = FIELD_MAX[key], room = typeof v === "string" ? max - 1 : max, len = typeof v === "string" ? utf8.encode(v).length : v.length;
+      if (max !== undefined && len > room) return `${key.split(".").pop()} is ${len} bytes; the goggles take at most ${room}`;
+    } else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) { const p = check(`${key}.${k}`, x); if (p) return p; }
+    }
+    return null;
+  };
+  return check(body.$case, body.value);
+}
+
 export interface WriteRequest { path: string; offset?: number; data?: Uint8Array; last?: boolean; remove?: boolean }
+
+export interface ShellSession {
+  readonly session: number;
+  write(data: Uint8Array | string): Promise<void>;
+  resize(rows: number, cols: number): Promise<void>;
+  close(): Promise<void>;
+  readonly exited: Promise<number>;
+}
+
+const SHELL_INPUT_MAX = FIELD_MAX["shellInput.data"];
+/** The most output shellExec collects; more fails the request (a command that would flood the
+ *  page's memory). */
+export const SHELL_OUT_MAX = 16 * 1024 * 1024;
 
 export class ControlLink {
   private reader = new FrameReader();
@@ -123,6 +202,10 @@ export class ControlLink {
   private nextId = 1;
   private pending = new Map<number, { ok: (r: Response) => void; fail: (e: Error) => void }>();
   private listeners = new Set<(e: LinkEvent) => void>();
+  private progress = new Map<number, OnProgress>();
+  private shellExecOut = new Map<number, (data: Uint8Array) => void>();
+  private shellPty = new Map<number, { data: (b: Uint8Array) => void; exit: (code: number) => void; fail: (e: Error) => void }>();
+  private earlyShell = new Map<number, ShellData[]>();
   private pumping = false;
   private closed = false;
   /** set once the link failed (the goggles went away, or the session ended) */
@@ -149,6 +232,26 @@ export class ControlLink {
           if (m?.$case === "response") {
             const done = this.pending.get(m.value.id);
             if (done) { this.pending.delete(m.value.id); done.ok(m.value); }
+          } else if (m?.$case === "event" && m.value.body?.$case === "progress") {
+            const p: Progress = m.value.body.value;
+            this.progress.get(p.request)?.(p.step, p.writing);
+          } else if (m?.$case === "event" && m.value.body?.$case === "shell") {
+            const sh: ShellData = m.value.body.value;
+            const pty = sh.session ? this.shellPty.get(sh.session) : undefined;
+            if (!sh.session) {
+              if (sh.data.length) this.shellExecOut.get(sh.id)?.(sh.data);
+            } else if (pty) {
+              if (sh.data.length) pty.data(sh.data);
+              if (sh.exited) { this.shellPty.delete(sh.session); pty.exit(sh.exitCode); }
+            } else {
+              // a PTY's first output can arrive before its ShellOpened: kept for openShell
+              const buf = this.earlyShell.get(sh.session) ?? [];
+              if (buf.length < 64) { buf.push(sh); this.earlyShell.set(sh.session, buf); }
+            }
+          } else if (m?.$case === "event" && m.value.body?.$case === "closing") {
+            // the server ends (the session stops or restarts): the interface stays, but the next
+            // server knows nothing of this client; reconnect
+            throw new LinkError(m.value.body.value.reason || "the goggles closed the link");
           } else if (m?.$case === "event" && m.value.body) {
             for (const l of this.listeners) l(m.value.body);
           }
@@ -159,6 +262,9 @@ export class ControlLink {
         const gone = new LinkError(`the control link is gone: ${this.lost.message}`);
         for (const p of this.pending.values()) p.fail(gone);
         this.pending.clear();
+        for (const s of this.shellPty.values()) s.fail(gone);
+        this.shellPty.clear();
+        this.earlyShell.clear();
         if (!this.closed) for (const l of this.listeners) l({ $case: "closing", value: { reason: this.lost.message } });
       }
     })();
@@ -202,27 +308,52 @@ export class ControlLink {
     return this.welcome;
   }
 
-  private async request(body: Request["body"], timeoutMs: number): Promise<Response> {
-    if (this.lost) throw new LinkError(`the control link is gone: ${this.lost.message}`);
+  private async request(
+    body: Request["body"],
+    timeoutMs: number,
+    what = body?.$case ?? "request",
+    onProgress?: OnProgress,
+    onShell?: (data: Uint8Array) => void,
+  ): Promise<Response> {
+    if (this.lost) throw new LinkError(`${what}: the control link is gone: ${this.lost.message}`);
+    const over = body && overLimit(body);
+    if (over) throw new LinkError(`${what}: ${over}`, Code.INVALID);
     const id = this.nextId++;
     const wait = new Promise<Response>((ok, fail) => this.pending.set(id, { ok, fail }));
     wait.catch(() => {});
+    if (onProgress) this.progress.set(id, onProgress);
+    // a handler that throws fails its request (later output is dropped)
+    if (onShell) this.shellExecOut.set(id, (d) => {
+      try { onShell(d); } catch (e) { this.pending.get(id)?.fail(e as Error); this.pending.delete(id); }
+    });
     const exchange = Promise.all([
       this.pipe.send(send({ body: { $case: "request", value: { id, body } } })),
       wait,
     ]).then(([, response]) => response);
     try {
-      return await withTimeout(exchange, timeoutMs, "the goggles did not answer the request in time");
+      return await withTimeout(exchange, timeoutMs, what);
+    } catch (e) {
+      if (e instanceof LinkError && !(e instanceof RequestTimeout) && !e.message.startsWith(what)) throw new LinkError(`${what}: ${e.message}`, e.code);
+      throw e;
     } finally {
       this.pending.delete(id);
+      this.progress.delete(id);
+      this.shellExecOut.delete(id);
     }
   }
 
   /** A request that must succeed. */
-  private async ok(body: Request["body"], what: string, timeoutMs = 5000): Promise<Response> {
-    const r = await this.request(body, timeoutMs);
+  private async ok(body: Request["body"], what: string, timeoutMs: number = TIMEOUTS.read, onProgress?: OnProgress): Promise<Response> {
+    const r = await this.request(body, timeoutMs, what, onProgress);
     if (r.code !== Code.OK) throw new LinkError(r.message || `${what} failed (code ${r.code})`, r.code);
     return r;
+  }
+
+  /** A change that may end this link's session (Code.ENDING: answered, then done). */
+  private async ending(body: Request["body"], what: string, timeoutMs: number, onProgress?: OnProgress): Promise<Done> {
+    const r = await this.request(body, timeoutMs, what, onProgress);
+    if (r.code !== Code.OK && r.code !== Code.ENDING) throw new LinkError(r.message || `${what} failed (code ${r.code})`, r.code);
+    return { message: r.message, ending: r.code === Code.ENDING };
   }
 
   async subscribe(topics: Topic[]) {
@@ -266,16 +397,24 @@ export class ControlLink {
     return out;
   }
 
-  /** Write a whole file (next to it, renamed at the end: never half a file). */
+  /** Write a whole file (next to it, renamed at the end: never half a file). Up to WRITE_WINDOW
+   *  pieces are on their way at once; the first failure ends it. */
   async writeFile(path: string, data: Uint8Array, progress?: (done: number, total: number) => void) {
-    let off = 0;
+    const inFlight: Promise<unknown>[] = [];
+    let off = 0, failed: unknown = null;
     do {
       const piece = data.subarray(off, off + FILE_CHUNK);
       const last = off + piece.length >= data.length;
-      await this.ok({ $case: "writeFile", value: { path, offset: off, data: piece, last, remove: false } }, `writing ${path}`);
-      off += piece.length;
-      progress?.(off, data.length);
+      const end = off + piece.length;
+      const p = this.ok({ $case: "writeFile", value: { path, offset: off, data: piece, last, remove: false } }, `writing ${path}`, TIMEOUTS.write)
+        .then(() => progress?.(end, data.length), (e) => { failed ??= e; });
+      inFlight.push(p);
+      if (inFlight.length >= WRITE_WINDOW) await inFlight.shift();
+      if (failed) break;
+      off = end;
     } while (off < data.length);
+    await Promise.all(inFlight);
+    if (failed) throw failed;
   }
 
   async removeFile(path: string) {
@@ -294,7 +433,7 @@ export class ControlLink {
 
   /** Reload the goggles' UI with the mods (as a changed setting that is not live needs). */
   async reload() {
-    await this.ok({ $case: "reload", value: {} }, "the reload");
+    await this.ok({ $case: "reload", value: {} }, "reload");
   }
 
   /** Reboot the goggles, or switch them off as the power button does. The session does it after
@@ -306,13 +445,165 @@ export class ControlLink {
   /** Start an app as a menu tap does; resolves with its pid once it reported ready. */
   async launch(l: Pick<Launch, "entry"> & Partial<Launch>): Promise<Launched & { code: Code }> {
     const value: Launch = { args: [], replace: false, readyTimeoutMs: 0, ...l };
-    const r = await this.request({ $case: "launch", value }, value.readyTimeoutMs + 6000);
+    const r = await this.request({ $case: "launch", value }, value.readyTimeoutMs + 6000, `launch ${value.entry}`);
     if (r.code !== Code.OK && r.code !== Code.ALREADY_RUNNING) throw new LinkError(r.message || `launch failed (code ${r.code})`, r.code);
     return { pid: 0, ready: false, ...reply(r, "launch"), code: r.code };
   }
 
-  async status(timeoutMs = 8000): Promise<Status> {
-    const r = await this.request({ $case: "status", value: {} }, timeoutMs);
+  // ---- changes: the server runs tgd for them ----
+
+  /** Start the mods now, as at boot (the session's domain). */
+  async start(onProgress?: OnProgress): Promise<string> {
+    return (await this.ok({ $case: "start", value: {} }, "start", TIMEOUTS.start, onProgress)).message;
+  }
+
+  /** Stop the mods; the stock UI comes back. Over the USB link the link ends with it (ending). */
+  stop(onProgress?: OnProgress): Promise<Done> {
+    return this.ending({ $case: "stop", value: {} }, "stop", TIMEOUTS.stop, onProgress);
+  }
+
+  /** Start at power-on: on, off, never (never stops a running session). */
+  setBoot(mode: BootMode, onProgress?: OnProgress): Promise<Done> {
+    return this.ending({ $case: "boot", value: { mode } }, "boot start", TIMEOUTS.boot, onProgress);
+  }
+
+  /** A new, empty stage in the goggles' temp folder for an upload; its device path. */
+  async newStage(): Promise<string> {
+    const s = reply(await this.ok({ $case: "stage", value: {} }, "new stage"), "stage");
+    if (!s?.path) throw new LinkError("new stage: no path in the answer");
+    return s.path;
+  }
+
+  /** The stage's own tgd installs it (/vendor, or RAM). Code.FAILED with `committed` set: the
+   *  version is published but a later step failed (settle or revert it with the receipt). */
+  async commit(stage: string, ram: boolean, onProgress?: OnProgress): Promise<{ committed?: Committed; message: string; code: Code }> {
+    const r = await this.request({ $case: "commit", value: { stage, ram } }, TIMEOUTS.commit, "commit", onProgress);
+    return { committed: reply(r, "committed"), message: r.message, code: r.code };
+  }
+
+  async settle(dir: string, installId: string, arm: boolean, onProgress?: OnProgress): Promise<string> {
+    return (await this.ok({ $case: "settle", value: { dir, installId, arm } }, "settle", TIMEOUTS.settle, onProgress)).message;
+  }
+
+  /** Back to `previous` after a failed update; `rolled` also when it failed half way. */
+  async revert(dir: string, installId: string, previous: string, onProgress?: OnProgress): Promise<{ rolled?: Rolled; message: string; code: Code }> {
+    const r = await this.request({ $case: "revert", value: { dir, installId, previous } }, TIMEOUTS.revert, "revert", onProgress);
+    return { rolled: reply(r, "rolled"), message: r.message, code: r.code };
+  }
+
+  async rollback(onProgress?: OnProgress): Promise<{ rolled?: Rolled; message: string; code: Code }> {
+    const r = await this.request({ $case: "rollback", value: {} }, TIMEOUTS.revert, "rollback", onProgress);
+    return { rolled: reply(r, "rolled"), message: r.message, code: r.code };
+  }
+
+  /** Over the USB link with the mods running: answered with Code.ENDING, done after it. */
+  async uninstall(purge: boolean, onProgress?: OnProgress): Promise<Done & { uninstalled?: Uninstalled }> {
+    const r = await this.request({ $case: "uninstall", value: { purge } }, TIMEOUTS.uninstall, "uninstall", onProgress);
+    if (r.code !== Code.OK && r.code !== Code.ENDING) throw new LinkError(r.message || `uninstall failed (code ${r.code})`, r.code);
+    return { message: r.message, ending: r.code === Code.ENDING, uninstalled: reply(r, "uninstalled") };
+  }
+
+  leaveRam(onProgress?: OnProgress): Promise<Done> {
+    return this.ending({ $case: "leaveRam", value: {} }, "leave the RAM try", TIMEOUTS.stop, onProgress);
+  }
+
+  /** The running session switches to the installed version (its tgd hands over when tgd changed). */
+  async switchVersion(): Promise<void> {
+    await this.ok({ $case: "switchVersion", value: {} }, "switch", TIMEOUTS.read);
+  }
+
+  /** The USB mode: read it, set it for boot start, or switch now (ADB drops ~3 s later). */
+  async usb(action: UsbAction = UsbAction.UNSPECIFIED, onProgress?: OnProgress): Promise<UsbState & { message: string }> {
+    const r = await this.ok({ $case: "usb", value: { action } }, "USB mode", TIMEOUTS.usb, onProgress);
+    return { enabled: false, active: false, config: "", switching: false, ...reply(r, "usb"), message: r.message };
+  }
+
+  /** A line in the goggles' log from this host (installs, who did what). */
+  async journal(text: string): Promise<void> {
+    await this.ok({ $case: "journal", value: { text: text.replace(/[\r\n]/g, " ").slice(0, 299) } }, "journal");
+  }
+
+  /** Run a one-shot shell command (`sh -c`, stdout and stderr merged). Never throws on non-zero
+   *  exit. The goggles kill it after `limits.link_shell_exec_ms` and say so (Code.TIMEOUT); the
+   *  wait here is a little longer, so that answer arrives. */
+  async shellExec(command: string): Promise<{ out: string; code: number }> {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const r = await this.request(
+      { $case: "shellExec", value: { command } },
+      contract.limits.link_shell_exec_ms + 5000,
+      "running a shell command",
+      undefined,
+      (d) => {
+        total += d.length;
+        if (total > SHELL_OUT_MAX) throw new LinkError(`the command's output is over ${SHELL_OUT_MAX >> 20} MiB: write it to a file and read that instead`);
+        chunks.push(d);
+      },
+    );
+    if (r.code !== Code.OK) throw new LinkError(r.message || `running a shell command: code ${r.code}`, r.code);
+    const all = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) { all.set(c, at); at += c.length; }
+    const exitCode = reply(r, "shellExit")?.exitCode ?? 0;
+    return { out: new TextDecoder().decode(all), code: exitCode };
+  }
+
+  /** Open an interactive PTY shell on this link (at most one per interface). */
+  async openShell(opts: {
+    command?: string;
+    rows?: number;
+    cols?: number;
+    term?: string;
+    onData: (data: Uint8Array) => void;
+  }): Promise<ShellSession> {
+    const r = await this.ok(
+      { $case: "shellOpen", value: { command: opts.command ?? "", rows: opts.rows ?? 24, cols: opts.cols ?? 80, term: opts.term ?? "xterm-256color" } },
+      "opening a shell",
+    );
+    const session = reply(r, "shellOpened")?.session;
+    if (!session) throw new LinkError("opening a shell: no session id");
+    let resolveExit!: (code: number) => void;
+    let rejectExit!: (e: Error) => void;
+    const exited = new Promise<number>((ok, fail) => { resolveExit = ok; rejectExit = fail; });
+    exited.catch(() => {});
+    let done = false;
+    const onExit = (code: number) => { if (!done) { done = true; resolveExit(code); } };
+    const onFail = (e: Error) => { if (!done) { done = true; rejectExit(e); } };
+    this.shellPty.set(session, { data: opts.onData, exit: onExit, fail: onFail });
+    const early = this.earlyShell.get(session);
+    if (early) {
+      this.earlyShell.delete(session);
+      for (const sh of early) {
+        if (sh.data.length) opts.onData(sh.data);
+        if (sh.exited) { this.shellPty.delete(session); onExit(sh.exitCode); }
+      }
+    }
+    const enc = new TextEncoder();
+    const link = this;
+    return {
+      session,
+      exited,
+      async write(data: Uint8Array | string) {
+        const bytes = typeof data === "string" ? enc.encode(data) : data;
+        for (let off = 0; off < bytes.length; off += SHELL_INPUT_MAX) {
+          await link.ok({ $case: "shellInput", value: { session, data: bytes.subarray(off, off + SHELL_INPUT_MAX) } }, "writing to the shell");
+        }
+      },
+      resize: async (rows: number, cols: number) => {
+        await link.ok({ $case: "shellResize", value: { session, rows, cols } }, "resizing the shell");
+      },
+      close: async () => {
+        link.shellPty.delete(session);
+        onExit(0);
+        if (!link.lost && !link.closed) {
+          await link.ok({ $case: "shellClose", value: { session } }, "closing the shell").catch(() => {});
+        }
+      },
+    };
+  }
+
+  async status(timeoutMs: number = TIMEOUTS.read): Promise<Status> {
+    const r = await this.request({ $case: "status", value: {} }, timeoutMs, "status");
     const s = reply(r, "status");
     if (r.code !== Code.OK || !s) throw new LinkError(r.message || `status failed (code ${r.code})`, r.code);
     return s;
@@ -337,6 +628,30 @@ export interface UsbInterface extends Pipe {
  *  another's interface (PC Display and Screen Cast share it). */
 const videoHeld = new WeakSet<USBDevice>();
 
+/** Chrome's refusal of any interface or device state change while another one is in flight — after
+ *  this page's own release or close (the link and its ADB share one USBDevice), or another tab's —
+ *  and a transfer its own close cancelled. Both clear within a moment and are not a program
+ *  holding the interface. */
+export const usbStateBusy = (e: unknown) => e instanceof Error &&
+  (e.name === "InvalidStateError" || e.name === "AbortError" ||
+    /operation that changes (the )?(interface|device) state|must be opened first|transfer was cancelled/i.test(e.message));
+
+/** The wait for such a state change to settle, before a claim failure is taken as a refusal. */
+const CLAIM_TRIES = 10;
+const CLAIM_MS = 150;
+
+/** Runs an interface state change, retrying while the refusal is another state change in flight. */
+async function retried<T>(fn: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= CLAIM_TRIES || !usbStateBusy(e)) throw e;
+      await new Promise((r) => setTimeout(r, CLAIM_MS));
+    }
+  }
+}
+
 /** Claim one tinkerglass interface (by class/subclass/protocol, never by number) of an open or
  *  closed device and make a pipe of its bulk pair. Other interfaces stay untouched (Chrome
  *  claims per interface, so the web app's ADB and another program's interfaces keep working). */
@@ -353,8 +668,10 @@ export async function openInterface(dev: USBDevice, protocol: number, what = "in
 }
 
 async function claim(dev: USBDevice, protocol: number, what: string, released: () => void): Promise<UsbInterface> {
-  if (!dev.opened) await dev.open();
-  if (!dev.configuration) await dev.selectConfiguration(1);
+  await retried(async () => {
+    if (!dev.opened) await dev.open();
+    if (!dev.configuration) await dev.selectConfiguration(1);
+  });
   const iface = dev.configuration!.interfaces.find((i) => {
     const a = i.alternates[0];
     return a && a.interfaceClass === USB_CLASS && a.interfaceSubclass === USB_SUBCLASS && a.interfaceProtocol === protocol;
@@ -365,16 +682,27 @@ async function claim(dev: USBDevice, protocol: number, what: string, released: (
   const epOut = alt.endpoints.find((e) => e.direction === "out" && e.type === "bulk");
   if (!epIn || !epOut) throw new LinkError(`the tinkerglass ${what} has no bulk endpoint pair`);
   try {
-    await dev.claimInterface(iface.interfaceNumber);
+    // open/select again as well: another path of this page (its ADB) may have closed the device
+    // between the lookup above and now
+    await retried(async () => {
+      if (!dev.opened) await dev.open();
+      if (!dev.configuration) await dev.selectConfiguration(1);
+      await dev.claimInterface(iface.interfaceNumber);
+    });
   } catch (e) {
-    // ADB (an adb server) never holds it: Chrome and adb claim per interface
-    throw new LinkError(`The goggles' ${what} is in use by another program; stop it, then try again:\n` +
-      "- eyepiece-pc streaming to the goggles\n" +
-      "- another tab or window with this app\n" +
+    // Chrome claims per interface: only a program that claims this very interface is meant.
+    // Control 1 is eyepiece-pc's, the video interface the streamers'; DJI Assistant never
+    // claims ours (it takes the device for its own interfaces).
+    if (usbStateBusy(e)) throw new LinkError(`The goggles' ${what} could not be claimed: ${(e as Error).message}`);
+    const holder = protocol === USB_PROTOCOL.control1 ? "eyepiece-pc streaming to the goggles"
+      : protocol === USB_PROTOCOL.video ? "PC Display or Screen Cast streaming (this page or eyepiece-pc)"
+      : "another tab or window with this app, or a tinkerglass command in a terminal";
+    throw new InterfaceBusy(`The goggles' ${what} is in use by another program; stop it, then try again:\n` +
+      `- ${holder}\n` +
       "- none of these: replug the goggles");
   }
   const packetSize = epOut.packetSize || 512;
-  let closed = false;
+  let closing: Promise<void> | undefined;
   return {
     interfaceNumber: iface.interfaceNumber,
     packetSize,
@@ -388,24 +716,43 @@ async function claim(dev: USBDevice, protocol: number, what: string, released: (
       if (r.status !== "ok") throw new LinkError(`USB read: ${r.status}`);
       return r.data ? new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength) : new Uint8Array(0);
     },
-    async close() {
-      if (closed) return;
-      closed = true;
-      try { await dev.releaseInterface(iface.interfaceNumber); } catch { /* already gone */ }
-      released();
+    close() {
+      // one promise: a caller that closed the device first waits for this very release to settle
+      return closing ??= (async () => {
+        try { await dev.releaseInterface(iface.interfaceNumber); } catch { /* already gone */ }
+        released();
+      })();
     },
   };
 }
 
-/** The control link on control 0 (the web app's) or 1, after Hello. */
-export async function connectControl(dev: USBDevice, which: 0 | 1, role: Role, client: string): Promise<ControlLink> {
+/** How to connect: the control link on control 0 (the web app's) or 1, after Hello. */
+export interface ConnectOpts {
+  /** How long the Hello may take (the default 2 s; tests use less). */
+  helloMs?: number;
+  /** How long the interface close may take before the device is closed instead (1.5 s). */
+  closeMs?: number;
+}
+
+export async function connectControl(dev: USBDevice, which: 0 | 1, role: Role, client: string, opts: ConnectOpts = {}): Promise<ControlLink> {
   const pipe = await openInterface(dev, which === 0 ? USB_PROTOCOL.control0 : USB_PROTOCOL.control1, `control ${which} interface`);
   const link = new ControlLink(pipe);
   try {
-    await link.hello(role, client);
+    await link.hello(role, client, opts.helloMs);
   } catch (e) {
-    // a transfer that never completes can hold the close as well: do not wait for it
-    await Promise.race([pipe.close().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+    // A transfer that never completes (the server is gone) holds the close as well: do not wait
+    // for it. Closing the device aborts the transfer and gives the interface back, or the next
+    // attempt (the mods may start again in a moment) finds it claimed by this page. The release
+    // that waited then settles before this returns, so nothing races the page's ADB reopen.
+    const closed = await Promise.race([
+      pipe.close().then(() => true, () => true),
+      new Promise<boolean>((r) => setTimeout(() => r(false), opts.closeMs ?? 1500)),
+    ]);
+    if (!closed) {
+      await dev.close().catch(() => {});
+      // the release that waited on the transfer settles now; give it that moment, but no longer
+      await Promise.race([pipe.close().catch(() => {}), new Promise((r) => setTimeout(r, opts.closeMs ?? 1500))]);
+    }
     throw e;
   }
   return link;

@@ -32,7 +32,7 @@ export function buildHostHub(repo: string, out: string): void {
 }
 
 /** tgd's sources that core.link links in for the status (its mod.json lists the same) */
-const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb"];
+const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb", "selinux"];
 
 /** The link (core.link) for the host: paths under $TG_ROOT; its endpoints are files (fifos in the
  *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. */

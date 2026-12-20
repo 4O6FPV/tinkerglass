@@ -1,13 +1,13 @@
 import { sha256Hex, type FileEntry } from "../bundle.ts";
 import { device } from "../contract.ts";
-import { shq, shOk, type Device } from "../device.ts";
+import type { LinkGoggles } from "../goggles.ts";
 import type { GitHubRelease } from "../github-mod.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
 import { modReleaseIdentity, verifyModReleaseIdentity, type ModReleaseIdentity } from "./identity.ts";
 import { modSource, type ModSource } from "./source.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "./release.ts";
 import type { LocalModRelease } from "./compose.ts";
-import { status, type TgdStatus } from "../tgd.ts";
+import type { TgdStatus } from "../tgd.ts";
 import { valid } from "semver";
 
 export interface InstalledMod {
@@ -32,8 +32,13 @@ function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
 }
 
 /** Read the indexed release identities of the current installed set. Legacy mods have no release identity. */
-export async function readInstalledMods(dev: Device): Promise<InstalledMods | null> {
-  return readInstalledModsFrom(() => status(dev), (path, limit) => shOk(dev, `head -c ${limit + 1} ${shq(path)}`));
+export async function readInstalledMods(g: LinkGoggles): Promise<InstalledMods | null> {
+  return readInstalledModsFrom(() => g.status(), async (path, limit) => {
+    const bytes = await g.link.readWhole(path, limit + 1);
+    if (!bytes) throw new Error(`installed file missing: ${path}`);
+    if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  });
 }
 
 /** Read the same snapshot over a control link or another bounded, read-only transport. */

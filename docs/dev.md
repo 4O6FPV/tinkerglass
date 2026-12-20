@@ -78,7 +78,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev panel --dir=<mod checkout>` | build a standalone web panel into `out/panels/<id>` |
 | `./tg dev push [mod or repository URL ...] [--experimental] [--mod-proxy=<url>] [--preview\|--confirm=<hash>] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
 | `./tg dev push --undo` | end the temporary install now, as a restart would: stock UI back, the version on `/vendor` current again |
-| `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
+| `./tg install [--mods=a,b] [--boot-start] [--pr=<n>]` | real install on `/vendor` |
 | `./tg start [--full]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
 | `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
 | `./tg reboot` | reboot the goggles: the running session stops its hub, link and apps and sets `sys.powerctl reboot` (refused to the ADB shell). The mods come back as they were, without a RAM try. The web app asks the same session over the control link (`power`) |
@@ -173,8 +173,8 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
 
 - Your own checkout: `./tg web` (one command), then Connect and "Just try it" in the browser,
   or `./tg dev push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
-  each screen with made-up state (`install`, `upload`, `settle`, `health`, `final`, `overview`,
-  `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `natartos`, `connecting`,
+  each screen with made-up state (`install`, `upload`, `writing`, `settle`, `health`, `final`, `overview`,
+  `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `connecting`,
   `needclick`, `disconnected`, `cast`, `network`, `network-join`). The last three show Screen Cast
   playing a recorded liveview and the Network panel (a default hotspot, or join for `network-join`).
   Run `./tg web --experimental` and put a `tg screencast --out` recording at
@@ -306,16 +306,22 @@ real deploy.
 The CLI and the web app share this code (`host/core`, `startSession` and `install`). Every
 session the host starts (`push`, `install`, `start`, `config`, the app) runs `tgd`, the modded UI, its
 mods and the apps in the stock UI's SELinux domain (`dji_services`), the domain they get at boot:
-the shell switches with `runcon`.
+core.link starts `tgd start` in that domain for the `start` request.
+
+Every change is a control request that core.link answers by running `tgd <command>`
+([architecture.md](architecture.md), "Changes: requests that run tgd"). The same commands work by
+hand from `./tg dev shell`, for debugging: `tgd help` lists them, each prints one line and exits
+0 (done), 1 (failed), 2 (usage) or 3 (partly done); `tgd status` prints `name: value` lines.
+`--verbose` on `tg install`, `uninstall` and the other changes shows tgd's log lines as they come.
 
 SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8): a tinkerglass boot
-is, and the host switches goggles that booted stock (BACK bypass, boot start off) once, when its
-ADB connection opens (`tg`'s `connectDevice`, the app's ADB connect and reconnect); only a reboot
-switches back. Everything after that assumes permissive (`runcon`, which `su` may not do under
-enforcing; commits; `/cache` writes; the kernel log; the tree; the server's socket). Where no
-known `selinux_state` address matches, the goggles stay enforcing and the connection is refused
-with why (`stayedEnforcing`: firmware without a known address; update the goggles to the tested
-firmware, or wait for a tinkerglass that knows it). Only
+is, and the host's own server (`tinkerglass_link --socket`) switches goggles that booted stock
+(BACK bypass, boot start off) once, when it starts; only a reboot switches back. Everything after
+that assumes permissive (the session's domain, which `su` may not enter under enforcing;
+commits; `/cache` writes; the kernel log; the tree; the server's socket). Where no known
+`selinux_state` address matches, the goggles stay enforcing, the server exits with `enforcing`
+and the host refuses with why, once (`StaysEnforcing`: firmware without a known address; update
+the goggles to the tested firmware, or wait for a tinkerglass that knows it). Only
 the boot path itself (trigger, init, charger boots, timing) still needs a power-cycle.
 
 ### Driving the UI

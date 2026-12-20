@@ -1,13 +1,13 @@
-// The goggles over WebUSB: ya-webadb for ADB, implementing the host core's
-// Device interface. Also exposes the raw Adb for mod panels (PTY) and the USBDevice (the
-// control link and the video interface, claimed per interface next to ADB's).
+// The goggles over WebUSB: ya-webadb for ADB, implementing the host core's Device interface
+// (only used to push/start the host's own control server when the USB control link is absent).
+// Also exposes the underlying USBDevice for the control link and video interface.
 import { Adb, AdbDaemonTransport } from "@yume-chan/adb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbConnection } from "@yume-chan/adb-daemon-webusb";
 import { ReadableStream } from "@yume-chan/stream-extra";
 import { device as contract, type FirmwareInfo } from "#core/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
-import type { Pipe } from "#core/link.ts";
+import { usbStateBusy, type Pipe } from "#core/link.ts";
 import { connected } from "#core/selinux.ts";
 
 const filters = [{ vendorId: contract.usb.vid }];
@@ -36,15 +36,26 @@ export const HANDSHAKE_MS = 5000;
 
 class HandshakeTimeout extends Error {}
 
+const ADB_CLAIM_TRIES = 10;
+const ADB_CLAIM_MS = 150;
+
 async function claim(d: AdbDaemonWebUsbDevice): Promise<AdbDaemonWebUsbConnection> {
-  try {
-    return await d.connect();
-  } catch (e) {
-    if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
-      throw new Error("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
-        "- an adb server: run adb kill-server (Android Studio and scrcpy start one)\n" +
-        "- another tab or window with this app");
-    throw e;
+  for (let i = 0; ; i++) {
+    try {
+      return await d.connect();
+    } catch (e) {
+      // the page's own link side shares this USBDevice, so its close/open can be in flight
+      if (i < ADB_CLAIM_TRIES && usbStateBusy(e)) {
+        await sleep(ADB_CLAIM_MS);
+        continue;
+      }
+      if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
+        throw new Error("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
+          "- DJI Assistant 2 (on a PC) or DJI Fly (on an Android phone)\n" +
+          "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n" +
+          "- Another tab or window with tinkerglass");
+      throw e;
+    }
   }
 }
 
@@ -164,13 +175,12 @@ export class WebAdbDevice implements Device {
     };
   }
 
-  async push(path: string, data: Uint8Array, mode = 0o644): Promise<void> {
+  async push(path: string, data: Uint8Array): Promise<void> {
     const sync = await this.adb.sync();
     try {
       await sync.write({
         filename: path,
         file: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(data); c.close(); } }),
-        permission: mode,
       });
     } finally {
       await sync.dispose();

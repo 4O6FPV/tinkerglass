@@ -24,7 +24,6 @@
 #define TG_PATH_LOG "/data/tinkerglass/log"
 #define TG_PATH_RUN "/data/tinkerglass/run"
 #define TG_PATH_RUN_UI "/data/tinkerglass/run/ui"
-#define TG_PATH_UPLOADS "/data/tinkerglass/uploads"
 #define TG_PATH_TMP "/data/tinkerglass/tmp"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
 #define TG_PATH_STOCK_BACKGROUND "/system/etc/extern_bitmap/background_disconnect.jpg"
@@ -32,7 +31,6 @@
 #define TG_PATH_SHELL "/system/bin/sh"
 #define TG_PATH_INPUT_DIR "/dev/input"
 #define TG_PATH_DEV_MEM "/dev/mem"
-#define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
 #define TG_PATH_LEGACY_DATA_ROOT "/data/vendor/tinkerglass"
 #define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
 #define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
@@ -172,6 +170,8 @@
 #define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
 #define TG_LIMIT_LINK_READY_MAX_MS 30000
 #define TG_LIMIT_LINK_ACCEPT_MS 10000
+#define TG_LIMIT_LINK_SHELL_EXECS_MAX 4
+#define TG_LIMIT_LINK_SHELL_EXEC_MS 60000
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
 #define TG_LIMIT_SETTINGS_STRINGS 6

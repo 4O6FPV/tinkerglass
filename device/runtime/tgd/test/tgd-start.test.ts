@@ -2,9 +2,9 @@
 // Run: pnpm test (or tsx --test device/runtime/tgd/test/tgd-start.test.ts)
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { makeRoot, stage, tgd, read, ctl, sleep, until, session, killUi, exited, installArmed, describe, test } from "./tgd.fixture.ts";
+import { TGD, makeRoot, stage, tgd, healthyNow, read, ctl, sleep, until, session, killUi, exited, installArmed, describe, test } from "./tgd.fixture.ts";
 
 describe("start", () => {
   test("kill switch blocks manual starts", () => {
@@ -66,8 +66,7 @@ describe("start", () => {
       `I DUSS7F  : 1,10,real_soc:${soc},bat_on_charge:${charging},full_capacity:2,current:0,temperature:${temp},len:43\n`;
     // a tail long enough to need the seek, and an older report before the newest one
     writeFileSync(join(r.dir, "blackbox/system/system.log"), "x".repeat(70000) + line(61, 0, 240) + line(97, 1, 251));
-    const b = tgd(r, "status").battery as { soc: number; charging: boolean; temp_c10: number };
-    assert.deepEqual(b, { soc: 97, charging: true, temp_c10: 251 });
+    assert.equal(tgd(r, "status").battery, "97% charging, 25.1 C");
   });
 
   for (const [what, line] of [["reboot", /rebooting the goggles/], ["off", /powering the goggles off/]] as const) {
@@ -157,7 +156,7 @@ describe("start", () => {
     tgd(r, "commit", stage(r));
     const res = tgd(r, "start", "--detach");
     assert.equal(res.detached, true);
-    await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
+    await until(() => healthyNow(r));
     assert.equal(tgd(r, "stop").ok, true);
   });
 
@@ -170,7 +169,7 @@ describe("start", () => {
     await until(() => read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length === 2);
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass/run/reload.req")), "request consumed");
     assert.equal(read(r, "data/tinkerglass/state/last_crash"), "", "not a crash");
-    await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
+    await until(() => healthyNow(r));
     assert.equal(tgd(r, "stop").ok, true);
   });
 
@@ -221,20 +220,47 @@ describe("start", () => {
     assert.equal(tgd(r, "stop").ok, true);
   });
 
+  test("a switch to a version with another tgd hands the session over to it: same pid, the new binary", async () => {
+    const r = makeRoot();
+    const own = readFileSync(TGD);
+    tgd(r, "commit", stage(r, { binaries: { "bin/tgd": own } }));
+    const vendor = join(r.dir, "vendor/tinkerglass");
+    const v1 = String(tgd(r, "status").dir);
+    const worker = spawn(join(vendor, v1, "bin/tgd"), ["start"], { env: r.env, stdio: "ignore" });
+    try {
+      await until(() => healthyNow(r));
+      const pid = Number(/ tgd=(\d+) /.exec(read(r, "data/tinkerglass/run/session"))?.[1]);
+      assert.equal(pid, worker.pid);
+      // a tgd that differs (an ELF runs with bytes after its end): the session hands over
+      const v2 = String(tgd(r, "commit", stage(r, { version: "0.2.0", binaries: { "bin/tgd": Buffer.concat([own, Buffer.from("\0handover")]) } })).dir);
+      writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "");
+      await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes("handing the session over"));
+      await until(() => healthyNow(r) && read(r, "data/tinkerglass/run/session").includes(`dir=${v2} `));
+      assert.equal(readlinkSync(`/proc/${worker.pid}/exe`), join(vendor, v2, "bin/tgd"), "the new tgd runs in the same process");
+      assert.equal(worker.exitCode, null);
+      // the same tgd again: switched in place, no handover
+      const v3 = String(tgd(r, "commit", stage(r, { version: "0.3.0", binaries: { "bin/tgd": Buffer.concat([own, Buffer.from("\0handover")]) } })).dir);
+      writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "");
+      await until(() => healthyNow(r) && read(r, "data/tinkerglass/run/session").includes(`dir=${v3} `));
+      assert.equal(read(r, "data/tinkerglass/log/tinkerglass.log").match(/handing the session over/g)?.length, 1);
+      assert.equal(readlinkSync(`/proc/${worker.pid}/exe`), join(vendor, v2, "bin/tgd") , "still the tgd it handed over to");
+    } finally { tgd(r, "stop"); await exited(worker); }
+  });
+
   test("a healthy session forgets an earlier crash", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
     const crash = join(r.dir, "data/tinkerglass/state/last_crash");
     writeFileSync(crash, "2026-01-01T00:00:00Z killed by signal 11; suspect=demo\n");
     const c = session(r, "start");
-    await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
+    await until(() => healthyNow(r));
     assert.equal(existsSync(crash), false, "last_crash removed once healthy");
     assert.equal((tgd(r, "status") as unknown as { last_crash: string | null }).last_crash, null);
     assert.equal(tgd(r, "stop").ok, true);
     await exited(c);
   });
 
-  test("status and log are valid JSON with journal lines", () => {
+  test("log prints the log as text, journal lines in it", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
     tgd(r, "journal", "installed", "by", "test");

@@ -10,15 +10,15 @@ import { chmodSync, copyFileSync, createReadStream, createWriteStream, existsSyn
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
-import { buildHostLink, buildHostTgd } from "../../../runtime/tgd/test/hostbuild.ts";
-import { ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, FrameReader, LinkError, PROTOCOL, PowerAction, SessionMode, Role, ServerMessage, Topic, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
+import { buildHostLink, buildHostTgd, fakeMem, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
+import { BootMode, ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, FrameReader, LinkError, PROTOCOL, PowerAction, SessionMode, Role, ServerMessage, Topic, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
 import { readyLine, socketPipe } from "../../../../host/cli/src/adb.ts";
 import { connect as netConnect } from "node:net";
 import { randomBytes } from "node:crypto";
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
-import { fromJson, fromLink, isHealthy } from "../../../../host/core/src/tgd.ts";
-import { device } from "../../../../host/core/src/contract.ts";
+import { fromLink, isHealthy } from "../../../../host/core/src/tgd.ts";
+import { device, firmware } from "../../../../host/core/src/contract.ts";
 
 const { after, before, describe, test } = linuxC;
 
@@ -87,6 +87,7 @@ function makeRoot(): Root {
   const run = join(dir, "data/tinkerglass/run");
   for (const d of ["menu", "link", "demo", "quick"]) mkdirSync(join(run, d), { recursive: true });
   mkdirSync(join(dir, "data/tinkerglass/log"), { recursive: true });
+  fakeMem(dir, { [MEM_B]: 0x01000000 });   // a permissive kernel: the mode reads 0
   for (const f of ["tgc0", "tgc1"]) {
     mkdirSync(join(dir, "dev/usb-ffs", f), { recursive: true });
     for (const ep of ["ep1", "ep2"]) execFileSync("mkfifo", [join(dir, "dev/usb-ffs", f, ep)]);
@@ -457,21 +458,23 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.close();
   });
 
-  test("tgd's status arrives typed, the same as `tgd status` says", async () => {
+  test("tgd's status arrives typed, the same as `tgd status` says in its text", async () => {
     const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const r = makeRoot();
-    const raw = () => JSON.parse(execFileSync(TGD, ["status"], { env: r.env, encoding: "utf8" }).trim().split("\n").pop()!);
-    const tgdJson = () => fromJson(raw());
+    // `tgd status`: one "name: value" line per field, for people
+    const text = () => Object.fromEntries(execFileSync(TGD, ["status"], { env: r.env, encoding: "utf8" }).trim().split("\n")
+      .map((l) => /^([a-z_]+): (.*)$/.exec(l)).filter((m) => !!m).map((m) => [m[1], m[2]]));
     startLink(r);
     const l = await connect(r);
     await l.hello(Role.WEB_APP, "test", 4000);
     const current = join(r.dir, "vendor/tinkerglass/current");
     unlinkSync(current);
-    const none = tgdJson();
+    const none = fromLink((await l.status()).tgdStatus!);
     assert.ok(!none.installed && !("index_error" in none), JSON.stringify(none));
-    assert.deepEqual(fromLink((await l.status()).tgdStatus!), none, "nothing installed");
+    assert.equal(text().installed, "no", "nothing installed");
     symlinkSync("v1-test", current);
-    assert.deepEqual(fromLink((await l.status()).tgdStatus!), tgdJson(), "an index that does not load");
+    const broken = fromLink((await l.status()).tgdStatus!);
+    assert.ok(broken.index_error && text().index_error === broken.index_error, "an index that does not load");
     // installed, a previous version, a crash, a battery below 0 °C (a negative int32)
     writeFileSync(join(r.version, "index"), ["tinkerglass-index 1", "version 1.0", "id 0badc0de", `sdk ${device.sdk}`,
       ...["bin/tgd 0755 exec", "lib/loader.so 0644 lib"].map((f) => `file ${f} ${EMPTY_SHA} 0`), "preload lib/loader.so",
@@ -480,22 +483,60 @@ describe("core.link", { timeout: 60_000 }, () => {
     writeFileSync(join(r.dir, "data/tinkerglass/state/last_crash"), "then; suspect=demo\n");
     mkdirSync(join(r.dir, "blackbox/system"), { recursive: true });
     writeFileSync(join(r.dir, "blackbox/system/system.log"), "I DUSS7F  : 1,10,real_soc:42,bat_on_charge:0,temperature:-15,len:43\n");
-    // a running session: run/session (makeRoot's) and the loader's report
+    // a running session: run/session (makeRoot's, with the supervisor's version) and the loader's report
+    writeFileSync(join(r.run, "session"), "mode=boot tgd=1 ui=2 started=3 healthy=1 dir=v1-test version=0.9.0\n");
     writeFileSync(join(r.run, "health"), "pid=2 loaded=2 expected=2 frames=-1 t=10\n");
     await holdSession(r);
-    assert.deepEqual(raw().session, { running: true, info: "mode=boot tgd=1 ui=2 started=3 healthy=1 dir=v1-test",
-      health: "pid=2 loaded=2 expected=2 frames=-1 t=10" }, "the JSON has the lines as they are");
-    const json = tgdJson();
-    assert.ok(json.installed && json.other_versions.length === 1 && json.battery?.temp_c10 === -15 &&
-      json.session.info?.mode === SessionMode.BOOT && json.session.health?.frames === -1, JSON.stringify(json));
-    assert.deepEqual(fromLink((await l.status()).tgdStatus!), json);
+    const s = fromLink((await l.status()).tgdStatus!), t = text();
+    assert.ok(s.installed && s.other_versions.length === 1 && s.battery?.temp_c10 === -15 &&
+      s.session.info?.mode === SessionMode.BOOT && s.session.info.tgdVersion === "0.9.0" && s.session.health?.frames === -1, JSON.stringify(s));
+    assert.deepEqual([t.installed, t.version, t.other_versions, t.battery, t.last_crash],
+      ["yes", s.version, s.other_versions.join(" "), "42%, -1.5 C", s.last_crash]);
+    assert.equal(t.session, "boot, tgd 1 (0.9.0), ui 2, healthy, dir v1-test");
+    assert.equal(t.health, "ui 2, 2 of 2 modules, -1 frames, 10 s");
     // the longest version dir an index allows: v<63-character version>-<id>
     const long = `v${"9".repeat(63)}-0badc0de`;
     mkdirSync(join(r.dir, "vendor/tinkerglass", long));
-    writeFileSync(join(r.run, "session"), `mode=boot tgd=1 ui=2 started=3 healthy=1 dir=${long}\n`);
+    writeFileSync(join(r.run, "session"), `mode=boot tgd=1 ui=2 started=3 healthy=1 dir=${long} version=0.9.0\n`);
     const st = fromLink((await l.status()).tgdStatus!);
     assert.equal(st.session.info?.dir, long);
     assert.ok(st.other_versions.includes(long), JSON.stringify(st.other_versions));
+    await l.close();
+  });
+
+  test("changes run the installed tgd: its log lines as progress, its line as the answer; a stop over the interface answers first", async () => {
+    const r = makeRoot();
+    const calls = join(r.dir, "tgd.calls");
+    mkdirSync(join(r.version, "bin"), { recursive: true });
+    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\necho "$*" >> "${calls}"\necho "working on $1" >&2\n` +
+      `case "$1" in rollback) echo "half way" >&2; echo "rolled back, but /vendor is NOT read-only"; exit 3;; esac\necho "done $1"\n`);
+    execFileSync("chmod", ["755", join(r.version, "bin/tgd")]);
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.CLI, "test", 4000);
+    const seen: [string, boolean][] = [];
+    const rb = await l.rollback((step, writing) => seen.push([step, writing]));
+    assert.equal(rb.code, Code.FAILED, "exit 3: partly done is not done");
+    assert.equal(rb.message, "rolled back, but /vendor is NOT read-only");
+    assert.deepEqual(seen, [["tgd rollback", true], ["working on rollback", true], ["half way", true]]);
+    assert.deepEqual([rb.rolled?.swapped, rb.rolled?.current], [false, "v1-test"]);
+    // the session this interface belongs to: the answer first, then tgd
+    await holdSession(r);
+    const stop = await l.stop();
+    assert.equal(stop.ending, true);
+    assert.match(stop.message, /this link closes with the session/);
+    await until(() => existsSync(calls) && readFileSync(calls, "utf8").includes("stop\n"), 3000, "tgd stop after the answer");
+    // never: the kill switch over tgd, then the stop (still answered first)
+    const never = await l.setBoot(BootMode.NEVER);
+    assert.equal(never.ending, true);
+    await until(() => readFileSync(calls, "utf8").endsWith("safe on\nstop\n"), 3000, "safe on, then stop");
+    const usb = await l.usb();
+    assert.deepEqual([usb.enabled, usb.active], [true, false]);
+    await l.journal("from the test\nsecond line");
+    assert.match(readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8"), /I journal\[\d+\] from the test second line\n/);
+    const stage = await l.newStage();
+    assert.match(stage, /^\/data\/tinkerglass\/tmp\/stage-[0-9a-f]{16}$/);
+    assert.ok(existsSync(join(r.dir, stage)));
     await l.close();
   });
 
@@ -528,6 +569,24 @@ describe("core.link", { timeout: 60_000 }, () => {
     await new Promise((ok) => p.on("exit", ok));
     assert.ok(Date.now() - t0 < 2500, "bounded");
     assert.equal(p.exitCode, 0);
+  });
+
+  test("stopping, it tells a greeted client to reconnect (Closing): requests fail at once, not at their timeout", async () => {
+    const r = makeRoot();
+    const p = startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.WEB_APP, "test", 4000);
+    const events: string[] = [];
+    l.onEvent((e) => events.push(e.$case));
+    p.kill("SIGTERM");
+    await new Promise((ok) => p.on("exit", ok));
+    await until(() => !!l.lost, 2000, "the link marked lost");
+    assert.match(l.lost!.message, /the server stops/);
+    assert.deepEqual(events, ["closing"]);
+    const t0 = Date.now();
+    await assert.rejects(l.status(5000), /control link is gone/);
+    assert.ok(Date.now() - t0 < 500);
+    await l.close();
   });
 
   test("one link at a time", async () => {
@@ -581,13 +640,13 @@ function oldRoot(version: "0.1.1" | "0.3.0"): Root {
     "preload lib/loader.so", "mod core.menu 1.0.0 core", "mod background 1.0.0 mod", "dir background", "boot_rc boot.rc", ""].join("\n"));
   writeFileSync(join(ver, "settings"), "tinkerglass-settings 1\nmod\tbackground\tBackground\nstring\tbackground\timage\tnone\tImage\n");
   symlinkSync(name, join(dir, "vendor/tinkerglass/current"));
+  fakeMem(dir, { [MEM_B]: 0x01000000 });   // permissive, as a host session left it
   for (const d of ["state", "run", "config", "log"]) mkdirSync(join(old, d), { recursive: true });
   writeFileSync(join(old, "state/armed"), "armed\n");
   writeFileSync(join(old, "state/attempts"), "1\n");
   writeFileSync(join(old, "run/session"), "mode=boot tgd=1 ui=2 started=3 healthy=1\n");
   writeFileSync(join(old, "config/background.conf"), "image=sky\n");
   writeFileSync(join(old, "log/tinkerglass.log"), `2026-01-01T00:00:00.000Z I tgd[1] boot: ${version}\n`);
-  mkdirSync(join(dir, "data/tinkerglass/uploads"), { recursive: true });
   return { dir, version: ver, run: join(old, "run"), env: { ...process.env, TG_ROOT: dir } };
 }
 
@@ -636,6 +695,18 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     const lines = linkLines(r).filter((l) => !/ wrote \//.test(l));   // the write request's own line
     assert.equal(lines.length, 1, lines.join("\n"));
     assert.match(lines[0], /adb: hello from "tg test" \(role 3, protocol \d+\)$/);
+  });
+
+  test("a stock boot whose mode cannot be read is switched before it serves", async () => {
+    const r = makeRoot();
+    fakeMem(r.dir, { [MEM_B]: 0x01000100 });   // a stock boot: enforcing
+    const enforce = () => readFileSync(join(r.dir, "dev/mem"))[MEM_B + firmware.selinux_enforce_offset];
+    assert.equal(enforce(), 1);
+    const { link: l } = await serverLink(r, LINK, { TG_TEST_SELINUX_DENIED: "1" });
+    await l.hello(Role.CLI, "tg test", 4000);
+    assert.equal(enforce(), 0, "permissive before it served");
+    assert.match(linkLines(r).join("\n"), /adb: SELinux permissive \(selinux_state at /);
+    await l.close();
   });
 
   test("one client: a second is refused; the server ends when its client leaves, with the shell still open", async () => {
@@ -730,6 +801,9 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     usb.fifo.raw(frame(ClientMessage.encode({ body: { $case: "request", value: { id: 5, body: { $case: "status", value: {} } } } }).finish()));
     const nothing = await Promise.race([next().then(() => "answered"), sleep(600).then(() => "nothing")]);
     assert.equal(nothing, "nothing", "no request is served after the refusal");
+    // a subsequent client with the right protocol still gets answered on the same interface
+    usb.fifo.raw(hello(PROTOCOL, "tg"));
+    assert.deepEqual(await next(), { $case: "welcome", value: { protocol: PROTOCOL, version: "test", interface: 1 } });
     await usb.fifo.close();
     // --socket: the same, then the server ends
     const s = await startServer(r);
@@ -856,6 +930,136 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     writeFileSync(index, readFileSync(index, "utf8").replace("\nsdk 1\n", "\nsdk 1.1.0\n"));
     assert.deepEqual(await g.getConfig("background"), { image: "sea" }, "a later version installed: the new tree");
     await l.close();
+  });
+
+  test("shellExec runs one-shot commands with multi-chunk output, stderr and exit codes; LinkDevice wraps it", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const dev = new LinkGoggles(l, "adb").device();
+    const ok = await dev.sh("echo out; echo err >&2");
+    assert.equal(ok.code, 0);
+    assert.match(ok.out, /out/);
+    assert.match(ok.out, /err/);
+    const fail = await dev.sh("echo nope; exit 7");
+    assert.equal(fail.code, 7);
+    assert.equal(fail.out.trim(), "nope");
+    // output larger than one 8 KB ShellData chunk and larger than PAYLOAD_MAX (16 KB)
+    const big = await dev.sh("head -c 25000 /dev/zero | tr '\\0' 'x'");
+    assert.equal(big.code, 0);
+    assert.equal(big.out.length, 25000);
+    // push + pull through LinkDevice
+    const p = "/data/tinkerglass/tmp/hello.bin";
+    await dev.push(p, new Uint8Array([1, 2, 3, 4]));
+    assert.deepEqual([...await dev.pull(p)], [1, 2, 3, 4]);
+    await l.close();
+  });
+
+  test("openShell runs an interactive PTY: input, output, resize, exit code and close", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.WEB_APP, "web test", 4000);
+    let out = "";
+    const dec = new TextDecoder();
+    const sh = await l.openShell({
+      rows: 24, cols: 80, term: "xterm-256color",
+      onData: (b) => { out += dec.decode(b, { stream: true }); },
+    });
+    await sh.resize(30, 100);
+    await sh.write("stty size; echo TERM=$TERM; exit 42\n");
+    const code = await sh.exited;
+    assert.equal(code, 42);
+    assert.match(out, /30 100/);
+    assert.match(out, /TERM=xterm-256color/);
+    // open a second shell and force-close it cleanly
+    const sh2 = await l.openShell({ command: "sleep 30", onData: () => {} });
+    await sh2.close();
+    await l.close();
+  });
+
+  test("a shell that does not read its input: an error answer, the interface and the close not held up", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    // raw: no line to cut, so the PTY's buffer fills (canonical mode drops what does not fit)
+    const sh = await l.openShell({ command: "stty raw -echo; sleep 30", onData: () => {} });
+    await sleep(300);
+    const t0 = Date.now();
+    await assert.rejects(sh.write(new Uint8Array(1024 * 1024).fill(0x61)), /the shell does not read its input/);
+    assert.ok(Date.now() - t0 < 5000, `after ${Date.now() - t0} ms`);
+    await l.status();
+    const t1 = Date.now();
+    await sh.close();
+    await l.status();
+    assert.ok(Date.now() - t1 < 2000, `the close took ${Date.now() - t1} ms`);
+    await l.close();
+  });
+
+  test("a command's output and a PTY's stay apart, with request 1 and session 1 at once", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const exec = l.shellExec("sleep 0.5; echo from-exec");          // request 1
+    let pty = "";
+    const dec = new TextDecoder();
+    const sh = await l.openShell({ command: "echo from-pty; sleep 1", onData: (b) => { pty += dec.decode(b, { stream: true }); } });
+    assert.equal(sh.session, 1);
+    assert.equal((await exec).out, "from-exec\n");
+    assert.equal(await sh.exited, 0);
+    assert.match(pty, /from-pty/);
+    assert.doesNotMatch(pty, /from-exec/);
+    await l.close();
+  });
+
+  test("a long command holds up nothing: status answers while it runs, out of order", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const t0 = Date.now();
+    const exec = l.shellExec("sleep 2; echo done");
+    await l.status();
+    await l.readFile("/proc/self/stat");
+    assert.ok(Date.now() - t0 < 1500, `status took ${Date.now() - t0} ms behind the command`);
+    assert.equal((await exec).out, "done\n");
+    await l.close();
+  });
+
+  /** A process that runs (not gone, not a zombie). */
+  const alive = (pid: number) => {
+    try { return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; }
+  };
+  const pidIn = (f: string) => Number(readFileSync(f, "utf8").trim());
+
+  test("the deadline kills a command with its whole process group and answers TIMEOUT", async () => {
+    const r = makeRoot();
+    const { link: l } = await serverLink(r, LINK, { TG_TEST_SHELL_EXEC_MS: "1000" });
+    await l.hello(Role.CLI, "tg test", 4000);
+    const pidFile = join(r.dir, "bg.pid");
+    const t0 = Date.now();
+    await assert.rejects(l.shellExec(`sleep 30 & echo $! > ${pidFile}; wait`),
+      (e: LinkError) => e.code === Code.TIMEOUT && /longer than 1 s and was killed/.test(e.message));
+    assert.ok(Date.now() - t0 < 3000, `answered after ${Date.now() - t0} ms`);
+    await until(() => !alive(pidIn(pidFile)), 2000, "the background child to die");
+    assert.equal((await l.shellExec("echo still")).out, "still\n", "the link goes on");
+    await l.close();
+  });
+
+  test("at most limits.link_shell_execs_max commands at once (BUSY beyond); the client leaving kills them", async () => {
+    const r = makeRoot();
+    const { p, link: l } = await serverLink(r);
+    await l.hello(Role.CLI, "tg test", 4000);
+    const max = device.limits.link_shell_execs_max;
+    const files = Array.from({ length: max }, (_, i) => join(r.dir, `exec${i}.pid`));
+    const running = files.map((f) => l.shellExec(`echo $$ > ${f}; exec sleep 30`));
+    for (const x of running) x.catch(() => {});
+    await until(() => files.every((f) => existsSync(f) && readFileSync(f, "utf8").endsWith("\n")), 3000, "the commands to start");
+    await assert.rejects(l.shellExec("true"), (e: LinkError) => e.code === Code.BUSY);
+    await l.status();
+    const pids = files.map(pidIn);
+    assert.ok(pids.every(alive));
+    await l.close();
+    await exited(p);
+    await until(() => !pids.some(alive), 3000, "the commands to be killed");
   });
 
   test("an install as 0.3.0 left it: its settings' events before any request", async () => {
