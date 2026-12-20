@@ -61,10 +61,10 @@ int main(int argc, char **argv) {
     int ls = tg_stream_listen(argv[1]);
     if (ls < 0) { perror("tg_stream_listen"); return 1; }
     if (!strcmp(argv[2], "full")) return full(argv[1], ls, &usr1);
+    struct sigaction sa = { .sa_handler = on_usr2 };   /* before "listening": the test signals then */
+    sigaction(SIGUSR2, &sa, NULL);
     printf("listening\n");
     if (!strcmp(argv[2], "signal")) {      /* a signal while it waits: EINTR at once, not a restart */
-        struct sigaction sa = { .sa_handler = on_usr2 };
-        sigaction(SIGUSR2, &sa, NULL);
         int c = tg_stream_accept(ls, 10000);
         printf(c < 0 && errno == EINTR ? "eintr\n" : "no eintr\n");
         return 0;

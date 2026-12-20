@@ -1573,8 +1573,10 @@ describe("core.link streams", { timeout: 120_000 }, () => {
     assert.equal(waiting.out(), "listening\ntimeout\n");
     const signalled = await modStream(r, "signal");
     const t0 = Date.now();
+    // again until it ends: one sent before it enters the wait would be lost
+    const again = setInterval(() => signalled.p.kill("SIGUSR2"), 100);
     signalled.p.kill("SIGUSR2");
-    await exited(signalled.p);
+    await exited(signalled.p).finally(() => clearInterval(again));
     assert.equal(signalled.out(), "listening\neintr\n");
     assert.ok(Date.now() - t0 < 2000, "a signal ends the wait");
     const echo = await modStream(r, "echo");
