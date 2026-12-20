@@ -38,7 +38,7 @@ import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkTe
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
-import { changeConfig, ConfigRefused } from "./config-cmd.ts";
+import { changeConfig, ConfigRefused, networkProblems } from "./config-cmd.ts";
 import { connectCliUsb, openCliGoggles } from "./usblink.ts";
 import { enablePlan } from "../../core/src/duml.ts";
 
@@ -750,14 +750,17 @@ register("config", {
       values[s.slice(0, i)] = s.slice(i + 1);
     }
     const showAll = shows(a, "show-secrets");
-    if (mod === "network") {
-      const enums = Object.entries(values).filter(([k]) => ["mode", "band", "channel_5g", "hotspot_5g", "country"].includes(k));
-      if (values.channel_5g === "off") delete values.channel_5g;
-      Object.assign(values, toConfig(networkChanges(new Map(enums))));
-    }
     let r;
-    try { r = await config(a, out, mod, values); }
-    catch (e) {
+    try {
+      if (mod === "network") {
+        const problems = networkProblems(values);
+        if (problems.length) throw new ConfigRefused(mod, problems);
+        const enums = Object.entries(values).filter(([k]) => ["mode", "band", "channel_5g", "hotspot_5g", "country"].includes(k));
+        if (values.channel_5g === "off") delete values.channel_5g;
+        Object.assign(values, toConfig(networkChanges(new Map(enums))));
+      }
+      r = await config(a, out, mod, values);
+    } catch (e) {
       if (!(e instanceof ConfigRefused)) throw e;
       out(`error: ${e.message}`, { ok: false, error: e.message, mod, refused: e.problems });
       return 1;

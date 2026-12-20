@@ -4,7 +4,7 @@ import type { BundleMod } from "../../core/src/bundle.ts";
 import { Code, LinkError } from "../../core/src/link.ts";
 import { hiddenSettings, validateManifest } from "../../core/src/mod/manifest.ts";
 import { settingsText } from "../../core/src/plan.ts";
-import { changeConfig, checkChanges, ConfigRefused, parseSettingsSchema, type ConfigGoggles } from "../src/config-cmd.ts";
+import { changeConfig, checkChanges, ConfigRefused, networkProblems, parseSettingsSchema, type ConfigGoggles } from "../src/config-cmd.ts";
 
 const mod = (id: string, config: Record<string, unknown>) => ({
   manifest: validateManifest({ schema: 2, id, name: id, version: "1", summary: "s", build: { preload: { src: ["m.c"] } }, config }),
@@ -75,6 +75,17 @@ function goggles(settingsFile: string | null) {
   };
   return { g, sets };
 }
+
+test("tg config network: the mod's own check refuses in the same shape, with what is allowed", () => {
+  assert.deepEqual(networkProblems({ mode: "bogus", band: "auto", channel_5g: "off", ssid: "x", country: "de", hotspot_5g: "maybe" }), [
+    { key: "mode", value: "bogus", reason: "must be hotspot or join (use the Network switch to stop the link)", allowed: ["hotspot", "join"] },
+    { key: "country", value: "de", reason: "must be a two-letter country code in capitals (US, DE, JP …), or empty" },
+    { key: "hotspot_5g", value: "maybe", reason: "must be on or off", allowed: ["0", "1", "false", "true", "off", "on"] },
+  ]);
+  assert.deepEqual(networkProblems({ mode: "join", band: "5low", channel_5g: "44", country: "", hotspot_5g: "on" }), []);
+  const refused = new ConfigRefused("network", networkProblems({ band: "5.8" }));
+  assert.deepEqual(refused.problems, [{ key: "band", value: "5.8", reason: "must be both, 5low, 5, 24", allowed: ["both", "5low", "5", "24", "auto"] }]);
+});
 
 test("a change with any refused value writes nothing", async () => {
   const { g, sets } = goggles(settings);

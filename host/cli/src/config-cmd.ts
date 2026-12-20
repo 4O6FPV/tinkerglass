@@ -5,6 +5,7 @@ import { device, devPath } from "../../core/src/contract.ts";
 import type { Goggles } from "../../core/src/goggles.ts";
 import { Code, LinkError } from "../../core/src/link.ts";
 import { checkSettingValue, type SettingRule } from "../../core/src/mod/manifest.ts";
+import { BANDS, CHANNELS_5G, invalid, MODES, type Field } from "../../../mods/network/web/settings.ts";
 
 /** What tg config asks of the goggles. */
 export type ConfigGoggles = Pick<Goggles, "readFile" | "getConfig" | "setConfig">;
@@ -59,6 +60,26 @@ export class ConfigRefused extends Error {
     this.mod = mod;
     this.problems = problems;
   }
+}
+
+/** The network values `tg config network` checks as the mod's program does before the schema, and what each
+ *  allows where that is a short list (a country is any ISO code). */
+const NETWORK_CHECKED: Partial<Record<Field, readonly string[] | null>> = {
+  mode: MODES, band: [...BANDS, "auto"], channel_5g: [...CHANNELS_5G, "off"],
+  hotspot_5g: ["0", "1", "false", "true", "off", "on"], country: null,
+};
+
+/** Those of `values` the network mod's own check refuses, in the shape of a schema refusal. */
+export function networkProblems(values: Record<string, string>): ConfigProblem[] {
+  const out: ConfigProblem[] = [];
+  for (const [key, value] of Object.entries(values)) {
+    if (!Object.hasOwn(NETWORK_CHECKED, key) || (key === "channel_5g" && value === "off")) continue;
+    const reason = invalid(key as Field, value);
+    if (!reason) continue;
+    const allowed = NETWORK_CHECKED[key as Field];
+    out.push(allowed ? { key, value, reason, allowed } : { key, value, reason });
+  }
+  return out;
 }
 
 /** Each value checked against the schema: the values in the form the goggles store, or every problem.

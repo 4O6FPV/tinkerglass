@@ -7,8 +7,15 @@ import { commands } from "../src/registry.ts";
 
 const flags = (o: Record<string, string | true>) => new Map(Object.entries(o));
 
-test("tg config network rejects the retired off mode before opening a device", async () => {
-  await assert.rejects(async () => commands.config!.run({ cmd: "config", pos: ["network", "mode=off"], flags: flags({ serial: true }), json: false }, () => {}), /mode must be hotspot or join/);
+test("tg config network refuses the retired off mode before opening a device", async () => {
+  const said: { text: string; data: unknown }[] = [];
+  const code = await commands.config!.run({ cmd: "config", pos: ["network", "mode=off"], flags: flags({ serial: true }), json: false },
+    (text, data) => { said.push({ text, data }); });
+  assert.equal(code, 1);
+  assert.equal(said.length, 1);
+  assert.match(said[0].text, /mode: "off" must be hotspot or join/);
+  const refused = (said[0].data as { refused: { key: string; value?: string }[] }).refused;
+  assert.deepEqual(refused.map((p) => [p.key, p.value]), [["mode", "off"]]);
 });
 
 test("tg network turns flags into checked settings", () => {

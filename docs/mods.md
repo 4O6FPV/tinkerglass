@@ -471,7 +471,8 @@ device-native mod code runs with device privileges.
   options exactly; an `int` a whole number inside `min`..`max` on its `step`; a `string` up to 95 bytes
   (the goggles turn line breaks into spaces), and a longer one fails the whole change before anything
   is written. An unknown key or one bad value
-  refuses the whole change (`--json`: `refused` lists each with what is allowed). These are
+  refuses the whole change (`--json`: `refused` lists each with what is allowed; for `network`
+  also what the mod's own check refuses first). These are
   `cfg_get`'s rules, except that a value it would replace by the default or bring into range is
   refused instead, and that `cfg_get` does not enforce `step`. When the installed settings file
   cannot be read, only the goggles' own checks apply: they refuse an unknown key and store the
