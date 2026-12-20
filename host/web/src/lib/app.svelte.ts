@@ -207,11 +207,13 @@ class App {
   /** A new link after the one in use went during an operation: the same USB interface first
    *  (a session switch restarts core.link: no re-enumeration), else ADB with the page's server. */
   private relink = async (): Promise<LinkGoggles> => {
-    if (this.usb && !this.outdated && await this.tinkerglassDevice()) {
+    // the device granted now: a USB-mode switch re-enumerates the goggles, so `this.usb` may be gone
+    const d = this.outdated ? undefined : await this.tinkerglassDevice();
+    if (d) {
       for (let i = 0; i < 3; i++) {
         try {
           await this.closeLink();
-          await this.openLink(this.usb);
+          await this.openLink(d);
           this.log("the control link is back");
           return this.g!;
         } catch (e) {
