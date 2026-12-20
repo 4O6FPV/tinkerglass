@@ -156,12 +156,8 @@ static void after_answer(const ctx *c, response *r, const char *bin, const char 
 
 void run_after(iface *f) {
     if (f->after_power) {
-        char from[TGC_PATH_MAX], to[TGC_PATH_MAX];
         f->after_power = 0;
-        tgc_join(from, sizeof from, TG_PATH_RUN, TG_FILE_POWER_REQ ".link");
-        tgc_join(to, sizeof to, TG_PATH_RUN, TG_FILE_POWER_REQ);
-        if (rename(from, to) < 0) lg('W', "%s: cannot publish the power request: %s", f->name, strerror(errno));
-        else lg('I', "power request published");
+        power_publish(f);
     }
     if (f->after_gate < 0) return;
     int fd = f->after_gate;

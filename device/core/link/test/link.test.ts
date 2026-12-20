@@ -156,7 +156,7 @@ function cleanup(r: Root) {
 }
 
 /** The host end of one control interface: write frames into ep1, read ep2. */
-function fifoPipe(r: Root, n: 0 | 1): Pipe & { raw(b: Uint8Array): void; pause(): void } {
+function fifoPipe(r: Root, n: 0 | 1): Pipe & { raw(b: Uint8Array): void; pause(): void; resume(): void } {
   const dir = join(r.dir, "dev/usb-ffs", `tgc${n}`);
   const w: WriteStream = createWriteStream(join(dir, "ep1"));
   const rd: ReadStream = createReadStream(join(dir, "ep2"));
@@ -173,6 +173,7 @@ function fifoPipe(r: Root, n: 0 | 1): Pipe & { raw(b: Uint8Array): void; pause()
     },
     close: async () => { w.end(); rd.destroy(); },
     pause: () => { rd.pause(); },
+    resume: () => { rd.resume(); },
   };
 }
 
@@ -429,6 +430,34 @@ describe("core.link", { timeout: 60_000 }, () => {
     } finally { rmSync(blocked, { recursive: true, force: true }); }
     assert.ok(!existsSync(req));
     await l.close();
+  });
+
+  test("power: one request at a time across the links (BUSY while another one is on its way)", async () => {
+    const r = makeRoot();
+    startLink(r);
+    await holdSession(r);
+    const [a, b] = [await connect(r, 0), await connect(r, 1)];
+    for (const l of [a, b]) await l.hello(Role.CLI, "test", 4000);
+    const req = join(r.run, "power.req");
+    // a's writer blocks on a command's output, so its reboot is prepared, not answered or published
+    const pidFile = join(r.dir, "yes.pid");
+    a.shellExec(`echo $$ > ${pidFile}; exec yes`, 5000).catch(() => {});
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"), 3000, "the command to start");
+    a.fifo.pause();
+    await sleep(300);
+    const reboot = a.power(false);
+    await until(() => existsSync(join(r.run, "power.req.link")), 2000, "the prepared reboot");
+    await assert.rejects(b.power(true), (e: LinkError) => e.code === Code.BUSY && /another power request/.test(e.message));
+    assert.ok(!existsSync(req));
+    a.fifo.resume();
+    await reboot;
+    await until(() => existsSync(req), 2000, "the power request");
+    assert.equal(readFileSync(req, "utf8"), "reboot\n", "the first one, not replaced by the other link's");
+    unlinkSync(req);
+    await b.power(true);
+    await until(() => existsSync(req), 2000, "the power request");
+    assert.equal(readFileSync(req, "utf8"), "off\n", "free again once the first one is out");
+    for (const l of [a, b]) await l.close();
   });
 
   test("files: read pieces (from the end too), write whole files in pieces, delete; /system and /vendor refused", async () => {

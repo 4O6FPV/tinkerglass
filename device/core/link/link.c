@@ -496,7 +496,22 @@ static void do_reload(response *r) {
 
 /* The session does it (run/power.req, as `tgd power` writes it): it stops this link on the way,
  * so the request is written here, under another name, and published once this answer is out
- * (run_after): a request that cannot be written is answered CODE_IO, not OK. */
+ * (run_after): a request that cannot be written is answered CODE_IO, not OK. One at a time, as
+ * the links share the prepared file: another one meanwhile is answered CODE_BUSY. */
+static pthread_mutex_t g_power_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_power_pending;
+
+void power_publish(const iface *f) {
+    char from[TGC_PATH_MAX], to[TGC_PATH_MAX];
+    tgc_join(from, sizeof from, TG_PATH_RUN, TG_FILE_POWER_REQ ".link");
+    tgc_join(to, sizeof to, TG_PATH_RUN, TG_FILE_POWER_REQ);
+    pthread_mutex_lock(&g_power_mu);
+    if (rename(from, to) < 0) lg('W', "%s: cannot publish the power request: %s", f->name, strerror(errno));
+    else lg('I', "power request published");
+    g_power_pending = 0;
+    pthread_mutex_unlock(&g_power_mu);
+}
+
 static void do_power(iface *f, const tinkerglass_control_v1_Power *q, response *r) {
     int off = q->action == tinkerglass_control_v1_PowerAction_POWER_ACTION_OFF;
     if (!off && q->action != tinkerglass_control_v1_PowerAction_POWER_ACTION_REBOOT) {
@@ -509,13 +524,23 @@ static void do_power(iface *f, const tinkerglass_control_v1_Power *q, response *
                 off ? "switches off" : "reboots");
         return;
     }
+    pthread_mutex_lock(&g_power_mu);
+    if (g_power_pending) {
+        pthread_mutex_unlock(&g_power_mu);
+        set_msg(r, tinkerglass_control_v1_Code_CODE_BUSY, "another power request is on its way");
+        return;
+    }
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POWER_REQ ".link");
     if (tgc_write_str(p, off ? "off\n" : "reboot\n") < 0) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot write the power request: %s", strerror(errno));
+        int e = errno;
+        pthread_mutex_unlock(&g_power_mu);
+        set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot write the power request: %s", strerror(e));
         unlink(p);
         return;
     }
+    g_power_pending = 1;
+    pthread_mutex_unlock(&g_power_mu);
     f->after_power = 1;
 }
 

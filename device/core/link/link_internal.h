@@ -139,6 +139,7 @@ void lg(char level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void set_msg(response *r, int code, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 int clean_path(const char *p);
 int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *r);
+void power_publish(const iface *f);       /* a Power request's prepared file, once answered */
 
 /* conn.c: framing, the writer queue, one interface */
 int encode_frame(uint8_t *dst, size_t cap, const server_msg *m, const char *who);

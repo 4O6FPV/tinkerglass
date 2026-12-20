@@ -145,7 +145,7 @@ enum Code {
   CODE_ENDING = 11;                 // done as far as this server sees it: the request ends the session
                                     // this server belongs to (a connection the session serves), which
                                     // closes next
-  CODE_BUSY = 12;                   // as many ShellExec run, or streams are open, as the server allows
+  CODE_BUSY = 12;                   // the ShellExec or stream limit is reached, or a Power is on its way
 }
 
 message Response {
@@ -367,7 +367,8 @@ message Reload {}
 // ---- power ------------------------------------------------------------------------------------
 // Reboot the goggles, or switch them off as the power button does. The session does it (the same
 // request as `tgd power`): it stops the apps, the hub and this link first, so the answer comes
-// before the link closes.
+// before the link closes. One at a time: CODE_BUSY while another one is answered but not yet
+// handed to the session.
 
 enum PowerAction {
   POWER_ACTION_UNSPECIFIED = 0;
