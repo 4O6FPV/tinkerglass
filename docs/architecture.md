@@ -288,7 +288,7 @@ the mods running; a new UI drops the ones from before it unread.
 
 ### No panic combo
 
-A frozen but "healthy" UI is handled by power-cycling with BACK held (boot bypass) or by
+A frozen but "healthy" UI is handled by power-cycling and tapping BACK (boot bypass) or by
 power-cycling twice within 30 s of boot (attempt counter). A key combo during a session would
 need a process reading input next to the UI and conflicts with apps that grab the buttons, for no
 extra safety.
