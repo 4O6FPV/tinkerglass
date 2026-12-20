@@ -14,6 +14,7 @@ Newest first.
 
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
+- Web app and `tg mod apply`: a reviewed plan is now "applied", not "installed", since it can also remove mods.
 
 ### Fixed
 
