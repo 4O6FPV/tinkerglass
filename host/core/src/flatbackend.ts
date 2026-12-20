@@ -7,7 +7,7 @@ import { device, type FirmwareInfo } from "./contract.ts";
 import { shq, shOk } from "./device.ts";
 import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { domainTgd, endOldLauncher } from "./flatsession.ts";
-import { Conn, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
+import { bootUnconfirmed, Conn, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
 import { makePlan } from "./plan.ts";
 import { waitHealthy } from "./session.ts";
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
@@ -142,10 +142,16 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         await sweepFlat(dev(c), fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
         let boot = (sel.bootStart || wasArmed) && fw.bootStart && (opts.bootStartWanted?.() ?? true);
         if (boot) await arm(c, fw, run, true).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
-        if (!boot) await arm(c, fw, run, false);
+        if (!boot) await arm(c, fw, run, false).catch((e: unknown) => log(`warning: could not turn start at power-on off: ${message(e)}`));
+        const st = await c.status().catch(() => null), unconfirmed = bootUnconfirmed(st, boot);
+        if (unconfirmed) {
+          const error = `${plan.dir} started healthy, but ${unconfirmed}`;
+          log(error);
+          return { ok: false, plan, status: st, rolledBack: false, error };
+        }
         log(boot ? "start at power-on is on" : "start at power-on is off");
         log(`${plan.dir} is running and healthy`);
-        return { ok: true, plan, status: await c.status(), rolledBack: false };
+        return { ok: true, plan, status: st, rolledBack: false };
       });
     },
 

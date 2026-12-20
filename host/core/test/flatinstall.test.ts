@@ -56,7 +56,7 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
   const files = new Map<string, Entry>([[STOCK, { data: enc("stock-lib"), mode: "0644" }]]);
   const commands: string[] = [];
   let rw = false, changes = 0;
-  const state = { cutAfter: Infinity, running: false };
+  const state = { cutAfter: Infinity, running: false, fails: new Set<string>() };
   const change = (fn: () => void) => { if (changes++ >= state.cutAfter) throw new Error("the cable was pulled"); fn(); };
   const text = (path: string) => { const e = files.get(path); return e ? new TextDecoder().decode(e.data) : null; };
   const put = (path: string, data: Uint8Array | string, mode = "0644") => { files.set(path, { data: typeof data === "string" ? enc(data) : new Uint8Array(data), mode }); };
@@ -112,6 +112,7 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
       if (!files.has("/vendor/tg_tgd")) return;
       const version = parseFlatIndex(text(`${CURRENT}/flat.index`) ?? "")?.version;
       put(ANSWER, "ok\n0\n");
+      if (state.fails.has(tgd[1])) { put(ANSWER, `${tgd[1]}: cannot write the trigger\n1\n`); return; }
       if (tgd[1] === "arm") { put(`${STATE}/armed`, ""); put(TRIGGER, ""); }
       else if (tgd[1] === "safe off") files.delete(`${STATE}/disabled`);
       else if (tgd[1] === "disarm") { files.delete(`${STATE}/armed`); files.delete(TRIGGER); }
@@ -186,6 +187,22 @@ test("start at power-on survives an update, and stays off when it was turned off
   await N3.setBootMode(g.g, "off", boot);
   assert.equal((await install(g, "0.3.0", [], true, { bootStartWanted: () => false })).ok, true);
   assert.deepEqual(await armed(), ["0.3.0", false, false]);
+});
+
+test("a boot setting that fails after the install is reported, not thrown, and a wrong one is not called a success", async () => {
+  const g = goggles(), logs: string[] = [], log = (s: string) => logs.push(s);
+  g.state.fails.add("arm");
+  let res = await install(g, "0.1.0", [], true, { log });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.status?.armed, false);
+  assert.ok(logs.some((l) => /start at power-on stays off: arm: cannot write the trigger/.test(l)), logs.join("\n"));
+
+  g.state.fails.clear();
+  assert.equal((await install(g, "0.2.0", [], true)).ok, true);
+  g.state.fails.add("arm").add("disarm");
+  res = await install(g, "0.3.0", [], true, { log });
+  assert.deepEqual([res.ok, res.rolledBack, res.status?.version, res.status?.session.running], [false, false, "0.3.0", true]);
+  assert.match(res.error ?? "", /started healthy, but requested boot setting not confirmed \(boot start armed\)/);
 });
 
 test("an update removes what dropped mods and cut-off pushes left, only ours, and skips unchanged files", async () => {
