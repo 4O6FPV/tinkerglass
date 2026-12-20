@@ -2,7 +2,7 @@
 // Uses koffi + WinUSB on Windows (per-interface, avoiding libusb's whole-device open) and
 // node-usb's WebUSB layer on Linux/macOS. Any failure returns null so the caller falls back to ADB.
 import { device } from "../../core/src/contract.ts";
-import { ControlLink, Role, connectLink } from "../../core/src/link.ts";
+import { ControlLink, Role, connectLink, hasLink } from "../../core/src/link.ts";
 import { LinkGoggles } from "../../core/src/goggles.ts";
 import type { Reconnect } from "../../core/src/install.ts";
 import { openWindowsLinkPipe } from "./winusb-pipe.ts";
@@ -35,7 +35,8 @@ export async function connectCliUsb(client: string): Promise<ControlLink | null>
   const webusb = new WebUSB({ allowAllDevices: true });
   let dev: USBDevice | undefined;
   try {
-    dev = (await webusb.getDevices()).find((d) => d.vendorId === device.usb.vid && d.productId === device.usb.pid);
+    dev = (await webusb.getDevices())
+      .find((d) => d.vendorId === device.usb.vid && d.productId === device.usb.pid && hasLink(d));   // not a Goggles N3 next to them
   } catch {
     return null;
   }
