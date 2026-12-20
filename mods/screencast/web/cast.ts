@@ -89,7 +89,7 @@ async function linkStream(link: ControlLink, o: CastOptions, cancelled: Promise<
     throw new Error(CANCELLED);
   }
   if (o.signal?.aborted) {
-    await stream.close().catch(() => {});
+    void stream.close().catch(() => {});     // not awaited: its StreamClose may wait the link's reply timeout
     throw new Error(CANCELLED);
   }
   return stream;
@@ -119,7 +119,7 @@ export async function startCast(o: CastOptions): Promise<Cast> {
   const startFailed = (e: unknown) => { o.health.end(e instanceof Error ? e.message : String(e)); return e; };
   const video = o.pipe ?? await linkStream(o.link!, o, cancelled).catch((e) => { throw startFailed(e); });
   if (o.signal?.aborted) {
-    await video.close().catch(() => {});
+    void video.close().catch(() => {});      // closed, but not waited for (as in linkStream)
     throw startFailed(new Error(CANCELLED));
   }
   const h = o.health;

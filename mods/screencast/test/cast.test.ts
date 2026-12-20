@@ -261,6 +261,24 @@ test("a start given up while the stream is opening ends at once, and closes the 
   } finally { delete seam.stream; }
 });
 
+test("a stream that opens just before the cancel is closed without waiting for its close", async () => {
+  const ctl = new AbortController();
+  const iface = replayStream(accessUnits(stream));
+  let closed = false, resolveStream!: (s: unknown) => void;
+  const link = {
+    launch: async () => ({ pid: 41 }),
+    openStream: () => new Promise((ok) => { resolveStream = ok; }),
+  } as unknown as CastOptions["link"];
+  const starting = startCast({ ...opts(new Health(false)), link, signal: ctl.signal });
+  await sleep(20);
+  // the stream wins the race, the cancel comes before the start looks again; its close never answers
+  resolveStream({ ...iface, close: () => { closed = true; return new Promise<void>(() => {}); } });
+  ctl.abort();
+  const outcome = await Promise.race([starting.then(() => "started", (e: Error) => e.message), sleep(500).then(() => "still waiting")]);
+  assert.match(outcome, /cancelled/);
+  assert.equal(closed, true);
+});
+
 test("a network start given up while waiting for the bridge ends at once and closes the connection", async () => {
   const ctl = new AbortController();
   let closed = false;
