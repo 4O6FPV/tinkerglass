@@ -296,7 +296,7 @@ export EXTERNAL_STORAGE=/sdcard ASEC_MOUNTPOINT=/mnt/asec DOWNLOAD_CACHE=/data/c
 setprop dji.glasses_service 0
 for i in 1 2 3 4 5 6 7 8 9 10; do pidof dji_glasses >/dev/null || break; pkill -x dji_glasses; sleep 0.5; done
 for i in 1 2 3 4; do pidof dji_glasses >/dev/null || break; pkill -9 -x dji_glasses; sleep 0.5; done
-rm -f $HEALTH $RUN/breadcrumb $RUN/crash
+rm -f $HEALTH $RUN/breadcrumb $RUN/crash $RUN/power.req $RUN/stop.req   # requests were for the last session
 # the UI prints its frame rates on stdout for as long as it runs; what matters comes on stderr
 : > $S/ui.log
 LD_PRELOAD="$P" TG_EXPECT=$N TG_CURRENT_DIR=/data/tinkerglass/current \

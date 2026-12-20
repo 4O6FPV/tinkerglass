@@ -341,6 +341,19 @@ test("the launcher is the session: it holds the session lock and gives a reboot 
   process.kill(ui);
 });
 
+test("requests left by an ended session are not answered by the next one", async () => {
+  const g = goggles("power-stale", "healthy");
+  for (const f of ["power.req", "stop.req"]) writeFileSync(join(g.runDir, f), "reboot\n");
+  const ended = g.start("start");
+  await until("the session lock", () => g.starts() === 1 && lockHeld(g.runDir));
+  await new Promise((r) => setTimeout(r, 1500));   // the launcher looks once a second
+  assert.equal(g.read(join(g.root, "power")), "", "tgd is not asked");
+  assert.doesNotMatch(g.read(join(g.state, "boot.log")), /power reboot requested|stop requested/);
+  writeFileSync(join(g.runDir, "stop.req"), "stop\n");
+  await ended;
+  assert.ok(existsSync(g.stock), "the stock UI is back");
+});
+
 test("a refused switch-off stops the mods and brings the stock UI back", async () => {
   const g = goggles("power-refused", "healthy");
   writeFileSync(join(g.root, "refuse"), "");
