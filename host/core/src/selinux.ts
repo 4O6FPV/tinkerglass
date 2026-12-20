@@ -34,14 +34,13 @@ export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
   `SELinux stays enforcing: ${fw && fw.platform !== targetPlatform() ? `${fw.platform} ` : ""}firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
   "status, logs and the shell work, installing and starting the mods don't";
 
-/** Detect the goggles' platform from Android product properties, preferring a known handshake hint. */
+/** The goggles' platform from their Android product properties. The hint, from the last DUML handshake,
+ *  counts only when they say nothing: with two goggles it can be about the other ones. */
 export async function detectDevicePlatform(dev: Device, hint?: string | null): Promise<string> {
-  const fromHint = detectPlatform(hint);
-  if (fromHint) return fromHint;
   const fromDevice = detectPlatform((await dev.sh("getprop ro.product.device")).out);
   if (fromDevice) return fromDevice;
   const fromName = detectPlatform((await dev.sh("getprop ro.product.name")).out);
-  return fromName ?? targetPlatform();
+  return fromName ?? detectPlatform(hint) ?? targetPlatform();
 }
 
 /** Once per ADB connection: records the firmware and makes SELinux permissive until the next

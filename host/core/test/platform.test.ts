@@ -73,14 +73,14 @@ test("platform detection from DUML handshake and Android product props", async (
   assert.equal(await detectDevicePlatform(n3ByName), "zv300");
   assert.deepEqual(n3ByName.commands, ["getprop ro.product.device", "getprop ro.product.name"]);
 
-  // handshake hint preferred over getprop
+  // the goggles' own word before the hint: another pair may have given it
   const g3 = mockDevice({ "ro.product.device": "e3t_zv902" });
-  assert.equal(await detectDevicePlatform(g3, "zv300"), "zv300");
-  assert.deepEqual(g3.commands, []);
+  assert.equal(await detectDevicePlatform(g3, "zv300"), "zv902");
 
   // unknown props fall back to default platform (zv902)
   const unknown = mockDevice({ "ro.product.device": "generic", "ro.product.name": "generic" });
   assert.equal(await detectDevicePlatform(unknown), device.platform);
+  assert.equal(await detectDevicePlatform(unknown, "zv300"), "zv300");
 });
 
 test("firmware 01.00.0900 resolves to distinct entries on zv300 vs zv902", () => {
