@@ -1163,9 +1163,14 @@ static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out
             take = (int)(sp - buf);
             if (take <= 0) break;
         }
-        /* one character wider than the line keeps it whole, as fit_bytes does, rather than a byte of it */
+        /* one character wider than the line keeps it whole, as fit_bytes does, rather than a byte of it. Only
+         * a complete sequence: a stray continuation byte or a truncated one is one byte, not the rest of the line */
         if (take == 1) {
-            while (take < avail && take < 159 && ((unsigned char)p[take] & 0xc0) == 0x80) take++;
+            unsigned char lead = (unsigned char)p[0];
+            int want = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+            int k = 1;
+            while (k < want && k < avail && k < 159 && ((unsigned char)p[k] & 0xc0) == 0x80) k++;
+            if (k == want) take = k;
         }
         memcpy(out[lines], p, (size_t)take);
         out[lines][take] = 0;
