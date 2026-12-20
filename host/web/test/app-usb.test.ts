@@ -53,8 +53,9 @@ test("the web app uses one transport at a time, and only the goggles it is conne
   let open = 0, most = 0;
   const opened = () => { most = Math.max(most, ++open); };
   /** what the goggles report: the mods run in the tinkerglass USB mode */
-  const goggles = { running: true };
-  const tgdStatus = () => ({ installed: true, mods: [], otherVersions: [], session: { running: goggles.running }, usb: { enabled: true, active: true } });
+  const goggles = { running: true, vendorRo: undefined as boolean | undefined };
+  const tgdStatus = () => ({ installed: true, mods: [], otherVersions: [], session: { running: goggles.running }, usb: { enabled: true, active: true },
+    ...(goggles.vendorRo === undefined ? {} : { vendorRo: goggles.vendorRo }) });
 
   let emit: ((event: LinkEvent) => void) | undefined;
   class Link {
@@ -285,6 +286,30 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     assert.equal(app.dev, asAdb(adbs.at(-1)!), "still on ADB");
     await app.disconnect();
     grant(b);
+  });
+
+  await t.test("the unconfirmed-write warning goes only with a status just read that shows /vendor read-only", async () => {
+    grant(b);
+    app.writeUnknown = true;
+    await app.checkWrite();
+    assert.equal(app.writeUnknown, true, "no connection: nothing was read");
+    assert.match(app.writeCheckError ?? "", /not connected/);
+    await app.refresh();
+    assert.equal(app.writeUnknown, true, "a refresh without a connection lifts nothing either");
+    app.disconnected = false;
+    await app.reconnect();
+    await app.checkWrite();
+    assert.equal(app.writeUnknown, true, "no vendor_ro in the status is not read-only");
+    assert.match(app.writeCheckError ?? "", /not reported read-only/);
+    goggles.vendorRo = false;
+    await app.refresh();
+    assert.equal(app.writeUnknown, true);
+    goggles.vendorRo = true;
+    await app.checkWrite();
+    assert.equal(app.writeUnknown, false);
+    assert.equal(app.writeCheckError, null);
+    goggles.vendorRo = undefined;
+    await app.disconnect();
   });
 
   await t.test("another tab of the app holds a link: the page claims none and stays on ADB", async () => {

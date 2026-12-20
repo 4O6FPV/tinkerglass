@@ -116,6 +116,8 @@ class App {
   /** a commit ended without its answer: tgd may still be writing /vendor; the warning stays until
    *  a status shows /vendor read-only again */
   writeUnknown = $state(false);
+  /** why the last "Check status" did not lift `writeUnknown` */
+  writeCheckError = $state<string | null>(null);
   /** counts presses on controls the running operation disabled: the progress flashes */
   nudges = $state(0);
   devMode = $state(stored("tg.dev", false));
@@ -653,17 +655,33 @@ class App {
   }
 
   refresh = async () => {
-    await this.readStatus();
-    if (this.status?.vendor_ro !== false) this.writeUnknown = false;
+    if (await this.readStatus() && this.status?.vendor_ro === true) this.writeUnknown = false;
   };
 
-  private readStatus = async () => {
-    if (this.link && this.g) { this.status = await this.g.status(); return; }
-    const dev = this.dev;
-    if (!dev) return;
-    try { this.status = await this.adbStatus(dev); } catch (e) {
-      try { if (await this.reopenAdb(dev)) this.status = await this.adbStatus(dev); } catch { throw e; }
+  /** The warning's "Check status": only a status just read from the goggles lifts it. */
+  checkWrite = async () => {
+    try {
+      if (!(await this.readStatus())) throw new Error("not connected to the goggles: connect them first");
+      if (this.status?.vendor_ro !== true) throw new Error("/vendor is not reported read-only yet: wait a moment and check again");
+      this.writeUnknown = false;
+      this.writeCheckError = null;
+    } catch (e) {
+      this.writeCheckError = `The check did not succeed: ${e instanceof Error ? e.message : String(e)}`;
     }
+  };
+
+  /** false when there is no connection to read from */
+  private readStatus = async () => {
+    if (this.link && this.g) { this.status = await this.g.status(); return true; }
+    const dev = this.dev;
+    if (!dev) return false;
+    try { this.status = await this.adbStatus(dev); } catch (e) {
+      try {
+        if (!(await this.reopenAdb(dev))) return false;
+        this.status = await this.adbStatus(dev);
+      } catch { throw e; }
+    }
+    return true;
   };
 
   private async reopenAdb(dev: WebAdbDevice) {
@@ -1033,7 +1051,7 @@ class App {
             ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
             : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
       } catch (e) {
-        if (e instanceof CommitUnconfirmed) this.writeUnknown = true;
+        if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; }
         throw e;
       } finally {
         this.progress = null;
