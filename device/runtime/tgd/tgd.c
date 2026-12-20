@@ -103,6 +103,10 @@ static int cmd_status(void) {
     static tinkerglass_control_v1_TgdStatus st;
     tgd_status_fill(&st);
     status_text(&st);
+    /* TEMPORARY, remove in 0.6.0: hosts of v0.4.0 and earlier read `tgd status` over ADB as a JSON
+     * line and show its error; without it they say "no answer". Always printed: their ADB shell
+     * runs on a terminal, so an isatty check would hide it from them. */
+    printf("{\"ok\":false,\"error\":\"tinkerglass %s on the goggles needs a newer tinkerglass web app: first uninstall it with the web app you installed it with (likely dev.tinkerglass.org), or use that web app instead\"}\n", TG_BUILD_VERSION);
     return 0;
 }
 
@@ -254,17 +258,35 @@ static int cmd_safe(int on) {
     return ok("kill switch off");
 }
 
+#ifdef TG_HOST
+/* simulated init starts the stock UI at once; a test shortens the wait or keeps it from starting */
+static int stock_wait_ms(void) {
+    const char *v = getenv("TG_TEST_STOCK_WAIT_MS");
+    return v ? atoi(v) : 5000;
+}
+#else
+#define stock_wait_ms() 5000
+#endif
+
+/* -1: the session did not stop; 1: it stopped, but init does not report the stock UI running
+ * within a few seconds */
 int tgd_stop_to_stock(void) {
     if (tgd_session_stop(TGD_STOP_WAIT_MS) < 0) return -1;
     char st[32];
     plat_service_state(TG_INIT_UI_SERVICE, st, sizeof st);
     if (strcmp(st, "running")) plat_service(TG_INIT_UI_SERVICE, 1);
+    for (int t = 0; strcmp(st, "running"); t += 100) {
+        if (t >= stock_wait_ms()) return 1;
+        tgc_sleep_ms(100);
+        plat_service_state(TG_INIT_UI_SERVICE, st, sizeof st);
+    }
     return 0;
 }
 
 static int cmd_stop(void) {
-    int was = tgc_session_running();
-    if (tgd_stop_to_stock() < 0) return tgd_fail("session did not stop");
+    int was = tgc_session_running(), rc = tgd_stop_to_stock();
+    if (rc < 0) return tgd_fail("session did not stop");
+    if (rc > 0) { tgd_fail("stopped, but the stock UI does not run (init did not start it)"); return 3; }
     return ok(was ? "stopped; the stock UI is back" : "no session was running");
 }
 
@@ -330,15 +352,20 @@ static int leave_vendor_image(char **argv) {
     ssize_t len = readlink("/proc/self/exe", exe, sizeof exe);
     if (len < 0 || (size_t)len == sizeof exe) return -1;
     exe[len] = 0;
+    P(root, TG_PATH_VENDOR_ROOT);
+    size_t n = strlen(root);
+    if (strncmp(exe, root, n) || exe[n] != '/') {
+        /* nothing to leave, and no temp folder needed (core.link's copy of a leftover's tgd); the
+         * copy made below, now running, goes (the open inode stays) */
+        tgc_path(tmp, sizeof tmp, TG_PATH_TMP);
+        snprintf(copy, sizeof copy, "%s/tgd.%d", tmp, (int)getpid());
+        return strcmp(copy, exe) ? 0 : unlink(copy);
+    }
     if (tgc_tmp_dir(tmp, sizeof tmp) < 0) {
         tgc_log('E', "tgd", "temp folder %s: %s", TG_PATH_TMP, strerror(errno));
         return -1;
     }
     snprintf(copy, sizeof copy, "%s/tgd.%d", tmp, (int)getpid());
-    if (!strcmp(copy, exe)) return unlink(copy);
-    P(root, TG_PATH_VENDOR_ROOT);
-    size_t n = strlen(root);
-    if (strncmp(exe, root, n) || exe[n] != '/') return 0;
     if (tgc_copy_file("/proc/self/exe", copy, 0755) < 0) return -1;
     execv(copy, argv);
     unlink(copy);
@@ -351,10 +378,10 @@ int main(int argc, char **argv) {
     if (argc < 2) { usage(); return 2; }
     const char *c = argv[1];
     int has = 0;
-    for (int i = 2; i < argc; i++) has |= !strcmp(argv[i], "--detach") ? 1 : !strcmp(argv[i], "--purge") ? 4 : !strcmp(argv[i], "--ram") ? 8 : 0;
+    for (int i = 2; i < argc; i++) has |= !strcmp(argv[i], "--detach") ? 1 : !strcmp(argv[i], "--purge") ? 4 : !strcmp(argv[i], "--ram") ? 8 : !strcmp(argv[i], "--handover") ? 16 : 0;
 
-    if (!strcmp(c, "boot")) return cmd_session(1, 0);
-    if (!strcmp(c, "start")) return cmd_session(0, has & 1);
+    if (!strcmp(c, "boot")) return cmd_session(1, 0, 0);
+    if (!strcmp(c, "start")) return cmd_session(0, has & 1, (has & 16) != 0);
     if (!strcmp(c, "stop")) return cmd_stop();
     if (!strcmp(c, "status")) return cmd_status();
     if (!strcmp(c, "log")) {
@@ -367,7 +394,13 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof talk / sizeof talk[0]; i++) if (!strcmp(c, talk[i])) tgc_log_echo(1);
     if (!strcmp(c, "commit")) {
         if (argc < 3) { usage(); return 2; }
-        return cmd_commit(argv[2], has & 8);
+        const char *id = NULL;
+        for (int i = 3; i < argc; i++)
+            if (!strcmp(argv[i], "--id")) {
+                if (i + 1 == argc) { usage(); return 2; }
+                id = argv[++i];
+            }
+        return cmd_commit(argv[2], has & 8, id);
     }
     if (!strcmp(c, "finalize") && argc == 2) return cmd_finalize(NULL, NULL, -1);
     if (!strcmp(c, "settle") && argc == 5 && (!strcmp(argv[4], "arm") || !strcmp(argv[4], "disarm")))

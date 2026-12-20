@@ -91,7 +91,8 @@ interface Polled { status: TgdStatus | null; now: number; log: string }
 async function poll(g: LinkGoggles, withLog: boolean): Promise<Polled> {
   const s = await g.link.status();
   if (!s.tgdStatus) throw new Error("status: tgd's part is missing");
-  return { status: fromLink(s.tgdStatus), now: Number(s.nowMs), log: withLog ? await g.log(12) : "" };
+  // the log only feeds the settle estimate: a failed read must not cost the status
+  return { status: fromLink(s.tgdStatus), now: Number(s.nowMs), log: withLog ? await g.log(12).catch(() => "") : "" };
 }
 
 export interface WatchOpts {
@@ -126,7 +127,10 @@ export async function waitHealthy(g: LinkGoggles, o: WatchOpts): Promise<TgdStat
     if (!first) await sleep(watchTiming.pollMs);
     try {
       const view: SessionView | null = last ? sessionView(last) : null;
-      if (g.link.lost && o.reconnect) g = await o.reconnect();
+      if (g.link.lost) {
+        if (!o.reconnect) return last;
+        g = await o.reconnect();
+      }
       const r: Polled = await poll(g, !view?.ui || view.ui === o.notUi);
       let s: TgdStatus | null = r.status;
       const v = sessionView(s);

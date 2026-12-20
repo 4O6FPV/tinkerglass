@@ -210,8 +210,18 @@ int tgc_copy_file(const char *src, const char *dst, mode_t mode) {
 
 /* ---- the temp folder ------------------------------------------------------ */
 
+int tgc_tmp_fresh_host(const char *dir, const char *name) {
+    char p[TGC_PATH_MAX];
+    struct stat st;
+    if (strncmp(name, "host-", 5)) return 0;
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    if (stat(p, &st) < 0) return 0;
+    long long age = (long long)time(NULL) - (long long)st.st_mtime;
+    return age > -TG_LIMIT_TMP_HOST_FRESH_S && age < TG_LIMIT_TMP_HOST_FRESH_S;   /* either way: the clock may jump */
+}
+
 /* everything in dir except keep (and the lock); a directory on keep's way is emptied, not removed */
-static int empty_but(const char *dir, const char *keep) {
+static int empty_but(const char *dir, const char *keep, int top) {
     DIR *d = opendir(dir);
     if (!d) return -1;
     int rc = 0;
@@ -222,7 +232,8 @@ static int empty_but(const char *dir, const char *keep) {
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
         size_t l = strlen(p);
         if (!strcmp(p, keep)) continue;
-        if (!strncmp(keep, p, l) && keep[l] == '/') { if (empty_but(p, keep) < 0) rc = -1; continue; }
+        if (!strncmp(keep, p, l) && keep[l] == '/') { if (empty_but(p, keep, 0) < 0) rc = -1; continue; }
+        if (top && tgc_tmp_fresh_host(dir, e->d_name)) continue;
         if (tgc_rm_rf(p) < 0) rc = -1;
     }
     closedir(d);
@@ -252,7 +263,7 @@ int tgc_tmp_dir(char *out, size_t n) {
     if (!rc && (tgc_read(mark, was, sizeof was) < 0 || strcmp(was, now))) {
         ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
         exe[k > 0 ? k : 0] = 0;
-        if (empty_but(out, exe) < 0) tgc_log('W', "tgc", "%s: not everything of the last boot could be removed", out);
+        if (empty_but(out, exe, 1) < 0) tgc_log('W', "tgc", "%s: not everything of the last boot could be removed", out);
         /* without the marker the next of our programs would empty it again, this boot */
         if (tgc_write_str(mark, now) < 0) rc = -1;
     }
@@ -767,23 +778,3 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
     return rc;
 }
 
-int tgc_cfg_mod_name(const char *mod, char *out, size_t n) {
-    char *buf = malloc(65536);
-    if (n) out[0] = 0;
-    if (!buf) return 0;
-    int found = 0;
-    if (cfg_schema(buf, 65536) == 0) {
-        size_t ml = strlen(mod);
-        for (char *l = buf; l && *l && !found;) {
-            if (!strncmp(l, "mod\t", 4) && !strncmp(l + 4, mod, ml) && l[4 + ml] == '\t') {
-                const char *name = l + 5 + ml;
-                cfg_copy(out, n, name, strcspn(name, "\n"));
-                found = 1;
-            }
-            l = strchr(l, '\n');
-            if (l) l++;
-        }
-    }
-    free(buf);
-    return found;
-}

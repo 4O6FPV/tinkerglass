@@ -6,7 +6,10 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
-#include "bridge.h"
+#include <stdint.h>
+
+int fbtext_width(const char *s, int scale);
+void fbtext_draw(uint8_t *slot, int fw, int fh, int x, int y, int scale, const char *s, uint32_t bgra);
 
 int main(int argc, char **argv) {
     const int w = 1920, h = 1080, cy = h / 2;

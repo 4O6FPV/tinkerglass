@@ -11,6 +11,8 @@
   import UpdateRequired from "#web/components/UpdateRequired.svelte";
   import Working from "#web/components/Working.svelte";
   import ReportButtons from "#web/components/ReportButtons.svelte";
+  import ErrorNote from "#web/components/ErrorNote.svelte";
+  import { WRITE_UNKNOWN } from "#web/app.svelte.ts";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
@@ -40,6 +42,12 @@
 <svelte:document onpointerdowncapture={blockedPress} />
 
 <section class="wrap stack page">
+  {#if app.writeUnknown}
+    <ErrorNote title="The goggles may still be writing" text={WRITE_UNKNOWN}>
+      <div class="row"><button onclick={() => void app.checkWrite()}><Icon name="refresh" size={16} /> Check status</button></div>
+      {#if app.writeCheckError}<p role="alert" style="color: var(--bad)">{app.writeCheckError}</p>{/if}
+    </ErrorNote>
+  {/if}
   <!-- the marketplace page shows it beside its buttons -->
   {#if app.error && app.screen !== "working" && app.screen !== "marketplace"}
     <div class="note bad" role="alert">

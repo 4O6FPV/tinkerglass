@@ -94,10 +94,20 @@ static int save_receipt(const char *id, const char *dir, const char *previous) {
     return tgc_fsync_dir(parent) < 0 ? 1 : 0;
 }
 
-static int new_install_id(char id[33], const char *dir, const char *previous) {
-    unsigned char bytes[16];
-    if (getentropy(bytes, sizeof bytes) < 0) return -1;
-    for (size_t i = 0; i < sizeof bytes; i++) snprintf(id + 2 * i, 3, "%02x", bytes[i]);
+static int valid_install_id(const char *s) {
+    if (!s || strlen(s) != 32) return 0;
+    for (size_t i = 0; i < 32; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0;
+    return 1;
+}
+
+static int new_install_id(char id[33], const char *dir, const char *previous, const char *given) {
+    if (given) snprintf(id, 33, "%s", given);
+    else {
+        unsigned char bytes[16];
+        if (getentropy(bytes, sizeof bytes) < 0) return -1;
+        for (size_t i = 0; i < sizeof bytes; i++) snprintf(id + 2 * i, 3, "%02x", bytes[i]);
+    }
     char p[TGC_PATH_MAX], why[300];
     const char *dirs[] = { TG_PATH_DATA_ROOT, TG_PATH_STATE };
     for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
@@ -177,18 +187,20 @@ static int enter_ram(char *err, size_t n) {
 }
 
 /* End a RAM install (before a real install or an uninstall): stop its
- * session, stock UI back, unmount. What is on /vendor below shows again. */
+ * session, stock UI back, unmount. What is on /vendor below shows again. 1: done, but init does
+ * not report the stock UI running (tgd_stop_to_stock). */
 static int leave_ram(char *err, size_t n) {
     char root[TGC_PATH_MAX];
     vendor_root(root, sizeof root);
     if (check_root() < 0) { snprintf(err, n, "%s is not a directory", TG_PATH_VENDOR_ROOT); return -1; }
     if (!plat_is_tmpfs(root)) return 0;
-    if (tgd_stop_to_stock() < 0) { snprintf(err, n, "the RAM session did not stop"); return -1; }
+    int stock = tgd_stop_to_stock();
+    if (stock < 0) { snprintf(err, n, "the RAM session did not stop"); return -1; }
     if (plat_umount(root) < 0) { snprintf(err, n, "cannot unmount the RAM install"); return -1; }
     tgc_log('I', "tgd", "RAM install removed");
     /* the directory below is another one */
     if (check_root() < 0) { snprintf(err, n, "%s is not a directory", TG_PATH_VENDOR_ROOT); return -1; }
-    return 0;
+    return stock;
 }
 
 /* End a RAM try now, as a restart would: its session stops, the stock UI comes
@@ -196,9 +208,13 @@ static int leave_ram(char *err, size_t n) {
 int cmd_leave_ram(void) {
     char err[200];
     if (lock_vendor() < 0) return tgd_fail("cannot lock /vendor: %s", strerror(errno));
-    int was = tgd_is_ram();
-    if (leave_ram(err, sizeof err) < 0) return tgd_fail("%s", err);
+    int was = tgd_is_ram(), rc = leave_ram(err, sizeof err);
+    if (rc < 0) return tgd_fail("%s", err);
     g_ram = 0;
+    if (rc > 0) {
+        tgd_fail("RAM try ended, but the stock UI does not run (init did not start it)");
+        return 3;
+    }
     puts(was ? "RAM try ended: the stock UI is back; the version on /vendor (if any) is current again" : "no RAM try was running");
     return 0;
 }
@@ -249,9 +265,9 @@ static int prepare_rc(const char *src) {
     if (lstat(rc, &st) == 0) { if (!S_ISREG(st.st_mode)) return -1; }
     else if (errno != ENOENT) return -1;
     if (!src) return 0;
-    char want[4096], have[4096];
+    static char want[16384], have[sizeof want];   /* tgd is one thread; the rc is ~6 KiB */
     long wl = tgc_read(src, want, sizeof want);
-    if (wl <= 0) return -1;
+    if (wl <= 0 || wl >= (long)sizeof want - 1) return -1;   /* only a whole file is compared */
     if (tgc_read(rc, have, sizeof have) == wl && !memcmp(want, have, (size_t)wl)) return 0;
     snprintf(tmp, sizeof tmp, "%s.new", rc);
     unlink(tmp);
@@ -403,8 +419,9 @@ static void move_legacy_data(void) {
     else tgc_log('I', "tgd", "data tree moved from %s to %s", TG_PATH_LEGACY_DATA_ROOT, TG_PATH_DATA_ROOT);
 }
 
-int cmd_commit(const char *stage_arg, int ram) {
+int cmd_commit(const char *stage_arg, int ram, const char *forced_id) {
     char stage[TGC_PATH_MAX], index_src[TGC_PATH_MAX], err[300];
+    if (forced_id && !valid_install_id(forced_id)) return tgd_fail("install id must be 32 lowercase hex digits");
     if (lock_vendor() < 0) return tgd_fail("cannot lock /vendor: %s", strerror(errno));
     tgc_path(stage, sizeof stage, stage_arg);
     snprintf(index_src, sizeof index_src, "%s/%s", stage, TG_FILE_INDEX);
@@ -493,7 +510,7 @@ int cmd_commit(const char *stage_arg, int ram) {
     /* before the receipt creates the new state directory, or the old state would stay behind */
     if (!fail) move_legacy_data();
     char id[33] = "";
-    int receipt = fail ? -1 : new_install_id(id, dirname, prev);
+    int receipt = fail ? -1 : new_install_id(id, dirname, prev, forced_id);
     if (!fail && receipt != 0) { fail = 1; what = receipt > 0 ? "receipt directory not synced" : "record install ID"; }
     int sw = fail ? -1 : identical ? 0 : swap_current(dirname);
     if (finish_rc(sw >= 0 && !ram, rc_ready, has_rc) < 0) {
@@ -586,14 +603,15 @@ int cmd_rollback(const char *from, const char *id, const char *to) {
     }
     closedir(d);
     if (n != 1) return tgd_fail(n ? "more than one other version" : "no previous version to roll back to");
-    char path[TGC_PATH_MAX], indexed[96], why[200], rcsrc[TGC_PATH_MAX] = "";
+    char path[TGC_PATH_MAX], indexed[96], why[200] = "not a file", rcsrc[TGC_PATH_MAX] = "";
     struct stat st;
     snprintf(path, sizeof path, "%s/%s", root, other);
     if (lstat(path, &st) < 0 || !S_ISDIR(st.st_mode)) return tgd_fail("rollback target is not a directory");
     snprintf(path, sizeof path, "%s/%s/%s", root, other, TG_FILE_INDEX);
     idx_t x;
-    if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || idx_load(&x, path, why, sizeof why) < 0)
-        return tgd_fail("invalid index for rollback target %s", other);
+    /* idx_read: the target runs its own runtime, whose SDK may differ from this one's */
+    if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || idx_read(&x, path, why, sizeof why) < 0)
+        return tgd_fail("invalid index for rollback target %s: %s", other, why);
     idx_dirname(&x, indexed, sizeof indexed);
     if (x.rc[0]) snprintf(rcsrc, sizeof rcsrc, "%s/%s/%s", root, other, x.rc);
     idx_free(&x);

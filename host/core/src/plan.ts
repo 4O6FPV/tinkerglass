@@ -207,6 +207,11 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
     path: device.files.settings, data: settings,
     entry: { path: device.files.settings, sha256: await sha256Hex(settings), size: settings.length, mode: "0644", label: "file" },
   });
+  for (const m of mods) {
+    const path = `${device.files.manifests}/${m.manifest.id}.json`;
+    const data = new TextEncoder().encode(JSON.stringify(m.manifest));
+    files.push({ path, data, entry: { path, sha256: await sha256Hex(data), size: data.length, mode: "0644", label: "file" } });
+  }
   if (files.length > device.limits.max_files) throw new Error("install exceeds device file limit");
   if (files.some((f) => f.path.length > device.limits.max_path)) throw new Error("install path exceeds device limit");
   files.sort((a, b) => a.path.localeCompare(b.path));

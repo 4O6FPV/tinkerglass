@@ -1,8 +1,8 @@
 // Windows per-interface WinUSB transport using koffi (no libusb, no build toolchain).
-// Opens only the single interface matching the requested tinkerglass USB protocol by its MS OS
-// DeviceInterfaceGUID, leaving other interfaces (control 1, video, ADB, DJI bulk) untouched.
+// Opens the lowest free tinkerglass link interface, found by its MS OS DeviceInterfaceGUID, leaving
+// other interfaces (the other link interface, ADB, DJI bulk) untouched.
 import { device } from "../../core/src/contract.ts";
-import { LinkError, USB_CLASS, USB_SUBCLASS, type Pipe } from "../../core/src/link.ts";
+import { LinkError, RECV_MAX, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS, type Pipe } from "../../core/src/link.ts";
 
 const DIGCF_PRESENT = 0x02;
 const DIGCF_DEVICEINTERFACE = 0x10;
@@ -14,7 +14,6 @@ const OPEN_EXISTING = 3;
 const FILE_ATTRIBUTE_NORMAL = 0x80;
 const FILE_FLAG_OVERLAPPED = 0x40000000;
 const USBD_PIPE_TYPE_BULK = 2;
-const READ_CHUNK = 64 * 1024;
 
 /** Encode a Windows GUID string (`{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`) to its 16-byte struct layout. */
 export function parseGuid(guid: string): Uint8Array {
@@ -51,18 +50,22 @@ export interface WinUsbHandle {
   close(): void;
 }
 
-/** Find and open the single WinUSB interface matching VID/PID and tinkerglass `protocol`.
- *  Returns null when no matching interface is present or available (e.g. held by another app). */
+/** The interface number in a device path (`mi_NN`, hex), for the lowest-first order. */
+const interfaceOf = (path: string) => parseInt(/mi_([0-9a-f]{2})/i.exec(path)?.[1] ?? "ff", 16);
+
+/** Find and open the lowest free tinkerglass link interface of VID/PID. Returns null when none is
+ *  present or available (both held by other programs). */
 export function openWinUsbInterface(
   backend: WinUsbBackend,
-  opts: { guid: string; vid: number; pid: number; protocol: number },
+  opts: { guid: string; vid: number; pid: number },
 ): Pipe | null {
-  const paths = backend.enumerate(parseGuid(opts.guid)).filter((p) => matchesVidPid(p, opts.vid, opts.pid));
+  const paths = backend.enumerate(parseGuid(opts.guid)).filter((p) => matchesVidPid(p, opts.vid, opts.pid))
+    .sort((a, b) => interfaceOf(a) - interfaceOf(b));
   for (const path of paths) {
     const h = backend.open(path);
     if (!h) continue;
     const desc = h.descriptor();
-    if (!desc || desc.bInterfaceClass !== USB_CLASS || desc.bInterfaceSubClass !== USB_SUBCLASS || desc.bInterfaceProtocol !== opts.protocol) {
+    if (!desc || desc.bInterfaceClass !== USB_CLASS || desc.bInterfaceSubClass !== USB_SUBCLASS || desc.bInterfaceProtocol !== USB_LINK_PROTOCOL) {
       h.close();
       continue;
     }
@@ -78,38 +81,46 @@ export function openWinUsbInterface(
 function wrapHandle(h: WinUsbHandle, epIn: number, epOut: number, packetSize: number): Pipe {
   let closed = false;
   let inFlight = 0;
-  let finishClose: (() => void) | null = null;
+  let freed = false;
+  let drained: (() => void) | null = null;
+  // the handle is freed only once no native call still uses it, however long close waited
+  const free = () => { if (!freed) { freed = true; try { h.close(); } catch { /* already gone */ } } };
   const done = () => {
     inFlight--;
-    if (closed && inFlight === 0 && finishClose) { const fn = finishClose; finishClose = null; fn(); }
+    if (closed && inFlight === 0) { free(); drained?.(); }
   };
+  // each write runs on a koffi worker of its own: one at a time, or a later frame can reach the
+  // goggles first (the upload window sends several); a frame's zero-length packet goes with it
+  let writes: Promise<unknown> = Promise.resolve();
   return {
-    async send(data: Uint8Array) {
-      if (closed) throw new LinkError("USB write: closed");
+    send(data: Uint8Array) {
+      if (closed) return Promise.reject(new LinkError("USB write: closed"));
       inFlight++;
-      try {
-        await h.write(epOut, data);
-        if (data.length % packetSize === 0) await h.write(epOut, new Uint8Array(0));
-      } finally { done(); }
+      // a write queued behind others may come after close(): it must not reach the handle then
+      const write = (b: Uint8Array) => closed ? Promise.reject(new LinkError("USB write: closed")) : h.write(epOut, b);
+      const sent = writes.then(async () => {
+        await write(data);
+        if (data.length % packetSize === 0) await write(new Uint8Array(0));
+      }).finally(done);
+      writes = sent.catch(() => {});
+      return sent;
     },
     async recv() {
       if (closed) throw new LinkError("USB read: closed");
       inFlight++;
       try {
-        return await h.read(epIn, READ_CHUNK);
+        return await h.read(epIn, RECV_MAX);
       } finally { done(); }
     },
     async close() {
       if (closed) return;
       closed = true;
       try { h.abort(epIn); h.abort(epOut); } catch { /* already gone */ }
-      if (inFlight > 0) {
-        await Promise.race([
-          new Promise<void>((r) => { finishClose = r; }),
-          new Promise<void>((r) => setTimeout(r, 300)),
-        ]);
-      }
-      try { h.close(); } catch { /* already gone */ }
+      if (inFlight === 0) { free(); return; }
+      await Promise.race([
+        new Promise<void>((r) => { drained = r; }),
+        new Promise<void>((r) => setTimeout(r, 300)),
+      ]);
     },
   };
 }
@@ -245,8 +256,8 @@ async function loadKoffiBackend(): Promise<WinUsbBackend | null> {
   };
 }
 
-/** Open the goggles' tinkerglass USB interface for `protocol` on Windows (null on other OSes or if absent/busy). */
-export async function openWindowsControlPipe(protocol: number): Promise<Pipe | null> {
+/** Open the goggles' lowest free link interface on Windows (null on other OSes or if absent/busy). */
+export async function openWindowsLinkPipe(): Promise<Pipe | null> {
   cachedBackend ??= loadKoffiBackend();
   const backend = await cachedBackend;
   if (!backend) return null;
@@ -254,6 +265,5 @@ export async function openWindowsControlPipe(protocol: number): Promise<Pipe | n
     guid: device.usb.mode_guid,
     vid: device.usb.vid,
     pid: device.usb.pid,
-    protocol,
   });
 }

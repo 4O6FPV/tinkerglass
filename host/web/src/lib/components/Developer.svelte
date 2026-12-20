@@ -41,7 +41,12 @@
         onData: (d) => t.write(d),
       });
       shell = pty;
-      t.onData((d) => void pty.write(d).catch(() => {}));
+      let inputLost = false;
+      t.onData((d) => void pty.write(d).catch((e) => {
+        if (inputLost) return;
+        inputLost = true;
+        t.writeln(`\r\n[input lost: ${e instanceof Error ? e.message : e}]`);
+      }));
       t.onResize(({ rows, cols }) => void pty.resize(rows, cols).catch(() => {}));
       void pty.exited.then((code) => `exit ${code}`, (e) => (e instanceof Error ? e.message : String(e))).then((why) => {
         t.writeln(`\r\n[shell ended: ${why}]`);
@@ -74,7 +79,7 @@
 <div class="card dev">
   <div class="row between">
     <h3><Icon name="terminal" size={18} /> Developer</h3>
-    <span class="small muted mono">tgd {app.status?.tgd} · {app.g?.via === "usb" ? "USB control 0" : app.dev?.label ?? "ADB"}{app.status?.ram ? " · temporary install" : ""}</span>
+    <span class="small muted mono">tgd {app.status?.tgd} · {app.g?.via === "usb" ? "USB link" : app.dev?.label ?? "ADB"}{app.status?.ram ? " · temporary install" : ""}</span>
   </div>
   <p class="small muted">Installs go to <code>/vendor/tinkerglass</code> (a try: a RAM overlay over it), settings and data to
     <code>/data/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches goggles that booted stock).</p>

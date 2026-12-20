@@ -143,7 +143,8 @@ test("planner enforces device file-count and path-length boundaries", async () =
   const selection = { mods: [], bootStart: false };
   const data = new Uint8Array();
   const sha256 = await sha256Hex(data);
-  for (let i = 0; i < device.limits.max_files - 2; i++) {
+  const generated = (await makePlan(b, selection, null)).files.length;   // menu, settings, the manifests
+  for (let i = 0; i < device.limits.max_files - generated; i++) {
     const path = `assets/${i}`;
     b.meta.runtime.files.push({ path, size: 0, sha256, mode: "0644", label: "file" });
     b.files.set(path, data);
@@ -395,7 +396,7 @@ test("local checkout panel survives temporary preview with indexed metadata", as
   assert.equal(preview.changes[0].to.panel, true);
 });
 
-test("installed snapshots accept newer SDK metadata but reject malformed SDKs", async () => {
+test("installed snapshots accept newer SDK metadata and mark malformed SDKs incompatible", async () => {
   const path = "mods/alpha/alpha.so";
   const data = strToU8("library");
   const meta: ModReleaseMeta = {
@@ -435,7 +436,8 @@ test("installed snapshots accept newer SDK metadata but reject malformed SDKs", 
     assert.ok(snapshot);
     const installed = snapshot.mods.find((item) => item.id === "alpha");
     assert.ok(local ? installed?.local : installed?.release);
-    await assert.rejects(snapshotFor("not-semver"), /invalid (local|installed) release/);
+    const malformed = (await snapshotFor("not-semver"))?.mods.find((item) => item.id === "alpha");
+    assert.match(malformed?.incompatible?.reason ?? "", /unknown (local )?release format/);
   }
 });
 

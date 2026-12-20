@@ -193,7 +193,7 @@ export function tgd(r: Root, ...args: string[]): TgdResult {
       Object.assign(res, {
         enabled: !existsSync(join(r.dir, "data/tinkerglass/state/usb_mode")),
         switching: /^switching to/.test(line),
-        active: /^(already )?in the tinkerglass USB mode/.test(line) || / active now/.test(line),
+        active: /^(already )?in the tinkerglass USB mode/.test(line) || /, active now /.test(line),
         restart: /older boot\.rc is loaded/.test(line),
       });
       break;
@@ -202,7 +202,9 @@ export function tgd(r: Root, ...args: string[]): TgdResult {
       break;
     case "settle": case "finalize":
       Object.assign(res, {
-        cleanup: /cleanup failed/.test(line) ? "failed (see the log)" : "done",
+        // only when it ran: "kept ...", or a later step failing after it (the read-only remount too)
+        cleanup: /cleanup failed/.test(line) ? "failed (see the log)"
+          : /^kept | settled, but boot start|\/vendor is NOT read-only/.test(line) ? "done" : null,
         boot: /boot start armed/.test(line) ? "armed" : /boot start off/.test(line) ? "off" : null,
       });
       break;

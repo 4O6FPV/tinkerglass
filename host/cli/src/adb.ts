@@ -29,15 +29,22 @@ function adb(args: string[], opts: { input?: Uint8Array; binary?: boolean; timeo
 export function socketPipe(sock: Socket, shell: ChildProcessWithoutNullStreams, what: string, onClose?: () => void): Pipe {
   const chunks: Uint8Array[] = [];
   let ended: Error | null = null, wake: (() => void) | null = null, said = "";
+  let shellGone: string | null = null;
   const end = (why: string) => { ended ??= new Error(`${why}${said.trim() ? `: ${said.trim()}` : ""}`); wake?.(); };
   sock.on("data", (c: Buffer) => { chunks.push(new Uint8Array(c)); wake?.(); });
   // "close" comes after the last data: what the server sent before it ended is read first
-  sock.on("close", () => end(`${what} closed the connection`));
+  sock.on("close", () => end(shellGone ?? `${what} closed the connection`));
   sock.on("error", (e) => end(`${what}: ${e.message}`));
   const collect = (c: Buffer) => { said = (said + c.toString()).slice(-400); };
   shell.stdout.on("data", collect);
   shell.stderr.on("data", collect);
-  shell.on("close", (code, sig) => { end(`${what} ended (${sig ?? `exit ${code}`})`); sock.destroy(); });
+  // the server's last frames (a refusal's Welcome and Closing) can still be on their way through
+  // ADB's forward when the shell ends: the socket gets a moment to deliver them
+  shell.on("close", (code, sig) => {
+    shellGone = `${what} ended (${sig ?? `exit ${code}`})`;
+    if (sock.destroyed) { end(shellGone); return; }
+    setTimeout(() => { end(shellGone!); sock.destroy(); }, 1000).unref();
+  });
   shell.on("error", (e) => end(`${what}: ${e.message}`));
   shell.stdin.on("error", () => {});
   return {

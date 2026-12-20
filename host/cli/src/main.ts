@@ -154,7 +154,7 @@ function wrap(text: string, width: number): string[] {
 function help(out: Out) {
   const lines = [
     "tg — tinkerglass CLI (Node >= 24). Add --json to any command for machine output.",
-    "Device commands use USB control 0 first, falling back to ADB; --adb forces ADB and --serial=S picks an ADB device.",
+    "Device commands use a USB link interface first, falling back to ADB; --adb forces ADB and --serial=S (or $ANDROID_SERIAL) picks an ADB device.",
     "",
   ];
   const listed = Object.entries(commands).filter(([, c]) => !c.hidden);
@@ -193,4 +193,15 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-main(process.argv.slice(2)).then((code) => process.exit(code));
+// Exit once stdout and stderr have flushed: writes to a pipe are asynchronous, and exiting at once
+// would cut off piped output (`tg dev shell … | wc -c`) at the pipe's buffer size. A reader that
+// stopped draining must not hold the exit: the wait is bounded.
+const FLUSH_MS = 2000;
+const flushed = (s: NodeJS.WriteStream) => Promise.race([
+  new Promise<void>((done) => s.write("", () => done())),
+  new Promise<void>((done) => setTimeout(done, FLUSH_MS).unref()),
+]);
+main(process.argv.slice(2)).then(async (code) => {
+  await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+  process.exit(code);
+});

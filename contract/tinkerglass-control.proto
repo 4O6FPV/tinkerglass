@@ -1,18 +1,20 @@
-// tinkerglass control protocol: the two control interfaces of the tinkerglass USB mode
-// ("tinkerglass control 0", ff/54/01, by convention the web app or `tg`; "tinkerglass control 1",
-// ff/54/02, by convention a PC app such as eyepiece-pc), and `tinkerglass_link --socket` over ADB.
-// The same server (core.link, device/core/link) answers the same messages on each, and any client
-// may use either. docs/architecture.md, "Control link", has the design.
+// tinkerglass control protocol, spoken on connections of two kinds: those the session serves (today
+// the two link interfaces of the tinkerglass USB mode: identical, ff/54/01, a host claims the lowest
+// free one) and the host's own server (`tinkerglass_link --socket`, over ADB). Each connection is
+// one client's: its Hello, requests, events and streams. The same server (core.link,
+// device/core/link) answers on each. docs/architecture.md, "Control link", has the design.
 //
-// Framing: one message per USB bulk transfer, in both directions (on --socket the frames follow
-// each other on the stream):
+// Framing: one frame per USB bulk transfer on a link interface, in both directions; on a byte
+// stream (--socket) the frames follow each other:
 //
-//   u8 'T' (0x54) | u8 frame version (1) | u16le flags | u32le length | `length` bytes of protobuf
+//   u8 'T' (0x54) | u8 frame version (1) | u8 channel | u8 0 | u32le length | `length` bytes
 //
-// Host to goggles: ClientMessage. Goggles to host: ServerMessage. A transfer whose size is a
-// multiple of the endpoint's packet size ends with a zero-length packet; receivers also use the
-// length to join a transfer that arrived in pieces. Flags are 0; a receiver drops a frame with a
-// flag it does not know, or another frame version. Payloads are at most 16 KiB.
+// Channel 0 carries the control messages: host to goggles ClientMessage, goggles to host
+// ServerMessage, protobuf, at most 16 KiB. Channels 1-255 are the streams opened on this
+// connection (StreamOpen): raw bytes, at most `limits.link_stream_chunk` per frame. A transfer
+// whose size is a multiple of the endpoint's packet size ends with a zero-length packet; receivers
+// also use the length to join a transfer that arrived in pieces. A receiver drops a frame of
+// another frame version, a nonzero byte 3, or a stream it does not know.
 //
 // Versions: client and server speak exactly one protocol each, the highest value of `Protocol`,
 // and talk only when the two are equal. The server answers a Hello of another protocol with its
@@ -20,10 +22,11 @@
 // else; a client that gets a Welcome of another protocol stops there too. Goggles with an older
 // protocol are updated over ADB, where the host runs its own server (`--socket`).
 //
-// Frozen, in every protocol: the frame header, the `hello` and `welcome` members (1) of the
-// envelopes and the Hello and Welcome messages. Everything else may change with a new protocol
-// (a new value of `Protocol`); a change of this file without one is refused by `./tg dev proto
-// --check-bump` (CI).
+// Frozen, in every protocol: the frame header of channel 0, the `hello` and `welcome` members (1)
+// of the envelopes and the Hello and Welcome messages. Everything else may change with a new
+// protocol (a new value of `Protocol`); a change of this file without one is refused by `./tg dev
+// proto --check-bump` (CI). Only Hello and Welcome reserve the numbers of removed fields: nothing
+// else is ever read by a peer of another protocol, so a new protocol may use them again.
 // Copies of this file live in other programs (eyepiece-pc's contract/); change it here first.
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later OR MIT
@@ -35,11 +38,11 @@ package tinkerglass.control.v1;
 
 enum Protocol {
   PROTOCOL_UNSPECIFIED = 0;
-  PROTOCOL_V1 = 1;                  // tinkerglass 0.1.1 to 0.3.0
+  PROTOCOL_V1 = 1;                  // tinkerglass 0.1.1 to 0.4.0
   PROTOCOL_V2 = 2;                  // this file: tgd's status and the disk usage typed, not as text;
                                     // exact versions, no capabilities; every state change a request
                                     // (install, start, stop, boot start, USB mode, uninstall), the log
-                                    // as events
+                                    // as events; streams between a host and a mod
 }
 
 message ClientMessage {
@@ -48,7 +51,6 @@ message ClientMessage {
     Request request = 2;
     Subscribe subscribe = 3;
   }
-  reserved 4 to 15;
 }
 
 message ServerMessage {
@@ -57,7 +59,6 @@ message ServerMessage {
     Response response = 2;
     Event event = 3;
   }
-  reserved 4 to 15;
 }
 
 enum Role {
@@ -67,8 +68,8 @@ enum Role {
   ROLE_CLI = 3;
 }
 
-// The client's first message on an interface. The server answers with Welcome; a client skips
-// anything before it (a reply to an earlier client may still be queued on the IN endpoint).
+// The client's first message on a connection. The server answers with Welcome; a client skips
+// anything before it (on a link interface a reply to an earlier client may still be queued).
 // Frozen (see the top).
 message Hello {
   Role role = 1;
@@ -76,11 +77,12 @@ message Hello {
   string client = 3;                // name and version, for the goggles' log ("eyepiece-pc 0.6.0")
 }
 
-// Frozen (see the top). Field 4 was V1's list of capabilities: never use it again.
+// Frozen (see the top). Field 3 was the number of the USB interface (V1), field 4 V1's list of
+// capabilities: never use them again.
 message Welcome {
   uint32 protocol = 1;              // the server's Protocol
   string version = 2;               // the server's tinkerglass build
-  uint32 interface = 3;             // which control interface this is: 0 or 1 (0 on --socket)
+  reserved 3, 4;
 }
 
 message Request {
@@ -94,7 +96,7 @@ message Request {
     WriteFile write_file = 7;
     GetDiskUsage disk_usage = 8;
     Reload reload = 9;
-    GetSchema get_schema = 10;
+    GetManifest get_manifest = 10;
     Power power = 11;
     Start start = 12;
     Stop stop = 13;
@@ -114,8 +116,15 @@ message Request {
     ShellInput shell_input = 34;
     ShellResize shell_resize = 35;
     ShellClose shell_close = 36;
+    StreamOpen stream_open = 37;
+    StreamClose stream_close = 38;
+    Discard discard = 39;
   }
-  reserved 25 to 31;
+}
+
+// Drop a stage this host created and no longer wants (an upload that failed before Commit).
+message Discard {
+  string stage = 1;
 }
 
 enum Code {
@@ -127,13 +136,14 @@ enum Code {
   CODE_ALREADY_RUNNING = 5;         // Launch without `replace` while the app runs; body says which
   CODE_FAILED = 6;                  // the app did not start, or exited during its start
   CODE_TIMEOUT = 7;                 // the app started but did not report ready in time; a ShellExec
-                                    // that ran past its deadline (killed)
+                                    // that ran past its timeout_ms (killed)
   CODE_DENIED = 8;                  // not allowed here (a write below /system or /vendor)
   CODE_NOT_FOUND = 9;               // no such file, or no such mod or setting
   CODE_IO = 10;                     // the goggles could not read or write (message says why)
   CODE_ENDING = 11;                 // done as far as this server sees it: the request ends the session
-                                    // this server belongs to (the USB link), which closes next
-  CODE_BUSY = 12;                   // as many ShellExec run as the server allows: try again later
+                                    // this server belongs to (a connection the session serves), which
+                                    // closes next
+  CODE_BUSY = 12;                   // the ShellExec or stream limit is reached, or a Power is on its way
 }
 
 message Response {
@@ -149,7 +159,7 @@ message Response {
     FileData file = 8;
     FileWritten written = 9;
     DiskUsage disk_usage = 10;
-    ModSchema schema = 11;
+    ModManifest manifest = 11;
     Stage stage = 12;
     Committed committed = 13;
     Rolled rolled = 14;
@@ -157,8 +167,8 @@ message Response {
     UsbState usb = 16;
     ShellExit shell_exit = 18;
     ShellOpened shell_opened = 19;
+    StreamOpened stream_opened = 20;
   }
-  reserved 17;
 }
 
 // Start an app the way a tap in the goggles' menu does (core.menu's launch request: the same
@@ -324,28 +334,17 @@ message ConfigSet {
   bool reloading = 3;               // that reload was requested (`apply`)
 }
 
-// What a mod's settings are: enough to show them without its mod.json (eyepiece-pc does).
-message GetSchema {
+// One installed mod's mod.json, for clients that show its settings (eyepiece-pc, phone apps):
+// labels, choices, ranges, help, secret, when and any later field come from it, so a new mod.json
+// field needs no protocol change. The install writes it (files.manifests in contract/device.json,
+// at most limits.mod_manifest_max bytes); the goggles' own code reads the compact settings file.
+message GetManifest {
   string mod = 1;
 }
 
-message ModSchema {
+message ModManifest {
   string mod = 1;
-  string name = 2;                  // the mod's name, as its mod.json has it
-  repeated Field fields = 3;
-}
-
-message Field {
-  string key = 1;
-  string type = 2;                  // "bool", "int", "enum" or "string"
-  string label = 3;
-  string default_value = 4;
-  repeated string options = 5;      // enum: the choices
-  int32 min = 6;                    // int: the range, the step and a unit ("%")
-  int32 max = 7;
-  int32 step = 8;
-  string unit = 9;
-  bool live = 10;                   // the mod applies a change itself (no UI reload)
+  string manifest = 2;              // the mod.json as installed: compact JSON
 }
 
 // Reload the goggles' UI with the mods (what a changed setting that is not live needs).
@@ -354,7 +353,8 @@ message Reload {}
 // ---- power ------------------------------------------------------------------------------------
 // Reboot the goggles, or switch them off as the power button does. The session does it (the same
 // request as `tgd power`): it stops the apps, the hub and this link first, so the answer comes
-// before the link closes.
+// before the link closes. One at a time: CODE_BUSY while another one is answered but not yet
+// handed to the session.
 
 enum PowerAction {
   POWER_ACTION_UNSPECIFIED = 0;
@@ -372,10 +372,12 @@ message Power {
 // the staged bundle's for Commit. The answer comes when tgd ended; `message` is its
 // line. While it runs the server sends Progress events for the request: tgd's log lines, and
 // whether /vendor or the boot trigger is being written (`writing`). Requests that end the session
-// this server belongs to (Stop, SetBoot NEVER, Uninstall, LeaveRam of a running RAM try) are
-// answered first with CODE_ENDING when they come over the USB link, then done; the link closes
-// with the session. Revert is refused there with CODE_NO_UI while a session runs (revert over ADB).
-// Over ADB the server is not the session's and answers once tgd is done.
+// this server belongs to (Stop, SetBoot NEVER, LeaveRam of a running RAM try) are
+// answered first with CODE_ENDING on a connection the session serves (the USB link interfaces),
+// then done; the connection closes with the session. Revert and Uninstall, whose result a host
+// needs, are refused there with CODE_NO_UI while a session runs (the host stops it, then sends
+// them over ADB). The host's own server (--socket, over ADB) is not the session's and answers
+// once tgd is done.
 
 // Start the mods now, as at power-on (tgd in the stock UI's domain). CODE_ALREADY_RUNNING when a
 // session runs (a Reload restarts its UI).
@@ -439,7 +441,7 @@ message Revert {
 message Rollback {}
 
 message Rolled {
-  bool swapped = 1;                 // `current` changed, also in a failed answer
+  bool swapped = 1;                 // this command changed `current` (also in a failed answer: swapped, a later step failed)
   string current = 2;               // the version dir current names now
 }
 
@@ -459,7 +461,8 @@ message LeaveRam {}
 
 // Have the running session load the installed version (after a commit, the same target): the
 // supervisor switches in place, or hands over to the new version's tgd when tgd changed. Answered
-// once the session took the request; the USB link closes then and comes back with the new version.
+// once the session took the request; a connection the session serves closes then, and the new
+// version serves the next.
 // CODE_NO_UI when no session takes it.
 message SwitchVersion {}
 
@@ -532,7 +535,7 @@ message Mount {
 }
 
 // ---- events -----------------------------------------------------------------------------------
-// After Subscribe the server sends Events for those topics on this interface, between its
+// After Subscribe the server sends Events for those topics on this connection, between its
 // answers, until the next Hello. An event says what changed; the client asks for the new state.
 
 enum Topic {
@@ -554,6 +557,7 @@ message Event {
     LogLines log = 4;
     Progress progress = 5;
     ShellData shell = 6;
+    StreamClosed stream_closed = 7;
   }
 }
 
@@ -573,23 +577,25 @@ message Progress {
 
 // ---- root shell (developer tools: terminal, remote screen, keys, ui, dmesg) --------------------
 // One-shot command (`ShellExec`) and interactive PTY (`ShellOpen`/`Input`/`Resize`/`Close`).
-// Both stream output as `ShellData` events on this interface without a subscription.
+// Both stream output as `ShellData` events on this connection without a subscription.
 
 // Run `command` with `sh -c` (stdout and stderr merged) in a process group of its own. Output
 // streams in `ShellData` events with `id` = the request's id; the answer (`ShellExit`) follows
-// after the last chunk. Other requests on the interface are answered meanwhile, so answers may
-// come out of order. At most `limits.link_shell_execs_max` run at once (CODE_BUSY beyond); one
-// that runs longer than `limits.link_shell_exec_ms` is killed with its group (CODE_TIMEOUT). A
-// client that says Hello again or leaves ends its commands the same way, unanswered.
+// after the last chunk. Other requests on the connection are answered meanwhile, so answers may
+// come out of order. At most `limits.link_shell_execs_max` run at once (CODE_BUSY beyond). One
+// that runs past its `timeout_ms` is killed with its group (CODE_TIMEOUT), whether or not the
+// client reads its output. A client that says Hello again or leaves ends its commands the same
+// way, unanswered.
 message ShellExec {
   string command = 1;
+  uint32 timeout_ms = 2;            // the deadline; 0: none (it ends with its client)
 }
 
 message ShellExit {
   int32 exit_code = 1;              // wait status exit code, or 128 + signal
 }
 
-// Open an interactive PTY shell on this interface (at most one per interface; opening a new one
+// Open an interactive PTY shell on this connection (at most one per connection; opening a new one
 // closes any previous one). Output streams in `ShellData` with `session` = this session, ending
 // with `exited` = true and `exit_code`.
 message ShellOpen {
@@ -626,11 +632,42 @@ message ShellData {
   uint32 session = 5;               // the PTY's ShellOpened.session; 0 for a ShellExec
 }
 
+// ---- streams -----------------------------------------------------------------------------------
+// A byte stream between this client and a mod (or a core service) on its own channel of this
+// connection, both ways. The service listens on `run/<service>/stream.sock` (tg_stream.h); the
+// server connects there and relays the bytes as they come, in frames of the stream's channel. A
+// stream ends with StreamClose, when the service closes its end (StreamClosed), when the service
+// does not read what arrives fast enough (StreamClosed: the server never holds up the connection
+// for one stream), and with the connection (a new Hello, the client's end). At most
+// `limits.link_streams_max` are open per connection (CODE_BUSY beyond). A client holds one
+// connection and opens all its streams on it.
+message StreamOpen {
+  string service = 1;               // a mod id ("pcdisplay"), or a core service's name
+  uint32 pid = 2;                   // nonzero: only the process with this pid may answer (a Launch's
+                                    // pid), else CODE_NOT_FOUND: a stream reaches the instance the
+                                    // client started, not an older one still listening
+}
+
+message StreamOpened {
+  uint32 channel = 1;               // 1-255: the stream's frames on this connection
+}
+
+message StreamClose {
+  uint32 channel = 1;
+}
+
+// The stream ended on the goggles' side: sent once, without a subscription; no frames follow.
+message StreamClosed {
+  uint32 channel = 1;
+  string reason = 2;                // "the mod closed the stream", "the mod stopped reading"
+}
+
 message ConfigChanged {
   string mod = 1;
 }
 
-// The server stops (the session ends): nothing answers on this interface until the next session.
+// The server stops (the session ends): nothing answers on this connection; a connection the
+// session serves answers again with the next session.
 // Sent to every subscriber; also right after the Welcome to a Hello of another protocol (to any
 // client), with what to update.
 message Closing {

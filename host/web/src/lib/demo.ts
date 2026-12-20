@@ -9,7 +9,7 @@ import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
 import type { WebAdbDevice } from "./webadb.ts";
 import { seam } from "#mods/screencast/web/cast.ts";
-import { accessUnits, replayInterface } from "#mods/screencast/web/replay.ts";
+import { accessUnits, replayStream } from "#mods/screencast/web/replay.ts";
 
 // memory and storage for the overview (an SD card with some recordings on it)
 const SYSINFO = `MemTotal: 459856 kB\nMemAvailable: 201344 kB\n@@df
@@ -126,7 +126,7 @@ export async function demo(name: string) {
     case "crash": connect(); app.status = status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=pcdisplay; breadcrumb init" }, false); app.screen = "overview"; break;
     case "update": connect(); app.status = status({ version: "0.0.9", armed: true, last_boot: "2026-11-22T19:02:11.000Z bypassed: BACK at power-on" }); app.screen = "overview"; break;
     case "error": connect(); app.status = status(); app.screen = "overview"; app.error = "The mods started, but stopped before their final check (most likely pcdisplay). The previous version is back."; break;
-    case "link-busy": connect(); app.status = status(); app.screen = "overview"; app.linkBusy = "The goggles' control 0 interface is in use by another program"; break;
+    case "link-busy": connect(); app.status = status(); app.screen = "overview"; app.linkBusy = "Both link interfaces of the goggles are in use"; break;
     case "busy": app.error = "The goggles' ADB is in use by another program; close it, then Connect again:\n" +
       "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n- Another tab or window with tinkerglass"; break;
     case "disconnected": app.disconnected = true; break;
@@ -159,13 +159,12 @@ export async function demo(name: string) {
         config[mod] = { ...config[mod], ...values };
         return { config: { ...config[mod] }, reload: false, reloading: false };
       };
-      // the replay is in place before Start can be pressed, and bound to this fake device as the
-      // panel sees it ($state wraps the object): real goggles connected later in the page cast for real
+      // the replay is in place before Start can be pressed, and bound to this fake link: real
+      // goggles connected later in the page cast for real
       const units = accessUnits(new Uint8Array(await (await fetch("/demo-liveview.h264")).arrayBuffer()));
-      app.usb = {} as USBDevice;
-      seam.usb = app.usb;
-      seam.video = async () => replayInterface(units, { fps: 30 });
-      app.link = { launch: async () => ({ pid: 0 }), close: async () => {} } as unknown as typeof app.link;
+      (g.link as unknown as { launch: () => Promise<{ pid: number }> }).launch = async () => ({ pid: 0 });
+      seam.link = g.link;
+      seam.stream = async () => replayStream(units, { fps: 30 });
       break;
     }
     case "downgrade": connect(); app.status = status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;

@@ -64,6 +64,8 @@ export async function treeServer(root: string, log: (s: string) => void = () => 
     if (dirty) log(`note: no Android NDK, so the goggles run the server of ${sha.slice(0, 8)}'s CI bundle, without your changes under device/ or contract/`);
     return fromZip(zip);
   }
-  // its own output folder: another command's build of this tree writes out/'s bundle meanwhile
-  return cachedServer(out, serverKey(root, ndk), async () => fromZip(join(root, (await build(root, { out: join(out, "cache/server-build") })).zip)));
+  // its own output folder: another command's build of this tree writes out/'s bundle meanwhile;
+  // core only: a broken local mod must not cost the reads their server
+  return cachedServer(out, serverKey(root, ndk), async () =>
+    fromZip(join(root, (await build(root, { out: join(out, "cache/server-build"), coreOnly: true })).zip)));
 }

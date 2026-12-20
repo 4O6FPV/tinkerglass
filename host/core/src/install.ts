@@ -22,8 +22,9 @@ export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health
 
 /** A new link after the one in use went (a stop over the USB link ends it with the session; the
  *  USB switch ends an ADB connection; a cable can drop). The web app falls back to ADB with its
- *  own server here when the USB link does not come back. */
-export type Reconnect = () => Promise<LinkGoggles>;
+ *  own server here when the USB link does not come back. `ended`: this host stopped the session,
+ *  so the USB link has no server until the next start (connect over ADB at once). */
+export type Reconnect = (o?: { ended?: boolean }) => Promise<LinkGoggles>;
 
 export interface SessionOpts {
   log: (s: string) => void;
@@ -79,6 +80,8 @@ export interface InstallResult {
   suspect?: string | null;
 }
 
+const STOP_POLL_MS = 500;
+
 /** The link in use, replaced when it goes (`reconnect`). */
 class Conn {
   g: LinkGoggles;
@@ -86,10 +89,10 @@ class Conn {
   constructor(g: LinkGoggles, o: SessionOpts) { this.g = g; this.o = o; }
 
   /** A new link: the old one went, or ends now. */
-  async relink(why: string): Promise<LinkGoggles> {
+  async relink(why: string, ended = false): Promise<LinkGoggles> {
     if (!this.o.reconnect) throw new Error(`${why}: the link to the goggles ended and there is no way to reconnect`);
     await this.g.link.close().catch(() => {});
-    this.g = await this.o.reconnect();
+    this.g = await this.o.reconnect(ended ? { ended } : undefined);
     this.o.reconnected?.(this.g);
     return this.g;
   }
@@ -101,14 +104,23 @@ class Conn {
 
   async status(): Promise<TgdStatus | null> { return (await this.live()).status(); }
 
-  /** Stop the session; over the USB link that ends the link (Code.ENDING): wait until it went,
-   *  then reconnect (the web app: over ADB). */
+  /** Stop the session; over the USB link that ends the link (Code.ENDING: only accepted): wait
+   *  until it went, reconnect (the web app: over ADB) and check that the session stopped. */
   async stop(log: (s: string) => void): Promise<void> {
     const d = await (await this.live()).link.stop(this.o.detail);
     if (!d.ending) return;
     log("the mods stop, and with them the USB link; reconnecting…");
     await linkGone(this.g, device.limits.ui_settle_s * 1000 + 15_000);
-    await this.relink("stop");
+    await this.relink("stop", true);
+    // the server answered before tgd's stop ended: the session may report running a moment longer
+    const end = Date.now() + 2 * device.limits.stop_timeout_ms;
+    for (;;) {
+      const st = await this.status();
+      if (!st) throw new Error("the stop could not be confirmed: the goggles report no installed version");
+      if (!st.session.running) return;
+      if (Date.now() >= end) throw new Error("the session did not stop (see ./tg logs, or the Logs tab)");
+      await sleep(STOP_POLL_MS);
+    }
   }
 }
 
@@ -121,6 +133,17 @@ async function linkGone(g: LinkGoggles, ms: number) {
   }
 }
 
+/** Whether the session comes to run `dir` within the time a switch it took may need (the old UI's
+ *  settle time, then the new one's start). */
+async function runsDir(c: Conn, dir: string): Promise<boolean> {
+  const end = Date.now() + device.limits.ui_settle_s * 1000 + 15_000;
+  for (;;) {
+    if ((await c.status().catch(() => null))?.session.info?.dir === dir) return true;
+    if (Date.now() >= end) return false;
+    await sleep(1000);
+  }
+}
+
 /** Upload the plan into a new stage; returns its device path. */
 async function upload(g: LinkGoggles, plan: Plan, opts: InstallOpts): Promise<string> {
   const stage = await g.link.newStage();
@@ -128,12 +151,20 @@ async function upload(g: LinkGoggles, plan: Plan, opts: InstallOpts): Promise<st
   const total = plan.files.reduce((s, f) => s + f.data.length, 0);
   const t0 = Date.now();
   let done = 0;
-  for (const f of plan.files) {
-    const base = done;
-    await g.link.writeFile(`${stage}/files/${f.path}`, f.data, (n) => opts.progress?.(base + n, total));
-    done += f.data.length;
+  try {
+    for (const f of plan.files) {
+      const base = done;
+      await g.link.writeFile(`${stage}/files/${f.path}`, f.data, (n) => opts.progress?.(base + n, total));
+      done += f.data.length;
+    }
+    await g.link.writeFile(`${stage}/${device.files.index}`, new TextEncoder().encode(plan.index));
+  } catch (e) {
+    try { await g.link.discard(stage); }
+    catch (d) {
+      opts.log(`warning: the unused upload stage ${stage} could not be removed (${(d as Error).message}); it is cleared at the next boot`);
+    }
+    throw e;
   }
-  await g.link.writeFile(`${stage}/${device.files.index}`, new TextEncoder().encode(plan.index));
   const s = (Date.now() - t0) / 1000;
   opts.log(`uploaded ${plan.files.length} files, ${Math.round(total / 1024)} KB in ${s.toFixed(1)} s (${Math.round(total / 1024 / Math.max(s, 0.001))} KB/s over ${g.via})`);
   return stage;
@@ -266,8 +297,10 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   await c.g.link.journal(`${ram ? "RAM install" : "install"} ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
 
   // PC apps need the tinkerglass USB mode, which a boot start enters by itself; a host install
-  // over ADB enters it here: the new files are in place and no session runs yet
-  if (wantUsb) c.g = await enterUsbMode(c.g, { ...opts, reconnected: (n) => { c.g = n; opts.reconnected?.(n); } });
+  // over ADB enters it here: the new files are in place and no session runs yet. A first install
+  // has no setting before the commit (the mode is on by default): read it now.
+  if (before ? wantUsb : !ram && opts.usbSwitch && usbSwitchWanted(c.g, await c.status().catch(() => null)))
+    c.g = await enterUsbMode(c.g, { ...opts, reconnected: (n) => { c.g = n; opts.reconnected?.(n); } });
 
   opts.step?.("start");
   const oldUi = sessionView(before).ui ?? undefined;
@@ -278,9 +311,10 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
       await c.g.link.switchVersion();
       switched = true;
     } catch (e) {
-      // the switch restarts core.link: a link that goes on the way took it
-      if (c.g.link.lost) switched = true;
-      else log(`the running session did not switch (${(e as Error).message}); restarting it`);
+      // the switch restarts core.link, so the link may go with a switch the session took, or with
+      // a cable that dropped before the request arrived: the session's directory tells
+      if (c.g.link.lost) switched = await runsDir(c, plan.dir);
+      if (!switched) log(`the running session did not switch (${(e as Error).message}); restarting it`);
     }
   }
   if (!switched) {
@@ -316,8 +350,9 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
       }
       log(settled);
       const st = await c.status();
-      if (!!st?.armed !== arm) {
-        const error = `${plan.dir} started healthy but was not settled: requested boot setting not confirmed (boot start ${st?.armed ? "armed" : "off"})`;
+      const unconfirmed = bootUnconfirmed(st, arm);
+      if (unconfirmed) {
+        const error = `${plan.dir} started healthy but was not settled: ${unconfirmed}`;
         log(error);
         return { ok: false, plan, status: st, rolledBack: false, error };
       }
@@ -357,25 +392,32 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   };
 }
 
+/** Why the status after the settle does not confirm the boot setting asked for, or null; no
+ *  status is no evidence. */
+export function bootUnconfirmed(st: TgdStatus | null, arm: boolean): string | null {
+  if (st && st.armed === arm) return null;
+  return `requested boot setting not confirmed (boot start ${!st ? "unknown: no status" : st.armed ? "armed" : "off"})`;
+}
+
 /** Remove tinkerglass (`purge`: with settings and data). `left` counts versions still in use,
- *  kept on /vendor; null when unknown (over the USB link the link ends before tgd is done). */
-export async function uninstall(g: LinkGoggles, purge: boolean, log: (s: string) => void, detail?: OnProgress): Promise<{ left: number | null }> {
-  log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
+ *  kept on /vendor. Over the USB link a running session is stopped first: the uninstall's result
+ *  could not come back over a link that goes with it. */
+export async function uninstall(g: LinkGoggles, purge: boolean, o: SessionOpts): Promise<{ left: number | null; status: TgdStatus | null }> {
+  const { log } = o;
+  const c = new Conn(g, o);
+  log(`${purge ? "removing tinkerglass, its settings and data" : "removing tinkerglass (settings and data are kept)"}: this writes /vendor, do not switch the goggles off until it ends…`);
+  if (g.via === "usb" && (await c.status().catch(() => null))?.session.running) await c.stop(log);
   let r;
   try {
-    r = await g.link.uninstall(purge, detail);
+    r = await (await c.live()).link.uninstall(purge, o.detail);
   } catch (e) {
-    if (e instanceof LinkError && e.code === Code.NOT_INSTALLED) { log("nothing installed"); return { left: null }; }
+    if (e instanceof LinkError && e.code === Code.NOT_INSTALLED) { log("nothing installed"); return { left: null, status: await c.status().catch(() => null) }; }
     throw e;
-  }
-  if (r.ending) {
-    log(`${r.message}; the stock UI comes back`);
-    return { left: null };
   }
   log(`${r.message}; the stock UI is running`);
   const left = r.uninstalled?.left ?? null;
   if (left) log(`${left} old version(s) were still in use and stay on /vendor. They no longer run and are never started again; the next install deletes them.`);
-  return { left };
+  return { left, status: await c.status().catch(() => null) };
 }
 
 /** Start at power-on: "on" at every normal power-on (also re-arms after boot start paused

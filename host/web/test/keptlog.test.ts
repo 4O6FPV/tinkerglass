@@ -18,3 +18,11 @@ test("the page's log survives a reload, only its last lines, and a broken store 
   assert.deepEqual(keptLog(undefined), []);
   keepLog(["x"], { setItem: () => { throw new Error("quota"); } });
 });
+
+test("a browser that denies sessionStorage (its getter throws) gives an empty log", () => {
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, get() { throw new Error("SecurityError"); } });
+  try {
+    assert.deepEqual(keptLog(), []);
+    keepLog(["x"]);
+  } finally { delete (globalThis as { sessionStorage?: unknown }).sessionStorage; }
+});

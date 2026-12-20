@@ -126,7 +126,7 @@
     {#if app.linkBusy}
       <div class="note warn">
         <Icon name="alert" />
-        <span>The goggles' USB control link is held by another program, so this page uses ADB. Close it (another tab or window with this app, or a tinkerglass command in a terminal), then <button class="link" onclick={app.reconnect} disabled={!!app.busy}>Reconnect</button>.</span>
+        <span>The goggles' USB control link is in use by another tab, browser window or program (eyepiece-pc, a tg command), so this page uses ADB. Close the other one, then <button class="link" onclick={app.reconnect} disabled={!!app.busy}>Reconnect</button>.</span>
       </div>
     {/if}
     {#if app.finalCheck && app.progress}<Working slim />{/if}
@@ -252,7 +252,7 @@
                 <span class="mod-ico"><Icon name={modIcon(m.manifest?.id ?? m.id)} size={18} /></span>
                 <span class="mod-meta">
                   <span class="mod-name">{m.manifest?.name ?? m.id}</span>
-                  <span class="mod-ver muted">{m.version}</span>
+                  <span class="mod-ver muted">{m.version}{marketplace?.mods.find((item) => item.id === m.id)?.incompatible ? " · incompatible" : ""}</span>
                 </span>
                 {#if dirtyMods[m.id]}
                   <span class="unsaved-dot" title="Unsaved changes" aria-label="Unsaved changes"></span>
@@ -292,7 +292,7 @@
             <h3>Developer mode</h3>
             <p class="muted small">A root terminal, the goggles' screen with remote buttons, raw status, experimental mods.</p>
           </div>
-          <label class="switch"><input type="checkbox" role="switch" checked={app.devMode} onchange={(e) => app.setDevMode(e.currentTarget.checked)} /> <span class="small">{app.devMode ? "On" : "Off"}</span></label>
+          <label class="switch"><input type="checkbox" role="switch" checked={app.devMode} disabled={!!app.busy} onchange={(e) => app.setDevMode(e.currentTarget.checked)} /> <span class="small">{app.devMode ? "On" : "Off"}</span></label>
         </div>
       </div>
       {#if app.devMode}<Developer />{/if}

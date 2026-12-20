@@ -16,7 +16,25 @@ export interface InstalledMod {
   release: { identity: ModReleaseIdentity; manifest: Manifest; files: FileEntry[];
     panel?: { meta: NonNullable<ModReleaseMeta["panel"]>; stored: boolean } } | null;
   local?: { sha256: string; meta: ModReleaseMeta; images?: FileEntry[] };
+  /** Its stored metadata is intact but this host's schema rejects it: built for another tinkerglass
+   *  version. Only id, version and the repository it came from are known; no plan keeps it. */
+  incompatible?: { reason: string; source?: string };
 }
+
+/** Why a plan leaves an incompatible mod out. */
+export function incompatibleNote(mod: InstalledMod): string {
+  return `${mod.id} ${mod.version} was built for another tinkerglass version and is removed: install its current release`;
+}
+
+/** The stored metadata is intact but its format is not this host's: the mod is incompatible, not the install broken. */
+class IncompatibleMetadata extends Error {}
+const schema = <T>(check: () => T): T => {
+  try { return check(); }
+  catch (error) { throw new IncompatibleMetadata(error instanceof Error ? error.message : String(error)); }
+};
+const knownSource = (value: unknown): string | undefined => {
+  try { return typeof value === "string" ? modSource(value).url : undefined; } catch { return undefined; }
+};
 
 export interface InstalledMods {
   dir: string;
@@ -111,123 +129,133 @@ export async function readInstalledModsFrom(
     const value: unknown = JSON.parse(text);
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`invalid installed metadata for ${mod.id}`);
     const data = value as Record<string, unknown>;
-    const paths = new Set<string>();
-    const entryFor = (file: Record<string, unknown>, filePath: string, panel = false): FileEntry => {
-      if (paths.has(filePath))
-        throw new Error(data.local === true ? `invalid local file for ${mod.id}` : `invalid installed files for ${mod.id}`);
-      const indexed = files.get(filePath);
-      if (!indexed || indexed.hash !== file.sha256 || indexed.size !== file.size ||
-          indexed.mode !== (panel ? "0644" : file.mode) || indexed.label !== (panel ? "file" : file.label) ||
-          (indexed.mode !== "0644" && indexed.mode !== "0755") ||
-          (indexed.label !== "exec" && indexed.label !== "lib" && indexed.label !== "file"))
-        throw new Error(`installed file metadata mismatch for ${filePath}`);
-      paths.add(filePath);
-      return { path: filePath, sha256: indexed.hash, size: indexed.size, mode: indexed.mode, label: indexed.label };
-    };
-    const nativeFiles = (items: unknown[]): FileEntry[] => items.map((item) => {
-      if (!item || typeof item !== "object" || Array.isArray(item) || !("path" in item) ||
-          typeof item.path !== "string" || !item.path.startsWith(`mods/${mod.id}/`) || item.path === path)
-        throw new Error(data.local === true ? `invalid local file for ${mod.id}` : `invalid installed files for ${mod.id}`);
-      return entryFor(item, item.path);
-    });
-    if (data.local === true) {
-      if (data.schema !== 1 || typeof data.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(data.sha256) ||
-          !data.mod || typeof data.mod !== "object" || Array.isArray(data.mod))
-        throw new Error(`invalid local metadata for ${mod.id}`);
+    try {
+      const paths = new Set<string>();
+      const entryFor = (file: Record<string, unknown>, filePath: string, panel = false): FileEntry => {
+        if (paths.has(filePath))
+          throw new Error(data.local === true ? `invalid local file for ${mod.id}` : `invalid installed files for ${mod.id}`);
+        const indexed = files.get(filePath);
+        if (!indexed || indexed.hash !== file.sha256 || indexed.size !== file.size ||
+            indexed.mode !== (panel ? "0644" : file.mode) || indexed.label !== (panel ? "file" : file.label) ||
+            (indexed.mode !== "0644" && indexed.mode !== "0755") ||
+            (indexed.label !== "exec" && indexed.label !== "lib" && indexed.label !== "file"))
+          throw new Error(`installed file metadata mismatch for ${filePath}`);
+        paths.add(filePath);
+        return { path: filePath, sha256: indexed.hash, size: indexed.size, mode: indexed.mode, label: indexed.label };
+      };
+      const nativeFiles = (items: unknown[]): FileEntry[] => items.map((item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item) || !("path" in item) ||
+            typeof item.path !== "string" || !item.path.startsWith(`mods/${mod.id}/`) || item.path === path)
+          throw new Error(data.local === true ? `invalid local file for ${mod.id}` : `invalid installed files for ${mod.id}`);
+        return entryFor(item, item.path);
+      });
+      if (data.local === true) {
+        if (data.schema !== 1 || typeof data.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(data.sha256) ||
+            !data.mod || typeof data.mod !== "object" || Array.isArray(data.mod))
+          throw new IncompatibleMetadata("unknown local metadata format");
+        const meta = data.mod as Record<string, unknown>;
+        if (meta.schema !== 1 || typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk || !Array.isArray(meta.files))
+          throw new IncompatibleMetadata("unknown local release format");
+        // schema-independent checks first: an old manifest that cannot be validated still must
+        // not hide a wrong file list, or a native or panel file that disagrees with the index
+        const localFiles = nativeFiles(meta.files);
+        let panel: ModReleaseMeta["panel"];
+        if (meta.panel !== undefined) {
+          if (!meta.panel || typeof meta.panel !== "object" || Array.isArray(meta.panel) ||
+              !("entry" in meta.panel) || typeof meta.panel.entry !== "string" ||
+              !("files" in meta.panel) || !Array.isArray(meta.panel.files))
+            throw new Error(`invalid local panel for ${mod.id}`);
+          const panelFiles: PanelFile[] = meta.panel.files.map((item: unknown) => {
+            if (!item || typeof item !== "object" || Array.isArray(item) || !("path" in item) || typeof item.path !== "string" ||
+                !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(item.path) ||
+                item.path.split("/").some((part) => part === "." || part === ".."))
+              throw new Error(`invalid local panel file for ${mod.id}`);
+            const entry = entryFor(item, `mods/${mod.id}/${device.files.mod_panel}/${item.path}`, true);
+            return { path: item.path, size: entry.size, sha256: entry.sha256 };
+          });
+          const entry = meta.panel.entry;
+          if (!panelFiles.some((file) => file.path === entry))
+            throw new Error(`local panel entry missing for ${mod.id}`);
+          panel = { entry: meta.panel.entry, files: panelFiles };
+        }
+        const manifest = schema(() => validateManifest(meta.manifest, `installed ${mod.id}`));
+        if (manifest.schema !== 3) throw new IncompatibleMetadata(`manifest schema ${manifest.schema}`);
+        if (manifest.id !== mod.id || manifest.version !== mod.version)
+          throw new Error(`installed local identity mismatch for ${mod.id}`);
+        const images: FileEntry[] = (manifest.images ?? []).map((image) => {
+          const imagePath = `mods/${mod.id}/${device.files.mod_images}/${image}`;
+          const indexed = files.get(imagePath);
+          if (!indexed || indexed.mode !== "0644" || indexed.label !== "file" || indexed.size > device.limits.ram_bytes ||
+              paths.has(imagePath)) throw new Error(`invalid local image for ${mod.id}: ${image}`);
+          paths.add(imagePath);
+          return { path: imagePath, sha256: indexed.hash, size: indexed.size, mode: "0644", label: "file" };
+        });
+        if (!!manifest.web?.panel !== !!panel ||
+            [...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
+          throw new Error(`unlisted local file or panel mismatch for ${mod.id}`);
+        mods.push({ id: mod.id, version: mod.version, release: null,
+          local: { sha256: data.sha256, meta: { schema: 1, sdk: meta.sdk, manifest, files: localFiles, ...(panel ? { panel } : {}) },
+            ...(images.length ? { images } : {}) } });
+        continue;
+      }
+      if (typeof data.source !== "string" || !data.mod || typeof data.mod !== "object" || Array.isArray(data.mod))
+        throw new IncompatibleMetadata("unknown release metadata format");
+      const source = schema(() => modSource(data.source as string));
+      const identity = schema(() => modReleaseIdentity(data, source));
       const meta = data.mod as Record<string, unknown>;
       if (meta.schema !== 1 || typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk || !Array.isArray(meta.files))
-        throw new Error(`invalid local release for ${mod.id}`);
-      const manifest = validateManifest(meta.manifest, `installed ${mod.id}`);
-      if (manifest.schema !== 3 || manifest.id !== mod.id || manifest.version !== mod.version)
-        throw new Error(`installed local identity mismatch for ${mod.id}`);
-      const localFiles = nativeFiles(meta.files);
-      const images: FileEntry[] = (manifest.images ?? []).map((image) => {
-        const imagePath = `mods/${mod.id}/${device.files.mod_images}/${image}`;
-        const indexed = files.get(imagePath);
-        if (!indexed || indexed.mode !== "0644" || indexed.label !== "file" || indexed.size > device.limits.ram_bytes ||
-            paths.has(imagePath)) throw new Error(`invalid local image for ${mod.id}: ${image}`);
-        paths.add(imagePath);
-        return { path: imagePath, sha256: indexed.hash, size: indexed.size, mode: "0644", label: "file" };
-      });
-      let panel: ModReleaseMeta["panel"];
+        throw new IncompatibleMetadata("unknown release format");
+      const releaseFiles = nativeFiles(meta.files);
+      let panel: NonNullable<InstalledMod["release"]>["panel"];
       if (meta.panel !== undefined) {
         if (!meta.panel || typeof meta.panel !== "object" || Array.isArray(meta.panel) ||
             !("entry" in meta.panel) || typeof meta.panel.entry !== "string" ||
             !("files" in meta.panel) || !Array.isArray(meta.panel.files))
-          throw new Error(`invalid local panel for ${mod.id}`);
+          throw new Error(`invalid installed panel for ${mod.id}`);
+        const panelPaths = new Set<string>();
+        let total = 0, present = 0;
         const panelFiles: PanelFile[] = meta.panel.files.map((item: unknown) => {
-          if (!item || typeof item !== "object" || Array.isArray(item) || !("path" in item) || typeof item.path !== "string" ||
-              !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(item.path) ||
-              item.path.split("/").some((part) => part === "." || part === ".."))
-            throw new Error(`invalid local panel file for ${mod.id}`);
-          const entry = entryFor(item, `mods/${mod.id}/${device.files.mod_panel}/${item.path}`, true);
-          return { path: item.path, size: entry.size, sha256: entry.sha256 };
+          if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`invalid panel file for ${mod.id}`);
+          const file = item as Record<string, unknown>;
+          if (typeof file.path !== "string" || !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(file.path) ||
+              file.path.split("/").some((part) => part === "." || part === "..") || panelPaths.has(file.path) ||
+              typeof file.size !== "number" || !Number.isSafeInteger(file.size) || file.size < 0 ||
+              typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256) ||
+              (total += file.size) > device.limits.ram_bytes)
+            throw new Error(`invalid panel file for ${mod.id}`);
+          panelPaths.add(file.path);
+          const path = `mods/${mod.id}/${device.files.mod_panel}/${file.path}`;
+          if (path.length > device.limits.max_path || paths.has(path)) throw new Error(`invalid panel path for ${mod.id}`);
+          const indexed = files.get(path);
+          if (indexed) {
+            if (indexed.hash !== file.sha256 || indexed.size !== file.size || indexed.mode !== "0644" || indexed.label !== "file")
+              throw new Error(`installed panel metadata mismatch for ${path}`);
+            paths.add(path);
+            present++;
+          }
+          return { path: file.path, size: file.size, sha256: file.sha256 };
         });
-        const entry = meta.panel.entry;
-        if (!panelFiles.some((file) => file.path === entry))
-          throw new Error(`local panel entry missing for ${mod.id}`);
-        panel = { entry: meta.panel.entry, files: panelFiles };
+        if (!panelFiles.length || panelFiles.length > device.limits.max_files ||
+            !panelPaths.has(meta.panel.entry) || (present !== 0 && present !== panelFiles.length))
+          throw new Error(`incomplete installed panel for ${mod.id}`);
+        panel = { meta: { entry: meta.panel.entry, files: panelFiles }, stored: present > 0 };
       }
-      if (!!manifest.web?.panel !== !!panel ||
-          [...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
-        throw new Error(`unlisted local file or panel mismatch for ${mod.id}`);
-      mods.push({ id: mod.id, version: mod.version, release: null,
-        local: { sha256: data.sha256, meta: { schema: 1, sdk: meta.sdk, manifest, files: localFiles, ...(panel ? { panel } : {}) },
-          ...(images.length ? { images } : {}) } });
-      continue;
-    }
-    if (typeof data.source !== "string" || !data.mod || typeof data.mod !== "object" || Array.isArray(data.mod))
-      throw new Error(`invalid installed metadata for ${mod.id}`);
-    const source = modSource(data.source);
-    const identity = modReleaseIdentity(data, source);
-    const meta = data.mod as Record<string, unknown>;
-    if (meta.schema !== 1 || typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk || !Array.isArray(meta.files))
-      throw new Error(`invalid installed release for ${mod.id}`);
-    const manifest = validateManifest(meta.manifest, `installed ${mod.id}`);
-    if (manifest.schema !== 3) throw new Error("external mods require manifest schema 3");
-    if (manifest.id !== mod.id || manifest.version !== mod.version ||
-        (identity.tag !== manifest.version && identity.tag !== `v${manifest.version}`))
-      throw new Error(`installed release identity mismatch for ${mod.id}`);
-    const releaseFiles = nativeFiles(meta.files);
+      const manifest = schema(() => validateManifest(meta.manifest, `installed ${mod.id}`));
+      if (manifest.schema !== 3) throw new IncompatibleMetadata(`manifest schema ${manifest.schema}`);
+      if (manifest.id !== mod.id || manifest.version !== mod.version ||
+          (identity.tag !== manifest.version && identity.tag !== `v${manifest.version}`))
+        throw new Error(`installed release identity mismatch for ${mod.id}`);
 
-    let panel: NonNullable<InstalledMod["release"]>["panel"];
-    if (meta.panel !== undefined) {
-      if (!meta.panel || typeof meta.panel !== "object" || Array.isArray(meta.panel) ||
-          !("entry" in meta.panel) || typeof meta.panel.entry !== "string" ||
-          !("files" in meta.panel) || !Array.isArray(meta.panel.files))
-        throw new Error(`invalid installed panel for ${mod.id}`);
-      const panelPaths = new Set<string>();
-      let total = 0, present = 0;
-      const panelFiles: PanelFile[] = meta.panel.files.map((item: unknown) => {
-        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`invalid panel file for ${mod.id}`);
-        const file = item as Record<string, unknown>;
-        if (typeof file.path !== "string" || !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(file.path) ||
-            file.path.split("/").some((part) => part === "." || part === "..") || panelPaths.has(file.path) ||
-            typeof file.size !== "number" || !Number.isSafeInteger(file.size) || file.size < 0 ||
-            typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256) ||
-            (total += file.size) > device.limits.ram_bytes)
-          throw new Error(`invalid panel file for ${mod.id}`);
-        panelPaths.add(file.path);
-        const path = `mods/${mod.id}/${device.files.mod_panel}/${file.path}`;
-        if (path.length > device.limits.max_path || paths.has(path)) throw new Error(`invalid panel path for ${mod.id}`);
-        const indexed = files.get(path);
-        if (indexed) {
-          if (indexed.hash !== file.sha256 || indexed.size !== file.size || indexed.mode !== "0644" || indexed.label !== "file")
-            throw new Error(`installed panel metadata mismatch for ${path}`);
-          paths.add(path);
-          present++;
-        }
-        return { path: file.path, size: file.size, sha256: file.sha256 };
-      });
-      if (!panelFiles.length || panelFiles.length > device.limits.max_files ||
-          !panelPaths.has(meta.panel.entry) || (present !== 0 && present !== panelFiles.length))
-        throw new Error(`incomplete installed panel for ${mod.id}`);
-      panel = { meta: { entry: meta.panel.entry, files: panelFiles }, stored: present > 0 };
+      if (!!manifest.web?.panel !== !!panel) throw new Error(`installed panel mismatch for ${mod.id}`);
+      if ([...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
+        throw new Error(`unlisted installed file for ${mod.id}`);
+      mods.push({ id: mod.id, version: mod.version, release: { identity, manifest, files: releaseFiles, ...(panel ? { panel } : {}) } });
+    } catch (error) {
+      if (!(error instanceof IncompatibleMetadata)) throw error;
+      const source = knownSource(data.source);
+      mods.push({ id: mod.id, version: mod.version, release: null,
+        incompatible: { reason: error.message, ...(source ? { source } : {}) } });
     }
-    if (!!manifest.web?.panel !== !!panel) throw new Error(`installed panel mismatch for ${mod.id}`);
-    if ([...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
-      throw new Error(`unlisted installed file for ${mod.id}`);
-    mods.push({ id: mod.id, version: mod.version, release: { identity, manifest, files: releaseFiles, ...(panel ? { panel } : {}) } });
   }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
   return { dir: current.dir, version: current.version, ram: !!current.ram, mods };

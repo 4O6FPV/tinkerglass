@@ -57,6 +57,14 @@ describe("start", () => {
     }
   });
 
+  test("status ends with a JSON line that tells hosts of v0.4.0 and earlier to update (temporary)", () => {
+    const res = tgd(makeRoot(), "status");
+    assert.equal(res.ok, true);
+    const j = JSON.parse(res.line) as { ok: boolean; error: string };
+    assert.equal(j.ok, false);
+    assert.match(j.error, /^tinkerglass \S+ on the goggles needs a newer tinkerglass web app: first uninstall it with the web app you installed it with/);
+  });
+
   test("the battery comes from the MCU's report in dji_sys' log, the last line wins", () => {
     const r = makeRoot();
     const res = tgd(r, "status");
@@ -206,7 +214,7 @@ describe("start", () => {
     mkdirSync(join(run, "menu"), { recursive: true });
     assert.equal(tgd(r, "start", "--detach").ok, true);
     await until(() => read(r, "ui.log").includes("start"));
-    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0" })).ok, true);
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0", binaries: { "bin/tgd": readFileSync(TGD) } })).ok, true);
     // what a console the switch stops publishes on its way out, before tgd's cleanup
     writeFileSync(join(r.dir, "ui.onstop"), `printf 'pcdisplay.0\\n' > "$RUN/launch.after-settings-3-1"; echo settings > "$RUN/reload.req"\n`);
     writeFileSync(join(run, "switch.req"), "");
@@ -245,6 +253,54 @@ describe("start", () => {
       assert.equal(read(r, "data/tinkerglass/log/tinkerglass.log").match(/handing the session over/g)?.length, 1);
       assert.equal(readlinkSync(`/proc/${worker.pid}/exe`), join(vendor, v2, "bin/tgd") , "still the tgd it handed over to");
     } finally { tgd(r, "stop"); await exited(worker); }
+  });
+
+  test("a stop or the kill switch during a handover brings the stock UI back, no new UI", async () => {
+    for (const killSwitch of [false, true]) {
+      const r = makeRoot();
+      const own = readFileSync(TGD);
+      tgd(r, "commit", stage(r, { binaries: { "bin/tgd": own } }));
+      const v1 = String(tgd(r, "status").dir);
+      r.env.TG_TEST_SETTLE_MS = "1500";          // the switch waits for the young UI to settle
+      const worker = spawn(join(r.dir, "vendor/tinkerglass", v1, "bin/tgd"), ["start"], { env: r.env, stdio: "ignore" });
+      try {
+        await until(() => read(r, "ui.log").includes("start"));
+        tgd(r, "commit", stage(r, { version: "0.2.0", binaries: { "bin/tgd": Buffer.concat([own, Buffer.from("\0handover")]) } }));
+        writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "");
+        await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes("switching to"));
+        // what the settings app writes for Stop and for "Turn off permanently"
+        if (killSwitch) writeFileSync(join(r.dir, "data/tinkerglass/state/disabled"), "disabled\n");
+        writeFileSync(join(r.dir, "data/tinkerglass/run/stop.req"), "");
+        await Promise.race([exited(worker), sleep(10000)]);
+        const log = read(r, "data/tinkerglass/log/tinkerglass.log");
+        assert.match(log, /handing the session over/);
+        assert.match(log, /starting the stock UI \(the handed-over session did not start\)/);
+        assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, 1, "no new UI");
+      } finally { if (worker.exitCode === null) { tgd(r, "stop"); await exited(worker); } }
+    }
+  });
+
+  test("a start that takes the session lock during a handover keeps the screen: no stock UI over it", async () => {
+    const r = makeRoot();
+    const own = readFileSync(TGD);
+    tgd(r, "commit", stage(r, { binaries: { "bin/tgd": own } }));
+    const v1 = String(tgd(r, "status").dir);
+    const worker = spawn(join(r.dir, "vendor/tinkerglass", v1, "bin/tgd"), ["start"], { env: r.env, stdio: "ignore" });
+    let other: ReturnType<typeof spawn> | undefined;
+    try {
+      await until(() => healthyNow(r));
+      // waits for the lock as a concurrent start would; it gets it when the old tgd execs the new one
+      other = spawn("flock", ["-x", join(r.dir, "data/tinkerglass/run/session.lock"), "sleep", "3"], { stdio: "ignore" });
+      tgd(r, "commit", stage(r, { version: "0.2.0", binaries: { "bin/tgd": Buffer.concat([own, Buffer.from("\0handover")]) } }));
+      writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "");
+      await Promise.race([exited(worker), sleep(10000)]);
+      const log = read(r, "data/tinkerglass/log/tinkerglass.log");
+      assert.match(log, /handing the session over/);
+      assert.doesNotMatch(log, /starting the stock UI \(the handed-over session did not start\)/);
+    } finally {
+      other?.kill();
+      if (worker.exitCode === null) { tgd(r, "stop"); await exited(worker); }
+    }
   });
 
   test("a healthy session forgets an earlier crash", async () => {

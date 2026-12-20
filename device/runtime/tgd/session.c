@@ -81,12 +81,18 @@ static void boot_ok(const char *what) {
     set_last_boot(what);
 }
 
+static int g_lock_held;  /* another session holds session.lock: the screen is its, not ours to restore */
+
 static int acquire_lock(void) {
     char p[TGC_PATH_MAX];
     runf(p, sizeof p, "session.lock");
     int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
-    if (flock(fd, LOCK_EX | LOCK_NB) < 0) { close(fd); return -1; }
+    if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+        g_lock_held = errno == EWOULDBLOCK;
+        close(fd);
+        return -1;
+    }
     return fd;   /* held for the life of the session */
 }
 
@@ -512,7 +518,9 @@ static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char 
     return preload;
 }
 
-int cmd_session(int boot, int detach) {
+static int g_ui_taken;   /* the stock UI was stopped for a modded one */
+
+static int session(int boot, int detach, int handover) {
     const char *mode = boot ? "boot" : "start";
     char p[TGC_PATH_MAX], err[300];
 
@@ -602,10 +610,11 @@ int cmd_session(int boot, int detach) {
     }
     runf(p, sizeof p, TG_FILE_SESSION);
     if (unlink(p) < 0 && errno != ENOENT) return tgd_fail("cannot clear the previous session report");
-    /* A stop request from before the lock was ours is stale; from here on one is for this
-     * session, also while it still decides or waits for the stock UI (clear_run keeps it). */
+    /* A stop request from before the lock was ours is stale (not in a handover: that one came
+     * during the switch); from here on one is for this session, also while it still decides or
+     * waits for the stock UI (clear_run keeps it). */
     runf(p, sizeof p, TG_FILE_STOP_REQ);
-    unlink(p);
+    if (!handover) unlink(p);
     runf(p, sizeof p, TG_FILE_POWER_REQ);
     unlink(p);
 
@@ -715,6 +724,7 @@ int cmd_session(int boot, int detach) {
      * failure after that falls back to stock but does not count: a panic, a hang or a power cut
      * then no longer pauses boot start, but each boot runs long enough to turn tinkerglass off. */
     int attempt = boot;
+    g_ui_taken = 1;
     pid_t child = spawn_ui(preload, expected);
     started = tgc_mono_ms();
     write_session(mode, self, child, tgc_now_ms(), 0, real);
@@ -804,8 +814,13 @@ int cmd_session(int boot, int detach) {
                 snprintf(next, sizeof next, "%s/%s", nreal, TG_FILE_TGD);
                 tgc_log('I', "tgd", "%s: tgd changed: handing the session over to %s's", mode, strrchr(nreal, '/') + 1);
                 /* the session lock and the version pins are close-on-exec: the new tgd takes them anew */
-                execl(next, "tgd", "start", (char *)NULL);
-                tgc_log('E', "tgd", "%s: cannot run the new tgd (%s); switching in place", mode, strerror(errno));
+                execl(next, "tgd", "start", "--handover", (char *)NULL);
+                tgc_log('E', "tgd", "%s: cannot run the new tgd (%s); leaving this session stopped", mode, strerror(errno));
+                free(npre);
+                close(npin);
+                restore_stock("cannot run the new tgd");
+                rc = 1;
+                break;
             }
             mode = "start";
             free(preload);
@@ -907,5 +922,15 @@ int cmd_session(int boot, int detach) {
     runf(p, sizeof p, TG_FILE_SESSION);
     unlink(p);
     close(lock);
+    return rc;
+}
+
+/* handover: the previous tgd stopped its UI and exec'd this one (the stock UI is not running).
+ * Whatever keeps this session from starting (the kill switch, a stop asked for during the switch,
+ * a failure) must bring the stock UI back, as the old tgd's stop would have; not when a start that
+ * came between took the session lock (its session owns the screen). */
+int cmd_session(int boot, int detach, int handover) {
+    int rc = session(boot, detach, handover);
+    if (handover && !g_ui_taken && !g_lock_held) restore_stock("the handed-over session did not start");
     return rc;
 }

@@ -503,7 +503,7 @@ test("uninstall keeps settings and removes everything on /vendor", async () => {
   writeFileSync(join(f.root, "data/tinkerglass/config/background.conf"), "picture=Aurora\n");
   const tmp = devTmp(f);
   const lines: string[] = [];
-  assert.deepEqual(await uninstall(f.g, false, (s) => lines.push(s)), { left: 0 });
+  assert.deepEqual((await uninstall(f.g, false, { log: (s) => lines.push(s) })).left, 0);
   assert.ok(!existsSync(join(f.root, "vendor/tinkerglass")));
   assert.deepEqual(readdirSync(tmp), ["other"], "dev tools' files and tgd copies go; others stay");
   assert.doesNotMatch(lines.join("\n"), /stay on \/vendor/);
@@ -518,19 +518,19 @@ test("uninstall keeps a version in use; after a restart, uninstall runs a copy o
   const fd = openSync(join(vendor, dir, "index"), "r");   // a process outliving the session (tg-usbd) holds it
   const lines: string[] = [];
   try {
-    assert.equal((await uninstall(f.g, false, (s) => lines.push(s))).left, 1);
+    assert.equal((await uninstall(f.g, false, { log: (s) => lines.push(s) })).left, 1);
   } finally { closeSync(fd); }
   assert.match(lines.join("\n"), /1 old version\(s\) were still in use .* never started again; the next install deletes them/);
   assert.deepEqual(readdirSync(vendor), [dir]);
   assert.equal(await status(f), null);
-  assert.equal((await uninstall(f.g, false, quiet)).left, 0);
+  assert.equal((await uninstall(f.g, false, { log: quiet })).left, 0);
   assert.match(tgLog(f), /uninstall with the tgd of .*kept on \/vendor by an earlier uninstall/);
   assert.ok(!existsSync(vendor));
   assert.ok(!existsSync(join(f.root, "mounts/vendor.rw")), "/vendor read-only again");
   assert.ok(!existsSync(join(f.root, "data/tinkerglass/tmp")), "the temp folder goes, the copy with it");
   lines.length = 0;
   const tmp = devTmp(f);
-  assert.equal((await uninstall(f.g, false, (s) => lines.push(s))).left, null);
+  assert.equal((await uninstall(f.g, false, { log: (s) => lines.push(s) })).left, null);
   assert.match(lines.join("\n"), /nothing installed/);
   assert.deepEqual(readdirSync(tmp), ["other"]);
 });
@@ -547,10 +547,10 @@ test("a leftover's older tgd: never run from /vendor; dirs it leaves count as st
   };
   leftover(true);
   const lines: string[] = [];
-  assert.equal((await uninstall(f.g, true, (s) => lines.push(s))).left, 1);
+  assert.equal((await uninstall(f.g, true, { log: (s) => lines.push(s) })).left, 1);
   assert.match(lines.join("\n"), /1 old version\(s\) were still in use/);
   leftover(false);
-  assert.equal((await uninstall(f.g, true, quiet)).left, 0);
+  assert.equal((await uninstall(f.g, true, { log: quiet })).left, 0);
   assert.ok(!existsSync(join(f.root, "vendor/tinkerglass")));
 });
 
@@ -667,7 +667,7 @@ test("RAM try over an installed version does not remount vendor or change boot s
   assert.equal(after?.armed, before?.armed);
   assert.equal(after?.boot_trigger, before?.boot_trigger);
   assert.equal(readFileSync(join(f.root, "mounts/remount.log"), "utf8"), remounts);
-  await uninstall(f.g, false, quiet);
+  await uninstall(f.g, false, { log: quiet });
   assert.ok(!existsSync(join(f.root, "vendor/tinkerglass")));
 });
 
@@ -720,8 +720,7 @@ test("the log subscription: new lines as they are written, from the subscription
   const got: string[] = [];
   f.g.link.onEvent((e: LinkEvent) => { if (e.$case === "log") got.push(e.value.text); });
   await f.g.link.subscribe([Topic.LOG]);
-  await new Promise((r) => setTimeout(r, 700));
-  await f.g.link.journal("one");
+  await f.g.link.journal("one");   // right away: the subscription starts when the server took it
   await f.g.link.journal("two");
   const end = Date.now() + 5000;
   while (Date.now() < end && !got.join("").includes("two")) await new Promise((r) => setTimeout(r, 50));

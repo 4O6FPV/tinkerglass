@@ -19,14 +19,15 @@ const { after, before, test } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = tmpDir("report-");
 const LINK = join(TMP, "tinkerglass_link");
-let fake: FakeGoggles;
+let fake: FakeGoggles | undefined;
 before(() => {
   const root = join(TMP, "root");
   makeFakeRoot(root);
   buildHostLink(REPO, LINK);
   fake = new FakeGoggles(root);
 });
-after(async () => { await killAll(fake.servers); rmSync(TMP, { recursive: true, force: true }); });
+// also when before was skipped (no Linux, no cc) or failed
+after(async () => { try { await killAll(fake?.servers ?? []); } finally { rmSync(TMP, { recursive: true, force: true }); } });
 
 test("every log line of every level, both rotations, and the bridge's logs", async () => {
   const root = join(TMP, "root");
@@ -41,9 +42,9 @@ test("every log line of every level, both rotations, and the bridge's logs", asy
   mkdirSync(join(root, "data/tinkerglass/run/screencast"), { recursive: true });
   writeFileSync(join(root, "data/tinkerglass/run/screencast/bridge.log"), "1 casting\n");
   const host = ["connected (goggles)", "control link: no answer; retrying while the page is open"];
-  await connected(fake);
+  await connected(fake!);
   const data = new Uint8Array(readFileSync(LINK));
-  const g = new LinkGoggles(await connectAdb(fake, { data, sha256: await sha256Hex(data) }, Role.CLI, "test"), "adb");
+  const g = new LinkGoggles(await connectAdb(fake!, { data, sha256: await sha256Hex(data) }, Role.CLI, "test"), "adb");
   const r = await collectReport(g, { client: "test", platform: "test OS", firmware: "01.00.1600", status: null, host });
   await g.link.close();
   assert.equal(r.platform, "test OS");
