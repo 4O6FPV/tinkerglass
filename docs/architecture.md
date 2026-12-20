@@ -677,7 +677,7 @@ warning until a status read shows `/vendor` read-only again.
 2. prepare: the plan; a session that cannot switch in place is stopped;
 3. upload: `new_stage`, then every file with `write_file` into `<stage>/files/`. The host keeps
    up to 8 chunks of 12 KiB in flight (a window of requests), so the link's round trip does not
-   set the speed;
+   set the speed (a 3.9 MB install of 79 files took 3.0 s over USB, about 1.3 MB/s);
 4. commit: the stage's own `tgd commit <stage> [--ram]` writes `/vendor`. This is the dangerous
    write: the progress lines say `writing`, and `tg` and the app say so until the step ends;
 5. USB mode: over ADB, a real install puts the goggles into the tinkerglass USB mode
