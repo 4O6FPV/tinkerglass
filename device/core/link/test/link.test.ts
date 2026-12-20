@@ -911,7 +911,7 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     let out = "";
     p.stdout!.on("data", (b) => { out += b; });
     const t0 = Date.now();
-    await exited(p);
+    await new Promise((ok) => p.once("close", ok));   // after its output, unlike "exit"
     assert.equal(p.exitCode, 3);
     assert.equal(out, "enforcing\n");
     assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
