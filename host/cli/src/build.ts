@@ -8,11 +8,11 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
-import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, supportsPlatform, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
-import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
+import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
 
@@ -243,25 +243,44 @@ type BuildOpts = {
   log?: (s: string) => void;
 };
 
-/** Builds of one tree may run at once (every tg command that reads the goggles builds the server):
- *  each stages in a folder of its own, and the zip and bundle.json appear whole. The generated
- *  headers are left as committed, for the Goggles 3, also after a build for other goggles. */
+/** Builds of one tree may run at once, also for different goggles (every tg command that reads the
+ *  goggles builds the server): each stages in a folder of its own, and the zip and bundle.json appear
+ *  whole. The tree's generated headers are those of the Goggles 3; a build for other goggles leaves
+ *  them alone (`contractHeaders`). */
 export async function build(root: string, opts: BuildOpts = {}): Promise<BuildResult> {
   const before = process.env.TG_PLATFORM;
   const target = (id: string | undefined) => { if (id === undefined) delete process.env.TG_PLATFORM; else process.env.TG_PLATFORM = id; };
   if (opts.platform) target(opts.platform);
-  try {
-    const other = targetPlatform() !== device.platform;
-    try { return await buildTarget(root, opts); }
-    finally {
-      if (other) {
-        target(undefined);
-        gen(root, false);
-        // a mod for other goggles only need not have values for the Goggles 3
-        for (const mod of selectBuildMods(root, opts)) if (supportsPlatform(mod.manifest, device.platform)) genMod(mod.dir, mod.manifest.id, false);
-      }
-    }
-  } finally { target(before); }
+  try { return await buildTarget(root, opts); }
+  finally { target(before); }
+}
+
+/** The compiler flags that give a build the contract headers of the target goggles. For the Goggles 3
+ *  they are the tree's own (written when stale, CI checks them). For other goggles they are written
+ *  under out/cache/gen/<platform> (a fixed place: the object cache keys on the flags) and included
+ *  first with -include: their include guards then make the tree's copies empty, also where a source
+ *  names one by a path of its own (`"../gen/…"`) or a header finds the one next to it. */
+function contractHeaders(root: string, out: string, mods: { dir: string; manifest: Manifest }[], log: (s: string) => void) {
+  const platform = targetPlatform(), mine = platform === device.platform;
+  const modFlags = new Map<string, string[]>();
+  if (mine) {
+    for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
+    for (const mod of mods) for (const g of genMod(mod.dir, mod.manifest.id, false)) if (g.changed) log(`updated ${g.path}`);
+    for (const mod of mods) if (existsSync(join(mod.dir, MOD_CONTRACT))) modFlags.set(mod.dir, ["-I", join(mod.dir, "gen")]);
+    return { common: [], mod: (dir: string) => modFlags.get(dir) ?? [] };
+  }
+  const at = join(out, "cache/gen", platform), header = join(at, basename(HEADER_PATH));
+  mkdirSync(at, { recursive: true });
+  writeWhole(header, genHeader(platform));
+  for (const mod of mods) {
+    const src = join(mod.dir, MOD_CONTRACT);
+    if (!existsSync(src)) continue;
+    const dir = join(at, mod.manifest.id), file = join(dir, basename(modContractHeader(mod.manifest.id)));
+    mkdirSync(dir, { recursive: true });
+    writeWhole(file, genModHeader(mod.manifest.id, JSON.parse(readFileSync(src, "utf8")), platform));
+    modFlags.set(mod.dir, ["-include", file, "-I", dir, "-I", join(mod.dir, "gen")]);
+  }
+  return { common: ["-include", header, "-I", at], mod: (dir: string) => modFlags.get(dir) ?? [] };
 }
 
 async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> {
@@ -287,12 +306,11 @@ function writeWhole(path: string, data: string | Uint8Array) {
 async function buildIn(root: string, out: string, work: string, opts: BuildOpts): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
   const mods = selectBuildMods(root, opts);
-  // Generated contract header and platform protobuf code must be current.
-  for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
+  // Generated contract headers and platform protobuf code must be current.
+  const contract = contractHeaders(root, out, mods, log);
   const proto = protoStatus(root);
   if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
   for (const mod of mods) checkModProtos(mod.dir, mod.manifest.build?.protos);
-  for (const mod of mods) for (const g of genMod(mod.dir, mod.manifest.id, false)) if (g.changed) log(`updated ${g.path}`);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
@@ -305,7 +323,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   const sdk = join(root, "device/sdk");
   const common = join(root, "device/runtime/common");
   const COMMON = ["-O2", "-g0", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
-    "-fdata-sections", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", `-DTG_BUILD_VERSION="${version}"`, "-I", sdk, "-I", common];
+    "-fdata-sections", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", `-DTG_BUILD_VERSION="${version}"`, ...contract.common, "-I", sdk, "-I", common];
   const LD = ["-Wl,--gc-sections", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now"];
   const warnings: string[] = [];
   const files = new Map<string, { local: string; mode: "0755" | "0644"; label: Label }>();
@@ -366,7 +384,6 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
   }
   const runtimeFiles = [...files.keys()];
-  const contractInclude = (dir: string) => existsSync(join(dir, MOD_CONTRACT)) ? ["-I", join(dir, "gen")] : [];
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
@@ -382,7 +399,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       all.push(join(pb, "pb_common.c"), join(pb, "pb_encode.c"), join(pb, "pb_decode.c"));
       cflags.push("-I", pb);
     }
-    cflags.push(...contractInclude(dir));     // last: a header in gen/ cannot shadow a library's
+    cflags.push(...contract.mod(dir));     // last: a header in gen/ cannot shadow a library's
     return [all, { ...unit, cflags, libs }];
   };
 
