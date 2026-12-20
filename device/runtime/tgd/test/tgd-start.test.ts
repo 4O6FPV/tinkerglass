@@ -62,7 +62,7 @@ describe("start", () => {
     assert.equal(res.ok, true);
     const j = JSON.parse(res.line) as { ok: boolean; error: string };
     assert.equal(j.ok, false);
-    assert.match(j.error, /^tinkerglass \S+ on the goggles needs a newer tinkerglass app/);
+    assert.match(j.error, /^tinkerglass \S+ on the goggles needs a newer tinkerglass web app: first uninstall it with the web app you installed it with/);
   });
 
   test("the battery comes from the MCU's report in dji_sys' log, the last line wins", () => {

@@ -106,7 +106,7 @@ static int cmd_status(void) {
     /* TEMPORARY, remove in 0.6.0: hosts of v0.4.0 and earlier read `tgd status` over ADB as a JSON
      * line and show its error; without it they say "no answer". Always printed: their ADB shell
      * runs on a terminal, so an isatty check would hide it from them. */
-    printf("{\"ok\":false,\"error\":\"tinkerglass %s on the goggles needs a newer tinkerglass app: update the app (or open the web app again)\"}\n", TG_BUILD_VERSION);
+    printf("{\"ok\":false,\"error\":\"tinkerglass %s on the goggles needs a newer tinkerglass web app: first uninstall it with the web app you installed it with (likely dev.tinkerglass.org), or use that web app instead\"}\n", TG_BUILD_VERSION);
     return 0;
 }
 
