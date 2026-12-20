@@ -47,6 +47,12 @@ test("every value outside the schema is refused with the key, the value and what
   assert.match(checkChanges("gone", {}, { a: "1" }).problems[0].reason, /gone has none/);
 });
 
+test("the step is checked exactly near 2^53, where n - min rounds as a double", () => {
+  const big = parseSettingsSchema(settingsText([mod("big", { n: { type: "int", label: "N", default: 0, min: -2, max: Number.MAX_SAFE_INTEGER, step: 2 } })]), "big");
+  assert.match(checkChanges("big", big, { n: String(Number.MAX_SAFE_INTEGER) }).problems[0]?.reason ?? "", /not on the step/);
+  assert.deepEqual(checkChanges("big", big, { n: String(Number.MAX_SAFE_INTEGER - 1) }), { values: { n: "9007199254740990" }, problems: [] });
+});
+
 test("a setting named like an Object property is read and checked like any other", () => {
   const own = parseSettingsSchema(settingsText([mod("odd", { constructor: { type: "bool", label: "C", default: false, live: true } })]), "odd");
   assert.deepEqual(own, { constructor: { type: "bool", live: true, secret: false } });

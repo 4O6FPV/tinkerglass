@@ -331,6 +331,10 @@ export type SettingCheck =
 
 const BOOL_ON = ["1", "true", "on"], BOOL_OFF = ["0", "false", "off"];
 
+// in BigInt: n - base can pass 2^53 and round even when both are safe integers
+const onStep = (n: number, base: number, step: number) =>
+  Number.isInteger(base) && Number.isInteger(step) && (BigInt(n) - BigInt(base)) % BigInt(step) === 0n;
+
 /** Whether the goggles take `raw` as it is, and the form they store. The rules are tgc_cfg_normalize's
  *  (device/runtime/common/tgc.c), except that a value it would replace by the default or clamp, and an
  *  int off its step, is refused; device/runtime/common/test/cfg-normalize.test.ts compares the two. */
@@ -357,7 +361,7 @@ export function checkSettingValue(f: SettingRule, raw: string): SettingCheck {
   const n = /^[ \t\n\v\f\r]*[+-]?[0-9]+$/.test(raw) ? Number(raw) : NaN;
   if (!Number.isSafeInteger(n)) return { ok: false, reason: `is not a whole number (${range})`, allowed };
   if (bounded && (n < min || n > max)) return { ok: false, reason: `is out of range (${range})`, allowed };
-  if ((n - (min ?? 0)) % step !== 0) return { ok: false, reason: `is not on the step (${range})`, allowed };
+  if (!onStep(n, min ?? 0, step)) return { ok: false, reason: `is not on the step (${range})`, allowed };
   return { ok: true, value: String(n) };
 }
 

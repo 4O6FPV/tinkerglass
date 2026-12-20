@@ -468,8 +468,9 @@ device-native mod code runs with device privileges.
   are typed like them. A hidden setting keeps its value.
 - `tg config <id> key=value` checks every value against the schema of the installed version before
   anything is written: a `bool` takes `1`, `true`, `on`, `0`, `false` or `off`; an `enum` one of its
-  options exactly; an `int` a whole number inside `min`..`max` on its `step`; a `string` anything (the
-  goggles store at most 95 bytes and turn line breaks into spaces). An unknown key or one bad value
+  options exactly; an `int` a whole number inside `min`..`max` on its `step`; a `string` up to 95 bytes
+  (the goggles turn line breaks into spaces), and a longer one fails the whole change before anything
+  is written. An unknown key or one bad value
   refuses the whole change (`--json`: `refused` lists each with what is allowed). These are
   `cfg_get`'s rules, except that a value it would replace by the default or bring into range is
   refused instead, and that `cfg_get` does not enforce `step`. When the installed settings file
