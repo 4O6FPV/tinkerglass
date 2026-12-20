@@ -366,7 +366,7 @@ register("logs", {
         }
         for (const [id, count] of current) emitted.set(id, count);
         while (emitted.size > 1000) emitted.delete(emitted.keys().next().value!);
-        for (const line of fresh) out(line, { line });
+        for (const line of fresh) if (keep(line)) out(line, { line });
         return fresh;
       };
       const initialWindow = (await timeline(dev, lines)).map((x) => x.line);
@@ -376,7 +376,7 @@ register("logs", {
       if (!a.flags.has("follow") && !a.flags.has("f") && !a.pos.includes("-f")) return 0;
       for (;;) {
         await sleep(2000);
-        emitNew((await timeline(dev, 200)).map((x) => x.line).filter(keep));
+        emitNew((await timeline(dev, 200)).map((x) => x.line));
       }
     }
     const filter = (t: string) => t.split("\n").filter(keep);
