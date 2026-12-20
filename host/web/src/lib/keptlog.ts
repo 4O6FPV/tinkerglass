@@ -1,17 +1,25 @@
-// The page's own log (USB, ADB and install steps), kept across a reload of the page in
-// sessionStorage: a support report made after a reload still has what happened before it.
-// Bounded (the last LINES lines), and gone with the tab.
-const KEY = "tg.log";
-export const LINES = 400;
+const KEY = "tg.host-log";
+const LIMIT = 400;
+let pending: string[] = [];
+const sanitize = (line: string) => line.replace(/^connected \(USB .*\)$/, "connected (goggles)");
 
-// the store is resolved inside the try: reading sessionStorage throws where the browser denies it
-export function keptLog(store?: Pick<Storage, "getItem">): string[] {
+export function readKeptLog(): string[] {
   try {
-    const v = JSON.parse((store ?? globalThis.sessionStorage)?.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((l): l is string => typeof l === "string").slice(-LINES) : [];
+    const value = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return Array.isArray(value)
+      ? value.filter((x): x is string => typeof x === "string").map(sanitize).slice(-LIMIT)
+      : [];
   } catch { return []; }
 }
 
-export function keepLog(lines: string[], store?: Pick<Storage, "setItem">) {
-  try { (store ?? globalThis.sessionStorage)?.setItem(KEY, JSON.stringify(lines.slice(-LINES))); } catch { /* private mode, quota */ }
+export function writeKeptLog(line: string): void {
+  const safeLine = sanitize(line);
+  try {
+    const stored = readKeptLog();
+    const next = [...stored, ...pending, safeLine].slice(-LIMIT);
+    localStorage.setItem(KEY, JSON.stringify(next));
+    pending = [];
+  } catch {
+    pending = [...pending, safeLine].slice(-LIMIT);
+  }
 }
