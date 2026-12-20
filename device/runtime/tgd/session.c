@@ -81,12 +81,18 @@ static void boot_ok(const char *what) {
     set_last_boot(what);
 }
 
+static int g_lock_held;  /* another session holds session.lock: the screen is its, not ours to restore */
+
 static int acquire_lock(void) {
     char p[TGC_PATH_MAX];
     runf(p, sizeof p, "session.lock");
     int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
-    if (flock(fd, LOCK_EX | LOCK_NB) < 0) { close(fd); return -1; }
+    if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+        g_lock_held = errno == EWOULDBLOCK;
+        close(fd);
+        return -1;
+    }
     return fd;   /* held for the life of the session */
 }
 
@@ -416,17 +422,19 @@ static pid_t spawn_ui(const char *preload, int expected) {
 static void write_session(const char *mode, pid_t tgd, pid_t ui, int64_t started, int healthy, const char *real) {
     char p[TGC_PATH_MAX], line[256];
     runf(p, sizeof p, TG_FILE_SESSION);
-    snprintf(line, sizeof line, "mode=%s tgd=%d ui=%d started=%lld healthy=%d dir=%s\n", mode, (int)tgd, (int)ui,
-             (long long)started, healthy, strrchr(real, '/') + 1);
+    snprintf(line, sizeof line, TGC_SESSION_FMT "\n", mode, (int)tgd, (int)ui, (long long)started, healthy,
+             strrchr(real, '/') + 1, TG_BUILD_VERSION);
     tgc_write_str(p, line);
 }
 
 int tgd_session_healthy(const char *dir) {
-    char p[TGC_PATH_MAX], line[256], suffix[128];
+    char p[TGC_PATH_MAX], line[256], field[128];
     int supervisor, ui;
     runf(p, sizeof p, TG_FILE_SESSION);
-    snprintf(suffix, sizeof suffix, " healthy=1 dir=%s\n", dir);
-    return tgc_session_running() && tgc_read(p, line, sizeof line) > 0 && strstr(line, suffix) &&
+    snprintf(field, sizeof field, " healthy=1 dir=%s", dir);
+    const char *f = tgc_read(p, line, sizeof line) > 0 ? strstr(line, field) : NULL;
+    char after = f ? f[strlen(field)] : 0;   /* the dir ends there: later fields may follow */
+    return tgc_session_running() && f && (after == ' ' || after == '\n') &&
            sscanf(line, "mode=%*s tgd=%d ui=%d", &supervisor, &ui) == 2 && supervisor > 1 && ui > 1 &&
            !is_zombie(supervisor) && !is_zombie(ui);
 }
@@ -464,7 +472,7 @@ static int daemonize(void) {
         close(fds[1]);
         ssize_t r = read(fds[0], &c, 1);   /* wait until the child left our session */
         (void)r;
-        printf("{\"ok\":true,\"detached\":true,\"pid\":%d}\n", (int)pid);
+        printf("started (pid %d)\n", (int)pid);
         fflush(stdout);
         _exit(0);
     }
@@ -476,6 +484,14 @@ static int daemonize(void) {
     int nul = open("/dev/null", O_RDWR);
     if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
     return 0;
+}
+
+/* The new version's tgd is another program than this one: a switch hands the session over to it
+ * (it starts the new version itself) instead of running the new version under this tgd. */
+static int tgd_changes(const char *version_dir) {
+    char next[PATH_MAX], a[65], b[65];
+    snprintf(next, sizeof next, "%s/%s", version_dir, TG_FILE_TGD);
+    return tgc_sha256_file("/proc/self/exe", a, NULL) == 0 && tgc_sha256_file(next, b, NULL) == 0 && strcmp(a, b);
 }
 
 /* LD_PRELOAD and the module count from the resolved current version dir (so an install
@@ -502,7 +518,9 @@ static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char 
     return preload;
 }
 
-int cmd_session(int boot, int detach) {
+static int g_ui_taken;   /* the stock UI was stopped for a modded one */
+
+static int session(int boot, int detach, int handover) {
     const char *mode = boot ? "boot" : "start";
     char p[TGC_PATH_MAX], err[300];
 
@@ -592,10 +610,11 @@ int cmd_session(int boot, int detach) {
     }
     runf(p, sizeof p, TG_FILE_SESSION);
     if (unlink(p) < 0 && errno != ENOENT) return tgd_fail("cannot clear the previous session report");
-    /* A stop request from before the lock was ours is stale; from here on one is for this
-     * session, also while it still decides or waits for the stock UI (clear_run keeps it). */
+    /* A stop request from before the lock was ours is stale (not in a handover: that one came
+     * during the switch); from here on one is for this session, also while it still decides or
+     * waits for the stock UI (clear_run keeps it). */
     runf(p, sizeof p, TG_FILE_STOP_REQ);
-    unlink(p);
+    if (!handover) unlink(p);
     runf(p, sizeof p, TG_FILE_POWER_REQ);
     unlink(p);
 
@@ -662,7 +681,7 @@ int cmd_session(int boot, int detach) {
         return boot ? 0 : tgd_fail("cannot resolve current version");
     }
     /* every boot gate has passed: permissive from here, or no session */
-    if (boot && selinux_boot_permissive() < 0) {
+    if (boot && selinux_permissive("tgd", "boot") < 0) {
         /* counts as a failed start: a switch that cannot succeed fails on every boot, and the
          * ladder pauses boot start after that like after any other failed start */
         tgc_log('W', "tgd", "boot: SELinux switch failed, stock UI");
@@ -674,7 +693,7 @@ int cmd_session(int boot, int detach) {
 
     if (!detach && !boot) {
         /* foreground start from a shell: report before blocking */
-        printf("{\"ok\":true,\"started\":true}\n");
+        printf("started\n");
         fflush(stdout);
     }
 
@@ -705,6 +724,7 @@ int cmd_session(int boot, int detach) {
      * failure after that falls back to stock but does not count: a panic, a hang or a power cut
      * then no longer pauses boot start, but each boot runs long enough to turn tinkerglass off. */
     int attempt = boot;
+    g_ui_taken = 1;
     pid_t child = spawn_ui(preload, expected);
     started = tgc_mono_ms();
     write_session(mode, self, child, tgc_now_ms(), 0, real);
@@ -745,7 +765,8 @@ int cmd_session(int boot, int detach) {
         }
         /* switch (a host installed a new version while this session ran): the new version's
          * UI, hub and apps, without the stock UI in between, so no stock UI has to settle
-         * first. tgd itself stays this one until the next start. */
+         * first. When tgd itself changed, this process becomes the new version's tgd (exec, same
+         * pid, init's service or the detached start alike) and that one starts the session. */
         runf(p, sizeof p, TG_FILE_SWITCH_REQ);
         int selecting = -1;
         if (tgc_exists(p)) {
@@ -788,6 +809,19 @@ int cmd_session(int boot, int detach) {
             /* the boot itself went fine; what follows is a host's update */
             if (attempt) boot_ok("ok (updated from a host)");
             attempt = 0;
+            if (tgd_changes(nreal)) {
+                char next[PATH_MAX];
+                snprintf(next, sizeof next, "%s/%s", nreal, TG_FILE_TGD);
+                tgc_log('I', "tgd", "%s: tgd changed: handing the session over to %s's", mode, strrchr(nreal, '/') + 1);
+                /* the session lock and the version pins are close-on-exec: the new tgd takes them anew */
+                execl(next, "tgd", "start", "--handover", (char *)NULL);
+                tgc_log('E', "tgd", "%s: cannot run the new tgd (%s); leaving this session stopped", mode, strerror(errno));
+                free(npre);
+                close(npin);
+                restore_stock("cannot run the new tgd");
+                rc = 1;
+                break;
+            }
             mode = "start";
             free(preload);
             close(pin);
@@ -888,5 +922,15 @@ int cmd_session(int boot, int detach) {
     runf(p, sizeof p, TG_FILE_SESSION);
     unlink(p);
     close(lock);
+    return rc;
+}
+
+/* handover: the previous tgd stopped its UI and exec'd this one (the stock UI is not running).
+ * Whatever keeps this session from starting (the kill switch, a stop asked for during the switch,
+ * a failure) must bring the stock UI back, as the old tgd's stop would have; not when a start that
+ * came between took the session lock (its session owns the screen). */
+int cmd_session(int boot, int detach, int handover) {
+    int rc = session(boot, detach, handover);
+    if (handover && !g_ui_taken && !g_lock_held) restore_stock("the handed-over session did not start");
     return rc;
 }

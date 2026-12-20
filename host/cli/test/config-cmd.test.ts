@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BundleMod } from "../../core/src/bundle.ts";
-import type { Device } from "../../core/src/device.ts";
+import { Code, LinkError } from "../../core/src/link.ts";
 import { hiddenSettings, validateManifest } from "../../core/src/mod/manifest.ts";
 import { settingsText } from "../../core/src/plan.ts";
-import { changeConfig, checkChanges, ConfigRefused, parseSettingsSchema } from "../src/config-cmd.ts";
+import { changeConfig, checkChanges, ConfigRefused, parseSettingsSchema, type ConfigGoggles } from "../src/config-cmd.ts";
 
 const mod = (id: string, config: Record<string, unknown>) => ({
   manifest: validateManifest({ schema: 2, id, name: id, version: "1", summary: "s", build: { preload: { src: ["m.c"] } }, config }),
@@ -61,35 +61,36 @@ test("a value under an unknown key is not shown in the refusal: it may be a pass
 });
 
 function goggles(settingsFile: string | null) {
-  const ran: string[] = [];
-  const dev = {
-    label: "test",
-    async sh(cmd: string) {
-      ran.push(cmd);
-      if (cmd.startsWith("cat ")) return settingsFile === null ? { code: 1, out: "" } : { code: 0, out: settingsFile };
-      return { code: 0, out: '{"ok":true,"reload":false,"config":{}}' };
-    },
-  } as unknown as Device;
-  return { dev, ran };
+  const sets: Record<string, string>[] = [];
+  const g: ConfigGoggles = {
+    async readFile() { return settingsFile === null ? null : new TextEncoder().encode(settingsFile); },
+    async getConfig() { return {}; },
+    async setConfig(_mod, values) { sets.push(values); return { config: values, reload: false, reloading: false }; },
+  };
+  return { g, sets };
 }
 
 test("a change with any refused value writes nothing", async () => {
-  const { dev, ran } = goggles(settings);
-  await assert.rejects(changeConfig(dev, "net", { channel: "6", mode: "bogus" }), (e) => {
+  const { g, sets } = goggles(settings);
+  await assert.rejects(changeConfig(g, "net", { channel: "6", mode: "bogus" }), (e) => {
     assert.ok(e instanceof ConfigRefused);
     assert.equal(e.message, 'settings of net not changed:\n  mode: "bogus" is not one of hotspot, join');
     return true;
   });
-  assert.deepEqual(ran.filter((c) => !c.startsWith("cat ")), []);
+  assert.deepEqual(sets, []);
 });
 
-test("valid values go to tgd in the form it stores; without a settings file tgd alone checks them", async () => {
-  const { dev, ran } = goggles(settings);
-  await changeConfig(dev, "net", { portal: "on", channel: "+7" });
-  const set = ran.find((c) => c.includes("config set"));
-  assert.match(set ?? "", /'portal=1' 'channel=7'/);
+test("valid values go to the goggles in the form they store; without a settings file the goggles alone check them", async () => {
+  const { g, sets } = goggles(settings);
+  await changeConfig(g, "net", { portal: "on", channel: "+7" });
+  assert.deepEqual(sets, [{ portal: "1", channel: "7" }]);
   const old = goggles(null);
-  const r = await changeConfig(old.dev, "net", { anything: "x" });
+  const r = await changeConfig(old.g, "net", { anything: "x" });
   assert.equal(r.schema, null);
-  assert.match(old.ran.find((c) => c.includes("config set")) ?? "", /'anything=x'/);
+  assert.deepEqual(old.sets, [{ anything: "x" }]);
+  const denied = goggles(settings);
+  denied.g.readFile = async () => { throw new LinkError("cannot read: Permission denied", Code.IO); };
+  assert.equal((await changeConfig(denied.g, "net", { anything: "x" })).schema, null);
+  denied.g.readFile = async () => { throw new LinkError("the link closed"); };
+  await assert.rejects(changeConfig(denied.g, "net", { anything: "x" }), /the link closed/);
 });

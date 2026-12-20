@@ -2,9 +2,12 @@
 // marks) comes from the installed version's settings file, so it needs no checkout of the mod, and a
 // value it does not allow is refused before anything is written.
 import { device, devPath } from "../../core/src/contract.ts";
-import { shq, type Device } from "../../core/src/device.ts";
-import { getConfig, setConfig } from "../../core/src/install.ts";
+import type { Goggles } from "../../core/src/goggles.ts";
+import { Code, LinkError } from "../../core/src/link.ts";
 import { checkSettingValue, type SettingRule } from "../../core/src/mod/manifest.ts";
+
+/** What tg config asks of the goggles. */
+export type ConfigGoggles = Pick<Goggles, "readFile" | "getConfig" | "setConfig">;
 
 export interface SchemaField extends SettingRule { live: boolean; secret: boolean }
 
@@ -29,9 +32,14 @@ export function parseSettingsSchema(text: string, mod: string): Record<string, S
 }
 
 /** The installed version's schema of a mod; null when the goggles' settings file cannot be read. */
-export async function installedSchema(dev: Device, mod: string): Promise<Record<string, SchemaField> | null> {
-  const r = await dev.sh(`cat ${shq(devPath("current", device.files.settings))}`);
-  return r.code === 0 ? parseSettingsSchema(r.out, mod) : null;
+export async function installedSchema(g: ConfigGoggles, mod: string): Promise<Record<string, SchemaField> | null> {
+  let file: Uint8Array | null;
+  try { file = await g.readFile(devPath("current", device.files.settings)); }
+  catch (e) {
+    if (e instanceof LinkError && e.code === Code.IO) return null;
+    throw e;
+  }
+  return file ? parseSettingsSchema(new TextDecoder().decode(file), mod) : null;
 }
 
 /** `value` is left out for an unknown key: the schema cannot say it is not a password. */
@@ -54,7 +62,7 @@ export class ConfigRefused extends Error {
 }
 
 /** Each value checked against the schema: the values in the form the goggles store, or every problem.
- *  Without a schema (the settings file unreadable) nothing is checked here; tgd still refuses unknown keys. */
+ *  Without a schema (the settings file unreadable) nothing is checked here; the goggles still refuse unknown keys. */
 export function checkChanges(
   mod: string, schema: Record<string, SchemaField> | null, values: Record<string, string>,
 ): { values: Record<string, string>; problems: ConfigProblem[] } {
@@ -81,11 +89,13 @@ export interface ConfigOutcome {
   schema: Record<string, SchemaField> | null;
 }
 
-/** Show a mod's settings, or change some through tgd's writer after checking them; throws ConfigRefused. */
-export async function changeConfig(dev: Device, mod: string, values: Record<string, string>): Promise<ConfigOutcome> {
-  const schema = await installedSchema(dev, mod);
-  if (!Object.keys(values).length) return { config: await getConfig(dev, mod), reload: false, schema };
+/** Show a mod's settings, or change some through the goggles' writer after checking them; throws
+ *  ConfigRefused. A change that needs a reload is not applied here: the caller reloads. */
+export async function changeConfig(g: ConfigGoggles, mod: string, values: Record<string, string>): Promise<ConfigOutcome> {
+  const schema = await installedSchema(g, mod);
+  if (!Object.keys(values).length) return { config: await g.getConfig(mod), reload: false, schema };
   const checked = checkChanges(mod, schema, values);
   if (checked.problems.length) throw new ConfigRefused(mod, checked.problems);
-  return { ...(await setConfig(dev, mod, checked.values)), schema };
+  const r = await g.setConfig(mod, checked.values, false);
+  return { config: r.config, reload: r.reload, schema };
 }

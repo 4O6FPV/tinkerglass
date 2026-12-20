@@ -1,7 +1,7 @@
 <script lang="ts">
   // PC Display panel: stream this computer's screen to the goggles (WebCodecs
-  // H.264/H.265 → the bridge on the USB video interface, started through the control link),
-  // optional head tracking. No ADB involved.
+  // H.264/H.265 → the bridge over a link stream, started through the control link),
+  // optional head tracking.
   import { onDestroy } from "svelte";
   import type { PanelClient } from "#tg/panel";
   import { describe, refusal, type AccelPref, type CodecPref, type Selection } from "./encoder.ts";

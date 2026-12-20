@@ -2,13 +2,12 @@
 //
 //   getDisplayMedia → (MediaStreamTrackProcessor) VideoFrame → [GPU canvas: 16:9 + black bars]
 //   → WebCodecs VideoEncoder (H.264/H.265, realtime; ./encoder.ts picks the configuration)
-//   → Annex-B → bridge protocol (./wire.ts) on the goggles' USB video interface
+//   → Annex-B → bridge protocol (./wire.ts) on a link stream to the bridge
 //   → pcdisplay_bridge → VC8000D hardware decode → zero-copy scan-out on the display's VIDEO0 plane.
 //
-// No ADB: the bridge is started through the control link (control 0, the web app's interface:
-// a Launch that core.link turns into the menu's launch request, so the bridge runs as from the
-// goggles' menu), then the stream uses the video interface (WebUSB claims per interface, so the
-// web app's ADB connection is not touched).
+// The bridge is started through the control link (a Launch that core.link turns into the menu's
+// launch request, so the bridge runs as from the goggles' menu), then the panel opens the
+// bridge's stream (the panel API's `stream`: on the web app's connection, USB or ADB).
 //
 // The protocol is eyepiece-pc's (protobuf, version 4): the bridge sends Info, the panel answers
 // with one Configure (codec, mono layout) and starts sending video once that is acknowledged.
@@ -185,14 +184,14 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
   say(`capture: track frame rate ${trackFps() ?? "?"} (asked for ${fps})`);
 
   // ---- bridge on the goggles ----
-  // A session bridge (-1: exits with this stream) through the control link; a running bridge
-  // hands over through its lock. The answer comes once it serves the video interface.
-  const video = o.client.video;
+  // A session bridge (-1: exits with this stream) through the control link, replacing a running
+  // one. The answer comes once it listens for the stream.
+  const video = o.client.stream;
   let videoOpened = false;
   try {
-    await o.client.launch(0, ["-1"]);
+    const { pid } = await o.client.launch(0, ["-1"]);
     o.signal?.throwIfAborted();
-    await video.open();
+    await video.open({ pid });
     videoOpened = true;
     o.signal?.throwIfAborted();
   } catch (e) {
@@ -388,7 +387,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
       new Promise<void>((resolve) => setTimeout(resolve, 1000)),
     ]);
     writer.close();
-    try { await video.close(); } catch (e) { say("USB close: " + (e as Error).message); }
+    try { await video.close(); } catch (e) { say("stream close: " + (e as Error).message); }
     o.onStop?.(reason);
   }
 

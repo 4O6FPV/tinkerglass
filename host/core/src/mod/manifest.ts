@@ -47,7 +47,7 @@ export interface BuildUnit {
   libs?: string[];        // -l<lib>
   cflags?: string[];
   include?: string[];     // -I directories relative to the mod directory
-  use?: ("ui" | "nanopb" | "usbvideo")[];   // SDK libraries compiled in (device/lib/<name>)
+  use?: ("ui" | "nanopb")[];   // SDK libraries compiled in (device/lib/<name>)
 }
 
 /** Code for another processor of the goggles (the radio's Cortex-M7): one C file, linked at fixed
@@ -88,7 +88,7 @@ export interface PageDecl {
 }
 
 /** SDK libraries a program can use (device/lib/<name>). */
-export const SDK_LIBS = ["ui", "nanopb", "usbvideo"] as const;
+export const SDK_LIBS = ["ui", "nanopb"] as const;
 
 export interface ModAuthor {
   name: string;
@@ -151,6 +151,10 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   const fail = (msg: string): never => { throw new Error(`${where}: ${msg}`); };
   validateModSchema(m, where);
   const x = m;
+  // installed as manifests/<id>.json and sent whole in one control-link answer (get_manifest)
+  const size = new TextEncoder().encode(JSON.stringify(x)).length;
+  if (size > device.limits.mod_manifest_max)
+    fail(`${size} bytes as compact JSON, more than the ${device.limits.mod_manifest_max} the goggles keep (limits.mod_manifest_max)`);
   const imagePaths = new Set<string>();
   for (const path of x.images ?? []) {
     if (imagePaths.has(path)) fail(`images: duplicate path ${JSON.stringify(path)}`);
