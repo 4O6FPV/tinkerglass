@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { compileModule } from "svelte/compiler";
 import ts from "typescript";
 import type { Bundle } from "#core/bundle.ts";
-import { InterfaceBusy, LinkError, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
+import { FIRST_LINK_BUSY, InterfaceBusy, LinkError, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
 import { StaysEnforcing } from "#core/selinux.ts";
 import type { WebAdbDevice } from "../src/lib/webadb.ts";
 
@@ -32,7 +32,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
           export const grantedAdbDevice = async () => globalThis.adbGranted();`);
         if (specifier === "#core/adblink.ts") return moduleUrl("export const serverOf = () => ({}); export const connectAdb = async (dev) => dev.serve();");
         if (specifier === "#core/link.ts") return moduleUrl(`export * from ${JSON.stringify(linkUrl.href)};
-          export const connectLink = async (usb) => usb.connect();`);
+          export const connectLink = async (usb, _role, _client, opts) => usb.connect(opts);`);
       }
       return next(specifier, context);
     },
@@ -74,10 +74,14 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       interfaceProtocol: USB_LINK_PROTOCOL }] }] }];
     /** model a link whose server is gone (a stopped session): no Hello answer */
     fail = false;
+    /** the first link interface is held elsewhere (the second one is free) */
+    firstHeld = false;
     constructor(readonly serialNumber: string) {}
-    async connect() {
+    async connect(opts?: { order?: string }) {
       this.connects++;
       if (this.fail) throw new Error("link: no answer");
+      if (this.firstHeld && opts?.order === "first-only") throw new InterfaceBusy(FIRST_LINK_BUSY);
+      assert.ok(!this.firstHeld, "the page took the second link interface");
       return new Link(`usb-${this.serialNumber}`, true);
     }
   }
@@ -312,19 +316,33 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     await app.disconnect();
   });
 
-  await t.test("another tab of the app holds a link: the page claims none and stays on ADB", async () => {
-    const other = new BroadcastChannel("tinkerglass-link");
-    other.onmessage = (e) => { if (e.data === "ask") other.postMessage("held"); };
+  await t.test("the first link interface held elsewhere: the page takes not the second one but stays on ADB", async () => {
     try {
       grant(b);
+      b.firstHeld = true;
       app.disconnected = false;
-      b.connects = 0;
       await app.reconnect();
-      assert.equal(b.connects, 0, "no link interface claimed");
-      assert.match(app.linkBusy ?? "", /Another tab or window with this app has the goggles' link/);
+      assert.equal(app.linkBusy, FIRST_LINK_BUSY);
       assert.equal(app.g?.via, "adb");
       await app.disconnect();
-    } finally { other.close(); }
+    } finally { b.firstHeld = false; }
+  });
+
+  await t.test("the link held elsewhere and ADB failing too: the headline says the link's reason first", async () => {
+    const adbConnect = fx.adbConnect;
+    fx.adbConnect = async () => { throw new Error("The goggles' ADB did not answer; unplug the goggles, plug them in again, then Connect"); };
+    try {
+      grant(b);
+      b.firstHeld = true;
+      await app.connect();
+      assert.ok(app.error?.startsWith(FIRST_LINK_BUSY), app.error ?? "no error");
+      assert.match(app.error ?? "", /ADB did not answer either: The goggles' ADB did not answer/);
+    } finally {
+      b.firstHeld = false;
+      fx.adbConnect = adbConnect;
+      app.error = null;
+      await app.disconnect();
+    }
   });
 
   await t.test("a link that went with a session this page stopped goes straight to ADB", async () => {

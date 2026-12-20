@@ -2,7 +2,7 @@
 // methods. Everything device-related goes through the host core.
 //
 // Two ways to the goggles, one at a time, both speaking the control protocol for everything a
-// user sees and changes, installs and updates included: the control link (the lowest free link
+// user sees and changes, installs and updates included: the control link (the first link
 // interface of the tinkerglass USB mode, served by core.link while the mods run), or ADB, where the page starts its
 // bundle's own server (`tinkerglass_link --socket`); ADB's shell only starts that server (and the
 // developer tools use it). Connect uses the link when the goggles are in the tinkerglass mode and
@@ -23,7 +23,6 @@ import { StaysEnforcing } from "#core/selinux.ts";
 import { connectAdb, serverOf } from "#core/adblink.ts";
 import { LinkGoggles, dataPath } from "#core/goggles.ts";
 import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connectLink, hasLink, type ControlLink, type LinkEvent } from "#core/link.ts";
-import { holdLink, otherTabHolds, releaseLink, TAB_BUSY } from "#web/tabs.ts";
 import { isCore } from "#core/mod/manifest.ts";
 import { readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
@@ -97,8 +96,8 @@ class App {
   error = $state<string | null>(null);
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
-  /** no link interface for this page (another tab has the link, or other programs hold both):
-   *  this page uses ADB and does not try the link again until Reconnect */
+  /** the first link interface is held (another tab, browser or program): this page uses ADB and
+   *  does not try the link again until Reconnect */
   linkBusy = $state<string | null>(null);
   /** the session is ending because this page asked (stop, pause): the link will not answer */
   private ended = false;
@@ -332,9 +331,9 @@ class App {
     }
   }
 
-  /** Hello on the lowest free link interface, then the status and settings events. Throws when
-   *  nothing answers (the mods are not running), and InterfaceBusy when another tab of the app
-   *  has the link. ADB is let go first: one transport at a time. */
+  /** Hello on the first link interface, then the status and settings events. Throws when
+   *  nothing answers (the mods are not running), and InterfaceBusy when another tab, browser or
+   *  program holds it (the second interface is theirs). ADB is let go first: one transport at a time. */
   /** an openLink under way: withAdb waits for it, so the link and ADB are never both set */
   private linkOpening: Promise<void> | null = null;
 
@@ -346,11 +345,9 @@ class App {
 
   private async openLinkNow(d: USBDevice) {
     await this.closeAdb();
-    releaseLink();
-    if (await otherTabHolds()) throw new InterfaceBusy(TAB_BUSY);
     let link: ControlLink;
     try {
-      link = await connectLink(d, Role.WEB_APP, CLIENT);
+      link = await connectLink(d, Role.WEB_APP, CLIENT, { order: "first-only" });
     } catch (e) {
       if (e instanceof OutdatedGoggles) this.outdated = { version: e.version, protocol: e.protocol };
       throw e;
@@ -358,7 +355,6 @@ class App {
     this.outdated = null;
     this.usb = d;
     this.link = link;
-    holdLink();
     this.g = new LinkGoggles(link, "usb");
     link.onEvent((e) => this.onLinkEvent(link, e));
     await link.subscribe([Topic.STATUS, Topic.CONFIG]);
@@ -404,7 +400,6 @@ class App {
   private async closeLink() {
     const link = this.link;
     this.link = null;
-    releaseLink();
     if (this.g?.via === "usb") this.g = null;
     await link?.close().catch(() => {});
   }
@@ -593,6 +588,9 @@ class App {
       await this.afterConnect();
     } catch (e) {
       this.screen = "start";
+      // the reason the link was not used comes first: ADB was only the fallback
+      if (this.linkBusy && !(e instanceof UsbClaimError))
+        throw new Error(`${this.linkBusy} ADB did not answer either: ${e instanceof Error ? e.message : String(e)}`);
       throw e;
     }
   });

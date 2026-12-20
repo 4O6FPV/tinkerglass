@@ -169,7 +169,7 @@ export class CommitUnconfirmed extends LinkError {}
  *  or the boot trigger is being written now (no power-off then). */
 export type OnProgress = (step: string, writing: boolean) => void;
 
-/** The link interfaces are claimed by other programs (another tab, eyepiece-pc, a terminal):
+/** The link interface is claimed by another program (another tab or browser, eyepiece-pc, a terminal):
  *  a retry cannot help until one lets go, so hosts say so instead of falling back and forth. */
 export class InterfaceBusy extends LinkError {}
 
@@ -896,6 +896,10 @@ export const LINKS_BUSY = "Both link interfaces of the goggles are in use; stop 
   "- eyepiece-pc, or a tinkerglass command in a terminal (tg screencast, tg shell)\n" +
   "- none of these: replug the goggles";
 
+/** The busy message when the first link interface, the only one the web app takes, is held. */
+export const FIRST_LINK_BUSY = "The goggles' link is in use by another tab, browser window or program (eyepiece-pc, a tg command), " +
+  "so this one uses ADB. Close the other one, then Reconnect.";
+
 /** A link interface of the device (class/subclass/protocol, never by number). */
 const isLink = (i: USBInterface) => {
   const a = i.alternates[0];
@@ -905,17 +909,31 @@ const isLink = (i: USBInterface) => {
 /** Does the device offer link interfaces (is it in the tinkerglass USB mode)? */
 export const hasLink = (dev: USBDevice) => dev.configurations.some((c) => c.interfaces.some(isLink));
 
-/** Claim the lowest free link interface of an open or closed device and make a pipe of its bulk
+/** Which link interface to claim: by default the lowest free one. "first-only" (the web app): the
+ *  lowest-numbered one or none (FIRST_LINK_BUSY), so a holder in any tab, browser or program is
+ *  seen by the claim itself. */
+export type LinkOrder = "lowest-free" | "first-only";
+
+/** Claim a free link interface of an open or closed device (`order`) and make a pipe of its bulk
  *  pair. One this page holds already is skipped; one another program holds refuses the claim.
  *  Other interfaces stay untouched (Chrome claims per interface, so the web app's ADB and another
  *  program's interfaces keep working). */
-export async function openLink(dev: USBDevice): Promise<UsbInterface> {
+export async function openLink(dev: USBDevice, order: LinkOrder = "lowest-free"): Promise<UsbInterface> {
   await retried(async () => {
     if (!dev.opened) await dev.open();
     if (!dev.configuration) await dev.selectConfiguration(1);
   });
   const links = dev.configuration!.interfaces.filter(isLink).sort((a, b) => a.interfaceNumber - b.interfaceNumber);
   if (!links.length) throw new LinkError("the goggles have no tinkerglass link interface: they are not in the tinkerglass USB mode (start the mods at power-on)");
+  if (order === "first-only") {
+    if (links[0].claimed) throw new InterfaceBusy(FIRST_LINK_BUSY);
+    try {
+      return await claim(dev, links[0]);
+    } catch (e) {
+      if (usbStateBusy(e)) throw new LinkError(`The goggles' link interface could not be claimed: ${(e as Error).message}`);
+      throw e instanceof InterfaceBusy ? new InterfaceBusy(FIRST_LINK_BUSY) : e;
+    }
+  }
   for (const iface of links) {
     if (iface.claimed) continue;
     try {
@@ -972,6 +990,8 @@ async function claim(dev: USBDevice, iface: USBInterface): Promise<UsbInterface>
 
 /** How to connect: Hello on the lowest free link interface. */
 export interface ConnectOpts {
+  /** Which link interface (the lowest free one by default). */
+  order?: LinkOrder;
   /** How long the Hello may take (the default 2 s; tests use less). */
   helloMs?: number;
   /** How long the interface close may take before the device is closed instead (1.5 s). */
@@ -979,7 +999,7 @@ export interface ConnectOpts {
 }
 
 export async function connectLink(dev: USBDevice, role: Role, client: string, opts: ConnectOpts = {}): Promise<ControlLink> {
-  const pipe = await openLink(dev);
+  const pipe = await openLink(dev, opts.order);
   const link = new ControlLink(pipe);
   try {
     await link.hello(role, client, opts.helloMs);

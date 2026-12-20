@@ -126,7 +126,7 @@
     {#if app.linkBusy}
       <div class="note warn">
         <Icon name="alert" />
-        <span>The goggles' USB control link is held by another program, so this page uses ADB. Close it (another tab or window with this app, or a tinkerglass command in a terminal), then <button class="link" onclick={app.reconnect} disabled={!!app.busy}>Reconnect</button>.</span>
+        <span>The goggles' USB control link is in use by another tab, browser window or program (eyepiece-pc, a tg command), so this page uses ADB. Close the other one, then <button class="link" onclick={app.reconnect} disabled={!!app.busy}>Reconnect</button>.</span>
       </div>
     {/if}
     {#if app.finalCheck && app.progress}<Working slim />{/if}

@@ -14,8 +14,8 @@ Newest first.
 
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
 - USB mode: two identical link interfaces (9 and 10) instead of control 0, control 1 and video
-  (bcdDevice 0x0542); every host claims the lowest free one, and a second tab of the web app stays
-  on ADB. PC Display 0.6.0 and Screen Cast 0.5.0 stream over the control link (`tg_stream.h`), on
+  (bcdDevice 0x0542); hosts claim the lowest free one, the web app only the first (held by another
+  tab, browser or program, it stays on ADB). PC Display 0.6.0 and Screen Cast 0.5.0 stream over the control link (`tg_stream.h`), on
   the client's one connection, also over ADB, and can run at the same time.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 

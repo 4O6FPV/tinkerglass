@@ -1,5 +1,5 @@
 // Claiming a link interface: the lowest free one wins, one this page holds is skipped, and both
-// held is the busy message. A claim can also be refused for a moment with no other program
+// held is the busy message; the web app takes the first one or none. A claim can also be refused for a moment with no other program
 // involved: Chrome refuses every interface state change while another one is in flight (this
 // page's own release after a lost link, or the close of one of its ADB devices). That must not be
 // reported as "in use by another program", and a link whose Hello fails must give its interface
@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  InterfaceBusy, LINKS_BUSY, Role, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS,
+  FIRST_LINK_BUSY, InterfaceBusy, LINKS_BUSY, Role, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS,
   connectLink, openLink,
 } from "../src/link.ts";
 
@@ -70,6 +70,18 @@ test("an interface another program holds is passed over for the next one", async
   const { dev } = fakeDevice(async (n) => { if (n === 9) throw heldElsewhere(); });
   assert.equal((await openLink(dev)).interfaceNumber, 10);
   await assert.rejects(openLink(dev), /Both link interfaces of the goggles are in use[\s\S]*another tab[\s\S]*eyepiece-pc/);
+});
+
+test("first only (the web app): interface 0 held anywhere is busy, the next one is never taken", async () => {
+  const other = fakeDevice(async (n) => { if (n === 9) throw heldElsewhere(); });
+  await assert.rejects(openLink(other.dev, "first-only"), (e: unknown) => e instanceof InterfaceBusy && e.message === FIRST_LINK_BUSY);
+  assert.deepEqual(other.state.claims, [9], "no claim of interface 10");
+  const { dev, state } = fakeDevice(async () => {});
+  const pipe = await openLink(dev, "first-only");
+  assert.equal(pipe.interfaceNumber, 9);
+  await assert.rejects(openLink(dev, "first-only"), (e: unknown) => e instanceof InterfaceBusy && e.message === FIRST_LINK_BUSY, "held by this page");
+  assert.deepEqual(state.claims, [9]);
+  assert.match(FIRST_LINK_BUSY, /another tab, browser window or program[\s\S]*uses ADB[\s\S]*Reconnect/);
 });
 
 test("a claim refused while a state change is in flight is retried, not called busy", async () => {

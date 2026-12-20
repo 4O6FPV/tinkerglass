@@ -412,7 +412,7 @@ control link by itself. The mode then lasts until the goggles restart. A tempora
 
 Interfaces 0–4 are those of DJI's stock mode, endpoint addresses included (DUML stays OUT 0x04 /
 IN 0x85). The two link interfaces are identical (`ff/54/01`, same string) and have no role per
-number: a host claims the lowest free one. Each USB interface is held by one program, so two
+number: a host claims the lowest free one, the web app only the first. Each USB interface is held by one program, so two
 programs can be connected at once (the web app and eyepiece-pc). Values: `contract/device.json` `usb.*`.
 
 - **The endpoint budget.** The controller has 11 IN and 11 OUT endpoints (a hardware limit), and
@@ -580,8 +580,9 @@ build. Both the session's domain and the ADB shell may read the log (measured).
 What stays ADB's shell: only pushing and starting the host's own server (and `tg adb`). Every
 operation — reads, state changes and developer tools (the root terminal, `tg dev shell`, remote
 screen, `tg dev snap`/`key`/`open`, `tg ui`, `tg logs --all`) — goes through the control
-protocol on either transport. Both the web app and `tg` use the same transport rule: try the
-lowest free USB link interface first, and fall back to ADB with the host's own server otherwise.
+protocol on either transport. Both the web app and `tg` use the same transport rule: try a USB
+link interface first (`tg` the lowest free one, the web app only the first), and fall back to ADB
+with the host's own server otherwise.
 Toggling developer mode in the web app stays on the USB link without switching to ADB. `tg` opens
 its link interface per interface (`node-usb` on Linux/macOS; `koffi` + `winusb.dll` by
 `DeviceInterfaceGUID` on Windows, lowest interface number first, avoiding libusb's whole-device
@@ -600,13 +601,12 @@ itself in both the web app and `tg`: it tries the USB link three times, then fal
 Goggles that stay enforcing (the host's server could not switch SELinux, below) are refused at
 once with the reason, and nothing retries.
 
-**Two tabs.** Only one tab of the app uses the link: before it claims a link interface a tab asks
-the others over a `BroadcastChannel`, and one that holds a link answers; the asking tab then
-stays on ADB and does not retry the link, so two tabs never take both interfaces or flip between
-the transports. Reconnect, after the other lets go, is the way back. When both link interfaces
-are held by other programs the claim says so and names the likely ones (another tab, eyepiece-pc,
-a `tg` command in a terminal), with the same rule: a busy link is never retried every two
-seconds. DJI Assistant claims neither interface.
+**A held link.** The web app claims only the first link interface, so the claim itself shows a
+holder in another tab, another browser or another program, and the second interface is left to
+eyepiece-pc or a `tg` command. A refused claim keeps the page on ADB with the reason (who usually
+holds it) and the link is not retried every two seconds, so the page never flips between the
+transports; Reconnect, after the other lets go, is the way back. `tg` takes the lowest free one,
+and says so with the likely holders when both are held. DJI Assistant claims neither interface.
 
 A claim refused with Chrome's "an operation that changes interface state is in progress" is not
 another program: it is a state change still in flight — the page's own release after a lost link,
