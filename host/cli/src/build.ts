@@ -226,7 +226,8 @@ type BuildOpts = {
 export async function build(root: string, opts: BuildOpts = {}): Promise<BuildResult> {
   const out = opts.out ?? join(root, "out");
   mkdirSync(out, { recursive: true });
-  rmSync(join(out, "build"), { recursive: true, force: true });   // the shared folder of earlier versions
+  // the shared folder of earlier versions, only in our own output folder: --out=<dir> may be anyone's
+  if (!opts.out) rmSync(join(out, "build"), { recursive: true, force: true });
   const work = mkdtempSync(join(out, "build-"));
   try {
     return await buildIn(root, out, work, opts);
