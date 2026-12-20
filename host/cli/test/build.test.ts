@@ -10,6 +10,7 @@ import type { Manifest } from "#core/mod/manifest.ts";
 import { readBundle } from "#core/bundle.ts";
 import { device } from "#core/contract.ts";
 import { build, buildVersion, findNdk, modsForBuild } from "../src/build.ts";
+import { genMod } from "../src/gen.ts";
 
 const mod = (id: string, experimental = false) =>
   ({ dir: id, manifest: { id, experimental } as Manifest });
@@ -91,5 +92,34 @@ test("builds of one tree at once (tg status in two terminals), also for other go
     assert.ok(existsSync(join(out, "build", "keep")), "--out's own build/ is kept");
   } finally {
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("a radio image built for other goggles gets their contract values, also through a header named by its own path", { skip: !findNdk() && "no Android NDK", timeout: 300_000 }, async () => {
+  const root = join(import.meta.dirname, "../../..");
+  const work = mkdtempSync(join(tmpdir(), "tg-image-")), mod = join(work, "imgtest"), out = join(work, "out");
+  try {
+    mkdirSync(join(mod, "img"), { recursive: true });
+    writeFileSync(join(mod, "mod.json"), JSON.stringify({
+      schema: 3, sdk: `^${device.sdk}`, id: "imgtest", name: "Image test", version: "1.0.0", summary: "test", license: "MIT",
+      platforms: { zv902: "1.0.1600", zv300: "1.0.900" }, maturity: "stable",
+      build: { preload: { src: ["p.c"] }, images: { "probe.bin": { src: "img/probe.c", ld: "img/probe.ld", max: 64 } } },
+    }));
+    writeFileSync(join(mod, "p.c"), "int imgtest_loaded;\n");
+    writeFileSync(join(mod, "contract.json"), JSON.stringify({ probe: { value: { zv902: 1111, zv300: 2222 } } }));
+    // the way analog's hook includes it: by a path of its own, so -I cannot pick another copy
+    writeFileSync(join(mod, "img/probe.c"), '#include "../gen/tg_imgtest_contract.h"\n' +
+      'const unsigned probe __attribute__((used, section(".text.probe"))) = TG_PROBE_VALUE;\n');
+    writeFileSync(join(mod, "img/probe.ld"), "SECTIONS { .text : { *(.text*) } }\n");
+    genMod(mod, "imgtest", false, device.platform);   // the tree's copy is the Goggles 3's, as committed
+    for (const [platform, want] of [["zv300", 2222], [undefined, 1111]] as const) {
+      const r = await build(root, { out, externalMod: mod, platform });
+      const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
+      const probe = [...bundle.files].find(([path]) => path.endsWith("/assets/probe.bin"))?.[1];
+      assert.ok(probe, "the image is in the bundle");
+      assert.equal(new DataView(probe.buffer, probe.byteOffset).getUint32(0, true), want, `${platform ?? "default"} value`);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });
