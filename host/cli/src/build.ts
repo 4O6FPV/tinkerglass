@@ -440,7 +440,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
       run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
-        "-std=gnu11", "-Wall", "-Wextra", "-Werror", ...(img.cflags ?? []), "-c", "-o", obj, join(dir, img.src)]);
+        "-std=gnu11", "-Wall", "-Wextra", "-Werror", ...contract.mod(dir), ...(img.cflags ?? []), "-c", "-o", obj, join(dir, img.src)]);
       run(tc.lld, ["-T", join(dir, img.ld), ...(img.ldflags ?? []), "-o", elf, obj]);       // undefined symbols are errors
       run(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
       const size = statSync(join(stage, rel)).size;
