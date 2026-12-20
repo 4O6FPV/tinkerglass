@@ -61,8 +61,8 @@
         "payload_prefix": [1, 2, 0],
         "command_prefix": "foo;",
         "max_client_bytes": 254,
-        "adb_command": "sh /data/dji/boot-adb.sh",
-        "allowed_commands": ["sh /data/dji/boot-adb.sh"]
+        "adb_command": "sh /data/dji/tg-adb.sh",
+        "allowed_commands": ["sh /data/dji/tg-adb.sh"]
       },
       "firmware": {
         "01.00.0900": {

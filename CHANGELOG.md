@@ -24,8 +24,8 @@ Newest first.
   untouched. Install, uninstall, status, session start/stop and the CLI and web runner paths use this
   backend; the Goggles 3 path is unchanged.
 - Root ADB on Goggles N3 through the `dji_blackbox` DUML command. `tg` and the app write the
-  `/data/dji/boot-adb.sh` it runs when there is none (whole or not at all; an existing one is never
-  changed) and report a command that did not run.
+  `/data/dji/tg-adb.sh` it runs when there is none (whole or not at all) and report a command that did
+  not run or did not switch USB. A `boot-adb.sh` of another tool is neither run nor changed.
 - The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
   update keeps them and the plan shows what it removes. "Try until restart" is not offered there.
 - Settings and logs work on the Goggles N3: `tgd` runs from a copy under `/data`, as its ADB shell may not

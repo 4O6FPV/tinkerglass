@@ -12,6 +12,7 @@ import {
   parseHandshake,
   reassemble,
 } from "../src/duml.ts";
+import { firmware } from "../src/contract.ts";
 
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -60,14 +61,16 @@ test("N3 blackbox ADB-enable frame matches golden bytes from analog-n3 Python en
   const expectedSeqE000 = "552e04a70a5d00e04019310102001c666f6f3b7368202f646174612f646a692f626f6f742d6164622e736800eb3a";
   const expectedSeq2711 = "552e04a70a5d11274019310102001c666f6f3b7368202f646174612f646a692f626f6f742d6164622e736800976c";
 
-  assert.equal(hex(blackboxCommandPayload("sh /data/dji/boot-adb.sh")), expectedPayload);
-  assert.equal(hex(blackboxCommandFrame()), expectedSeqE000);
-  assert.equal(hex(blackboxCommandFrame("sh /data/dji/boot-adb.sh", 0xe000)), expectedSeqE000);
-  assert.equal(hex(blackboxCommandFrame("sh /data/dji/boot-adb.sh", 0x2711)), expectedSeq2711);
+  const cmd = "sh /data/dji/boot-adb.sh", n3 = { ...firmware.platforms.zv300.n3_adb, allowed_commands: [cmd] };
+  assert.equal(hex(blackboxCommandPayload(cmd, n3)), expectedPayload);
+  assert.equal(hex(blackboxCommandFrame(cmd, 0xe000, n3)), expectedSeqE000);
+  assert.equal(hex(blackboxCommandFrame(cmd, 0x2711, n3)), expectedSeq2711);
+  // without arguments: our own command at the contract's sequence number
+  assert.equal(hex(blackboxCommandFrame()), hex(blackboxCommandFrame("sh /data/dji/tg-adb.sh", 0xe000)));
 });
 
 test("N3 blackbox payload encoder rejects NUL, length > 254 UTF-8 bytes, and non-allowlisted commands", () => {
-  assert.throws(() => blackboxCommandPayload("sh /data/dji/boot-adb.sh\0"), /NUL/);
+  assert.throws(() => blackboxCommandPayload("sh /data/dji/tg-adb.sh\0"), /NUL/);
   assert.throws(() => blackboxCommandPayload("a\0b"), /NUL/);
   // "foo;" is 4 bytes, so 251 ASCII bytes -> 255 > 254; 250 ASCII bytes -> 254 (passes length, fails allowlist)
   assert.throws(() => blackboxCommandPayload("a".repeat(251)), /254 bytes/);
@@ -75,7 +78,8 @@ test("N3 blackbox payload encoder rejects NUL, length > 254 UTF-8 bytes, and non
   assert.throws(() => blackboxCommandPayload("a".repeat(250)), /not allowed/);
   assert.throws(() => blackboxCommandPayload(""), /not allowed/);
   assert.throws(() => blackboxCommandPayload("id"), /not allowed/);
-  assert.throws(() => blackboxCommandPayload("foo;sh /data/dji/boot-adb.sh"), /not allowed/);
+  assert.throws(() => blackboxCommandPayload("sh /data/dji/boot-adb.sh"), /not allowed/);
+  assert.throws(() => blackboxCommandPayload("foo;sh /data/dji/tg-adb.sh"), /not allowed/);
 });
 
 test("N3 handshake identification matches zv300 only", () => {

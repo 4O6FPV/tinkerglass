@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 import { tmpDir } from "../../leftovers.ts";
 import { BOOT_ADB_FILE, BOOT_ADB_SCRIPT, BOOT_ADB_TMP, bootAdbCommitCommand, bootAdbLineCommand, bootAdbProvisionCommands, provisionBootAdb } from "../src/bootadb.ts";
 import { serviceCommandBytes } from "../src/vendorpush.ts";
+import { firmware } from "../src/contract.ts";
 
 const N3 = { command_prefix: "foo;", max_client_bytes: 254 } as const;
 const TMP = tmpDir("bootadb-");
@@ -31,7 +32,7 @@ function channel(name: string, failAfter = Infinity) {
   };
   let writes = 0;
   return {
-    ran, file: join(dir, "boot-adb.sh"), tmp: join(dir, "boot-adb.sh.tg"),
+    ran, dir, file: join(dir, "tg-adb.sh"), tmp: join(dir, "tg-adb.sh.tmp"),
     query: async (cmd: string) => sh(cmd),
     run: async (cmd: string) => { if (writes++ >= failAfter) throw new Error("link died"); sh(cmd); },
   };
@@ -57,12 +58,22 @@ test("the script switches USB through a none phase and arms the root seclabel", 
   assert.ok(BOOT_ADB_SCRIPT.includes("setprop service.adb.root 1"));
 });
 
-test("an existing script is never touched", async () => {
+test("a script that is already there is not written again", async () => {
   const c = channel("existing");
-  writeFileSync(c.file, "#!/system/bin/sh\n# hand-made\n");
+  writeFileSync(c.file, SCRIPT);
   assert.deepEqual(await provisionBootAdb(c.run, c.query), { provisioned: false });
-  assert.equal(readFileSync(c.file, "utf8"), "#!/system/bin/sh\n# hand-made\n");
   assert.equal(c.ran.length, 1);
+});
+
+test("another tool's boot-adb.sh is neither run nor touched", async () => {
+  const c = channel("other-tool");
+  const theirs = join(c.dir, "boot-adb.sh"), text = "#!/system/bin/sh\nexit 0\n";
+  writeFileSync(theirs, text);
+  assert.deepEqual(await provisionBootAdb(c.run, c.query), { provisioned: true });
+  assert.equal(readFileSync(c.file, "utf8"), SCRIPT);
+  assert.equal(readFileSync(theirs, "utf8"), text);
+  assert.ok(!c.ran.some((cmd) => cmd.includes("boot-adb")), c.ran.join("\n"));
+  assert.equal(firmware.platforms.zv300.n3_adb.adb_command, `sh ${BOOT_ADB_FILE}`);
 });
 
 test("a missing script is written whole, each line once, though every command runs twice", async () => {

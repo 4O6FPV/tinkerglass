@@ -133,7 +133,7 @@ test("enableAdb dispatches N3 blackbox 19/31 frame when handshake reports zv300"
   assert.equal(r.firmware.version, "01.00.0900");
   assert.equal(r.cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
   const enablePkts = sent.filter((p) => p[9] !== 0x00);
-  assert.deepEqual(n3Commands(enablePkts), ["test -f /data/dji/boot-adb.sh", ADB_COMMAND], "the script is there: the probe, then the command once");
+  assert.deepEqual(n3Commands(enablePkts), ["test -f /data/dji/tg-adb.sh", ADB_COMMAND], "the script is there: the probe, then the command once");
   const seq = enablePkts[1][6] | (enablePkts[1][7] << 8);
   assert.equal(hex(enablePkts[1]), hex(blackboxCommandFrame(ADB_COMMAND, seq)));
 });
@@ -165,7 +165,7 @@ test("enableAdb honors the injectable isN3 override", async () => {
   assert.deepEqual(seen, [{ device: "unknown", firmware: "01.00.0900" }]);
   assert.equal(r.cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
   const enablePkts = sent.filter((p) => p[9] !== 0x00);
-  assert.deepEqual(n3Commands(enablePkts), ["test -f /data/dji/boot-adb.sh", ADB_COMMAND], "the script is there: the probe, then the command once");
+  assert.deepEqual(n3Commands(enablePkts), ["test -f /data/dji/tg-adb.sh", ADB_COMMAND], "the script is there: the probe, then the command once");
   const seq = enablePkts[1][6] | (enablePkts[1][7] << 8);
   assert.equal(hex(enablePkts[1]), hex(blackboxCommandFrame(ADB_COMMAND, seq)));
 });
@@ -183,14 +183,43 @@ test("enableAdb on the N3 reports a command that did not run, and closes the dev
     assert.ok(!r.logs.some((l) => l.startsWith("ADB enabled")), r.logs.join("\n"));
     assert.equal(n3Commands(r.sent).filter((c) => c === ADB_COMMAND).length, 1, "never resent");
   }));
-  const ran = enable(0x00);
-  assert.equal((await ran.result).cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
+});
+
+test("enableAdb on the N3: a script that reports success counts only once the goggles switch", async () => {
+  const session = () => {
+    const s = fakeUsbSession(N3_XML, () => 0x00);
+    const logs: string[] = [];
+    return { ...s, logs, opts: { log: (l: string) => { logs.push(l); }, pick: async () => s.dev, confirmFirmware: async () => true } };
+  };
+  const stuck = session();
+  await assert.rejects(enableAdb(stuck.usb, { ...stuck.opts, switchMs: 200 }), /stayed in their normal USB mode/);
+  assert.equal(stuck.state.closed, 1);
+  assert.ok(!stuck.logs.some((l) => l.startsWith("ADB enabled")), stuck.logs.join("\n"));
+  const ok = session();
+  const adb = { vendorId: device.usb.vid, configurations: [{ interfaces: [{ alternates: [{ interfaceClass: 0xff, interfaceSubclass: 0x42, interfaceProtocol: 1 }] }] }] };
+  Object.assign(ok.usb, { getDevices: async () => [ok.dev, adb] });
+  assert.equal((await enableAdb(ok.usb, ok.opts)).cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
 });
 
 test("enableAdb on the N3: no reply and no disconnect is not a switch", async () => {
   const { usb, dev, state } = fakeUsbSession(N3_XML, (cmd) => cmd.startsWith("test -f") ? 0x00 : null);
   await assert.rejects(enableAdb(usb, { log: () => {}, pick: async () => dev, confirmFirmware: async () => true, switchMs: 200 }), /did not switch to ADB/);
   assert.equal(state.closed, 1);
+});
+
+test("enableAdb on the N3: goggles gone from the list have switched, also without a disconnect event", async () => {
+  let ran = false;
+  const { usb, dev } = fakeUsbSession(N3_XML, (cmd) => { if (cmd === ADB_COMMAND) ran = true; return 0x00; });
+  Object.assign(usb, { getDevices: async () => ran ? [] : [dev] });
+  const opts = { log: () => {}, pick: async () => dev, confirmFirmware: async () => true, switchMs: 300 };
+  assert.equal((await enableAdb(usb, opts)).cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
+  // a list that fails, or never had them, says nothing
+  for (const getDevices of [async () => { if (ran) throw new Error("busy"); return [dev]; }, async () => []]) {
+    ran = false;
+    const s = fakeUsbSession(N3_XML, (cmd) => { if (cmd === ADB_COMMAND) ran = true; return 0x00; });
+    Object.assign(s.usb, { getDevices: async () => (await getDevices()).map(() => s.dev) });
+    await assert.rejects(enableAdb(s.usb, { ...opts, pick: async () => s.dev }), /stayed in their normal USB mode/);
+  }
 });
 
 test("enableAdb on the N3: a late switch counts, also when only the new device is seen", async () => {

@@ -129,7 +129,7 @@ test("dji_services blackbox service frames accept arbitrary short commands; ADB 
   assert.equal(frame[4], n3.sender);
   assert.equal(frame[5], n3.target);
   assert.throws(() => blackboxCommandPayload("cp a b", n3), /blackbox command not allowed/);
-  assert.doesNotThrow(() => blackboxCommandPayload("sh /data/dji/boot-adb.sh", n3));
+  assert.doesNotThrow(() => blackboxCommandPayload("sh /data/dji/tg-adb.sh", n3));
   assert.throws(() => blackboxServicePayload("x".repeat(251), n3), /exceeds 254 bytes/);
   assert.equal(serviceCommandFits("echo hi", n3), true);
   assert.equal(serviceCommandFits("x".repeat(251), n3), false);

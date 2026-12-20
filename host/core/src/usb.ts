@@ -129,10 +129,11 @@ async function sendUntilGone(usb: USB, d: USBDevice, pipe: Pipe, pkts: Uint8Arra
 async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: string) => void, switchMs = 15000): Promise<number> {
   const link = makeUsbBlackboxLink(d as unknown as Parameters<typeof makeUsbBlackboxLink>[0], pipe.epOut, pipe.epIn);
   const opts = { timeoutMs: 8000, retries: 8, busyDelayMs: 400 };
-  // a fresh unit has no boot-adb.sh: the allowed command would run nothing
+  // a fresh unit has no tg-adb.sh: the allowed command would run nothing
   await provisionBootAdb(makeBlackboxServiceRunner(n3, link, opts), (cmd) => blackboxStatusExchange(n3, link, cmd, opts), log);
 
   log(`enabling ADB (N3 blackbox 0x${n3.cmd_set.toString(16)}/0x${n3.cmd_id.toString(16)})…`);
+  const listed = await usb.getDevices().then((l) => l.includes(d), () => false);
   let gone = false;
   const onDisc = (e: USBConnectionEvent) => { if (e.device === d) gone = true; };
   usb.addEventListener("disconnect", onDisc);
@@ -145,15 +146,20 @@ async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: 
     } catch (e) {
       throw new Error(`could not send the N3 ADB command over USB: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (st === null) {
-      // The switch usually cuts the reply off. The event can trail the failed read, and goggles
-      // that just started switch seconds later (fw 0900: not within 2 s), so look for ADB too.
-      const switched = async () => gone || (await usb.getDevices().catch(() => [])).some((x) => x !== d && x.vendorId === contract.usb.vid && adbInterfacePresent(x));
+    if (st === null || st === 0x00 || st === 0xe8) {
+      // The switch usually cuts the reply off, and a status only says that the script ended. The
+      // event can trail the failed read, and goggles that just started switch seconds later
+      // (fw 0900: not within 2 s), so look for ADB too.
+      const switched = async () => {
+        const now = await usb.getDevices().catch(() => null);
+        // the `usb` package sends no event for a device that a list already missed
+        return gone || (now !== null && ((listed && !now.includes(d)) || now.some((x) => x !== d && x.vendorId === contract.usb.vid && adbInterfacePresent(x))));
+      };
       for (const end = Date.now() + switchMs; !gone && Date.now() < end;) { if (await switched()) gone = true; else await sleep(100); }
-      if (!gone) throw new Error("the goggles did not switch to ADB: no reply from the command and no USB disconnect; try again");
+      if (!gone) throw new Error(st === null
+        ? "the goggles did not switch to ADB: no reply from the command and no USB disconnect; try again"
+        : `the goggles ran the ADB script (status 0x${st.toString(16)}) but stayed in their normal USB mode; turn them off and on, then connect again`);
       log("the goggles left USB to switch to ADB");
-    } else if (st === 0x00 || st === 0xe8) {
-      log(`boot-adb.sh ran (status 0x${st.toString(16)}); the goggles switch USB within a few seconds`);
     } else if (st === 0xd7) {
       throw new Error("the dji_blackbox exporter was busy; wait a few seconds and try again");
     } else {
