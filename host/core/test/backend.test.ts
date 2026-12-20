@@ -41,7 +41,7 @@ test("hosts reach the layout-dependent operations through a backend only", () =>
     assert.deepEqual(imports(text, "tgd").filter((n) => n === "status" || n === "start"), [], `${path}: use statusOf`);
     // what is left of tgd in the hosts exists on the versioned layout only
     for (const [, command] of text.matchAll(/\btgd(?:Ok)?\([^"`]*?, ["`]([a-z-]+)/g))
-      assert.ok(["leave-ram", "power", "rollback", "usb"].includes(command), `${path}: tgd ${command} belongs in a backend`);
+      assert.ok(["leave-ram", "rollback", "usb"].includes(command), `${path}: tgd ${command} belongs in a backend`);
   }
 });
 
@@ -53,6 +53,36 @@ test("the firmware picks the backend; unknown firmware gets the versioned one", 
   assert.equal(backendOf(firmwareInfo(null, "zv300")), n3, "an unknown N3 firmware is still an N3");
   assert.deepEqual(g3.can, { ramInstall: true, usbMode: true });
   assert.deepEqual(n3.can, { ramInstall: false, usbMode: false });
+});
+
+test("reboot and switch-off go to each layout's tgd: the vendor one, or on the N3 its copy under /data", async () => {
+  const calls = (platform: "zv902" | "zv300", version: string) => {
+    const commands: string[] = [];
+    const dev: Device = {
+      label: `fake-${platform}`, firmware: firmwareInfo(version, platform), permissive: platform === "zv902",
+      async sh(cmd) { commands.push(cmd); return { out: '{"ok":true}\n', code: 0 }; },
+      async push() {}, async pull() { return new Uint8Array(); },
+    };
+    return { dev, commands };
+  };
+  const g3 = calls("zv902", "01.00.1600");
+  assert.deepEqual(await backendOf(g3.dev.firmware).power(g3.dev, "reboot"), { ok: true });
+  assert.match(g3.commands[0], /^\/vendor\/tinkerglass\/current\/bin\/tgd power reboot /);
+  const n3 = calls("zv300", "01.00.0900");
+  assert.deepEqual(await backendOf(n3.dev.firmware).power(n3.dev, "off"), { ok: true });
+  assert.doesNotMatch(n3.commands[0], /^\/vendor\/tinkerglass\//, "the N3 has no versioned tgd");
+  assert.match(n3.commands[0], /cmp -s \/vendor\/tg_tgd \/data\/tinkerglass\/current\/tgd .*; TG_CURRENT_DIR=\/data\/tinkerglass\/current \/data\/tinkerglass\/current\/tgd power off /);
+});
+
+test("a missing tgd on the N3 comes back as the error it is", async () => {
+  const dev: Device = {
+    label: "fake-n3", firmware: firmwareInfo("01.00.0900", "zv300"), permissive: false,
+    async sh() { return { out: "cmp: /vendor/tg_tgd: No such file or directory\n", code: 1 }; },
+    async push() {}, async pull() { return new Uint8Array(); },
+  };
+  const r = await backendOf(dev.firmware).power(dev, "reboot");
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /^tgd power: no answer \(.*No such file/);
 });
 
 test("the Goggles 3 backend never opens the service channel", async () => {

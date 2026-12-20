@@ -38,6 +38,8 @@ function goggles(name: string, ui: "healthy" | "silent" | "crash" | "init" | "no
   put(join(bin, "getprop"), `#!/bin/sh\ncat ${root}/firmware\n`);
   put(join(bin, "pidof"), `#!/bin/sh\n[ -e ${stock} ] || kill -0 $(cat ${state}/ui.pid 2>/dev/null) 2>/dev/null\n`);
   put(join(bin, "pkill"), `#!/bin/sh\nrm -f ${stock}\n`);
+  // tgd power-now: written down, refused while ${root}/refuse exists
+  put(join(bin, "tgd"), `#!/bin/sh\necho "$*" >> ${root}/power\n[ ! -e ${root}/refuse ] || exit 1\necho '{"ok":true}'\n`);
   put(join(bin, "setprop"), `#!/bin/sh\necho "$1 $2" >> ${root}/props\n[ "$2" = 1 ] && touch ${stock}\nexit 0\n`);
   put(join(bin, "ui"), `#!/bin/sh\necho run >> ${root}/starts\n` + {
     healthy: `echo "pid=$$ loaded=1 expected=1 frames=3 t=1" > ${data}/run/health\nexec sleep 30\n`,
@@ -50,14 +52,14 @@ function goggles(name: string, ui: "healthy" | "silent" | "crash" | "init" | "no
   put(script, SCRIPT.replace(/^ATTEMPTS_MAX=.*$/m, "ATTEMPTS_MAX=2").replace(/^HEALTH_S=.*$/m, `HEALTH_S=${HEALTH_S}`)
     .replaceAll("HEALTH_S + 10", "HEALTH_S + 1").replace("t % 60", "t % 1").replace(/\bsleep 3\b/g, "sleep 0.1").replace(/\bsleep 0\.5\b/g, "sleep 0.05")
     .replaceAll("/data/local/tmp/tg", state).replaceAll("/data/tinkerglass", data).replaceAll("/cache/upgrade_test", cache)
-    .replaceAll("/system/bin/dji_glasses", join(bin, "ui"))
+    .replaceAll("/system/bin/dji_glasses", join(bin, "ui")).replaceAll("/vendor/tg_tgd", join(bin, "tgd"))
     .replaceAll("/sys/devices/platform/soc/soc:bootmode/bootmode", join(root, "bootmode")));
   // an unrelated library in LD_PRELOAD would make every program of the stand-in UI complain
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   const file = (n: string) => existsSync(join(state, n)) ? readFileSync(join(state, n), "utf8").trim() : null;
   const read = (path: string) => existsSync(path) ? readFileSync(path, "utf8") : "";
   return {
-    state, stock, root, cache, tag, block, file, read,
+    state, stock, root, runDir: join(data, "run"), cache, tag, block, file, read,
     trigger: () => flatTriggerPresent(read(tag), read(block), FW.flat!),
     crash: () => existsSync(join(data, "state/last_crash")) ? readFileSync(join(data, "state/last_crash"), "utf8").trim() : null,
     setCrash: (text: string) => writeFileSync(join(data, "state/last_crash"), text),
@@ -313,4 +315,52 @@ test("DJI's saved command is never overwritten or removed; damaged or older ones
   cut.put(cut.block, "short");
   assert.equal(cut.run("arm").status, 0);
   assert.equal(cut.trigger(), true, "a damaged block is replaced");
+});
+
+/** whether someone holds the session lock, as tgc_session_running() asks */
+const lockHeld = (run: string) => spawnSync("flock", ["-n", join(run, "session.lock"), "true"]).status !== 0;
+const uiPid = (g: ReturnType<typeof goggles>) => Number(g.file("ui.pid"));
+
+test("the launcher is the session: it holds the session lock and gives a reboot from the mods to tgd", async () => {
+  const g = goggles("power-reboot", "healthy");
+  g.set("BOOT");
+  const ended = g.start();
+  await until("the session lock", () => g.starts() === 1 && lockHeld(g.runDir));
+  const ui = uiPid(g);
+  writeFileSync(join(g.runDir, "power.req"), "reboot\n");
+  await ended;
+  assert.equal(g.read(join(g.root, "power")).trim(), "power-now reboot");
+  assert.equal(existsSync(join(g.runDir, "power.req")), false, "the request is taken");
+  assert.match(g.file("last_boot")!, /Z ok, reboot after/, "a reboot is no failed start");
+  assert.equal(g.file("attempts"), "0");
+  assert.equal(existsSync(g.stock), false, "the UI is left to init's shutdown, no stock UI started");
+  assert.equal(lockHeld(g.runDir), false, "the lock goes with the launcher");
+  assert.equal(g.crash(), null);
+  process.kill(ui);
+});
+
+test("a refused switch-off stops the mods and brings the stock UI back", async () => {
+  const g = goggles("power-refused", "healthy");
+  writeFileSync(join(g.root, "refuse"), "");
+  const ended = g.start("start");
+  await until("the session lock", () => g.starts() === 1 && lockHeld(g.runDir));
+  writeFileSync(join(g.runDir, "power.req"), "off\n");
+  await ended;
+  assert.equal(g.read(join(g.root, "power")).trim(), "power-now off");
+  assert.ok(existsSync(g.stock), "the stock UI is back");
+  assert.equal(g.crash(), null, "a refused power request is no crash");
+});
+
+test("an invalid power request is dropped; stop.req stops like a host's stop", async () => {
+  const g = goggles("power-invalid", "healthy");
+  const ended = g.start("start");
+  await until("the session lock", () => g.starts() === 1 && lockHeld(g.runDir));
+  writeFileSync(join(g.runDir, "power.req"), "dance\n");
+  await until("the request dropped", () => !existsSync(join(g.runDir, "power.req")));
+  assert.equal(g.read(join(g.root, "power")), "", "tgd is not asked");
+  assert.match(g.read(join(g.state, "boot.log")), /ignoring invalid power request/);
+  writeFileSync(join(g.runDir, "stop.req"), "stop\n");
+  await ended;
+  assert.ok(existsSync(g.stock), "the stock UI is back");
+  assert.equal(existsSync(join(g.runDir, "stop.req")), false);
 });

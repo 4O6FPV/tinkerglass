@@ -469,10 +469,20 @@ static int cmd_power(const char *what) {
     return tgd_fail("cannot ask the session: %s", strerror(errno));
 }
 
+/* tgd power-now reboot|off: the session's own step, for a session that is not tgd's: the N3's
+ * launcher (device/runtime/n3boot/tg_boot.sh) reads power.req and runs this in its domain, where
+ * init takes sys.powerctl. Hosts and mods use `power`. */
+static int cmd_power_now(const char *what) {
+    if (!what || (strcmp(what, "reboot") && strcmp(what, "off"))) return tgd_fail("usage: tgd power-now reboot|off");
+    int off = !strcmp(what, "off");
+    if ((off ? tgd_power_off() : tgd_power_reboot()) == 0) return ok();
+    return tgd_fail("the goggles refused to %s", off ? "switch off" : "reboot");
+}
+
 static void usage(void) {
     fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|commit <stage> [--ram]|\n"
           "           finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
-          "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
+          "           power reboot|off|power-now reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
 }
 
@@ -539,6 +549,7 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "safe") && argc >= 3) return cmd_safe(!strcmp(argv[2], "on"));
     if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);
+    if (!strcmp(c, "power-now")) return cmd_power_now(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "config")) return cmd_config(argc, argv);
     if (!strcmp(c, "journal") && argc >= 3) {
         char msg[400] = "";

@@ -27,6 +27,7 @@ export interface HostOpts {
   service?: () => Promise<ServiceChannel>;
 }
 
+export type PowerAction = "reboot" | "off";
 export type BootOpts = { log: (s: string) => void } & HostOpts;
 export type UsbModeOpts = SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> };
 
@@ -51,6 +52,8 @@ export interface Backend {
   reload(dev: Device, o: SessionOpts & HostOpts): Promise<SessionResult>;
   /** `stopped: false` when nothing ran, where the backend can tell */
   stop(dev: Device, log: (s: string) => void): Promise<TgdResult>;
+  /** asks the running session to reboot or switch the goggles off: init refuses that to the ADB shell */
+  power(dev: Device, action: PowerAction): Promise<TgdResult>;
   enterUsbMode(dev: Device, o: UsbModeOpts): Promise<Device>;
   maybeEnterUsbMode(dev: Device, o: UsbModeOpts): Promise<Device>;
   setBootStart(dev: Device, on: boolean, o: BootOpts): Promise<Record<string, unknown>>;
@@ -71,6 +74,7 @@ const versionedBackend: Backend = {
   start: startSession,
   reload: reloadSession,
   stop: (dev) => tgd(dev, "stop"),
+  power: (dev, action) => tgd(dev, `power ${action}`),
   setBootStart: (dev, on) => setBootStart(dev, on),
   setBootMode: (dev, mode) => setBootMode(dev, mode),
   enterUsbMode, maybeEnterUsbMode, setSafeMode, getConfig, setConfig,

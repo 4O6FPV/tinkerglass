@@ -559,7 +559,8 @@ register("reboot", {
   summary: "reboot the goggles (the running session does it: init refuses that to the ADB shell)",
   usage: "tg reboot",
   run: async (a, out) => {
-    const r = await tgd(await connectDevice(serial(a)), "power reboot");
+    const dev = await connectDevice(serial(a));
+    const r = await backendOf(dev.firmware).power(dev, "reboot");
     out(r.ok ? "the goggles are rebooting" : `failed: ${r.error}`, r);
     return r.ok ? 0 : 1;
   },
@@ -569,7 +570,8 @@ register("shutdown", {
   summary: "switch the goggles off (the running session does it, as for a reboot; the power button turns them on)",
   usage: "tg shutdown",
   run: async (a, out) => {
-    const r = await tgd(await connectDevice(serial(a)), "power off");
+    const dev = await connectDevice(serial(a));
+    const r = await backendOf(dev.firmware).power(dev, "off");
     out(r.ok ? "the goggles are switching off" : `failed: ${r.error}`, r);
     return r.ok ? 0 : 1;
   },

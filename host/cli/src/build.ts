@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { BUILD_ID_SH, firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
+import { flatBinName } from "../../core/src/flat.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
@@ -227,7 +228,9 @@ export function n3BootScript(root: string): string {
     cache_tag: device.files.cache_tag,
     cache_block: device.files.cache_block,
     cache_tag_key: device.init.cache_tag_key,
+    tgd: flatBinName(device.files.tgd, cfg) ?? "",   // checked below
   };
+  if (!strings.tgd) throw new Error(`tg_boot.sh: ${device.files.tgd} has no flat /vendor name`);
   return readFileSync(join(root, "device/runtime/n3boot/tg_boot.sh"), "utf8").replace(/@(\w+)@/g, (_, name: string) => {
     if (name === "build_id") return BUILD_ID_SH;
     if (Object.hasOwn(strings, name)) return shellQuote(strings[name]);
