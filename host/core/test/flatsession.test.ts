@@ -192,6 +192,11 @@ test("makeUsbBlackboxLink sends the frame and returns reply bytes", async () => 
   assert.equal(parseDumlFrames(sent[0])[0].cmdSet, n3.cmd_set);
 });
 
+test("makeUsbBlackboxLink gives up on a write the goggles never take", async () => {
+  const link = makeUsbBlackboxLink({ transferOut: () => new Promise(() => {}), transferIn: async () => null }, 4, 5, 5);
+  await assert.rejects(link.exchange(new Uint8Array(12), 30), /do not take data over USB/);
+});
+
 test("makeUsbBlackboxLink keeps a slow reply (later than readMs) and does not lose it", async () => {
   const n3 = firmwareInfo("01.00.0900", "zv300").n3Adb!;
   let seqSeen = 0;
@@ -235,6 +240,7 @@ test("flat boot/session control functions use the flat backend", async () => {
   assert.equal(safe.ok, true);
   assert.equal(dev.files.has("/data/local/tmp/tg/DISABLED"), true);
   assert.deepEqual([opened, closed], [4, 4], "the service channel is opened for each start/arm/disarm");
+  await setFlatKillSwitch(dev, false);
   await assert.rejects(backend.start(dev, { log: () => {} }), /needs the goggles' dji_services channel/);
 });
 
@@ -255,5 +261,18 @@ test("enterUsbMode/maybeEnterUsbMode keep ADB on flat firmware and reloadSession
 
   const r = await backend.reload(dev, { log: () => {}, service, healthTimeoutMs: 500 });
   assert.equal(r.ok, true);
-  assert.ok(dev.commands.some((c) => c.startsWith("SVC ") && c.includes("tg_boot.sh")));
+  const launches = () => dev.commands.filter((c) => c.startsWith("SVC ") && c.includes("tg_boot.sh start")).length;
+  assert.equal(launches(), 1);
+  // settings are read at the UI's start: a healthy session is stopped and started again
+  for (const again of [backend.reload, backend.start]) {
+    dev.commands.length = 0;
+    assert.equal((await again(dev, { log: () => {}, service, healthTimeoutMs: 500 })).ok, true);
+    const stop = dev.commands.indexOf("touch '/data/local/tmp/tg/stop'"), start = dev.commands.findIndex((c) => c.includes("tg_boot.sh start"));
+    assert.ok(stop >= 0 && stop < start, dev.commands.join("\n"));
+    assert.equal(launches(), 1);
+  }
+  // with the kill switch on nothing would come back: the running mods are left alone
+  dev.files.set("/data/local/tmp/tg/DISABLED", "");
+  await assert.rejects(backend.reload(dev, { log: () => {}, service }), /the kill switch is on/);
+  assert.equal((await flatSessionStatus(dev)).running, true);
 });

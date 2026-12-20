@@ -55,10 +55,15 @@ async function bootStart(dev: Device, on: boolean, o: BootOpts) {
   return { ok: true, boot: on ? "armed" : "off" };
 }
 
+/** Also a reload: the launcher cannot restart the UI by itself, so a running session is stopped first. */
 const start: Backend["start"] = async (dev, o) => {
   requireInstallable(dev);
-  const st = await withService(o, "starting the mods", (run) =>
-    startFlatSession(dev, layout(dev).fw, run, { log: o.log, timeoutMs: o.healthTimeoutMs ?? SESSION_TIMEOUT_MS }));
+  await refuseKilled(dev);   // before the stop: the mods would not come back
+  const { fw } = layout(dev);
+  const st = await withService(o, "starting the mods", async (run) => {
+    await stopFlatSession(dev, { log: o.log });
+    return startFlatSession(dev, fw, run, { log: o.log, timeoutMs: o.healthTimeoutMs ?? SESSION_TIMEOUT_MS });
+  });
   return { ok: st.running, status: null };
 };
 

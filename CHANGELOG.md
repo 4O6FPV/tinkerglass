@@ -40,6 +40,9 @@ Newest first.
 - The Goggles N3 starts no mods at power-on after a firmware change until the next install, names the mod
   a crash points at (`tg status`, the app), and no longer writes the stock menu's output to flash without
   end. `tg logs --since=session` works there.
+- `tg reboot`, `tg shutdown` and the Settings app's reboot and switch-off work on the Goggles N3.
+- Restarting the mods and settings that need a restart take effect on the Goggles N3: a running session
+  is stopped and started again, where it was left as it was.
 - Background runs on the Goggles N3.
 - The Goggles N3's menu no longer crashes within seconds of some starts, which left the stock menu without mods:
   the workaround for a fault in DJI's flight tutorial now covers the N3 too.
