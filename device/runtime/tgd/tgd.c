@@ -20,6 +20,9 @@
  *   tgd journal <text>        add a line to the log (host actions)
  *   tgd usb [on|off|switch]   the tinkerglass USB mode
  *
+ * The flat layout's build (TG_FLAT, Goggles N3) has no commit, finalize, rollback, uninstall,
+ * leave-ram and usb: the hosts install there.
+ *
  * For people at a bare `adb shell` (recovery: `tgd stop`, `tgd safe on`, `tgd rollback`, `tgd
  * uninstall`) and for the control protocol's server, which runs the same commands: each prints one
  * line on stdout (`status`, `log` and `config` print their text), and the long ones (commit,
@@ -68,7 +71,7 @@ static void status_text(const tinkerglass_control_v1_TgdStatus *st) {
     printf("tree: %s\n", dash(st->tree));
     printf("ram: %s\n", yesno(st->ram));
     printf("boot_start_installed: %s\n", yesno(st->boot_start_installed));
-    printf("boot_trigger: %s\n", yesno(st->boot_trigger));
+    printf("boot_trigger: %s\n", st->has_boot_trigger ? yesno(st->boot_trigger) : "not readable");
     printf("armed: %s\n", yesno(st->armed));
     printf("disabled: %s\n", yesno(st->disabled));
     printf("attempts: %u of %u\n", (unsigned)st->attempts, (unsigned)st->attempts_max);
@@ -338,12 +341,15 @@ static int cmd_power(const char *what) {
 }
 
 static void usage(void) {
-    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|commit <stage> [--ram]|\n"
-          "           finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
+    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|safe on|off|\n"
+#ifndef TG_FLAT
+          "           commit <stage> [--ram]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|usb [on|off]|\n"
+#endif
           "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
 }
 
+#ifndef TG_FLAT
 /* Rollback and uninstall may need to remove the very binary running the command.
  * Leave it before changing the install, not by exempting our own PID from pruning. The copy goes to
  * the temp folder. */
@@ -371,6 +377,7 @@ static int leave_vendor_image(char **argv) {
     unlink(copy);
     return -1;
 }
+#endif
 
 int main(int argc, char **argv) {
     /* Same modes whoever starts us: the ADB shell has umask 000, init 077. */
@@ -389,6 +396,7 @@ int main(int argc, char **argv) {
         if (argc >= 4 && !strcmp(argv[2], "-n")) n = atoi(argv[3]);
         return cmd_log(n > 0 ? n : 200);
     }
+#ifndef TG_FLAT
     /* the long ones say what they do while they do it (the server forwards it as progress) */
     static const char *const talk[] = { "commit", "settle", "finalize", "rollback", "revert", "uninstall", "leave-ram" };
     for (size_t i = 0; i < sizeof talk / sizeof talk[0]; i++) if (!strcmp(c, talk[i])) tgc_log_echo(1);
@@ -412,10 +420,11 @@ int main(int argc, char **argv) {
         return !strcmp(c, "revert") ? cmd_rollback(argv[2], argv[3], argv[4]) : cmd_rollback(NULL, NULL, NULL);
     }
     if (!strcmp(c, "leave-ram")) return cmd_leave_ram();
+    if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
+#endif
     if (!strcmp(c, "arm")) return cmd_arm(1);
     if (!strcmp(c, "disarm")) return cmd_arm(0);
     if (!strcmp(c, "safe") && argc >= 3) return cmd_safe(!strcmp(argv[2], "on"));
-    if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "config")) return cmd_config(argc, argv);
     if (!strcmp(c, "journal") && argc >= 3) {

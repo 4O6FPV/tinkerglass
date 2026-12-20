@@ -22,6 +22,9 @@
 char *tgc_path(char *out, size_t n, const char *abs);
 /* tgc_path of "<dir>/<name>" */
 char *tgc_join(char *out, size_t n, const char *dir, const char *name);
+/* The installed version's directory: TG_CURRENT_DIR when set (by tgd on the flat layout),
+ * else the contract's TG_PATH_CURRENT (/vendor/tinkerglass/current). Cached after first call. */
+const char *tgc_current_dir(void);
 /* From now on tgc_path maps the data tree (paths.data_root) to the one versions up to 0.3.0 kept
  * (paths.legacy_data_root), if that is the tree in use: it has a state folder, and data_root has
  * none (a commit moves it over) or 0.3.0 or older is installed (a downgrade or a rollback leaves

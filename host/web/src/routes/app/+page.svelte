@@ -1,6 +1,7 @@
 <script lang="ts">
   import { afterNavigate } from "$app/navigation";
   import { app } from "#web/app.svelte.ts";
+  import UsbClaimNote from "#web/components/UsbClaimNote.svelte";
   import Connect from "#web/components/Connect.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
@@ -49,6 +50,8 @@
     </ErrorNote>
   {/if}
   <!-- the marketplace page shows it beside its buttons -->
+  <!-- the N3 needs that interface for every install and start, not only to connect (Connect shows its own) -->
+  {#if app.claimError !== null && app.screen === "overview"}<UsbClaimNote scroll />{/if}
   {#if app.error && app.screen !== "working" && app.screen !== "marketplace"}
     <div class="note bad" role="alert">
       <Icon name="alert" />

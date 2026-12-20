@@ -1,6 +1,6 @@
 import { device } from "../contract.ts";
 import { boundedBody, type GitHubRelease } from "../github-mod.ts";
-import { supportsFirmware, validateManifest, type Manifest } from "./manifest.ts";
+import { supportsFirmware, supportsPlatform, validateManifest, type Manifest } from "./manifest.ts";
 import { verifyModReleaseIdentity } from "./identity.ts";
 import { parseAttestationBundle, type SigstoreBundle } from "./attestation.ts";
 import { assessTrust, isTrusted, NO_TRUST, untrustedError, UntrustedModError, type ModTrust } from "./trust.ts";
@@ -286,12 +286,24 @@ export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: 
       return { id, sha256: variant.sha256, yanked: variant.yanked, manifest: variant.manifest };
     });
   });
+  const manifestOf = (candidate: (typeof candidates)[number]) => {
+    const manifest = validateManifest(candidate.manifest, "mod proxy variant");
+    if (manifest.schema !== 3 || manifest.id !== candidate.id)
+      throw new Error("invalid mod proxy variant manifest");
+    return manifest;
+  };
+  // a release has an archive for each goggles model: take the connected goggles', also when their firmware is unknown
+  const forPlatform = (list: typeof candidates) => {
+    if (list.length < 2 || !options.compatibility) return list;
+    const { platform } = options.compatibility;
+    return list.filter((candidate) => supportsPlatform(manifestOf(candidate), platform));
+  };
   let eligible = candidates;
   if (!options.sha256 && options.modId) {
     // not an incompatible variant (which an update skips): a release without the ID changed it
     if (!candidates.some((candidate) => candidate.id === options.modId))
       throw new Error(`the release has no mod ${options.modId}; if its mod ID changed, select it explicitly`);
-    eligible = candidates.filter((candidate) => {
+    eligible = forPlatform(candidates.filter((candidate) => {
       if (candidate.id !== options.modId || candidate.yanked !== undefined) return false;
       if (!options.compatibility) return true;
       const manifest = hostManifest(candidate.manifest);
@@ -299,14 +311,19 @@ export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: 
       if (manifest.id !== candidate.id) throw new Error("invalid mod proxy variant manifest");
       const { platform, firmware, sdk } = options.compatibility;
       return satisfies(sdk, manifest.sdk) && (firmware === null || supportsFirmware(manifest, platform, firmware));
-    });
+    }));
     if (!eligible.length) throw new IncompatibleModError(`no compatible non-yanked variant for ${options.modId}`);
     if (eligible.length > 1 && (!options.compatibility || options.compatibility.firmware === null))
       throw new Error(`multiple variants for ${options.modId}; select a variant explicitly`);
   }
+  const single = () => {
+    const fitting = candidates.length > 1 && options.compatibility
+      ? forPlatform(candidates.filter((candidate) => candidate.yanked === undefined)) : candidates;
+    return fitting.length === 1 ? fitting : [];
+  };
   const selected = options.sha256
     ? candidates.filter((candidate) => candidate.sha256 === options.sha256 && (!options.modId || candidate.id === options.modId))
-    : options.modId ? eligible : candidates.length === 1 ? candidates : [];
+    : options.modId ? eligible : single();
   if (!selected.length) {
     if (!candidates.length) throw new Error("mod proxy release contains no mods");
     throw new Error(options.modId || options.sha256

@@ -56,6 +56,8 @@ export interface ImageUnit {
   src: string;            // relative to the mod directory
   ld: string;             // linker script
   max: number;            // bytes
+  cflags?: string[];      // extra compiler flags for this image
+  ldflags?: string[];     // extra linker flags for this image
 }
 
 export interface BuildProto {
@@ -273,10 +275,17 @@ export const isCore = (id: string) => id.startsWith("core.");
 export const modMaturity = (manifest: Manifest): ModMaturity =>
   manifest.schema === 3 ? manifest.maturity ?? "stable" : manifest.experimental ? "alpha" : "stable";
 /** "01.00.1600" → "1.0.1600": firmware versions carry leading zeros SemVer forbids. */
-const firmwareSemver = (version: string) => version.split(".").map((part) => String(Number(part))).join(".");
+function firmwareSemver(version: string): string {
+  // Number() also accepts empty components, exponents and hex. Never turn those
+  // into a compatibility match, even for a mod that declares a wildcard.
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return "";
+  return version.split(".").map((part) => part.replace(/^0+(?=\d)/, "")).join(".");
+}
+export const supportsPlatform = (manifest: Manifest, platform: string): boolean =>
+  manifest.schema === 3 ? Object.hasOwn(manifest.platforms, platform) : true;
 export const supportsFirmware = (manifest: Manifest, platform: string, version: string): boolean =>
   manifest.schema === 3
-    ? Object.hasOwn(manifest.platforms, platform) && satisfies(firmwareSemver(version), manifest.platforms[platform])
+    ? supportsPlatform(manifest, platform) && satisfies(firmwareSemver(version), manifest.platforms[platform])
     : !manifest.firmware || manifest.firmware.includes(version);
 export const isAlpha = (manifest: Manifest) => modMaturity(manifest) === "alpha";
 export const isExperimental = (manifest: Manifest) => ["alpha", "beta"].includes(modMaturity(manifest));

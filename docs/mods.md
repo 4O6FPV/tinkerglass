@@ -108,10 +108,12 @@ For a schema 3 mod in a separate checkout, build a release archive with:
 ./tg dev pack --dir=../tinkerglass-mod-my_mod
 ```
 
-The artifact is `out/tinkerglass-mod.zip`, one archive carrying the release metadata
-(`release.json`) and every file. A mod with `web.panel` must also supply
+It builds one archive for each goggles model in the manifest's `platforms`, as a build has one model's addresses
+and limits compiled in: `out/tinkerglass-mod.zip` for the Goggles 3, `out/tinkerglass-mod-zv300.zip` for the Goggles N3
+(`--platform=<id>`: only that one). Each carries the release metadata (`release.json`, whose `platforms` names that
+model only, so the app and `tg` offer and install it on no other) and every file. A mod with `web.panel` must also supply
 `--panel=<directory>` containing its prebuilt panel, with `index.html` as entry point.
-Publish it as the release's only mod asset and use the mod's version, optionally prefixed with
+Publish them all as assets of one release and use the mod's version, optionally prefixed with
 `v`, as the release tag. Add the `tinkerglass-mod` topic in the GitHub repository's About settings;
 the proxy and direct CLI downloads reject repositories without it before fetching releases.
 The topic is not publisher verification. Hashes detect corruption; they do not prove
@@ -390,6 +392,61 @@ hardware or with a real private repository.
 The preview shows mod authors' declared behavior, not a sandbox or verified permissions list;
 device-native mod code runs with device privileges.
 
+## Checking N3 compatibility
+
+Goggles N3 (`zv300`, firmware `01.00.0900`) keeps SELinux enforcing and uses the flat `/vendor`
+layout: preload libraries and executables live as flat `/vendor/tg_*` files, data lives under
+`/data/tinkerglass/current`, `/vendor` cannot gain directories, and RAM tries and the tinkerglass
+USB mode are unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
+range covering the firmware, and its code must respect those constraints.
+
+`./tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
+
+| Command | Does |
+|---|---|
+| `./tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
+| `./tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
+| `./tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
+| `./tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
+| `./tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
+| `./tg dev check --list-rules` | print the rule catalogue |
+
+It is also a library in [`host/core/src/mod/compat.ts`](../host/core/src/mod/compat.ts):
+`checkModDir(dir, opts)`, `checkRelease(zip, opts)`, `checkManifest(manifest, opts)`,
+`getCompatProfile("n3" | "g3")` and `COMPAT_RULES`. A rule is an entry in `COMPAT_RULES` with a
+stable `id`, a `severity`, optional `targets` and `check(ctx)`, returning issues with a file/line
+where available. `contract/device.json` and `contract/firmware.json` remain the source of the
+paths, platform IDs and install layout the profile is built from.
+
+Errors fail the check; warnings fail only with `--strict`:
+
+| Rule | Severity | What it checks |
+|---|---|---|
+| `manifest.legacy` | warning | schema 2 manifest instead of schema 3 `platforms`; a legacy `firmware` list omitting the target firmware |
+| `manifest.sdk` | error | the manifest's `sdk` range does not accept the bundle/app SDK |
+| `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3) |
+| `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
+| `source.hardcoded-path` | error on N3, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
+| `n3.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 keeps SELinux enforcing) |
+| `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
+| `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
+| `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
+| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3) |
+| `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
+| `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
+| `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
+| `artifact.elf-needed` | error | DT_NEEDED outside `libc.so`, `libdl.so`, `libm.so`, `liblog.so` |
+| `artifact.elf-textrel` | error | text relocations (Android's loader rejects them) |
+| `artifact.preload-symbols` | error | preload missing exported `tg_mod_id`, `tg_mod_init` or `tg_mod_sdk_*` |
+| `artifact.preload-id` | error | `TG_MOD` id inside the preload differs from `mod.json` |
+| `artifact.preload-sdk` | error | preload built with an SDK newer than or a different major than the app SDK |
+| `check.source-scan-skipped` | info | release mode has no sources to scan; use `--dir` for the source rules |
+
+`--release` checks a published archive; source rules are skipped there (and listed as that info
+issue). `checkModDir` reports malformed manifests as `manifest.invalid`, `checkRelease` reports
+malformed archives/`release.json` as `release.invalid`. Passing the static check is a checklist,
+not a substitute for trying the mod on an N3: declare `zv300` only after verifying it there.
+
 ## mod.json
 
 ```json
@@ -444,7 +501,9 @@ device-native mod code runs with device privileges.
   zeros (`01.00.1600` is `1.0.1600`). Installation is blocked unless the platform is listed
   and its range matches; an unknown firmware version also blocks installation. Offline
   previews warn that compatibility is unchecked.
-  For now, platform matching uses this build's target in `contract/device.json`, not device detection.
+  Platform matching uses the connected device's platform, detected from the DUML handshake `id=` or the
+  Android `ro.product.device`/`ro.product.name` properties; offline previews and hosts without a device fall
+  back to the build target (`TG_PLATFORM`, default `contract/device.json`'s `platform`).
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
   by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
@@ -500,7 +559,7 @@ device-native mod code runs with device privileges.
   `tg_stream_accept()`; a client opens it with `StreamOpen` on its connection (a panel with
   `stream.open({ pid })`, the pid `launch()` answered, so only that instance answers). Read what arrives without delay: a mod that stops reading loses the stream.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
-- The More menu shows only the core entries (tinkerglass, and entries a preload adds with the
+- The More menu (on the Goggles N3, which has none, the main menu) shows only the core entries (tinkerglass, and entries a preload adds with the
   menu service). The console's Mods list has one row per mod with a page, in name order; a row only opens the page (a mod's
   switch shows its state there, but is changed only on the page). The page starts with the mod's `menu` entries
   by `priority` (lower = higher up), then its status card if it has a `page` block (below), its settings and
@@ -514,7 +573,7 @@ device-native mod code runs with device privileges.
   `action` is a button that starts the program; `hidden` is not listed (for launch requests from
   `tg` or the app).
 - Menu entries start `mods/<id>/bin/<run>` with fork/exec (no shell), in their own session,
-  without `LD_PRELOAD`, with `TG_MOD_ID`, `TG_RUN_DIR`, `TG_DATA_DIR`, `TG_CONFIG_FILE` and
+  without `LD_PRELOAD`, with `TG_MOD_ID`, `TG_RUN_DIR`, `TG_DATA_DIR`, `TG_CURRENT_DIR`, `TG_CONFIG_FILE` and
   `TG_RUN_ROOT` set, and `TG_LAUNCHED_BY`: `menu` for a press on the goggles (a tap in the More
   menu, or a row on a mod's page in the console), `request` for any other launch request (`tg dev open`, the
   control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
@@ -547,7 +606,7 @@ version in `requires`.
 
 ## Home
 
-The tinkerglass console (core.settings) opens from More → tinkerglass or with the joystick pushed
+The tinkerglass console (core.settings) opens from More → tinkerglass (Goggles N3: tinkerglass in the main menu) or with the joystick pushed
 left on the home screen (with nothing of DJI's open; core.display's `console_key` setting turns
 that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
 and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches
@@ -614,8 +673,7 @@ UI; mods/pcdisplay writes one while its bridge serves a PC. The host tests in
 #include "tg.h"
 TG_MOD("my_mod");
 
-__attribute__((visibility("default")))      /* mods build with -fvisibility=hidden */
-int tg_mod_init(const tg_host *h) {           /* called once, in preload order */
+__attribute__((visibility("default"))) int tg_mod_init(const tg_host *h) {   /* called once, in preload order */
     char v[8] = "";
     h->cfg_get(NULL, "enabled", v, sizeof v);     /* the default when it is not set */
     int on = v[0] == '1';
@@ -629,9 +687,10 @@ int tg_mod_init(const tg_host *h) {           /* called once, in preload order *
 Rules:
 
 - Everything happens in `tg_mod_init`; no constructors (their order is undefined).
-- Everything the loader looks up by name (`tg_mod_init`, `tg_mod_changed`) is exported with default
-  visibility; `TG_MOD` does that for its own symbols. `./tg dev build` refuses a library without
-  `tg_mod_init` or `TG_MOD`'s symbols in its dynamic symbol table.
+- Export `tg_mod_init` (and `tg_mod_changed` if you define it) with
+  `__attribute__((visibility("default")))`: libraries compile with `-fvisibility=hidden`.
+  `TG_MOD` exports its own symbols. `./tg dev build` refuses a library without `tg_mod_init`
+  or `TG_MOD`'s symbols in its dynamic symbol table.
 - Hooks run on the UI's threads: no blocking I/O, no sleeping, no locks the UI might hold.
 - Interposed functions (`open`, `ioctl`, …) must also work in processes where `tg_mod_init` was
   never called: `dji_glasses`' children inherit `LD_PRELOAD`. Resolve the real function lazily.
@@ -699,6 +758,7 @@ New providers (screen grant, buttons) come through this repository as part of
 
 ```sh
 ./tg dev build --only=my_mod      # compile, ELF dependency check, size budget
-./tg dev push my_mod              # RAM install (ask before running on someone's goggles)
+./tg dev check my_mod             # static N3 compatibility check (manifest, source, built ELF with --release)
+./tg dev push my_mod              # RAM install on G3 (ask before running on someone's goggles; N3 has no RAM try)
 ./tg logs -f --mod=my_mod
 ```

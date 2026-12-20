@@ -244,6 +244,13 @@ test("automatic updates select compatible non-yanked variants", async () => {
       { ...options, installed: { tag: "v0.9.0", sha256: digest } }), /select a variant explicitly/);
     await assert.rejects(downloadProxiedMod("https://proxy.example", source, "v1.0.0",
       { ...options, compatibility: { ...options.compatibility, firmware: null } }), /select a variant explicitly/);
+    // one archive for each goggles model: the connected goggles' is taken, with the firmware unknown or no mod named too
+    variants = [{ ...compatible, sha256: "2".repeat(64), manifest: { ...meta.manifest, platforms: { zv300: "1.0.900" } } }, compatible];
+    for (const firmware of ["01.00.1600", null])
+      for (const modId of ["alpha", undefined])
+        assert.equal((await downloadProxiedMod("https://proxy.example", source, "v1.0.0",
+          { ...options, modId, compatibility: { ...options.compatibility, firmware } })).digest, digest);
+    await assert.rejects(downloadProxiedMod("https://proxy.example", source, "v1.0.0", { allowUntrusted: true }), /multiple mod variants/);
     variants = [{ ...compatible, sha256: newerDigest }, compatible];
     assert.equal((await downloadProxiedMod("https://proxy.example", source, "v1.0.0", options)).digest, digest);
     await assert.rejects(downloadProxiedMod("https://proxy.example", source, "v1.0.0",

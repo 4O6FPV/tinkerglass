@@ -384,7 +384,7 @@ if [ "$1" = shell ]; then
   fi
   case "$2" in
     "getprop ro.dji.build.version"*) printf '10.00.67.17\\n__tg_rc=0\\n'; exit 0 ;;
-    "getenforce"*) printf 'Permissive\\n__tg_rc=0\\n'; exit 0 ;;
+    "getprop ro.product."*) printf '\\n__tg_rc=0\\n'; exit 0 ;;
     *"sha256sum"*) printf '${sha256}  /bin\\n__tg_rc=0\\n'; exit 0 ;;
   esac
 fi

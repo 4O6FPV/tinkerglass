@@ -99,21 +99,25 @@ test("a build is <version>-dev-<commit> unless TG_VERSION_SUFFIX says otherwise"
   assert.equal(buildVersion(root), "0.3.0-pr-7-abcdef1");
 });
 
-test("builds of one tree at once (tg status in two terminals) each finish with a whole bundle", { skip: !findNdk() && "no Android NDK", timeout: 300_000 }, async () => {
+test("builds of one tree at once (tg status in two terminals), also for other goggles, each finish with a whole bundle", { skip: !findNdk() && "no Android NDK", timeout: 300_000 }, async () => {
   const out = mkdtempSync(join(tmpdir(), "tg-build-"));
   try {
     const root = join(import.meta.dirname, "../../..");
+    const headers = () => [join(root, "device/sdk/tg_contract.h"), join(root, "mods/background/gen/tg_background_contract.h")].map((f) => readFileSync(f, "utf8"));
+    const committed = headers();
     // --out=<dir> is the user's folder: its build/ is theirs, not an earlier version's
     mkdirSync(join(out, "build"));
     writeFileSync(join(out, "build", "keep"), "");
-    await build(root, { out, only: ["background"] });   // objects cached: the next ones take a second
+    const platforms = [undefined, "zv300"];
+    for (const platform of platforms) await build(root, { out, only: ["background"], platform });   // objects cached: the next ones take a second
     // staggered: a build that starts while another one links is what broke the shared folder
-    const runs = await Promise.all([0, 100, 200, 300, 400].map((ms) =>
-      new Promise((r) => setTimeout(r, ms)).then(() => build(root, { out, only: ["background"] }))));
+    const runs = await Promise.all([0, 100, 200, 300, 400].map((ms, i) =>
+      new Promise((r) => setTimeout(r, ms)).then(() => build(root, { out, only: ["background"], platform: platforms[i % 2] }))));
     for (const r of runs) {
       const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
       assert.ok(bundle.files.has(device.files.link), "the control server is in it");
     }
+    assert.deepEqual(headers(), committed, "the tree's generated headers stay those of the Goggles 3");
     assert.deepEqual(readdirSync(out).filter((f) => f.startsWith("build-")), [], "no staging folder left");
     assert.ok(existsSync(join(out, "build", "keep")), "--out's own build/ is kept");
   } finally {

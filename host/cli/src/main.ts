@@ -3,6 +3,7 @@
 // (web) and devtest.ts (tests). Those for developing tinkerglass itself are `tg dev <command>`
 // (registered as "dev <command>"); the old top-level names of the moved ones still work, unlisted.
 import { build, packMod } from "./build.ts";
+import "./compat.ts";
 import "./commands.ts";
 import "./mod-attest.ts";
 import "./devtest.ts";
@@ -50,12 +51,17 @@ export function parseArgs(argv: string[]): Args {
 
 register(`${DEV}build`, {
   summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip; --no-cache: compile everything without the object cache (release builds)",
-  usage: "tg dev build [--only=<id,...>|--core-only] [--experimental] [--no-cache] [--out=<dir>]",
+  usage: "tg dev build [--only=<id,...>|--core-only] [--experimental] [--no-cache] [--out=<dir>] [--platform=<id>]",
   run: async (a, out) => {
     const only = typeof a.flags.get("only") === "string" ? String(a.flags.get("only")).split(",") : undefined;
     const output = a.flags.get("out");
     if (output === true || output === "") throw new Error("--out needs a directory");
     if (typeof a.flags.get("core-only") === "string") throw new Error("--core-only takes no value");
+    const platform = a.flags.get("platform");
+    if (platform !== undefined) {
+      if (typeof platform !== "string" || !platform) throw new Error("--platform needs a platform ID, e.g. --platform=zv300");
+      process.env.TG_PLATFORM = platform;
+    }
     const r = await build(ROOT, { only, out: output, coreOnly: a.flags.has("core-only"), experimental: a.flags.has("experimental"), noCache: a.flags.has("no-cache"), log: a.json ? undefined : (s) => out(s) });
     for (const w of r.warnings) out(`warning: ${w}`);
     out(`${r.zip}: ${r.mods.length} module(s), ${r.files.length} files, ${(r.bytes / 1024).toFixed(0)} KB code`, { ok: true, ...r });
@@ -64,14 +70,16 @@ register(`${DEV}build`, {
 });
 
 register(`${DEV}pack`, {
-  summary: "build a standalone mod release from an external directory and optional prebuilt panel",
-  usage: "tg dev pack --dir=<mod checkout> [--panel=<built panel directory>]",
+  summary: "build a standalone mod release from an external directory and optional prebuilt panel: one archive for each goggles model in the mod's platforms, or for --platform only",
+  usage: "tg dev pack --dir=<mod checkout> [--panel=<built panel directory>] [--platform=<id>]",
   run: async (a, out) => {
     const dir = a.flags.get("dir"), panel = a.flags.get("panel");
     if (typeof dir !== "string" || panel === true) throw new Error("use --dir=<mod checkout> and optionally --panel=<built panel directory>");
-    const result = await packMod(ROOT, dir, panel, a.json ? undefined : (s) => out(s));
+    const platform = a.flags.get("platform") ?? (process.env.TG_PLATFORM || undefined);
+    if (platform === true || platform === "") throw new Error("--platform needs a platform ID, e.g. --platform=zv300");
+    const result = await packMod(ROOT, dir, panel, a.json ? undefined : (s) => out(s), platform);
     for (const warning of result.warnings) if (!a.json) out(`warning: ${warning}`);
-    out(result.zip, { ok: true, ...result });
+    out(result.zips.join("\n"), { ok: true, ...result });
     return 0;
   },
 });
