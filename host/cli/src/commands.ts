@@ -371,7 +371,8 @@ register("logs", {
       };
       const initialWindow = (await timeline(dev, lines)).map((x) => x.line);
       const initial = initialWindow.filter(keep);
-      for (const line of initialWindow) emitted.set(identity(line), (emitted.get(identity(line)) ?? 0) + 1);
+      const seedWindow = lines < 200 ? (await timeline(dev, 200)).map((x) => x.line) : initialWindow;
+      for (const line of seedWindow) emitted.set(identity(line), (emitted.get(identity(line)) ?? 0) + 1);
       out(initial.join("\n"), { ok: true, lines: initial });
       if (!a.flags.has("follow") && !a.flags.has("f") && !a.pos.includes("-f")) return 0;
       for (;;) {
