@@ -25,7 +25,8 @@
 // Frozen, in every protocol: the frame header of channel 0, the `hello` and `welcome` members (1)
 // of the envelopes and the Hello and Welcome messages. Everything else may change with a new
 // protocol (a new value of `Protocol`); a change of this file without one is refused by `./tg dev
-// proto --check-bump` (CI).
+// proto --check-bump` (CI). Only Hello and Welcome reserve the numbers of removed fields: nothing
+// else is ever read by a peer of another protocol, so a new protocol may use them again.
 // Copies of this file live in other programs (eyepiece-pc's contract/); change it here first.
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later OR MIT
@@ -50,7 +51,6 @@ message ClientMessage {
     Request request = 2;
     Subscribe subscribe = 3;
   }
-  reserved 4 to 15;
 }
 
 message ServerMessage {
@@ -59,7 +59,6 @@ message ServerMessage {
     Response response = 2;
     Event event = 3;
   }
-  reserved 4 to 15;
 }
 
 enum Role {
@@ -121,7 +120,6 @@ message Request {
     StreamClose stream_close = 38;
     Discard discard = 39;
   }
-  reserved 25 to 31;
 }
 
 // Drop a stage this host created and no longer wants (an upload that failed before Commit).
@@ -171,7 +169,6 @@ message Response {
     ShellOpened shell_opened = 19;
     StreamOpened stream_opened = 20;
   }
-  reserved 17;
 }
 
 // Start an app the way a tap in the goggles' menu does (core.menu's launch request: the same
