@@ -159,7 +159,7 @@ test("panel file reads validate paths and bounds and report device errors", asyn
   }
 });
 
-test("stream opened after panel teardown is immediately released", async () => {
+test("stream opened after panel teardown is immediately released", { timeout: 10_000 }, async () => {
   let resolveOpen!: (stream: PanelStream) => void;
   let opened!: () => void;
   const started = new Promise<void>((resolve) => { opened = resolve; });
@@ -187,7 +187,7 @@ test("stream opened after panel teardown is immediately released", async () => {
   } finally { await f.host.close(); f.port.close(); }
 });
 
-test("stream close waits for a pending open and releases its claim", async () => {
+test("stream close waits for a pending open and releases its claim", { timeout: 10_000 }, async () => {
   let resolveOpen!: (stream: PanelStream) => void;
   let opened!: () => void;
   const started = new Promise<void>((resolve) => { opened = resolve; });
@@ -214,7 +214,7 @@ test("stream close waits for a pending open and releases its claim", async () =>
   } finally { await f.host.close(); f.port.close(); }
 });
 
-test("panel close notification releases stream", async () => {
+test("panel close notification releases stream", { timeout: 10_000 }, async () => {
   let closed!: () => void;
   const released = new Promise<void>((resolve) => { closed = resolve; });
   const f = fixture(async () => ({
