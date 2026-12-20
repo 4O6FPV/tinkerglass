@@ -4,7 +4,7 @@
   import { dataPath } from "#core/goggles.ts";
   import { sha256Hex } from "#core/bundle.ts";
   import { device } from "#core/contract.ts";
-  import type { InstalledMod, InstalledMods } from "#core/mod/installed.ts";
+  import { installedPath, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
   import { app } from "#web/app.svelte.ts";
   import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
   import { panelDocument, panelHeight } from "#web/panel-frame.ts";
@@ -111,7 +111,7 @@
           const entry = installedPanelAsset(mod.id, mod.local?.meta.files ?? mod.release?.files ?? [], path);
           if (entry) {
             const goggles = current();
-            const fullPath = `${device.paths.vendor_root}/${snapshot.dir}/${entry.path}`;
+            const fullPath = installedPath(snapshot, entry.path);
             const bytes = await goggles.link.readWhole(fullPath, entry.size + 1);
             if (!bytes || bytes.length !== entry.size || await sha256Hex(bytes) !== entry.sha256)
               throw new Error("panel asset failed integrity check");

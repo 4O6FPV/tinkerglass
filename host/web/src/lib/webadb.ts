@@ -35,6 +35,12 @@ export async function grantedAdbDevice(expected?: USBDevice): Promise<AdbDaemonW
 export const HANDSHAKE_MS = 5000;
 
 class HandshakeTimeout extends Error {}
+/** Trying again by itself would not help: the user has to do something first. */
+class NeedsUser extends Error {}
+
+/** Goggles that just switched to ADB can drop the first connections (seen on the N3: a cancelled
+ *  transfer, a second CNXN answer on an open connection). */
+const CONNECT_TRIES = 5;
 
 const ADB_CLAIM_TRIES = 10;
 const ADB_CLAIM_MS = 150;
@@ -50,7 +56,7 @@ async function claim(d: AdbDaemonWebUsbDevice): Promise<AdbDaemonWebUsbConnectio
         continue;
       }
       if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
-        throw new Error("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
+        throw new NeedsUser("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
           "- DJI Assistant 2 (on a PC) or DJI Fly (on an Android phone)\n" +
           "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n" +
           "- Another tab or window with tinkerglass");
@@ -93,7 +99,7 @@ async function open(d: AdbDaemonWebUsbDevice): Promise<Adb> {
   } catch (e) {
     if (!(e instanceof HandshakeTimeout)) throw e;
     await d.raw.close().catch(() => {});
-    throw new Error("The goggles' ADB did not answer; unplug the goggles, plug them in again, then Connect");
+    throw new NeedsUser("The goggles' ADB did not answer; unplug the goggles, plug them in again, then Connect");
   }
 }
 
@@ -104,21 +110,35 @@ export class WebAdbDevice implements Device {
   usb: USBDevice;
   /** set by selinux.ts `connected`; unset again while a reconnect has not finished it */
   firmware?: FirmwareInfo;
+  private platformHint?: string;
 
-  private constructor(adb: Adb, serial: string, usb: USBDevice) {
+  private constructor(adb: Adb, serial: string, usb: USBDevice, platformHint?: string) {
     this.adb = adb;
     this.usb = usb;
     this.label = `USB ${serial}`;
+    this.platformHint = platformHint;
   }
 
   /** Connect to a granted device, or ask the user to pick one (needs a click). */
-  static async connect(pick: boolean, expected?: USBDevice): Promise<WebAdbDevice> {
+  static async connect(pick: boolean, expected?: USBDevice, platformHint?: string): Promise<WebAdbDevice> {
     let d = await grantedAdbDevice(expected);
     if (!d && pick && !expected) d = await manager().requestDevice({ filters });
     if (!d) throw new Error(expected ? "the connected goggles are not in ADB mode" : "no goggles in ADB mode");
-    const dev = new WebAdbDevice(await open(d), d.serial, d.raw);
-    try { await connected(dev); } catch (e) { await dev.close(); throw e; }
-    return dev;
+    let known = expected ?? d.raw;   // the same goggles in every try, also when others are granted
+    for (let left = CONNECT_TRIES - 1; ; left--) {
+      try {
+        if (!d) throw new Error("the goggles left USB while connecting");
+        const dev = new WebAdbDevice(await open(d), d.serial, d.raw, platformHint);
+        try { await connected(dev, platformHint); } catch (e) { await dev.close(); throw e; }
+        return dev;
+      } catch (e) {
+        if (!left || e instanceof NeedsUser) throw e;
+        await d?.raw.close().catch(() => {});
+        await sleep(1000);
+        d = await grantedAdbDevice(known);   // a new USBDevice after they re-enumerated
+        if (d) known = d.raw;
+      }
+    }
   }
 
   async sh(cmd: string): Promise<ShellResult> {
@@ -232,7 +252,7 @@ export class WebAdbDevice implements Device {
         } catch (e) { last = e; await sleep(1000); continue; /* still settling */ }
         // a half-set-up connection would pass later status reads and never be set up again:
         // close it and set up a new one (adbd may still be settling)
-        try { await connected(this); return; } catch (e) { last = e; await this.close(); }
+        try { await connected(this, this.platformHint); return; } catch (e) { last = e; await this.close(); }
       }
       await sleep(1000);
     }

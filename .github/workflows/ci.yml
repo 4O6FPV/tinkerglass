@@ -66,8 +66,8 @@ jobs:
       - name: Build device code, including experimental mods (compile check)
         run: ./tg dev build --experimental
       # attested on main, so without objects from the experimental build above
-      - name: Build the core-only bundle
-        run: ./tg dev build --core-only --no-cache
+      - name: Build the core-only bundles (Goggles 3, Goggles N3)
+        run: ./tg dev build --core-only --no-cache && ./tg dev build --core-only --no-cache --platform=zv300
       - name: Committed generated contract headers are current
         run: |
           git diff --exit-code device/sdk/tg_contract.h ':(glob)mods/*/gen/**'
@@ -77,9 +77,9 @@ jobs:
         run: |
           npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --fail-on-warnings
           ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json
-      # with the bundle above; without --bundle it would build again, with the cache
+      # with the bundles above; without --bundle it would build again, with the cache
       - name: Build the static site
-        run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)"
+        run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip | paste -sd, -)"
         env:
           VITE_TG_SOURCE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'preview' || 'official' }}
           VITE_TG_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}

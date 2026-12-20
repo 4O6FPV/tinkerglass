@@ -7,6 +7,8 @@
 // folder), commit (the stage's own tgd writes /vendor: the one dangerous write, `writing` in the
 // progress lines), start (the running session switches in place; its tgd hands over to the new one
 // when tgd changed), health, finish (settle, or revert to the previous version).
+//
+// This is the versioned layout (Goggles 3); hosts come here through backend.ts.
 import type { Bundle } from "./bundle.ts";
 import { failedStarts } from "./bootstart.ts";
 import type { FirmwareInfo } from "./contract.ts";
@@ -83,7 +85,7 @@ export interface InstallResult {
 const STOP_POLL_MS = 500;
 
 /** The link in use, replaced when it goes (`reconnect`). */
-class Conn {
+export class Conn {
   g: LinkGoggles;
   private readonly o: SessionOpts;
   constructor(g: LinkGoggles, o: SessionOpts) { this.g = g; this.o = o; }
@@ -254,7 +256,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   if (sel.bootStart && !ram && !opts.firmware.bootStart)
     log(`this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`);
   if (ram && sel.bootStart) log("a RAM install cannot start at boot; installing without boot start");
-  const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version);
+  const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version, opts.firmware.platform);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
   if (ram && !fitsRamInstall(plan))
@@ -454,10 +456,10 @@ export async function startSession(g: LinkGoggles, o: SessionOpts): Promise<Sess
 /** Apply changed settings: a running session reloads its UI (what the goggles' settings app
  * does: no stock UI in between, so no settle wait for it), anything else starts a session.
  * Waits for health like a start. */
-export async function reloadSession(g: LinkGoggles, o: SessionOpts): Promise<SessionResult> {
+export async function reloadSession(g: LinkGoggles, o: SessionOpts, starting = startSession): Promise<SessionResult> {
   const s = await g.status();
   const ui = sessionView(s).ui;
-  if (!s?.session.running || !ui) return startSession(g, o);
+  if (!s?.session.running || !ui) return starting(g, o);
   const { log } = o;
   log("reloading the mods…");
   await g.link.reload();

@@ -37,6 +37,14 @@
 
 #include "tgd.h"
 
+#ifdef TG_FLAT
+/* The flat layout (Goggles N3) has no USB mode of ours: init takes no such request under enforcing. */
+int usb_mode_enabled(void) { return 0; }
+int usb_mode_active(void) { return 0; }
+int usb_old_rc_loaded(void) { return 0; }
+void usb_mode_start(void) {}
+#else
+
 #define GADGET_UDC "/sys/kernel/config/usb_gadget/g1/UDC"
 #define PROP_MAX 92   /* PROP_VALUE_MAX */
 #define FFS_DIR "/dev/usb-ffs/"
@@ -259,3 +267,4 @@ int cmd_usb(const char *arg) {
            usb_old_rc_loaded() ? "; restart the goggles once: an older boot.rc is loaded" : "");
     return 0;
 }
+#endif

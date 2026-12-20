@@ -13,8 +13,9 @@ export interface TgdStatus {
   mods?: { id: string; version: string; kind: "core" | "mod" }[];
   other_versions: string[];
   boot_start_installed: boolean;
-  /** the /cache trigger is planted for the next boot */
-  boot_trigger: boolean;
+  /** the /cache trigger is planted for the next boot; null: not readable for the server (goggles
+   *  that stay enforcing) */
+  boot_trigger: boolean | null;
   armed: boolean;
   disabled: boolean;
   attempts: number;
@@ -54,7 +55,7 @@ export function fromLink(s: LinkTgdStatus): TgdStatus {
     ram: s.ram,
     other_versions: s.otherVersions,
     boot_start_installed: s.bootStartInstalled,
-    boot_trigger: s.bootTrigger,
+    boot_trigger: s.bootTrigger ?? null,
     armed: s.armed,
     disabled: s.disabled,
     attempts: s.attempts,

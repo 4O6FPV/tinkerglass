@@ -177,15 +177,23 @@ export class AdbDevice implements Device {
 }
 
 /** The one connected goggle (or the one named by --serial / $ANDROID_SERIAL), made permissive
- *  (selinux.ts; refused where that does not take). */
-export async function connectDevice(serial?: string): Promise<AdbDevice> {
+ *  by the host's server (adblink.ts; refused where that does not take). `platformHint`: what the DUML
+ *  handshake said, for goggles whose properties do not say. */
+export async function connectDevice(serial?: string, platformHint?: string): Promise<AdbDevice> {
   if (!adbAvailable()) throw new Error("adb not found: install Android platform-tools (or set $ADB)");
   const want = serial ?? process.env.ANDROID_SERIAL;
   const devs = (await adbDevices()).filter((d) => d.state === "device");
-  if (want && !devs.some((d) => d.serial === want)) throw new Error(`device ${want} not connected (adb devices)`);
+  // Two goggles can report the same (placeholder) serial: `usb:<bus>-<port>` names one of them, which
+  // `adb -s` takes and the list does not show.
+  const usbPath = want !== undefined && /^usb:[0-9]+-[0-9]+(\.[0-9]+)*$/.test(want);
+  if (want && !usbPath && !devs.some((d) => d.serial === want)) throw new Error(`device ${want} not connected (adb devices)`);
+  if (want && usbPath) {
+    const r = await adb(["-s", want, "get-state"]);
+    if (r.out.toString().trim() !== "device") throw new Error(`device ${want} not connected (adb devices)`);
+  }
   if (!want && !devs.length) throw new Error("no ADB device: connect the goggles and run ./tg adb to enable ADB");
   if (!want && devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
   const dev = new AdbDevice(want ?? devs[0].serial);
-  await connected(dev);
+  await connected(dev, platformHint);
   return dev;
 }

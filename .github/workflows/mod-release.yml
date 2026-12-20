@@ -80,12 +80,12 @@ jobs:
       - name: Attest mod provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: platform/out/tinkerglass-mod.zip
+          subject-path: platform/out/tinkerglass-mod*.zip
       - name: Publish release
         working-directory: platform
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/tinkerglass-mod.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/tinkerglass-mod*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
       - name: Announce release to the mod proxy
         if: inputs.mod-proxy != ''
         env:

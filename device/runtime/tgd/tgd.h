@@ -30,10 +30,13 @@ const char *tgd_session_mode(int mode);
 int tgd_load_current(idx_t *x, char *err, int errlen);
 /* Name of the directory `current` points to (no path), "" if there is none. -1 if unreadable. */
 int tgd_current_dir(char *out, int n);
+/* The installed version's directory as a real path; -1 when nothing is installed. */
+int tgd_version_path(char *out, size_t n);
 /* Build properties joined, for the "build changed since install" check. */
 void tgd_build_id(char *out, int n);
 /* 1 while the vendor root is the RAM install tmpfs (state.c). */
 int tgd_is_ram(void);
+/* The lock between an install and a session that picks its version: a descriptor, -1 on error. */
 int tgd_lock_vendor(int flags);
 int tgd_session_healthy(const char *dir);
 /* Ask a running session to stop and wait. 0 when stopped (or none ran). */

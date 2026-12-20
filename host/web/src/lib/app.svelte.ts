@@ -13,12 +13,13 @@
 // order — the link once, then ADB — and keeps whatever answers; Reconnect does the same.
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
-import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { device, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
+import { requireBundleFor, readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
+import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
 import { sleep } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
-import { canSwitch, enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
+import { backendOf, type HostOpts, type ServiceChannel } from "#core/backend.ts";
+import { canSwitch, enterUsbMode, maybeEnterUsbMode, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { StaysEnforcing } from "#core/selinux.ts";
 import { connectAdb, serverOf } from "#core/adblink.ts";
 import { LinkGoggles, dataPath } from "#core/goggles.ts";
@@ -34,12 +35,13 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
-import { enableAdb, UsbClaimError } from "#core/usb.ts";
+import { blackboxLinkOn, enableAdb, UsbClaimError } from "#core/usb.ts";
+import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog } from "./keptlog.ts";
 import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
-import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
+import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
 import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
@@ -198,10 +200,26 @@ class App {
     store("tg.dev", on);
   }
 
+  /** The connected goggles; the Goggles 3 while none are. */
+  private get platform(): string { return this.dev?.firmware?.platform ?? this.fw?.platform ?? targetPlatform(); }
+
+  /** How these goggles are installed and started. */
+  get backend() { return backendOf(this.fw); }
+
+  /** Opens the goggles' dji_services channel, for the backend that works through it. */
+  private serviceChannel = async (): Promise<ServiceChannel> => {
+    if (!this.fw?.blackbox) throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
+    const usb = this.dev?.usb ?? this.usb;
+    if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
+    const h = await blackboxLinkOn(usb, this.log);
+    return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
+  };
+
   /** Sessions run as at boot, exactly as from ./tg (same core code). */
-  private session(): SessionOpts {
+  private session(): SessionOpts & HostOpts {
     return {
       log: this.log,
+      service: this.serviceChannel,
       session: (p) => { if (this.progress) { this.progress.session = p; this.progress.sessionAt = Date.now(); } },
       running: (s) => { this.status = s; },
       // tgd's lines while it works; `writing`: the dangerous write (no power-off now)
@@ -238,7 +256,7 @@ class App {
     this.log(o?.ended ? "the session stopped, and the control link with it: using ADB" : "the control link did not come back: using ADB");
     // the caller closed the link it had (Conn.relink): a server cached for ADB is that one
     this.dropServer();
-    if (!this.dev) this.adopt(await WebAdbDevice.connect(false, this.usb ?? undefined));
+    if (!this.dev) this.adopt(await this.connectAdb());
     return this.overAdb(this.dev!);
   };
 
@@ -272,17 +290,26 @@ class App {
     }
   }
 
+  private bundlePlatform: string | null = null;
+
+  /** This site's build for the connected goggles (the Goggles 3's while none are connected). */
   async loadBundle(): Promise<Bundle> {
-    if (this.bundle) return this.bundle;
-    // the bundle is copied into static/ at build time (./tg web, CI), so it is not a typed asset
-    const r = await fetch((asset as (p: string) => string)(BUNDLE_PATH));
-    if (!r.ok) throw new Error("this site has no mod bundle (run ./tg web, or the release build)");
+    const platform = this.platform;
+    if (this.bundle && this.bundlePlatform === platform) return this.bundle;
+    this.bundle = null;
+    // the bundles are copied into static/ at build time (./tg web, CI), so they are not typed assets
+    const site = BUNDLES[platform];
+    const r = site && await fetch((asset as (p: string) => string)(site.path));
+    if (!r?.ok) throw new Error(`this site has no tinkerglass build for ${platformName(platform)} (run ./tg web --platform=${platform}, or use the release build)`);
     const zip = new Uint8Array(await r.arrayBuffer());
     // app and bundle are one pair: never install a bundle of another deploy with this code
-    if (BUNDLE_SHA256 && (await sha256Hex(zip)) !== BUNDLE_SHA256)
+    if (site.sha256 && (await sha256Hex(zip)) !== site.sha256)
       throw new Error("this page and the mod bundle on the server are from different versions of the site (it was just updated): reload the page");
-    this.bundle = await readBundle(zip, SOURCE);
-    return this.bundle;
+    const bundle = await readBundle(zip, SOURCE);
+    requireBundleFor(bundle, platform);
+    if (platform !== this.platform) return this.loadBundle();   // other goggles meanwhile
+    this.bundlePlatform = platform;
+    return this.bundle = bundle;
   }
 
   /** Run one operation: `busy` names it (an update waits for it, see UpdateNotice), errors
@@ -309,6 +336,11 @@ class App {
     }
   }
 
+  /** ADB to the goggles in use (any granted ones before that). */
+  private connectAdb(usb = this.usb): Promise<WebAdbDevice> {
+    return WebAdbDevice.connect(false, usb ?? undefined, this.fw?.platform);
+  }
+
   private setFw(fw: FirmwareInfo | null) {
     this.fw = fw;
     connection.fw = fw;
@@ -330,7 +362,7 @@ class App {
     try {
       if (!(await grantedAdbDevice().catch(() => undefined)) || this.disconnected) return;
       // a disconnect while this waits wins: nothing is adopted after it
-      const d = await WebAdbDevice.connect(false, this.usb ?? undefined);
+      const d = await this.connectAdb();
       if (this.disconnected) { await d.close().catch(() => {}); return; }
       this.adopt(d);
       const status = await this.adbStatus(d);
@@ -516,7 +548,7 @@ class App {
     if (!this.dev) {
       await this.closeLink();
       this.log("connecting ADB for this step…");
-      this.adopt(await WebAdbDevice.connect(false, this.usb ?? undefined));
+      this.adopt(await this.connectAdb());
     }
     try {
       return await fn(this.dev!);
@@ -574,7 +606,7 @@ class App {
     try {
       if (await this.tryLink()) return;
       let dev: WebAdbDevice | null = null;
-      if (await grantedAdbDevice()) dev = await WebAdbDevice.connect(false);
+      if (await grantedAdbDevice()) dev = await this.connectAdb(null);
       else {
         const r = await enableAdb(navigator.usb, {
           log: this.log,
@@ -586,15 +618,27 @@ class App {
         if (r.alreadyEnabled && await this.tryLink()) return;
         this.stage = "waiting";
         this.log("waiting for the goggles to come back in ADB mode…");
-        // they re-enumerate within a few seconds; look twice a second
-        for (let i = 0; i < 30 && !dev; i++) {
+        // they re-enumerate within a few seconds; look twice a second. The N3 runs the switch twice
+        // (its service channel does that to every command): wait until they stay for two seconds
+        const twice = !!this.fw?.blackbox;
+        let seen: USBDevice | undefined, same = 0;
+        for (let i = 0; i < (twice ? 60 : 30) && !dev; i++) {
           await sleep(500);
-          try { if (await grantedAdbDevice()) dev = await WebAdbDevice.connect(false); } catch { /* settling */ }
+          const d = (await grantedAdbDevice().catch(() => undefined))?.raw;
+          same = d && d === seen ? same + 1 : 0;
+          seen = d;
+          try { if (d && same >= (twice ? 4 : 0)) dev = await this.connectAdb(null); } catch { /* settling */ }
         }
         if (!dev) { this.needClick = true; this.screen = "start"; this.log("click Connect again to choose the goggles in ADB mode"); return; }
       }
       this.dev = dev;
-      await this.afterConnect();
+      try { await this.afterConnect(); } catch (e) {
+        if (this.disconnected) throw e;   // refused: a retry cannot change it
+        this.log(`connecting once more after: ${e instanceof Error ? e.message : String(e)}`);
+        await this.closeAdb();
+        this.dev = await this.connectAdb(dev.usb);
+        await this.afterConnect();
+      }
     } catch (e) {
       this.screen = "start";
       // the reason the link was not used comes first: ADB was only the fallback
@@ -607,7 +651,7 @@ class App {
   /** Second click after enabling (some systems need a fresh permission). */
   pickDevice = () => this.guard("Connecting", async () => {
     this.linkBusy = null;
-    this.dev = await WebAdbDevice.connect(true);
+    this.dev = await WebAdbDevice.connect(true, undefined, this.fw?.platform);
     this.needClick = false;
     this.screen = "connecting";
     try { await this.afterConnect(); } catch (e) { this.screen = "start"; throw e; }
@@ -631,7 +675,10 @@ class App {
     }
     connection.connected = true;
     this.startHealth();
-    if (!this.fw?.version && this.status?.build.current) this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current)));
+    if (!this.fw?.version && this.status?.build.current) {
+      const platform = this.fw?.platform ?? detectPlatform(this.status.build.current) ?? targetPlatform();
+      this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current, platform), platform));
+    }
     await this.loadBundle();
     this.screen = this.status?.installed ? "overview" : "install";
     return true;
@@ -654,8 +701,7 @@ class App {
     this.log(`connected (${dev.label})`);
     connection.connected = true;
     this.startHealth();
-    if (!this.fw?.version) this.setFw(dev.firmware ?? null);
-    // independent reads, at once (one ADB connection carries several shells)
+    this.noteFw(dev);
     const g = await this.overAdb(dev);
     this.status = await g.status();
     this.screen = this.status?.installed ? "overview" : "install";
@@ -800,7 +846,7 @@ class App {
       }
       if (!(await grantedAdbDevice().catch(() => undefined))) return;
       await this.closeAdb();
-      this.adopt(await WebAdbDevice.connect(false));
+      this.adopt(await this.connectAdb(null));
       connection.connected = true;
       this.status = await this.adbStatus(this.dev!);
       this.lost = false;
@@ -813,8 +859,17 @@ class App {
     }
   }
 
-  /** The Reconnect button after a lost connection (and after another program held the link). */
-  reconnect = () => this.guard("Reconnecting", async () => { this.linkBusy = null; await this.restore(); });
+  /** The Reconnect button after a lost connection (and after another program held the link). Goggles
+   *  that were switched off and on come back without ADB; only a click may switch it on again, so
+   *  then this is a new Connect. */
+  reconnect = () => this.guard("Reconnecting", async () => {
+    this.linkBusy = null;
+    while (this.restoring) await sleep(100);
+    await this.restore();
+    if (!this.lost || this.disconnected) return;
+    await this.disconnect();
+    await this.connect();
+  });
 
   /** Bytes an install of `mods` uploads (for the time estimate before the upload starts). */
   private uploadBytes(bundle: Bundle, mods: string[]): number {
@@ -836,7 +891,7 @@ class App {
   async ensureGoggles(): Promise<void> {
     if (this.g || this.link || this.busy || !this.usb || this.disconnected || this.lost) return;
     if (this.dev) { await this.overAdb(this.dev); return; }
-    const d = await WebAdbDevice.connect(false, this.usb);
+    const d = await this.connectAdb();
     if (this.g || this.link || this.dev) { await d.close().catch(() => {}); return; }
     this.adopt(d);
     await this.overAdb(d);
@@ -941,7 +996,7 @@ class App {
       if (!allowUntrusted && !localModIds.includes(mod.id)) throw new Error(`${mod.id}: installed locally; uncheck it to remove it, select a marketplace release to replace it, or enable untrusted mods in Developer settings`);
       return this.localRelease(snapshot, mod);
     };
-    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal);
+    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
@@ -1015,7 +1070,7 @@ class App {
       let g = g0;
       try {
         this.log(`installing over ${g.via === "usb" ? "the USB link" : "ADB"}`);
-        const res = await install(g, bundle, { mods, bootStart: (confirmed?.bootStart ?? !!this.status?.armed) && !opts.ram }, {
+        const res = await backendOf(fw).install(g, bundle, { mods, bootStart: (confirmed?.bootStart ?? !!this.status?.armed) && !opts.ram }, {
           ...s, firmware: fw, target: opts.ram ? "ram" : "vendor",
           reconnected: (n) => { g = n; },
           preflight: async () => {
@@ -1084,7 +1139,7 @@ class App {
   }
 
   restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting the mods",
-    () => this.changing(true, (g) => reloadSession(g, this.session()))));
+    () => this.changing(true, (g) => this.backend.reload(g, this.session()))));
 
   /** Over the USB link the link ends with the mods: the answer comes first, then the page
    *  falls back to ADB (linkGone) to show the stopped state. */
@@ -1136,6 +1191,12 @@ class App {
     if (this.adbG?.dev !== d) this.dropServer();
     this.dev = d;
     this.usb = d.usb;
+    this.noteFw(d);
+  }
+
+  /** The firmware of the goggles on ADB, also when the last connection was to other goggles. */
+  private noteFw(d: WebAdbDevice) {
+    if (!this.fw?.version || (d.firmware && d.firmware.platform !== this.fw.platform)) this.setFw(d.firmware ?? this.fw);
   }
 
   /** Enter the tinkerglass USB mode now (no power-on start needed; it lasts until the goggles
@@ -1171,7 +1232,7 @@ class App {
       if (this.error) throw new Error(this.error);
     }
     await this.changing(true, async (g) => {
-      this.log(await setBootMode(g, on ? "on" : "off"));
+      this.log(await this.backend.setBootMode(g, on ? "on" : "off", this.session()));
       this.status = await g.status();
     });
   });
@@ -1194,15 +1255,15 @@ class App {
     () => this.changing(false, async (g0) => {
       let g = g0;
       const o = { ...this.session(), reconnected: (n: LinkGoggles) => { g = n; } };
-      if (this.usbStock) g = await maybeEnterUsbMode(g, o);
-      return startSession(g, o);
+      if (this.usbStock && this.backend.usbMode) g = await maybeEnterUsbMode(g, o);
+      return this.backend.start(g, o);
     })));
 
   /** The kill switch: "never" stops a running session (over the USB link the link ends with
    *  it); off lifts it and starts the mods. */
   safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.changing(on, async (g) => {
-    this.log(await setBootMode(g, on ? "never" : this.status?.armed ? "on" : "off"));
-    if (!on) await this.watched("restart", "Starting the mods", () => startSession(g, this.session()));
+    this.log(await this.backend.setBootMode(g, on ? "never" : this.status?.armed ? "on" : "off", this.session()));
+    if (!on) await this.watched("restart", "Starting the mods", () => this.backend.start(g, this.session()));
     else {
       if (this.status?.session.running) this.ended = true;
       if (!g.link.lost) this.status = await g.status();
@@ -1210,7 +1271,7 @@ class App {
   }));
 
   remove = (purge: boolean) => this.guard("Uninstalling", () => this.changing(true, async (g) => {
-    this.status = (await uninstall(g, purge, this.session())).status;
+    this.status = (await this.backend.uninstall(g, purge, this.session())).status;
     this.screen = "install";
   }));
 
@@ -1237,7 +1298,7 @@ class App {
   /** Mods to preselect: what is installed, else the bundle's defaults. */
   selection(): string[] {
     const inst = (this.status?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id);
-    return inst.length ? inst : this.bundle ? defaultSelection(this.bundle) : [];
+    return inst.length ? inst : this.bundle ? defaultSelection(this.bundle, this.fw?.platform) : [];
   }
 
   /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and

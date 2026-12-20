@@ -16,9 +16,8 @@ static void progress(const ctx *c, const char *step, int writing) {
 
 /* The installed version's tgd (`current`); -1 when nothing is installed. */
 static int installed_tgd(char *out, size_t n) {
-    char cur[128], dir[TGC_PATH_MAX];
-    if (tgd_current_dir(cur, sizeof cur) < 0 || !cur[0]) return -1;
-    tgc_join(dir, sizeof dir, TG_PATH_VENDOR_ROOT, cur);   /* mapped (host builds: under $TG_ROOT) */
+    char dir[TGC_PATH_MAX];
+    if (tgd_version_path(dir, sizeof dir) < 0) return -1;
     snprintf(out, n, "%s/%s", dir, TG_FILE_TGD);
     return access(out, X_OK) == 0 ? 0 : -1;
 }

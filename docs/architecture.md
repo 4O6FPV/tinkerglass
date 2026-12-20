@@ -1,5 +1,7 @@
 # Architecture
 
+See [Platform compatibility](platforms.md) for model differences and firmware coverage.
+
 tinkerglass turns a rooted DJI Goggles 3 into a small, safe mod platform. It has four parts that
 share one contract ([`contract/`](../contract)):
 
@@ -95,6 +97,42 @@ is not user data). The session never uses it. The host still runs a copy of a le
 `/data/local/tmp/tinkerglass-tgd.<hex>` to uninstall it, and every uninstall removes
 `/data/local/tmp/tinkerglass-*` (such copies, and the `tinkerglass-dev` dir of earlier dev tools).
 
+### Two layouts, two backends
+
+The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, because no address of
+its `selinux_state` is known, and there that tree cannot be created: the root shell (`su`) may remount
+`/vendor` but not write in it, and `dji_services` may write files there but not create directories. So its
+libraries, programs, boot rc and boot starter are flat `/vendor/tg_*` files: `su` remounts and
+puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
+([vendorpush.ts](../host/core/src/vendorpush.ts)). The commands reach `dji_services` through DJI's
+`dji_blackbox` DUML handler ([blackbox.ts](../host/core/src/blackbox.ts); the contract's `blackbox`). The
+rest is in `/data/tinkerglass/current` with `flat.index` as its index.
+
+Both are reached through the control protocol (below): status, settings, files, logs, stop, reload,
+the kill switch and the reboot are the same requests on both. Install, uninstall, start and start at
+power-on differ, so the host has a backend for each layout: the versioned one is
+[install.ts](../host/core/src/install.ts), the flat one
+[flatbackend.ts](../host/core/src/flatbackend.ts). [backend.ts](../host/core/src/backend.ts) picks one
+from the firmware contract and says which parts the goggles have (a RAM try, the USB mode, a
+rollback): `tg` and the web app ask that and never look at the layout, so a change for one model
+stays out of the other's code.
+
+Sessions, boot start, the kill switch, status, log and settings are `tgd`'s on both. For the flat layout
+it is built with `TG_FLAT` (the contract header of a platform with `install_flat`):
+without `install.c` and `selinux.c`, and `index.c` reads `flat.index`. The N3 has no tinkerglass USB mode,
+so hosts use the server they push over ADB (`tinkerglass_link --socket`, a build for this layout). It
+serves with SELinux enforcing, as `su`: it may not execute the programs in `/vendor`, so it runs a copy of
+`tgd` below `/data/tinkerglass/current`, and it can't read whether the `/cache` trigger is planted
+(`boot_trigger` is absent from the status). A start and everything that writes `/cache` goes to
+`/vendor/tg_tgd` through `dji_services` ([flatsession.ts](../host/core/src/flatsession.ts)).
+
+There is one set of files on the N3, replaced in place ([flatinstall.ts](../host/core/src/flatinstall.ts)).
+`flat.index` is removed first and written last: without it `tgd` leaves the stock menu alone and
+nothing counts as installed, so an install cut short never runs a mix. The host reads the old version
+before it replaces it and writes it back when the new one does not start. Files of earlier versions and
+dropped mods go once the new version runs. An uninstall removes the `/cache` boot trigger first, then
+our flat `/vendor` files and `/data/tinkerglass/current`; DJI's files are left untouched.
+
 ## Processes and SELinux domains
 
 Nothing of ours runs inside DJI's daemons except the stock UI, `dji_glasses`, and only when `tgd`
@@ -147,7 +185,7 @@ Result:
 
 - **`core.menu`** (`device/core/menu`). Entries come from mod manifests (`menu` blocks): the
   host writes them to the version's `menu` file, `core.menu` reads it at start; only core
-  entries go into DJI's More menu, the mods' are in the tinkerglass console. App mods
+  entries go into DJI's More menu (the Goggles N3 has none: its main menu), the mods' are in the tinkerglass console. App mods
   therefore need no `.so` at all. A tap starts the mod's binary with `posix_spawn` and `setsid`,
   no shell string. Mods that need dynamic entries call the `menu` service. `Postreload` is
   resolved by name (`MxBindableAbstractMenu_Postreload`), not by vtable slot, and there is no
@@ -279,7 +317,7 @@ the mods running; a new UI drops the ones from before it unread.
 
 ### No panic combo
 
-A frozen but "healthy" UI is handled by power-cycling with BACK held (boot bypass) or by
+A frozen but "healthy" UI is handled by power-cycling and tapping BACK (boot bypass) or by
 power-cycling twice within 30 s of boot (attempt counter). A key combo during a session would
 need a process reading input next to the UI and conflicts with apps that grab the buttons, for no
 extra safety.
@@ -608,7 +646,7 @@ restarting). Reconnect does the same. One case skips the link: a session this pa
 its link server with it, so there is nothing to Hello at; the page goes straight to ADB, which
 reads the stopped state (and the Logs and More tabs keep working). An operation that runs (install, start, stop) reconnects
 itself in both the web app and `tg`: it tries the USB link three times, then falls back to ADB.
-Goggles that stay enforcing (the host's server could not switch SELinux, below) are refused at
+Goggles 3 that stay enforcing (the host's server could not switch SELinux, below) are refused at
 once with the reason, and nothing retries.
 
 **A held link.** The web app claims only the first link interface, so the claim itself shows a
@@ -692,7 +730,8 @@ warning until a status read shows `/vendor` read-only again.
 **SELinux in the server.** The host's own server switches SELinux to permissive when it starts
 with `--socket` and the goggles are enforcing (through `/dev/mem`, as `tgd boot` does; safety.md,
 I8). If it stays enforcing it prints `enforcing` and exits 3 before it listens, and the host
-refuses the goggles with the reason (`StaysEnforcing`).
+refuses the goggles with the reason (`StaysEnforcing`). The Goggles N3's server neither switches nor
+refuses ("Two layouts, two backends").
 
 ### Mods are all-or-nothing per install
 
@@ -723,7 +762,7 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 | Changes to DJI's own screens | only entries in DJI's menus (`core.menu`) and narrow hooks (`background`) | patching DJI's widget objects per mod breaks with every firmware and takes the stock UI down with it |
 
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
-settings app `core.settings` (More → tinkerglass, the only entry tinkerglass adds there, or LEFT
+settings app `core.settings` (More → tinkerglass, on the N3 tinkerglass in the main menu, the only entry tinkerglass adds there, or LEFT
 on the home screen: core.display's console key). It is a
 console with a rail of four categories: Home (read-only status: cards, a row per mod that
 declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Mods (one row per mod;
@@ -919,8 +958,10 @@ the video plane is not captured.
 ### Web app: offline, one version at a time
 
 The web app is a static site (SvelteKit, every page prerendered; `/app` runs in the browser
-only) with the mod bundle of the same build in it (`static/bundle/tinkerglass.zip`, copied in by
-`tg web` and CI). Rule: **the app and the bundle are one pair from one deploy**; a page never
+only) with the mod bundles of the same build in it, one for each goggles model
+(`static/bundle/tinkerglass.zip` for the Goggles 3, `tinkerglass-zv300.zip` for the N3; copied in by
+`tg web` and CI). The app loads the one for the connected goggles, and every plan refuses a bundle
+built for another model. Rule: **the app and the bundle are one pair from one deploy**; a page never
 installs a bundle of another deploy, and a new app never meets an old bundle.
 
 | Part | Where | Does |
@@ -1006,3 +1047,8 @@ the start goes through DJI's saved-command hook: `tgd` plants one fixed command 
 `/vendor/tinkerglass/boot.rc` (`ctl.loadrc`) and sets the property that starts `tgd boot` in the
 stock UI's domain. Every failure ends in the stock UI. Details, gates and the recovery ladder:
 [safety.md](safety.md). Without boot start, sessions start from the host (the ADB shell).
+
+The N3 uses the same saved-command files with `/vendor/tg_boot.rc`: its `tinkerglass_boot` service
+starts the stock `dji_glasses` binary with `/vendor/tg_bootstrap.so` preloaded in `dji_services`;
+the starter replaces the process with `/vendor/tg_tgd boot`. From there on it is the same code as on
+the Goggles 3, without the switch to permissive and the USB mode.

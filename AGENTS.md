@@ -24,7 +24,7 @@ Instructions for coding agents (Claude Code, Copilot, others). Human overview: [
 | [device/runtime/usbd](device/runtime/usbd) | `tg-usbd`: holds `ep0` of our USB interfaces (the two link interfaces, the placeholders) in the USB mode; init service, outlives sessions (docs/architecture.md, "USB mode") |
 | [device/core](device/core) | `core.display`, `core.menu`, `core.settings`, `core.hub` (the process that owns shared hardware: the head IMU; tests in `hub/test`) |
 | External mod repositories (any name, e.g. `tinkerglass-mod-<id>`) | one repository per mod; ID from `mod.json`: `mod.json`, C, assets, optional `web/Panel.svelte` |
-| [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, control link (USB, or ADB through `adblink.ts`) |
+| [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, control link (USB, or ADB through `adblink.ts`); `backend.ts` picks how the connected goggles are installed and started |
 | [host/cli](host/cli) | `./tg` |
 | [host/web](host/web) | SvelteKit static site |
 | [docs](docs) | architecture, safety, mods, dev |
@@ -87,8 +87,9 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 | Mods in `dji_glasses` | no constructors (init in `tg_mod_init`), no blocking on UI threads, children must not inherit `LD_PRELOAD` |
 | `dji_glasses`' children inherit `LD_PRELOAD` | exported hooks must resolve the real function lazily (see `core.display`) |
 | Stopping the UI may re-enumerate USB | host code goes through `retrying()` / `reconnect()` |
+| Goggles 3 and N3 are installed and run differently | never branch on the layout in a host: use the control protocol, and where the two differ add the operation or a part to `host/core/src/backend.ts` (`host/core/test/backend.test.ts` checks it) |
 | Device-side formats | line-based only (`index`, `menu`, `config/*.conf`); `tgd` parses no JSON |
-| SELinux enforcing after a stock boot (BACK bypass, boot start off) | the host's server (`tinkerglass_link --socket`) makes it permissive when it starts, until the next reboot. Where no known `selinux_state` address matches (a newer firmware), it exits with `enforcing` and `tg` and the app refuse with why (`StaysEnforcing`), once, without retrying |
+| SELinux enforcing after a stock boot (BACK bypass, boot start off) | on the Goggles 3 the host's server (`tinkerglass_link --socket`) makes it permissive when it starts, until the next reboot. Where no known `selinux_state` address matches (a newer firmware), it exits with `enforcing` and `tg` and the app refuse with why (`StaysEnforcing`), once, without retrying |
 | ADB shell umask is 000 | never create directories from host code; `tgd` owns the tree (`contract/device.json` `tree`) |
 | `adb reboot` doesn't reboot the goggles | power-cycle them |
 | Joystick axes are mirrored | pushing up sends `KEY_DOWN`; use the contract key names, never raw codes |
