@@ -376,7 +376,7 @@ is unavailable or incompatible, the preview fails rather than falling back to an
 Each legacy mod must be explicitly
 removed or replaced by a repository URL or ZIP. The preview reports source changes, validates the whole
 selection and never installs it. To install, run `mod apply` with the same arguments: it shows the
-plan and asks `install this plan? [y/N]`, then installs the releases it just downloaded. Without a
+plan and asks `apply this plan? [y/N]`, then installs the releases it just downloaded. Without a
 terminal (or with `--json`) it refuses unless given `--yes` (install without asking) or the full
 `--confirm=<digest>` printed by `mod plan` (install only if the plan is still exactly that one). Add
 `--temporary` to both commands to try the selection until restart; temporary installs do not arm boot
