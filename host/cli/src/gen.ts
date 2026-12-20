@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateModContractSchema, type ModContract, type ModContractValue } from "../../core/src/schema.ts";
 import { targetPlatform } from "../../core/src/contract.ts";
+import { FLAT_INDEX, flatBinName } from "../../core/src/flat.ts";
 import { parse, valid } from "semver";
 import device from "../../../contract/device.json" with { type: "json" };
 import firmware from "../../../contract/firmware.json" with { type: "json" };
@@ -15,7 +16,18 @@ export const HEADER_PATH = "device/sdk/tg_contract.h";
 const up = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "_");
 const str = (s: string | number) => JSON.stringify(s);
 
-export function genHeader(): string {
+interface PlatformContract {
+  selinux_state?: string[];
+  limits?: Record<string, number>;
+  install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; data_current: string };
+}
+
+/** The platform contract as C defines. A platform with the flat layout has its own paths and limits
+ *  (firmware.json) in place of device.json's, and TG_FLAT, which picks tgd's flat variant. */
+export function genHeader(platform: string = targetPlatform()): string {
+  const own = (firmware.platforms as Record<string, PlatformContract>)[platform], flat = own?.install_flat;
+  const devicePaths = flat ? { ...device.paths, current: flat.data_current, boot_rc: flat.boot_rc } : device.paths;
+  const files = flat ? { ...device.files, index: FLAT_INDEX } : device.files;
   const sdk = parse(device.sdk);
   if (!sdk || valid(device.sdk) !== device.sdk) throw new Error(`contract device.sdk must be a SemVer version: ${device.sdk}`);
   const L: string[] = [
@@ -24,7 +36,7 @@ export function genHeader(): string {
     "#define TG_CONTRACT_H",
     "",
     `#define TG_NAME ${str(device.name)}`,
-    `#define TG_PLATFORM ${str(targetPlatform())}`,
+    `#define TG_PLATFORM ${str(platform)}`,
     `#define TG_SDK_MAJOR ${sdk.major}`,
     `#define TG_SDK_MINOR ${sdk.minor}`,
     `#define TG_SDK_PATCH ${sdk.patch}`,
@@ -32,9 +44,9 @@ export function genHeader(): string {
     `#define TG_INDEX_FORMAT ${device.index_format}`,
     "",
   ];
-  for (const [k, v] of Object.entries(device.paths)) L.push(`#define TG_PATH_${up(k)} ${str(v)}`);
+  for (const [k, v] of Object.entries(devicePaths)) L.push(`#define TG_PATH_${up(k)} ${str(v)}`);
   L.push("");
-  for (const [k, v] of Object.entries(device.files)) if (!k.startsWith("$")) L.push(`#define TG_FILE_${up(k)} ${str(v)}`);
+  for (const [k, v] of Object.entries(files)) if (!k.startsWith("$")) L.push(`#define TG_FILE_${up(k)} ${str(v)}`);
   L.push("");
   for (const [k, v] of Object.entries(device.labels)) L.push(`#define TG_LABEL_${up(k)} ${str(v)}`);
   L.push("");
@@ -61,7 +73,7 @@ export function genHeader(): string {
     } else L.push(`#define TG_INIT_${up(k)} ${str(v)}`);
   }
   L.push("");
-  for (const [k, v] of Object.entries(device.limits)) {
+  for (const [k, v] of Object.entries({ ...device.limits, ...own?.limits })) {
     if (Array.isArray(v)) {
       L.push(`#define TG_LIMIT_${up(k)}_COUNT ${v.length}`);
       L.push(`#define TG_LIMIT_${up(k)} { ${v.join(", ")} }`);
@@ -82,7 +94,13 @@ export function genHeader(): string {
     else L.push(`#define TG_USB_${up(k)} ${typeof v === "number" ? v : str(v)}`);
   }
   L.push("");
-  L.push(...selinuxDefines(), "");
+  L.push(...selinuxDefines(platform), "");
+  if (flat) {
+    const tgd = flatBinName(device.files.tgd, flat);
+    if (!tgd) throw new Error(`contract firmware ${platform}: ${device.files.tgd} has no flat name`);
+    L.push("/* the flat layout (contract/firmware.json install_flat): programs and libraries are TG_FLAT_PREFIX<name> */", "#define TG_FLAT 1",
+      `#define TG_FLAT_PREFIX ${str(flat.vendor_prefix)}`, `#define TG_FLAT_LOADER ${str(flat.loader)}`, `#define TG_FLAT_TGD ${str(tgd)}`, "");
+  }
   L.push(`#define TG_SCREEN_W ${device.screen.w}`);
   L.push(`#define TG_SCREEN_H ${device.screen.h}`);
   L.push("");
@@ -115,12 +133,11 @@ export function genHeader(): string {
   return L.join("\n");
 }
 
-function selinuxDefines(): string[] {
-  const platform = (firmware.platforms as Record<string, { selinux_state?: string[] }>)[targetPlatform()];
-  const addrs = [...new Set(platform?.selinux_state ?? [])];
+function selinuxDefines(platform: string): string[] {
+  const addrs = [...new Set((firmware.platforms as Record<string, PlatformContract>)[platform]?.selinux_state ?? [])];
   const hex = (v: string) => { if (!/^0x[0-9a-f]+$/i.test(v)) throw new Error(`contract firmware: bad address ${v}`); return `${v}u`; };
   return [
-    `/* SELinux: physical addresses of the kernel's selinux_state on ${targetPlatform()} (tried on any firmware), the`,
+    `/* SELinux: physical addresses of the kernel's selinux_state on ${platform} (tried on any firmware), the`,
     " * enforce byte's offset and the words that identify the struct */",
     `#define TG_SELINUX_STATE_COUNT ${addrs.length}`,
     `#define TG_SELINUX_STATE { ${addrs.map(hex).join(", ")} }`,

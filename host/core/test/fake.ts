@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { fakeEnv } from "../../../device/runtime/tgd/test/hostbuild.ts";
 
@@ -24,6 +25,8 @@ export class FakeGoggles implements Device {
     "ro.dji.build.version": "10.00.67.17",
   };
   constructor(readonly root: string) {}
+
+  protected env(): NodeJS.ProcessEnv { return fakeEnv(this.root); }
 
   /** /vendor/x, /data/x, /system/x → <root>/vendor/x … (not /proc, /sys, /dev). */
   map(cmd: string): string {
@@ -56,7 +59,7 @@ export class FakeGoggles implements Device {
     // /vendor remounts (natartos removal) are simulated; tgd has its own (TG_HOST)
     if (/^mount -o remount,r[ow] \/vendor$/.test(cmd)) return { out: "", code: 0 };
     if (cmd === "grep ' /vendor ' /proc/mounts") return { out: "/dev/block/x /vendor ext4 ro,seclabel 0 0\n", code: 0 };
-    const r = spawnSync("sh", ["-c", this.map(cmd)], { env: fakeEnv(this.root), encoding: "utf8", timeout: 30000 });
+    const r = spawnSync("sh", ["-c", this.map(cmd)], { env: this.env(), encoding: "utf8", timeout: 30000 });
     return { out: (r.stdout ?? "") + (r.stderr ?? ""), code: r.status ?? -1 };
   }
 
@@ -70,4 +73,41 @@ export class FakeGoggles implements Device {
   async pull(path: string): Promise<Uint8Array> {
     return new Uint8Array(readFileSync(this.root + path));
   }
+}
+
+/** A Goggles N3: enforcing, the ADB shell may not run the programs in /vendor, and `service` is the
+ *  dji_services channel, which may, and runs every command twice. */
+export class FakeFlatGoggles extends FakeGoggles {
+  readonly firmware = firmwareInfo("01.00.0900", "zv300");
+  readonly permissive = false;
+  readonly served: string[] = [];
+  private rw = false;
+
+  constructor(root: string) {
+    super(root);
+    mkdirSync(`${root}/data/dji`, { recursive: true });
+    mkdirSync(`${root}/bin`, { recursive: true });
+    writeFileSync(`${root}/bin/getprop`, '#!/bin/sh\ncat "$TG_ROOT/props/$1"\n', { mode: 0o755 });
+    writeFileSync(`${root}/stock_age`, "60000\n");
+  }
+
+  protected override env() { return { ...super.env(), PATH: `${this.root}/bin:${process.env.PATH}` }; }
+
+  override async sh(cmd: string): Promise<ShellResult> {
+    const mount = /^mount(?: -o remount,(r[ow]) \/vendor)?$/.exec(cmd);
+    if (mount) {
+      if (mount[1]) this.rw = mount[1] === "rw";
+      return { out: `/dev/block/x /vendor ext4 ${this.rw ? "rw" : "ro"},seclabel 0 0\n`, code: 0 };
+    }
+    if (/(^|[;&|] *)\/vendor\//.test(cmd)) return { out: "sh: can't execute: Permission denied\n", code: 126 };
+    return super.sh(cmd);
+  }
+
+  readonly service = async () => ({
+    run: async (cmd: string) => {
+      this.served.push(cmd);
+      for (let i = 0; i < 2; i++) spawnSync("sh", ["-c", this.map(cmd)], { env: this.env(), stdio: "ignore", timeout: 30000 });
+    },
+    close: async () => {},
+  });
 }

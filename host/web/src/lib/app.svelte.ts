@@ -1057,7 +1057,7 @@ class App {
 
   safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.withAdb(async (dev) => {
     const backend = backendOf(dev.firmware);
-    await partOf(dev, "killSwitch", "pausing the mods").set(dev, on);
+    await partOf(dev, "killSwitch", "pausing the mods").set(dev, on, this.session());
     if (!on) await this.watched("restart", "Starting the mods", () => backend.start(dev, this.session()));
     else this.status = await new AdbGoggles(dev).status();
   }));

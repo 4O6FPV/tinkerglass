@@ -34,17 +34,17 @@
       "name": "DJI Goggles N3",
       "latest": "01.00.0900",
       "install": "vendor_flat",
-      "session": "vendor_hook",
-      "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current; session vendor_hook = boot-time /vendor launcher instead of tgd start. Boot start uses the same /cache/upgrade_test saved-command trigger as the Goggles 3 to load /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which runs /vendor/tg_boot.sh. No stock library is patched. See docs/architecture.md, 'Two layouts, two backends'.",
+      "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries, programs and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current. tgd is built for this layout (device/runtime/tgd/flat.c). Boot start uses the same /cache/upgrade_test saved command as the Goggles 3 to load /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which becomes `/vendor/tg_tgd boot`. No stock library is patched. See docs/architecture.md, 'Two layouts, two backends'.",
       "install_flat": {
         "vendor_prefix": "/vendor/tg_",
         "loader": "/vendor/tg_loader.so",
         "boot_so": "/vendor/tg_bootstrap.so",
-        "boot_script": "/vendor/tg_boot.sh",
         "boot_rc": "/vendor/tg_boot.rc",
         "stage_dir": "/data/dji",
         "data_current": "/data/tinkerglass/current"
       },
+      "$comment_limits": "Limits that differ from device.json here. stock_ui_wait_s: the boot trigger can run before init has started the stock UI (measured on 01.00.0900).",
+      "limits": { "ui_settle_s": 3, "stock_ui_wait_s": 60 },
       "$comment_selinux": "No physical selinux_state address is known for zv300 yet, so SELinux stays enforcing and requirePermissive refuses installs and starts.",
       "selinux_state": [],
       "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. ADB is enabled through the dji_blackbox command below instead.",
@@ -71,7 +71,7 @@
           "build": "10.00.59.41",
           "incremental": "29024",
           "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which runs /vendor/tg_boot.sh. The launcher starts the mods only while start at power-on is on, which it is not after an install."
+          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
         }
       }
     }

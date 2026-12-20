@@ -73,7 +73,7 @@ export function requirePermissive(dev: Device): void {
 }
 
 /** True when this firmware installs without permissive mode: a flat /vendor layout with the
- *  two-domain push and a boot launcher (Goggles N3, contract/firmware.json install: vendor_flat). */
+ *  two-domain push (Goggles N3, contract/firmware.json install: vendor_flat). */
 export const installsEnforcing = (fw: FirmwareInfo | null | undefined): boolean =>
   fw?.installLayout === "vendor_flat" && fw.flat !== null;
 

@@ -1,27 +1,21 @@
 // Boot start as people see it: what it does, when it turns itself off, and its state, in
 // one place for `tg boot`/`tg status` and the web app. The behaviour is tgd's (session.c, boot.c;
-// docs/safety.md) or, on the Goggles N3, the launcher's (flatboot/tg_boot.sh); the numbers come
-// from the contract.
+// docs/safety.md); the numbers come from the contract.
 import { device } from "./contract.ts";
 import type { TgdStatus } from "./tgd.ts";
 
 const count = (n: number) => ["no", "one", "two", "three", "four"][n] ?? String(n);
 
-/** Whose rules: tgd's, or the N3 launcher's, which has no BACK bypass; both use the /cache
- *  trigger files. */
-export type BootRules = "tgd" | "launcher";
-
 /** The rules, in plain words. `again` names how to switch it on again ("here", "./tg boot on"). */
-export function bootStartNote(again = "here", rules: BootRules = "tgd") {
-  const tgd = rules === "tgd";
+export function bootStartNote(again = "here") {
   return {
     what: "The mods start by themselves at every normal power-on, about 20 s in, after the stock menu.",
     oneBoot: {
       title: "Skipped for one boot only",
       items: [
-        ...(tgd ? ["you tap BACK repeatedly in the first ~25 s after power-on"] : []),
+        "you tap BACK repeatedly in the first ~25 s after power-on",
         "the goggles start in charging mode (switched off on USB)",
-        ...(tgd ? ["DJI is about to test a firmware update"] : []),
+        "DJI is about to test a firmware update",
       ],
     },
     untilOn: {
@@ -36,8 +30,8 @@ export function bootStartNote(again = "here", rules: BootRules = "tgd") {
 }
 
 /** The note as text lines (the CLI). */
-export function bootStartText(again: string, rules: BootRules = "tgd"): string {
-  const n = bootStartNote(again, rules);
+export function bootStartText(again: string): string {
+  const n = bootStartNote(again);
   return [n.what, `${n.oneBoot.title}: ${n.oneBoot.items.join("; ")}.`, `${n.untilOn.title}: ${n.untilOn.items.join("; ")}.`].join("\n");
 }
 
@@ -58,7 +52,7 @@ export function stateUnreadable(s: TgdStatus | null): string | null {
 /** The running session is a boot start without a verdict yet. It is in `attempts` already: a start is
  *  counted before it runs, so that a power cut counts too. */
 export const bootStartChecking = (s: TgdStatus | null): boolean =>
-  !!s && s.attempts > 0 && s.session.running && /\bchecking=1\b|\bmode=boot\b.*\bhealthy=0\b/.test(s.session.info ?? "");
+  !!s && s.attempts > 0 && s.session.running && /\bmode=boot\b.*\bhealthy=0\b/.test(s.session.info ?? "");
 
 /** Boot starts in a row that did fail. */
 export const failedStarts = (s: TgdStatus): number => s.attempts - (bootStartChecking(s) ? 1 : 0);

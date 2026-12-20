@@ -20,8 +20,8 @@ Newest first.
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
   in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
   `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
-  `/vendor/tg_bootstrap.so` preloaded, which runs `/vendor/tg_boot.sh`. DJI's libraries stay
-  untouched. Install, uninstall, status, session start/stop and the CLI and web runner paths use this
+  `/vendor/tg_bootstrap.so` preloaded, which becomes `tgd boot`: the same supervisor, boot gates and BACK
+  bypass as on the Goggles 3. DJI's libraries stay untouched. Install, uninstall, status, session start/stop and the CLI and web runner paths use this
   backend; the Goggles 3 path is unchanged.
 - Root ADB on Goggles N3 through the `dji_blackbox` DUML command. `tg` and the app write the
   `/data/dji/tg-adb.sh` it runs when there is none (whole or not at all) and report a command that did

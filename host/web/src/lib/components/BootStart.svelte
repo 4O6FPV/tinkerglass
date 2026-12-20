@@ -9,7 +9,7 @@
   import { device } from "#core/contract.ts";
   import Icon from "./Icon.svelte";
 
-  const note = $derived(bootStartNote("here", app.backend.bootRules ?? "launcher"));
+  const note = $derived(bootStartNote());
   const s = $derived(app.status);
   const bs = $derived(app.bootState);
   const pause = $derived(bootStartPause(s));

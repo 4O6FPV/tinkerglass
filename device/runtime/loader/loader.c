@@ -54,7 +54,7 @@ static const char *dir_name(const char *mod) {
 }
 
 /* Flat /vendor backend (Goggles N3): the install directory is under /data instead of the versioned
- * /vendor/tinkerglass/current; the N3 boot launcher passes it in TG_CURRENT_DIR (tgc_current_dir). */
+ * /vendor/tinkerglass/current; tgd passes it in TG_CURRENT_DIR there (tgc_current_dir). */
 static const char *current_dir(void) { return tgc_current_dir(); }
 
 static int host_path_for(const char *mod_id, int kind, const char *mod, char *out, int outlen) {

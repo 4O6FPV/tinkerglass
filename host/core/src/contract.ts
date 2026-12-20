@@ -18,7 +18,6 @@ export interface FlatInstallConfig {
   vendor_prefix: string;
   loader: string;
   boot_so: string;
-  boot_script: string;
   boot_rc: string;
   stage_dir: string;
   data_current: string;
@@ -28,7 +27,6 @@ interface PlatformFirmware {
   name?: string;
   latest: string | null;
   install?: string;
-  session?: string;
   install_flat?: FlatInstallConfig;
   selinux_state?: string[];
   adb_cmd_id: number | null;
@@ -97,10 +95,8 @@ export interface FirmwareInfo {
   blackbox: BlackboxConfig | null;
   selinuxState: string[];
   selinuxEnforceOffset: number;
-  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902); "vendor_flat" = enforcing N3 flat /vendor files + boot launcher */
+  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902); "vendor_flat" = flat /vendor files on enforcing goggles (zv300) */
   installLayout: "versioned" | "vendor_flat";
-  /** "tgd" = tgd start/stop (zv902); "vendor_hook" = boot-time /vendor launcher (zv300) */
-  sessionBackend: "tgd" | "vendor_hook";
   flat: FlatInstallConfig | null;
   /** whether init on this firmware reads our .rc (boot start possible) */
   bootStart: boolean;
@@ -121,7 +117,6 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
     installLayout: p?.install === "vendor_flat" ? "vendor_flat" : "versioned",
-    sessionBackend: p?.session === "vendor_hook" ? "vendor_hook" : "tgd",
     flat: p?.install_flat ?? null,
     bootStart: e?.boot_start === true,
     bootStartNote: e ? e.boot_start_note : "untested firmware",
@@ -133,10 +128,13 @@ export const devPath = (dir: keyof typeof device.paths, name?: string) =>
   name ? `${device.paths[dir]}/${name}` : device.paths[dir];
 
 /** The running firmware's identity as a shell word in double quotes, as tgd_build_id has it. An install
- *  keeps it in state/build; the N3's launcher starts nothing at power-on on another one. */
+ *  keeps it in state/build; tgd starts nothing at power-on on another one. */
 export const BUILD_ID_SH = device.init.build_properties.map((p) => `$(getprop ${p})`).join("|");
 
-export const TGD = `${device.paths.current}/${device.files.tgd}`;
+/** tgd as the ADB shell runs it: the installed one, or on the flat layout a copy under /data, as that
+ *  shell may not execute the programs in /vendor there (measured on zv300 01.00.0900). */
+export const tgdPath = (fw: FirmwareInfo | null | undefined): string =>
+  `${fw?.flat ? fw.flat.data_current : device.paths.current}/${device.files.tgd}`;
 
 /** The command for an interactive root shell (web terminal, `tg dev shell` without a command).
  * DJI's /system/etc/mkshrc, which every interactive mksh runs, loops on `check_secure_debug` on

@@ -28,6 +28,7 @@ int tgd_current_dir(char *out, int n);
 void tgd_build_id(char *out, int n);
 /* 1 while the vendor root is the RAM install tmpfs (install.c). */
 int tgd_is_ram(void);
+/* The lock between an install and a session that picks its version: a descriptor, -1 on error. */
 int tgd_lock_vendor(int flags);
 int tgd_session_healthy(const char *dir);
 /* Ask a running session to stop and wait. 0 when stopped (or none ran). */
@@ -83,11 +84,18 @@ int tgd_arm(int on, char *err, size_t n);
 int cmd_rollback(const char *from, const char *id, const char *to);
 int cmd_uninstall(int purge);
 int cmd_leave_ram(void);
+#ifdef TG_FLAT
+/* The flat layout (flat.c in place of install.c, usb.c and selinux.c): the hosts install, SELinux
+ * stays enforcing, and there is no USB mode of ours. */
+void flat_mod_of_path(const char *path, char *out, size_t n);
+static inline void usb_mode_start(void) {}
+#else
 /* usb.c: the tinkerglass USB mode */
 void usb_mode_start(void);   /* boot sessions: enter the mode if enabled; never blocks */
 int usb_mode_enabled(void);  /* the setting (on unless state/usb_mode says off) */
 int usb_mode_active(void);   /* the gadget is bound in the mode now */
 int usb_old_rc_loaded(void); /* init still runs a boot.rc from before this USB layout */
 int cmd_usb(const char *arg);  /* tgd usb [on|off] */
+#endif
 
 #endif

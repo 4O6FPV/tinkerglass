@@ -8,8 +8,7 @@ import { modSource, type ModSource } from "./source.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "./release.ts";
 import type { LocalModRelease } from "./compose.ts";
 import { status, type TgdStatus } from "../tgd.ts";
-import { flatIndexFiles } from "../flat.ts";
-import { parseFlatIndex } from "../flatsession.ts";
+import { FLAT_INDEX, flatIndexFiles, parseFlatIndex } from "../flat.ts";
 import { valid } from "semver";
 
 export interface InstalledMod {
@@ -64,7 +63,7 @@ export async function readInstalledModsFrom(
       !current.version || !Array.isArray(current.mods))
     throw new Error("invalid installed status");
   const root = flat ? current.dir : `${device.paths.vendor_root}/${current.dir}`;
-  const index = await bounded(`${root}/${flat ? "flat.index" : device.files.index}`, (device.limits.max_files + 256) * 1024);
+  const index = await bounded(`${root}/${flat ? FLAT_INDEX : device.files.index}`, (device.limits.max_files + 256) * 1024);
   const files = new Map<string, { hash: string; size: number; mode: string; label: string }>();
   const flatFiles = flat && flatIndexFiles(index, flat), flatPaths: Record<string, string> = {};
   const indexMods: { id: string; version: string; kind: string }[] = [];

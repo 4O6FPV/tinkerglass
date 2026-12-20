@@ -1,6 +1,6 @@
 // Client for the on-device tgd binary (all commands print one JSON object).
-import { TGD, device } from "./contract.ts";
-import { shq, type Device } from "./device.ts";
+import { device, tgdPath } from "./contract.ts";
+import { shq, type Device, type ShellResult } from "./device.ts";
 
 export interface TgdStatus {
   ok: true;
@@ -41,8 +41,12 @@ export interface TgdStatus {
 
 export type TgdResult = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
-export async function tgd(dev: Device, args: string, bin = TGD): Promise<TgdResult> {
-  const r = await dev.sh(`${bin} ${args} 2>&1`);
+export async function tgd(dev: Device, args: string, bin = tgdPath(dev.firmware)): Promise<TgdResult> {
+  return parseTgd(args, await dev.sh(`${bin} ${args} 2>&1`));
+}
+
+/** The answer in a tgd command's output. */
+export function parseTgd(args: string, r: ShellResult): TgdResult {
   const line = r.out.trim().split("\n").filter((l) => l.startsWith("{")).pop();
   // a config reply carries passwords: never repeated in an error, whole or cut short
   const raw = args.startsWith("config") ? "" : r.out.trim().slice(-200);
@@ -54,7 +58,7 @@ export async function tgd(dev: Device, args: string, bin = TGD): Promise<TgdResu
   }
 }
 
-export async function tgdOk(dev: Device, args: string, bin = TGD): Promise<Record<string, unknown>> {
+export async function tgdOk(dev: Device, args: string, bin = tgdPath(dev.firmware)): Promise<Record<string, unknown>> {
   const r = await tgd(dev, args, bin);
   if (!r.ok) throw new Error(r.error);
   return r;
@@ -63,7 +67,7 @@ export async function tgdOk(dev: Device, args: string, bin = TGD): Promise<Recor
 /** null when tinkerglass is not installed (no tgd on the goggles). */
 export async function status(dev: Device): Promise<TgdStatus | null> {
   // one round trip: whether tgd is there, and its status
-  const r = await dev.sh(`if [ -x ${shq(TGD)} ]; then ${TGD} status 2>&1; else echo ${NO_TGD}; fi`);
+  const bin = tgdPath(dev.firmware), r = await dev.sh(`if [ -x ${shq(bin)} ]; then ${bin} status 2>&1; else echo ${NO_TGD}; fi`);
   if (r.out.includes(NO_TGD)) return null;
   const line = r.out.trim().split("\n").filter((l) => l.startsWith("{")).pop();
   if (!line) throw new Error(`tgd status: no answer (${r.out.trim().slice(-200) || `exit ${r.code}`})`);
@@ -95,7 +99,7 @@ export async function journal(dev: Device, text: string): Promise<void> {
  * knows our service after the boot trigger made it parse the rc, and `setprop` reports success
  * either way, so `ctl.start` is no path here. */
 export async function start(dev: Device): Promise<void> {
-  await tgdOk(dev, "start --detach", `runcon ${device.init.session_domain} ${TGD}`);
+  await tgdOk(dev, "start --detach", `runcon ${device.init.session_domain} ${tgdPath(dev.firmware)}`);
 }
 
 /** Put the goggles into the tinkerglass USB mode now, without a power-on start (the mode a boot
@@ -104,7 +108,7 @@ export async function start(dev: Device): Promise<void> {
  * about three seconds later, which ends this ADB connection: the goggles come back as the same
  * USB device with the control interfaces, and stay in the mode until the next power-cycle. */
 export async function switchUsb(dev: Device): Promise<{ switching: boolean }> {
-  const r = await tgd(dev, "usb switch", `runcon ${device.init.session_domain} ${TGD}`);
+  const r = await tgd(dev, "usb switch", `runcon ${device.init.session_domain} ${tgdPath(dev.firmware)}`);
   if (!r.ok) throw new Error(r.error);
   return { switching: r.switching === true };
 }

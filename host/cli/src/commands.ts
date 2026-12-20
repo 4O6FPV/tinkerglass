@@ -542,7 +542,7 @@ register("uninstall", {
 });
 
 /** What boot start does by itself, for safety (the web app shows the same note, host/core). */
-const armedNote = (fw: FirmwareInfo) => `armed. ${bootStartText("with ./tg boot on", backendOf(fw).bootRules ?? "launcher")}\n./tg status shows the last boot.`;
+const ARMED_NOTE = `armed. ${bootStartText("with ./tg boot on")}\n./tg status shows the last boot.`;
 
 register("stop", {
   summary: "stop the mods; the stock UI comes back",
@@ -621,7 +621,7 @@ register("boot", {
     const r = mode === "never" || backend.killSwitch ? await partOf(dev, "killSwitch", "tg boot never").setBootMode(dev, mode, o)
       : await backend.setBootStart(dev, mode === "on", o);
     if (mode === "on") await usbIfWanted(dev, a, out);
-    out(mode === "on" ? armedNote(deviceFirmware(dev))
+    out(mode === "on" ? ARMED_NOTE
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
       : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
     return 0;

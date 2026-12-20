@@ -6,7 +6,8 @@ import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } f
 import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { backendOf } from "../src/backend.ts";
-import { bootTriggerPayload } from "../src/flatsession.ts";
+import { parseFlatIndex } from "../src/flat.ts";
+import { watchTiming } from "../src/session.ts";
 import { validateManifest, type Manifest } from "../src/mod/manifest.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -23,7 +24,7 @@ async function fixture(version = "0.1.0") {
   const meta: BundleMeta = {
     schema: 2, name: "tinkerglass", version, sdk: device.sdk,
     runtime: { files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
-      await entry("lib/bootstrap.so", "bootstrap", "lib"), await entry("boot.sh", "#!/system/bin/sh\n", "exec", "0755"),
+      await entry("lib/bootstrap.so", "bootstrap", "lib"),
       await entry("boot.rc", "service tinkerglass_boot\n", "file")] },
     mods: [
       { manifest: core("core.menu"), files: [await entry("core/menu.so", "menu", "lib")] },
@@ -41,19 +42,28 @@ async function fixture(version = "0.1.0") {
 }
 
 const SOCKET = "/data/tinkerglass/run/display/ui-sound.sock";   // the UI made it: the ADB shell may not remove it
-const STATE = "/data/local/tmp/tg", LOCK = `${STATE}/launch.lock`, CURRENT = "/data/tinkerglass/current", STOCK = "/vendor/lib64/libstock.so";
-const CACHE = "/cache/upgrade_test", TAG = `${CACHE}/upgrade_info`, BLOCK = `${CACHE}/UP_INFO_BLK_UP_TEST_SAVED_CMD`;
+const STATE = "/data/tinkerglass/state", CURRENT = "/data/tinkerglass/current", STOCK = "/vendor/lib64/libstock.so";
+const ANSWER = "/data/tinkerglass/run/host.out", TRIGGER = "/cache/trigger";
+watchTiming.pollMs = 1;
 
 /** An N3 as files. `cutAfter`: the cable is pulled after that many changes to the files; `starts`:
- *  whether the launcher brings the installed version up healthy. */
+ *  whether tgd brings the installed version up healthy. tgd is a stand-in here (the real one:
+ *  flat-tgd.test.ts). */
 function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
   const files = new Map<string, Entry>([[STOCK, { data: enc("stock-lib"), mode: "0644" }]]);
   const commands: string[] = [];
   let rw = false, changes = 0;
-  const state = { cutAfter: Infinity, firmware: "build-1" };
+  const state = { cutAfter: Infinity, running: false };
   const change = (fn: () => void) => { if (changes++ >= state.cutAfter) throw new Error("the cable was pulled"); fn(); };
   const text = (path: string) => { const e = files.get(path); return e ? new TextDecoder().decode(e.data) : null; };
   const put = (path: string, data: Uint8Array | string, mode = "0644") => { files.set(path, { data: typeof data === "string" ? enc(data) : new Uint8Array(data), mode }); };
+  const status = () => {
+    const index = parseFlatIndex(text(`${CURRENT}/flat.index`) ?? ""), has = (name: string) => files.has(`${STATE}/${name}`);
+    const info = state.running ? "mode=start tgd=41 ui=42 started=1 healthy=1 dir=current" : null;
+    return JSON.stringify({ ok: true, tgd: "test", installed: !!index, ...(index && { version: index.version, dir: CURRENT, mods: index.mods }), other_versions: [],
+      armed: has("armed"), disabled: has("disabled"), boot_trigger: files.has(TRIGGER), attempts: 0, attempts_max: 2, build: { current: "build-1", installed: text(`${STATE}/build`)?.trim() ?? null },
+      last_boot: null, last_crash: text(`${STATE}/last_crash`)?.trim() ?? null, session: { running: state.running, info, health: null }, stock_ui: state.running ? "stopped" : "running", vendor_ro: !rw, ram: false, tree: null });
+  };
   const quoted = (s: string) => [...s.matchAll(/'([^']+)'/g)].map((m) => m[1]);
   const dev: Device & { files: Map<string, Entry>; commands: string[] } = {
     label: "fake-n3", files, commands,
@@ -65,13 +75,18 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
       if (cmd === "mount -o remount,ro /vendor") { rw = false; return ok(); }
       if (cmd === "mount") return ok(`/dev/block/x /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`);
       if (cmd === "ls -a /vendor") return ok([...files.keys()].filter((f) => /^\/vendor\/[^/]+$/.test(f)).map((f) => f.slice(8)).concat(".", "..", "lib64", "tg").join("\n"));
-      let m = /^find '([^']+)' -type f$/.exec(cmd);
-      if (m) return ok([...files.keys()].filter((f) => f.startsWith(`${m![1]}/`)).join("\n"));
-      if ((m = /^test -e '([^']+)'$/.exec(cmd))) {
-        const there = files.has(m[1]);
-        if (m[1] === LOCK && !files.has(`${STATE}/ui.pid`)) files.delete(LOCK);   // the ending launcher is done at the next look
-        return ok("", there ? 0 : 1);
+      if (cmd.startsWith(`if [ -x '${CURRENT}/bin/tgd' ]`)) return ok(files.has(`${CURRENT}/bin/tgd`) ? status() : "TG_NO_TGD");
+      if (cmd.startsWith("echo TG_NOW=")) return ok(`TG_NOW=2\n${status()}`);
+      let m = new RegExp(`^${CURRENT}/bin/tgd (\\S+)(?: (on|off))?`).exec(cmd);
+      if (m) {
+        assert.ok(["stop", "safe", "journal"].includes(m[1]) && m[2] !== "off", `the ADB shell can't do ${cmd}`);
+        if (m[1] === "stop") state.running = false;
+        if (m[1] === "safe") put(`${STATE}/disabled`, "");
+        return ok('{"ok":true}');
       }
+      if (cmd === "test -d /data/local/tmp/tg") return ok("", 1);
+      m = /^find '([^']+)' -type f$/.exec(cmd);
+      if (m) return ok([...files.keys()].filter((f) => f.startsWith(`${m![1]}/`)).join("\n"));
       if ((m = /^test ! -e '([^']+)'$/.exec(cmd))) return ok("", files.has(m[1]) ? 1 : 0);
       if ((m = /^cat '([^']+)' 2>(?:\/dev\/null|&1)$/.exec(cmd))) {
         const t = text(m[1]);
@@ -83,11 +98,7 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
       if (/^rm -rf '/.test(cmd)) { change(() => { for (const f of [...files.keys()]) if (f.startsWith(`${quoted(cmd)[0]}/`)) files.delete(f); }); return ok(); }
       if (/^rm -f '/.test(cmd)) { change(() => { for (const f of quoted(cmd)) files.delete(f); }); return ok(); }
       if ((m = /^sync && mv -f '([^']+)' '([^']+)' && sync$/.exec(cmd))) { change(() => { files.set(m![2], files.get(m![1])!); files.delete(m![1]); }); return ok(); }
-      if ((m = /^umask 022; mkdir -p '[^']+' && touch '([^']+)' && sync$/.exec(cmd))) { change(() => put(m![1], "")); return ok(); }
       if ((m = /^umask 022; echo "\$\(getprop .*\)" > '([^']+)'$/.exec(cmd))) { change(() => put(m![1], "build-1\n")); return ok(); }
-      if (/^echo "\$\(getprop /.test(cmd)) return ok(`${state.firmware}\n`);
-      if ((m = /^touch '([^']+)'$/.exec(cmd))) { if (m[1] === `${STATE}/stop`) files.delete(`${STATE}/ui.pid`); return ok(); }
-      if (/^test -d \/proc\//.test(cmd)) return ok("", files.has(`${STATE}/ui.pid`) ? 0 : 1);
       return ok();
     },
     async push(path, data, mode = 0o644) { change(() => put(path, data, mode.toString(8).padStart(4, "0"))); },
@@ -99,38 +110,21 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
     },
   };
   const svc = async (cmd: string) => {
-    const arm = /\/vendor\/tg_boot\.sh (arm|disarm) <\/dev\/null/.exec(cmd);
-    if (arm) {
-      // the launcher's arm/disarm mode: result file plus the trigger pair
-      const payload = bootTriggerPayload(FW.flat!);
-      const block = text(BLOCK), tag = text(TAG);
-      const foreign = block !== null && block !== payload && block.includes(device.init.payload_marker) &&
-        !block.includes(FW.flat!.boot_rc) && !block.includes(device.init.boot_trigger_property);
-      if (foreign) {
-        if (arm[1] === "arm") put(`${STATE}/trigger.result`, "error: DJI has a saved command pending\n");
-        else put(`${STATE}/trigger.result`, "ok\n");
-        return;
-      }
-      put(`${STATE}/trigger.result`, "ok\n");
-      if (arm[1] === "arm") {
-        put(TAG, `upgrade_tag:${device.init.cache_tag_key}\nvalue:0x${payload.length.toString(16)}\n`);
-        put(BLOCK, payload);
-      } else { files.delete(TAG); files.delete(BLOCK); }
+    const tgd = /^\/vendor\/tg_tgd (start --detach|arm|disarm) </.exec(cmd);
+    if (tgd) {
+      if (!files.has("/vendor/tg_tgd")) return;
+      const version = parseFlatIndex(text(`${CURRENT}/flat.index`) ?? "")?.version;
+      put(ANSWER, '{"ok":true}');
+      if (tgd[1] === "arm") { put(`${STATE}/armed`, ""); put(TRIGGER, ""); }
+      else if (tgd[1] === "disarm") { files.delete(`${STATE}/armed`); files.delete(TRIGGER); }
+      else if (!version) put(ANSWER, '{"ok":false,"error":"index: cannot open index"}');
+      else if (opts.starts?.(version) === false) put(`${STATE}/last_crash`, "2026-12-18T20:00:00Z dji_glasses exited with 1; suspect=analog; sig=11\n");
+      else { state.running = true; put(SOCKET, ""); }
       return;
     }
     const rm = /^rm -f '([^']+)' && sync$/.exec(cmd);
     if (rm) { change(() => files.delete(rm[1])); return; }
     if (cmd === "rm -rf '/data/tinkerglass/run'") { change(() => { for (const f of [...files.keys()]) if (f.startsWith("/data/tinkerglass/run/")) files.delete(f); }); return; }
-    if (cmd.includes("/vendor/tg_boot.sh start </dev/null")) {
-      const version = /^version (.*)$/m.exec(text(`${CURRENT}/flat.index`) ?? "")?.[1];
-      if (files.has(LOCK) || !version) return;
-      if (opts.starts?.(version) === false) { put("/data/tinkerglass/state/last_crash", "2026-12-18T20:00:00Z dji_glasses exited with 1; suspect=analog; sig=11\n"); return; }
-      put(LOCK, "");
-      put(`${STATE}/ui.pid`, "42\n");
-      put(SOCKET, "");
-      put("/data/tinkerglass/run/health", "pid=42 loaded=3 expected=3 frames=9 t=2\n");
-      return;
-    }
     const m = /^cp '([^']+)' '([^']+)' && sync && mv '([^']+)' '([^']+)' && chmod (\d+) '([^']+)' && sync && rm -f '([^']+)'$/.exec(cmd);
     if (!m) throw new Error(`unexpected service command: ${cmd}`);
     const src = files.get(m[1]);
@@ -161,8 +155,8 @@ test("an install writes the programs and boot files to /vendor and the rest to /
   const g = goggles(), steps: string[] = [];
   const res = await install(g, "0.1.0", ["analog"], false, { step: (s: string) => steps.push(s) });
   assert.equal(res.ok, true, res.error);
-  assert.deepEqual(steps, ["check", "prepare", "upload", "commit", "start", "finish"]);
-  assert.deepEqual(vendor(g), [STOCK, "/vendor/tg_analog.so", "/vendor/tg_boot.rc", "/vendor/tg_boot.sh", "/vendor/tg_bootstrap.so",
+  assert.deepEqual(steps, ["check", "prepare", "upload", "commit", "start", "health", "finish"]);
+  assert.deepEqual(vendor(g), [STOCK, "/vendor/tg_analog.so", "/vendor/tg_boot.rc", "/vendor/tg_bootstrap.so",
     "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd"]);
   assert.equal(g.dev.files.get("/vendor/tg_loader.so")!.mode, "0644");
   assert.equal(g.dev.files.get("/vendor/tg_tgd")!.mode, "0755");
@@ -175,49 +169,17 @@ test("an install writes the programs and boot files to /vendor and the rest to /
   assert.deepEqual(g.channel, { opened: 1, closed: 1 });
 });
 
-test("start at power-on plants the /cache trigger, survives an update, and leaves DJI's library alone", async () => {
-  const g = goggles();
-  await install(g, "0.1.0", []);
-  await N3.setBootStart(g.dev, true, { log: () => {}, service: g.service });
-  assert.equal((await N3.status(g.dev))?.armed, true);
-  assert.equal((await N3.status(g.dev))?.boot_trigger, true);
-  assert.equal(new TextDecoder().decode(g.dev.files.get(BLOCK)!.data), bootTriggerPayload(FW.flat!));
-  assert.match(new TextDecoder().decode(g.dev.files.get(TAG)!.data), /^upgrade_tag:client_saved_cmd_size\nvalue:0x[0-9a-f]+\n$/);
-  assert.equal(new TextDecoder().decode(g.dev.files.get(STOCK)!.data), "stock-lib");
-  const res = await install(g, "0.2.0", [], true);
-  assert.deepEqual([res.ok, res.status?.version, res.status?.armed, res.status?.boot_trigger], [true, "0.2.0", true, true]);
-  await N3.setBootStart(g.dev, false, { log: () => {}, service: g.service });
-  const st = await N3.status(g.dev);
-  assert.deepEqual([st?.armed, st?.boot_trigger], [false, false], "off removes the trigger");
-  assert.ok(!g.dev.files.has(BLOCK));
-  assert.equal(new TextDecoder().decode(g.dev.files.get(STOCK)!.data), "stock-lib");
-});
-
-test("an install remembers its firmware; on another one start at power-on can't be turned on", async () => {
+test("start at power-on survives an update, and stays off when it was turned off", async () => {
   const g = goggles(), boot = { log: () => {}, service: g.service };
   await install(g, "0.1.0", []);
-  assert.deepEqual((await N3.status(g.dev))?.build, { current: "build-1", installed: "build-1" });
-  g.state.firmware = "build-2";
-  await assert.rejects(N3.setBootStart(g.dev, true, boot), /firmware changed since the install: install again/);
-  assert.equal((await N3.status(g.dev))?.armed, false);
-  await N3.setBootStart(g.dev, false, boot);
-  g.state.firmware = "build-1";
   await N3.setBootStart(g.dev, true, boot);
-  assert.equal((await N3.status(g.dev))?.armed, true);
-});
-
-test("a saved command of DJI's in /cache is never overwritten or removed", async () => {
-  const g = goggles();
-  await install(g, "0.1.0", []);
-  const tag = "upgrade_tag:client_saved_cmd_size\nvalue:0x1e\n", block = "upgrade_test -t loop --count 3\n";
-  g.put(TAG, tag); g.put(BLOCK, block);
-  await assert.rejects(N3.setBootStart(g.dev, true, { log: () => {}, service: g.service }), /saved command pending/);
-  assert.equal((await N3.status(g.dev))?.armed, false);
-  assert.equal(new TextDecoder().decode(g.dev.files.get(TAG)!.data), tag);
-  assert.equal(new TextDecoder().decode(g.dev.files.get(BLOCK)!.data), block);
-  await N3.uninstall(g.dev, false, { log: () => {}, service: g.service });
-  assert.equal(new TextDecoder().decode(g.dev.files.get(TAG)!.data), tag, "uninstall leaves DJI's command byte for byte");
-  assert.equal(new TextDecoder().decode(g.dev.files.get(BLOCK)!.data), block);
+  const armed = async () => { const s = await N3.status(g.dev); return [s?.version, s?.armed, s?.boot_trigger]; };
+  assert.deepEqual(await armed(), ["0.1.0", true, true]);
+  assert.equal((await install(g, "0.2.0", [], true)).ok, true);
+  assert.deepEqual(await armed(), ["0.2.0", true, true]);
+  await N3.setBootStart(g.dev, false, boot);
+  assert.equal((await install(g, "0.3.0", [], true, { bootStartWanted: () => false })).ok, true);
+  assert.deepEqual(await armed(), ["0.3.0", false, false]);
 });
 
 test("an update removes what dropped mods and cut-off pushes left, only ours, and skips unchanged files", async () => {
@@ -231,7 +193,7 @@ test("an update removes what dropped mods and cut-off pushes left, only ours, an
   const logs: string[] = [];
   const res = await install(g, "0.1.0", [], false, { log: (s: string) => logs.push(s) });
   assert.equal(res.ok, true);
-  assert.deepEqual(vendor(g), [STOCK, "/vendor/tg_boot.rc", "/vendor/tg_boot.sh", "/vendor/tg_bootstrap.so",
+  assert.deepEqual(vendor(g), [STOCK, "/vendor/tg_boot.rc", "/vendor/tg_bootstrap.so",
     "/vendor/tg_core_display.so", "/vendor/tg_core_menu.so", "/vendor/tg_loader.so", "/vendor/tg_tgd", "/vendor/tgx_not_ours"]);
   assert.ok(!g.dev.files.has(`${CURRENT}/mods/analog/old.jpg`));
   assert.ok(g.dev.files.has("/data/tinkerglass/config/analog.conf"), "settings stay");
@@ -272,7 +234,7 @@ test("a cable pulled at any point of an update never leaves a mix that counts as
     g.state.cutAfter = cut;
     await install(g, "0.2.0", []).catch(() => {});
     g.state.cutAfter = Infinity;                 // plugged in again, after a restart
-    g.dev.files.delete(`${STATE}/ui.pid`);
+    g.state.running = false;
     const status = await N3.status(g.dev);
     if (status) assert.ok(complete(g, status.version === "0.1.0" ? old : now), `cut at change ${cut - first}: ${status.version} counts as installed but is incomplete`);
     const again = await install(g, "0.2.0", []);
@@ -311,11 +273,11 @@ test("uninstall disarms the trigger first, removes all of ours, and keeps DJI's 
   assert.deepEqual(await N3.uninstall(g.dev, false, { log: () => {}, service }), { left: null });
   assert.deepEqual(vendor(g), [STOCK]);
   assert.equal(new TextDecoder().decode(g.dev.files.get(STOCK)!.data), "stock-lib");
-  assert.ok(order.findIndex((c) => c.includes("tg_boot.sh disarm")) < order.findIndex((c) => c.includes("rm -f '/vendor")));
-  assert.ok(!g.dev.files.has(BLOCK), "the next boot does not load the boot rc");
+  assert.ok(order.findIndex((c) => c.includes("tg_tgd disarm")) < order.findIndex((c) => c.includes("rm -f '/vendor")));
+  assert.ok(!g.dev.files.has(TRIGGER), "the next boot does not load the boot rc");
   assert.equal(await N3.status(g.dev), null, "nothing counts as installed");
   assert.ok(g.dev.files.has("/data/tinkerglass/config/analog.conf"));
-  assert.ok(!g.dev.files.has(`${STATE}/BOOT`));
+  assert.ok(![...g.dev.files.keys()].some((f) => f.startsWith(STATE)));
   assert.equal((await install(g, "0.1.0", [])).ok, true, "and it can be installed again");
 
   const p = goggles();
@@ -330,9 +292,11 @@ test("an install is refused before it changes anything: RAM, the kill switch, no
   await assert.rejects(install(g, "0.1.0", [], false, { target: "ram" }), /RAM install is not supported/);
   await assert.rejects(install(g, "0.1.0", [], false, { service: undefined }), /installing needs the goggles' dji_services channel/);
   assert.equal(g.changes(), before);
-  g.put(`${STATE}/DISABLED`, "");
-  await assert.rejects(install(g, "0.1.0", []), /the kill switch is on/);
-  assert.equal(g.changes(), before);
+  await install(g, "0.1.0", []);
+  await N3.killSwitch!.set(g.dev, true, { log: () => {} });
+  const killed = g.changes();
+  await assert.rejects(install(g, "0.2.0", []), /the kill switch is on/);
+  assert.equal(g.changes(), killed);
 });
 
 test("an update refuses a previous vendor mode it cannot restore before stopping the UI", async () => {
@@ -347,5 +311,5 @@ test("an update refuses a previous vendor mode it cannot restore before stopping
   await assert.rejects(install(g, "0.2.0", ["analog"]), /cannot restore.*tg_analog\.so.*0750/);
   assert.equal(g.changes(), changes);
   assert.deepEqual(g.programs(), before);
-  assert.ok(g.dev.files.has(`${STATE}/ui.pid`));
+  assert.equal(g.state.running, true);
 });

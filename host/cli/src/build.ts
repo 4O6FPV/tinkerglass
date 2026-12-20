@@ -2,12 +2,11 @@
 // and write the bundle (out/tinkerglass-<version>.zip). Every ELF is checked for
 // allowed dependencies; the total code size is checked against the budget.
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { BUILD_ID_SH, firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
-import { flatBinName } from "../../core/src/flat.ts";
+import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, supportsPlatform, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
@@ -210,33 +209,10 @@ export function buildVersion(root: string): string {
   return `${base}-${suffix}`;
 }
 
-const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-
-/** The flat layout's launcher with the contract's limits, trigger and firmware identity filled in. */
-export function flatBootScript(root: string, cfg: FlatInstallConfig): string {
-  const payload = `/system/bin/setprop ctl.loadrc ${cfg.boot_rc}; /system/bin/setprop ${device.init.boot_trigger_property} 1; : ${device.init.payload_marker}`;
-  const strings: Record<string, string> = {
-    boot_rc: cfg.boot_rc,
-    boot_so: cfg.boot_so,
-    boot_script: cfg.boot_script,
-    trigger_property: device.init.boot_trigger_property,
-    payload_marker: device.init.payload_marker,
-    payload,
-    cache_dir: device.paths.cache_dir,
-    cache_tag: device.files.cache_tag,
-    cache_block: device.files.cache_block,
-    cache_tag_key: device.init.cache_tag_key,
-    tgd: flatBinName(device.files.tgd, cfg) ?? "",   // checked below
-  };
-  if (!strings.tgd) throw new Error(`tg_boot.sh: ${device.files.tgd} has no flat /vendor name`);
-  return readFileSync(join(root, "device/runtime/flatboot/tg_boot.sh"), "utf8").replace(/@(\w+)@/g, (_, name: string) => {
-    if (name === "build_id") return BUILD_ID_SH;
-    if (Object.hasOwn(strings, name)) return shellQuote(strings[name]);
-    const value = (device.limits as Record<string, unknown>)[name];
-    if (typeof value !== "number") throw new Error(`tg_boot.sh: no value ${name} in contract/device.json`);
-    return String(value);
-  });
-}
+/** tgd's sources: the flat layout's build (TG_FLAT in the contract header) has no installer of its
+ *  own, no USB mode and no switch to permissive. */
+export const tgdSources = (root: string, flat: boolean): string[] =>
+  ["boot", "cores", "index", "plat", "session", "tgd", "tree", ...(flat ? ["flat"] : ["install", "selinux", "usb"])].map((f) => join(root, `device/runtime/tgd/${f}.c`));
 
 /** boot.flat.rc repeats the flat boot file paths and the trigger property; fail the build on drift. */
 export function checkFlatBootRc(rc: string, cfg: FlatInstallConfig): void {
@@ -247,7 +223,6 @@ export function checkFlatBootRc(rc: string, cfg: FlatInstallConfig): void {
     "setenv PATH /system/bin:/system/xbin:/vendor/bin\n",
     `setenv LD_PRELOAD ${cfg.boot_so}\n`,
     "setenv TG_TG_BOOT 1\n",
-    `setenv TG_TG_SCRIPT ${cfg.boot_script}\n`,
   ];
   const missing = want.filter((w) => !rc.includes(w));
   if (missing.length) throw new Error(`device/runtime/boot/boot.flat.rc does not match contract: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
@@ -336,17 +311,13 @@ async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> 
 
   // runtime
   say("runtime");
-  compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")], { libs: ["dl"] });
+  const { flat } = firmwareInfo(null);
+  compile("exe", device.files.tgd, [...tgdSources(root, !!flat), join(common, "tgc.c")], { libs: ["dl"] });
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
-  const { flat } = firmwareInfo(null);
   if (flat) {
-    // what starts the flat layout (docs/architecture.md, "Two layouts, two backends"): /vendor/tg_bootstrap.so + /vendor/tg_boot.sh
-    compile("lib", "lib/bootstrap.so", [join(root, "device/runtime/flatboot/bootstrap.c")]);
-    const bootSh = join(stage, "boot.sh");
-    writeFileSync(bootSh, flatBootScript(root, flat));
-    chmodSync(bootSh, 0o755);
-    files.set("boot.sh", { local: bootSh, mode: "0755", label: "exec" });
+    // what boot.flat.rc starts tgd with (docs/architecture.md, "Two layouts, two backends")
+    compile("lib", "lib/bootstrap.so", [join(root, "device/runtime/boot/bootstrap.c")]);
   }
   const rcRel = device.files.boot_rc;
   const rcSrc = join(root, flat ? "device/runtime/boot/boot.flat.rc" : "device/runtime/boot/boot.rc");

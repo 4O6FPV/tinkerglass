@@ -7,7 +7,7 @@ import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, 
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
-import { requirePermissive } from "./selinux.ts";
+import { requireInstallable, requirePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -412,18 +412,23 @@ export async function writeData(dev: Device, mod: string, file: string, data: Ui
   await shOk(dev, `mv -f ${shq(`${path}.part`)} ${shq(path)}`);
 }
 
+/** Runs a tgd command that needs the session's domain (it writes /cache); throws its error. The ADB
+ *  shell is enough on permissive goggles, the flat backend passes its own. */
+export type DomainTgd = (args: string) => Promise<Record<string, unknown>>;
+const viaShell = (dev: Device): DomainTgd => (args) => tgdOk(dev, args);
+
 /** Boot start on (plant the trigger; also re-arms after boot start paused itself) or off. */
-export async function setBootStart(dev: Device, on: boolean) {
-  requirePermissive(dev);
-  return tgdOk(dev, on ? "arm" : "disarm");
+export async function setBootStart(dev: Device, on: boolean, domain = viaShell(dev)) {
+  requireInstallable(dev);
+  return domain(on ? "arm" : "disarm");
 }
 
 /** Kill switch: on stops the session first; off plants the trigger again if armed. "on" is only
  *  our state file, so it is tried also under enforcing. */
-export async function setSafeMode(dev: Device, on: boolean) {
-  if (!on) requirePermissive(dev);
-  if (on) await tgd(dev, "stop");
-  return tgdOk(dev, `safe ${on ? "on" : "off"}`);
+export async function setSafeMode(dev: Device, on: boolean, domain = viaShell(dev)) {
+  if (!on) { requireInstallable(dev); return domain("safe off"); }
+  await tgd(dev, "stop");
+  return tgdOk(dev, "safe on");
 }
 
 /** Start at power-on: "on" at every normal power-on (also re-arms after boot start paused
@@ -435,21 +440,21 @@ export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
 /** Set the start at power-on (tgd: arm, disarm, safe on|off). No step in between opens
  * anything: "off" disarms before the kill switch goes; "on" lifts it right
  * before arming (arm refuses while it is on) and puts it back if arming fails. */
-export async function setBootMode(dev: Device, mode: BootMode) {
+export async function setBootMode(dev: Device, mode: BootMode, domain = viaShell(dev)) {
   if (mode === "never") return setSafeMode(dev, true);
-  requirePermissive(dev);
+  requireInstallable(dev);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
   if (mode === "on" && s?.ram) throw new Error("a temporary install is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
   const never = s?.disabled !== false;   // unknown: lift it anyway (a no-op when it is off)
   if (mode === "off") {
-    const r = await tgdOk(dev, "disarm");
-    if (never) await tgdOk(dev, "safe off");
+    const r = await domain("disarm");
+    if (never) await domain("safe off");
     return r;
   }
-  if (never) await tgdOk(dev, "safe off");
+  if (never) await domain("safe off");
   try {
-    return await tgdOk(dev, "arm");
+    return await domain("arm");
   } catch (e) {
     if (s?.disabled) await tgd(dev, "safe on").catch(() => {});
     throw e;
@@ -471,10 +476,10 @@ export async function startSession(dev: Device, o: SessionOpts): Promise<Session
 /** Apply changed settings: a running session reloads its UI (what the goggles' settings app
  * does: no stock UI in between, so no settle wait for it), anything else starts a session.
  * Waits for health like a start. */
-export async function reloadSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
+export async function reloadSession(dev: Device, o: SessionOpts, starting = startSession): Promise<SessionResult> {
   const s = await status(dev);
   const ui = sessionView(s).ui;
-  if (!s?.session.running || !ui) return startSession(dev, o);
+  if (!s?.session.running || !ui) return starting(dev, o);
   const { log } = o;
   log("reloading the mods…");
   await shOk(dev, `echo host > ${shq(devPath("run", device.files.reload_req))}`);

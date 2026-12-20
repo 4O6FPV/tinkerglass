@@ -9,7 +9,7 @@
 // "healthy" once, health_check_s after the UI started. The early report is enough to *show*
 // that the mods run; everything that changes the goggles (finalize, arming, rollback) still
 // waits for tgd's healthy=1.
-import { TGD, device } from "./contract.ts";
+import { device, tgdPath } from "./contract.ts";
 import { retrying, sleep, type Device } from "./device.ts";
 import { isHealthy, type TgdStatus } from "./tgd.ts";
 
@@ -96,7 +96,7 @@ export function sessionPhase(s: TgdStatus | null): SessionPhase {
 /** One round trip: status, the device clock and (while the UI is not up yet) the log's tail. */
 interface Polled { status: TgdStatus | null; now: number; log: string }
 async function poll(dev: Device, withLog: boolean): Promise<Polled> {
-  const r = await dev.sh(`echo TG_NOW=$(date +%s); ${TGD} status 2>&1${withLog ? `; ${TGD} log -n 12 2>&1` : ""}`);
+  const bin = tgdPath(dev.firmware), r = await dev.sh(`echo TG_NOW=$(date +%s); ${bin} status 2>&1${withLog ? `; ${bin} log -n 12 2>&1` : ""}`);
   const now = Number(/TG_NOW=(\d+)/.exec(r.out)?.[1] ?? 0) * 1000;
   let status: TgdStatus | null = null, log = "";
   for (const line of r.out.split("\n")) {

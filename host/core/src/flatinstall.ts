@@ -1,18 +1,22 @@
 // The install of the flat layout (Goggles N3). There is one set of files, replaced in place, so:
-// - flat.index goes first and comes back last. Without it the launcher leaves the stock UI alone
+// - flat.index goes first and comes back last. Without it tgd leaves the stock UI alone
 //   and nothing counts as installed: an install cut short never runs a mix of two versions.
 // - what is replaced is read before (readFlatSnapshot) and written back when the new version fails.
 // - files that belong to neither are removed only once the new version runs (sweepFlat).
 // Data files are written as su, /vendor through dji_services (vendorpush.ts).
 import { sha256Hex, type Bundle } from "./bundle.ts";
-import { BUILD_ID_SH, device, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
-import { shOk, shq, type Device } from "./device.ts";
-import { flatIndexFiles, makeFlatPlan, type FlatPlan } from "./flat.ts";
+import { BUILD_ID_SH, device, devPath, tgdPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
+import { retrying, shOk, shq, type Device } from "./device.ts";
+import { FLAT_INDEX, flatIndexFiles, makeFlatPlan, type FlatPlan } from "./flat.ts";
+import { domainTgd, endOldLauncher, flatLayout as layout } from "./flatsession.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { validVendorMode, pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
-import { BUILD_FILE, disarmFlatTrigger, flatSessionStatus, LAST_CRASH_FILE, stopFlatSession } from "./flatsession.ts";
+import { status, tgdOk } from "./tgd.ts";
 
 type Log = (s: string) => void;
+
+/** The firmware an install was made on (BUILD_ID_SH). */
+const BUILD_FILE = devPath("state", device.files.build), LAST_CRASH_FILE = devPath("state", device.files.last_crash);
 
 export interface FlatInstallOpts {
   log?: Log;
@@ -32,14 +36,8 @@ export interface FlatSnapshot {
   files: FlatFile[];
 }
 
-const indexPath = (cfg: FlatInstallConfig) => `${cfg.data_current}/flat.index`;
+const indexPath = (cfg: FlatInstallConfig) => `${cfg.data_current}/${FLAT_INDEX}`;
 const inVendor = (f: { dest: string }) => f.dest.startsWith("/vendor/");
-
-function layout(fw: FirmwareInfo): FlatInstallConfig {
-  if (fw.installLayout !== "vendor_flat" || !fw.flat)
-    throw new Error(`${fw.platform} firmware ${fw.version ?? "unknown"} does not use the flat /vendor layout`);
-  return fw.flat;
-}
 
 /** Read the installed version back, to be able to return to it; null when there is none, or when a
  *  file is missing or is not the one its index names. */
@@ -63,7 +61,8 @@ export async function readFlatSnapshot(dev: Device, fw: FirmwareInfo, log: Log =
   for (const f of files)
     if (inVendor(f) && !validVendorMode(f.mode))
       throw new Error(`cannot restore ${f.dest} with mode ${f.mode}; update cancelled`);
-  return { index, files };
+  // a test build from before tgd ran here: nothing could start it again
+  return files.some((f) => f.dest === tgdPath(fw)) ? { index, files } : null;
 }
 
 /** The /vendor files that already are as `files` wants them, by what is really there: an install may
@@ -103,6 +102,15 @@ async function writeFlat(
   await shOk(dev, `sync && mv -f ${shq(`${indexPath(cfg)}.new`)} ${index} && sync`);
 }
 
+/** End the running session before its files are replaced or removed. */
+export async function stopSession(dev: Device, log: Log = () => {}): Promise<boolean> {
+  await endOldLauncher(dev, log);
+  if (!(await status(dev))?.session.running) return false;
+  log("stopping the running session…");
+  await retrying(dev, () => tgdOk(dev, "stop"), 4, log);
+  return true;
+}
+
 export async function installFlat(
   dev: Device,
   bundle: Bundle,
@@ -116,10 +124,7 @@ export async function installFlat(
   const flat = await makeFlatPlan(plan, fw);
   const index = flat.files.find((f) => f.dest === indexPath(cfg));
   if (!index) throw new Error("the flat plan has no flat.index");
-  if ((await flatSessionStatus(dev)).running) {
-    log("stopping the running modded UI before replacing its files…");
-    await stopFlatSession(dev, { log });
-  }
+  await stopSession(dev, log);
   const dirs: string[] = device.tree.data_dirs.map((k) => device.paths[k as keyof typeof device.paths]);
   for (const k of device.tree.mod_dirs) for (const d of flat.modDirs) dirs.push(`${device.paths[k as keyof typeof device.paths]}/${d}`);
   const version = { index: index.data, files: flat.files.filter((f) => f !== index) };
@@ -129,7 +134,7 @@ export async function installFlat(
 
 /** Return to the version read before a failed install. */
 export async function rollbackFlat(dev: Device, fw: FirmwareInfo, previous: FlatSnapshot, runService: ServiceRunner, log: Log = () => {}): Promise<void> {
-  if ((await flatSessionStatus(dev)).running) await stopFlatSession(dev, { log });
+  await stopSession(dev, log);
   await writeFlat(dev, fw, previous, await unchangedVendorFiles(dev, previous.files), [], runService, log);
 }
 
@@ -153,7 +158,7 @@ export async function sweepFlat(dev: Device, fw: FirmwareInfo, runService: Servi
     await removeVendorFiles(dev, fw, vendor, runService, log);
   }
   const data = (await shOk(dev, `find ${shq(cfg.data_current)} -type f`)).split("\n")
-    .filter((p) => p.startsWith(`${cfg.data_current}/`) && p !== indexPath(cfg) && p !== `${cfg.data_current}/tgd` && !keep.has(p));
+    .filter((p) => p.startsWith(`${cfg.data_current}/`) && p !== indexPath(cfg) && !keep.has(p));
   for (let i = 0; i < data.length; i += 50) await shOk(dev, `rm -f ${data.slice(i, i + 50).map(shq).join(" ")}`);
 }
 
@@ -166,16 +171,16 @@ export interface FlatUninstallResult {
  *  data stay. */
 export async function uninstallFlat(dev: Device, fw: FirmwareInfo, runService: ServiceRunner, opts: { log?: Log } = {}): Promise<FlatUninstallResult> {
   const log = opts.log ?? (() => {}), cfg = layout(fw);
-  if ((await flatSessionStatus(dev)).running) {
-    log("stopping the running modded UI before uninstalling…");
-    await stopFlatSession(dev, { log });
-  }
-  await disarmFlatTrigger(dev, fw, runService, log);
+  await stopSession(dev, log);
+  const off = await domainTgd(dev, runService, "disarm");
+  // without our files the trigger loads nothing: no reason to keep them
+  if (!off.ok) log(`warning: the boot trigger may stay until the next power-on: ${off.error}`);
   await shOk(dev, `rm -f ${shq(indexPath(cfg))} && sync`);
   const removed = await strayVendorFiles(dev, cfg, new Set());
   await removeVendorFiles(dev, fw, removed, runService, log);
   await shOk(dev, `rm -rf ${shq(cfg.data_current)}`);
   // the UI's own files: this shell may not remove its sockets, the UI's domain may
   await runService(`rm -rf ${shq(device.paths.run)}`);
+  await shOk(dev, `rm -rf ${[device.paths.state, device.paths.stage, device.paths.uploads].map(shq).join(" ")}`);
   return { removed };
 }

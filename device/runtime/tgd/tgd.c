@@ -19,6 +19,9 @@
  *                             whether a changed one needs a UI reload
  *   tgd journal <text>        add a line to the log (host actions)
  *
+ * The flat layout's build (TG_FLAT, Goggles N3) has no commit, finalize, rollback, uninstall,
+ * leave-ram and usb: the hosts install there (flat.c).
+ *
  * Every command prints one JSON object on stdout. SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #include <dirent.h>
@@ -54,6 +57,12 @@ int tgd_fail(const char *fmt, ...) {
 int tgd_current_dir(char *out, int n) {
     char cur[TGC_PATH_MAX], target[TGC_PATH_MAX];
     out[0] = 0;
+#ifdef TG_FLAT
+    (void)target;
+    PJ(cur, TG_PATH_CURRENT, TG_FILE_INDEX);
+    if (tgc_exists(cur)) snprintf(out, (size_t)n, "%s", TG_PATH_CURRENT);
+    return 0;
+#else
     P(cur, TG_PATH_CURRENT);
     ssize_t r = readlink(cur, target, sizeof target);
     if (r < 0) return errno == ENOENT ? 0 : -1;
@@ -63,6 +72,7 @@ int tgd_current_dir(char *out, int n) {
     if (target[0] != 'v' || !tgc_valid_token(target, (size_t)n - 1)) { errno = EINVAL; return -1; }
     memcpy(out, target, (size_t)r + 1);
     return 0;
+#endif
 }
 
 int tgd_load_current(idx_t *x, char *err, int errlen) {
@@ -218,8 +228,10 @@ static int cmd_status(void) {
     printf(",\"disabled\":%s", tgc_exists(p) ? "true" : "false");
     PJ(p, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     printf(",\"attempts\":%ld,\"attempts_max\":%d", tgc_read_long(p, 0), TG_LIMIT_BOOT_ATTEMPTS_MAX);
+#ifndef TG_FLAT
     printf(",\"usb\":{\"enabled\":%s,\"active\":%s,\"restart\":%s}", usb_mode_enabled() ? "true" : "false",
            usb_mode_active() ? "true" : "false", usb_old_rc_loaded() ? "true" : "false");
+#endif
 
     char b_now[300], b_inst[300];
     tgd_build_id(b_now, sizeof b_now);
@@ -469,23 +481,16 @@ static int cmd_power(const char *what) {
     return tgd_fail("cannot ask the session: %s", strerror(errno));
 }
 
-/* tgd power-now reboot|off: the session's own step, for a session that is not tgd's: the N3's
- * launcher (device/runtime/flatboot/tg_boot.sh) reads power.req and runs this in its domain, where
- * init takes sys.powerctl. Hosts and mods use `power`. */
-static int cmd_power_now(const char *what) {
-    if (!what || (strcmp(what, "reboot") && strcmp(what, "off"))) return tgd_fail("usage: tgd power-now reboot|off");
-    int off = !strcmp(what, "off");
-    if ((off ? tgd_power_off() : tgd_power_reboot()) == 0) return ok();
-    return tgd_fail("the goggles refused to %s", off ? "switch off" : "reboot");
-}
-
 static void usage(void) {
-    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|commit <stage> [--ram]|\n"
-          "           finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
-          "           power reboot|off|power-now reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
+    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|safe on|off|\n"
+#ifndef TG_FLAT
+          "           commit <stage> [--ram]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|usb [on|off]|\n"
+#endif
+          "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
 }
 
+#ifndef TG_FLAT
 /* Rollback and uninstall may need to remove the very binary running the command.
  * Leave it before changing the install, not by exempting our own PID from pruning. */
 static int leave_vendor_image(char **argv) {
@@ -512,6 +517,7 @@ static int leave_vendor_image(char **argv) {
     unlink(copy);
     return -1;
 }
+#endif
 
 int main(int argc, char **argv) {
     /* Same modes whoever starts us: the ADB shell has umask 000, init 077. */
@@ -530,6 +536,7 @@ int main(int argc, char **argv) {
         if (argc >= 4 && !strcmp(argv[2], "-n")) n = atoi(argv[3]);
         return cmd_log(n > 0 ? n : 200);
     }
+#ifndef TG_FLAT
     if (!strcmp(c, "commit")) {
         if (argc < 3) { usage(); return 2; }
         return cmd_commit(argv[2], has & 8);
@@ -544,12 +551,12 @@ int main(int argc, char **argv) {
         return !strcmp(c, "revert") ? cmd_rollback(argv[2], argv[3], argv[4]) : cmd_rollback(NULL, NULL, NULL);
     }
     if (!strcmp(c, "leave-ram")) return cmd_leave_ram();
+    if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
+#endif
     if (!strcmp(c, "arm")) return cmd_arm(1);
     if (!strcmp(c, "disarm")) return cmd_arm(0);
     if (!strcmp(c, "safe") && argc >= 3) return cmd_safe(!strcmp(argv[2], "on"));
-    if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);
-    if (!strcmp(c, "power-now")) return cmd_power_now(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "config")) return cmd_config(argc, argv);
     if (!strcmp(c, "journal") && argc >= 3) {
         char msg[400] = "";

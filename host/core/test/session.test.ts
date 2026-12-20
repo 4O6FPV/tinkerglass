@@ -60,11 +60,6 @@ test("boot start note: one text for tg and the app, numbers from the contract", 
   const text = bootStartText("with ./tg boot on");
   for (const s of [...n.oneBoot.items, n.untilOn.items[1], n.untilOn.items[2]]) assert.ok(text.includes(s), s);
   assert.match(text, /with \.\/tg boot on/);
-  // the N3's launcher has no BACK bypass, but uses the /cache trigger like tgd
-  const n3 = bootStartText("here", "launcher");
-  assert.doesNotMatch(n3, /BACK/);
-  assert.match(n3, /cache/);
-  assert.match(n3, /two starts in a row/);
 });
 
 test("boot start state: off, on, paused (ladder, firmware update, wiped hook), unavailable, unknown", () => {
@@ -83,14 +78,12 @@ test("boot start state: off, on, paused (ladder, firmware update, wiped hook), u
   assert.equal(bootStartState(st({ armed: true, tree: "/data/tinkerglass/run has mode 755, not 775" }), true), "on");
 });
 
-test("a boot start that is still being checked is not a failed one, on either goggles", () => {
-  const g3 = "mode=boot tgd=1 ui=50 started=1000 healthy=0 dir=v1", n3 = "pid=50 loaded=3/3 frames=8 healthy=1 checking=1";
-  for (const info of [g3, n3]) {
-    assert.equal(failedStarts(st({ armed: true, attempts: 1, info })), 0);
-    const second = st({ armed: true, attempts: 2, info });
-    assert.deepEqual([failedStarts(second), bootStartState(second, true)], [1, "on"], "not paused while the last try runs");
-    assert.equal(bootStartState(st({ armed: true, attempts: 2, info, running: false }), true), "paused");
-  }
+test("a boot start that is still being checked is not a failed one", () => {
+  const info = "mode=boot tgd=1 ui=50 started=1000 healthy=0 dir=v1";
+  assert.equal(failedStarts(st({ armed: true, attempts: 1, info })), 0);
+  const second = st({ armed: true, attempts: 2, info });
+  assert.deepEqual([failedStarts(second), bootStartState(second, true)], [1, "on"], "not paused while the last try runs");
+  assert.equal(bootStartState(st({ armed: true, attempts: 2, info, running: false }), true), "paused");
   const byHand = st({ armed: true, attempts: 2, info: "mode=start tgd=1 ui=50 started=1000 healthy=0 dir=v1" });
   assert.equal(bootStartState(byHand, true), "paused", "a start by hand ends no pause");
 });

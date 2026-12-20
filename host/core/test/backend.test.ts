@@ -31,10 +31,11 @@ test("hosts reach the layout-dependent operations through a backend only", () =>
   const free = ["BOOT_MODES", "usbSwitchWanted", "writeData"];
   for (const { path, text } of sources) {
     if (path === "core/src/backend.ts") continue;
-    assert.deepEqual(imports(text, "install").filter((n) => !free.includes(n)), [], `${path} imports from install.ts`);
+    if (path !== "core/src/flatbackend.ts")   // a backend itself: it shares what tgd does on both
+      assert.deepEqual(imports(text, "install").filter((n) => !free.includes(n)), [], `${path} imports from install.ts`);
     if (!path.startsWith("core/src/flat"))
-      assert.deepEqual([...imports(text, "flatbackend"), ...imports(text, "flatinstall"), ...imports(text, "flatsession")].filter((n) => n !== "parseFlatIndex"), [], path);
-    if (!["core/src/install.ts", "core/src/tgd.ts"].includes(path))
+      assert.deepEqual([...imports(text, "flatbackend"), ...imports(text, "flatinstall"), ...imports(text, "flatsession")], [], path);
+    if (!["core/src/install.ts", "core/src/tgd.ts", "core/src/flatbackend.ts"].includes(path))
       assert.deepEqual(imports(text, "tgd").filter((n) => n === "log"), [], `${path}: use logOf`);
     if (path.startsWith("core/")) continue;
     assert.deepEqual(imports(text, "installed").filter((n) => n === "readInstalledMods"), [], `${path}: use installedModsOf`);
@@ -76,13 +77,13 @@ test("reboot and switch-off go to each layout's tgd: the vendor one, or on the N
   const n3 = calls("zv300", "01.00.0900");
   assert.deepEqual(await backendOf(n3.dev.firmware).power!(n3.dev, "off"), { ok: true });
   assert.doesNotMatch(n3.commands[0], /^\/vendor\/tinkerglass\//, "the N3 has no versioned tgd");
-  assert.match(n3.commands[0], /cmp -s \/vendor\/tg_tgd \/data\/tinkerglass\/current\/tgd .*; TG_CURRENT_DIR=\/data\/tinkerglass\/current \/data\/tinkerglass\/current\/tgd power off /);
+  assert.match(n3.commands[0], /^\/data\/tinkerglass\/current\/bin\/tgd power off /);
 });
 
 test("a missing tgd on the N3 comes back as the error it is", async () => {
   const dev: Device = {
     label: "fake-n3", firmware: firmwareInfo("01.00.0900", "zv300"), permissive: false,
-    async sh() { return { out: "cmp: /vendor/tg_tgd: No such file or directory\n", code: 1 }; },
+    async sh() { return { out: "sh: /data/tinkerglass/current/bin/tgd: No such file or directory\n", code: 1 }; },
     async push() {}, async pull() { return new Uint8Array(); },
   };
   const r = await backendOf(dev.firmware).power!(dev, "reboot");
@@ -100,25 +101,4 @@ test("the Goggles 3 backend never opens the service channel", async () => {
   const service = async () => { throw new Error("opened the service channel"); };
   await backendOf(dev.firmware).uninstall(dev, false, { log: () => {}, service });
   assert.ok(commands.length > 0);
-});
-
-test("the flat backend reads the log files themselves, the rotated one first", async () => {
-  const dir = tmpDir("flat-log-"), log = join(dir, "tinkerglass.log");
-  try {
-    writeFileSync(`${log}.1`, "one\ntwo\n");
-    writeFileSync(log, "three\0\0\nfour\n");
-    const dev: Device = {
-      label: "fake-n3", firmware: firmwareInfo("01.00.0900", "zv300"), permissive: false,
-      async sh(cmd) {
-        const r = spawnSync("sh", ["-c", cmd.replaceAll("/data/tinkerglass/log", dir)], { encoding: "utf8" });
-        return { out: r.stdout, code: r.status ?? 1 };
-      },
-      async push() {}, async pull() { return new Uint8Array(); },
-    };
-    assert.equal(await logOf(dev, 3), "two\nthree\nfour\n");
-    rmSync(`${log}.1`);
-    assert.equal(await logOf(dev), "three\nfour\n");
-    rmSync(log);
-    assert.equal(await logOf(dev), "");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

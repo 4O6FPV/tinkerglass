@@ -11,8 +11,8 @@ menu.
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/vendor/tg_*` flat files on the N3, `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), and exactly the two boot-trigger files in `/cache/upgrade_test/`. No stock file is changed, so there is nothing to back up or restore. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; the flat install writes only `/vendor/tg_*` and `/data/tinkerglass/current`; index paths are validated; `boot.c` and `tg_boot.sh` write only the trigger pair; `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
-| I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` and the N3 boot rc launcher set `LD_PRELOAD`, only for `dji_glasses` (the N3 rc preloads `/vendor/tg_bootstrap.so` only into our own service, whose constructor exits into `/vendor/tg_boot.sh` and unsets it); apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
+| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/vendor/tg_*` flat files on the N3, `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), and exactly the two boot-trigger files in `/cache/upgrade_test/`. No stock file is changed, so there is nothing to back up or restore. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; the flat install writes only `/vendor/tg_*` and `/data/tinkerglass/current`; index paths are validated; `boot.c` writes only the trigger pair; `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
+| I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` and the N3 boot rc set `LD_PRELOAD`, only for `dji_glasses` (the N3 rc preloads `/vendor/tg_bootstrap.so` only into our own service, whose constructor unsets it and becomes `/vendor/tg_tgd boot`); apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
 | I3 | Every failure of our code ends with the stock `dji_glasses` running. | `tgd` supervisor; tests |
 | I4 | Missing or unreadable state means "not armed" / "paused". | `tgd boot`; tests |
 | I5 | Only commit, cleanup (`finalize`/`settle`), rollback (`rollback`/`revert`) and uninstall remount `/vendor` read-write. They check the read-only remount on exit. | `vendor_ro()`; tests |
@@ -84,17 +84,14 @@ On the Goggles N3 the same two files carry the same fixed command line, with
 ```
 
 init starts `tinkerglass_boot`, a `disabled` one-shot service running `/system/bin/dji_glasses`
-with `LD_PRELOAD=/vendor/tg_bootstrap.so` and the `TG_TG_BOOT`/`TG_TG_SCRIPT` markers. The
-bootstrap constructor only acts with those markers, unsets `LD_PRELOAD` and the markers and
-replaces the process with `/system/bin/sh /vendor/tg_boot.sh boot` in `u:r:dji_services:s0`. The
-launcher checks the same gates (kill switch, switch, firmware build, attempts), starts the modded UI
-with the flat `/vendor/tg_*` preloads and restores the stock UI on failure. The launcher's own
-`arm`/`disarm` modes write and remove the trigger pair through the `dji_services` command channel;
-boot mode replants the next pair before any early exit while start at power-on is on, and removes
-it on a firmware change or when the attempt ladder pauses. A saved command that is not ours is
-never overwritten or removed, exactly as on the Goggles 3. Turning start at power-on off removes
-the trigger; the kill switch leaves the launcher in charge, which sees `DISABLED` and leaves the
-stock UI alone. No stock library is patched.
+with `LD_PRELOAD=/vendor/tg_bootstrap.so` and the `TG_TG_BOOT` marker. Our own programs there are
+labeled `vendor_file`, so init could not start them in this domain itself. The bootstrap constructor
+only acts with the marker, unsets it and `LD_PRELOAD`, and replaces the process with
+`/vendor/tg_tgd boot` in `u:r:dji_services:s0`. The gates, the trigger and the supervision are then
+the ones above, except that nothing switches SELinux. The trigger can come before init has started
+the stock UI there: `tgd` waits for it up to 60 s, and leaves without counting the start when none
+comes. `tgd arm` and `disarm` from a host run through the `dji_services` command channel. No stock
+library is patched.
 
 The two files are derived state: `/cache` is wiped by the stock clean-log path, by factory/aging
 scripts, by `fs_mgr` on a mount failure and possibly by an OTA. `tgd boot` plants them before it

@@ -87,7 +87,7 @@ policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/loc
 The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, because no address of
 its `selinux_state` is known, and there that tree cannot be created: the root shell (`su`) may remount
 `/vendor` but not write in it, and `dji_services` may write files there but not create directories. So its
-libraries, programs, boot rc, boot starter and launcher are flat `/vendor/tg_*` files: `su` remounts and
+libraries, programs, boot rc and boot starter are flat `/vendor/tg_*` files: `su` remounts and
 puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
 ([vendorpush.ts](../host/core/src/vendorpush.ts)). The commands reach `dji_services` through DJI's
 `dji_blackbox` DUML handler ([blackbox.ts](../host/core/src/blackbox.ts); the contract's `blackbox`). The
@@ -100,10 +100,17 @@ uninstall, start, reload, stop, start at power-on, settings): the versioned one 
 from the firmware contract. Parts that only some goggles have (a RAM try, the USB mode, the kill
 switch, rollback, reboot and switch-off) are optional in the interface: `tg` and the web app look
 whether a part is there and never at the layout, so a change for one model stays out of the
-other's code. On the N3 `tgd` only reads and writes the mods' settings, which keeps one writer for them.
+other's code.
+
+Sessions, boot start, the kill switch, status, log and settings are `tgd`'s on both. For the flat layout
+it is built with `TG_FLAT` (the contract header of a platform with `install_flat`):
+[flat.c](../device/runtime/tgd/flat.c) takes the place of `install.c`, `usb.c` and `selinux.c`, and
+`index.c` reads `flat.index`. The ADB shell may not execute the programs in `/vendor` there, so it asks a
+copy of `tgd` below `/data/tinkerglass/current`; a start and everything that writes `/cache` goes to
+`/vendor/tg_tgd` through `dji_services` ([flatsession.ts](../host/core/src/flatsession.ts)).
 
 There is one set of files on the N3, replaced in place ([flatinstall.ts](../host/core/src/flatinstall.ts)).
-`flat.index` is removed first and written last: without it the launcher leaves the stock menu alone and
+`flat.index` is removed first and written last: without it `tgd` leaves the stock menu alone and
 nothing counts as installed, so an install cut short never runs a mix. The host reads the old version
 before it replaces it and writes it back when the new one does not start. Files of earlier versions and
 dropped mods go once the new version runs. An uninstall removes the `/cache` boot trigger first, then
@@ -811,6 +818,5 @@ stock UI's domain. Every failure ends in the stock UI. Details, gates and the re
 
 The N3 uses the same saved-command files with `/vendor/tg_boot.rc`: its `tinkerglass_boot` service
 starts the stock `dji_glasses` binary with `/vendor/tg_bootstrap.so` preloaded in `dji_services`;
-the starter replaces the process with `/system/bin/sh /vendor/tg_boot.sh boot`, which is the N3
-launcher. The trigger is planted and removed by the launcher's `arm`/`disarm` modes
-through `dji_services`; boot mode plants the next boot's pair before any early exit.
+the starter replaces the process with `/vendor/tg_tgd boot`. From there on it is the same code as on
+the Goggles 3, without the switch to permissive and the USB mode.

@@ -1,11 +1,11 @@
 // How tinkerglass is installed, started and read back on the connected goggles. The two layouts
 // differ in all of it, so each has a backend, picked here once from the firmware contract:
 //   versioned (Goggles 3)  install.ts: tgd swaps /vendor/tinkerglass/v<version>-<id>
-//   flat (Goggles N3)      flatbackend.ts: flat files in /vendor, SELinux stays enforcing
+//   flat (Goggles N3)      flatbackend.ts: the hosts write flat files into /vendor, SELinux stays enforcing
+// tgd runs the sessions on both.
 // Hosts (`tg`, the web app) call these operations. Every backend has the core ones; the rest are
 // optional parts, and a host looks whether the part is there. Only backends look at the layout
 // (host/core/test/backend.test.ts checks that).
-import type { BootRules } from "./bootstart.ts";
 import type { Bundle } from "./bundle.ts";
 import { platformName, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
@@ -50,7 +50,7 @@ export interface UsbModePart {
 
 /** No session at all, at power-on or by hand, until it is lifted. */
 export interface KillSwitchPart {
-  set(dev: Device, on: boolean): Promise<Record<string, unknown>>;
+  set(dev: Device, on: boolean, o: BootOpts): Promise<Record<string, unknown>>;
   /** "never" is the kill switch; "on" and "off" lift it */
   setBootMode(dev: Device, mode: BootMode, o: BootOpts): Promise<Record<string, unknown>>;
 }
@@ -75,8 +75,6 @@ export interface Backend {
   readonly ram?: RamPart;
   readonly usbMode?: UsbModePart;
   readonly killSwitch?: KillSwitchPart;
-  /** when start at power-on skips a boot, where that is tgd's */
-  readonly bootRules?: BootRules;
   /** swaps back to the version before; running mods are not stopped */
   rollback?(dev: Device): Promise<Record<string, unknown>>;
   /** asks the running session to reboot or switch the goggles off: init refuses that to the ADB shell */
@@ -90,7 +88,7 @@ const versionedBackend: Backend = {
   install,
   uninstall: (dev, purge, { log }) => uninstall(dev, purge, log),
   start: startSession,
-  reload: reloadSession,
+  reload: (dev, o) => reloadSession(dev, o),
   stop: (dev) => tgd(dev, "stop"),
   setBootStart: (dev, on) => setBootStart(dev, on),
   getConfig, setConfig,
@@ -103,8 +101,7 @@ const versionedBackend: Backend = {
     enterIfWanted: maybeEnterUsbMode,
     setting: (dev, on) => tgdOk(dev, on === undefined ? "usb" : `usb ${on ? "on" : "off"}`),
   },
-  killSwitch: { set: setSafeMode, setBootMode: (dev, mode) => setBootMode(dev, mode) },
-  bootRules: "tgd",
+  killSwitch: { set: (dev, on) => setSafeMode(dev, on), setBootMode: (dev, mode) => setBootMode(dev, mode) },
   power: (dev, action) => tgd(dev, `power ${action}`),
 };
 
