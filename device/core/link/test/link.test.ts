@@ -903,6 +903,20 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     await l.close();
   });
 
+  test("firmware without a known address: refused at once, without waiting for the switch", async () => {
+    const r = makeRoot();
+    fakeMem(r.dir, { [MEM_B]: 0x12345678 });   // no signature matches: nothing to write
+    const p = spawn(LINK, ["--socket", `tg-test-${randomBytes(8).toString("hex")}`], { env: { ...r.env, TG_TEST_SELINUX_DENIED: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+    procs.push(p);
+    let out = "";
+    p.stdout!.on("data", (b) => { out += b; });
+    const t0 = Date.now();
+    await exited(p);
+    assert.equal(p.exitCode, 3);
+    assert.equal(out, "enforcing\n");
+    assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+  });
+
   test("one client: a second is refused; the server ends when its client leaves, with the shell still open", async () => {
     const s = await startServer(makeRoot());
     const l = new ControlLink(s.pipe);

@@ -843,10 +843,10 @@ static int serve_socket(const char *name) {
     /* Anything but "permissive" needs the switch: under enforcing the goggles deny the read of
      * /sys/fs/selinux/enforce itself, so a stock boot answers "unknown", not "enforcing". */
     if (selinux_enforcing() != 0) {
-        /* the kernel's flag takes a moment to show: wait for it */
-        selinux_permissive("link", "adb");
+        /* the kernel's flag takes a moment to show: wait for it, unless nothing was written */
         int e = 1;
-        for (int t = 0; t < 6000 && (e = selinux_enforcing()) != 0; t += 100) tgc_sleep_ms(100);
+        if (selinux_permissive("link", "adb") == 0)
+            for (int t = 0; t < 6000 && (e = selinux_enforcing()) != 0; t += 100) tgc_sleep_ms(100);
         if (e != 0) {
             lg('E', "adb: SELinux stays enforcing; refusing to serve");
             printf("enforcing\n");
