@@ -12,6 +12,10 @@ Newest first.
 
 ### Changed
 
+- `tg config` checks each value against the installed version's settings schema and refuses the
+  whole change for an unknown key or a value the schema does not allow; before, the goggles stored
+  the default, or the nearest value in range, in its place. It also takes the secret marks from the
+  installed version, so it no longer needs the mod's checkout to show a setting.
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 

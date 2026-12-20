@@ -13,6 +13,7 @@ import { install, reloadSession, setBootMode, startSession, uninstall } from "..
 import { isRunning, kv, sessionView, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
+import { changeConfig, ConfigRefused, installedSchema } from "../../cli/src/config-cmd.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { connected } from "../src/selinux.ts";
 import { planLocalMods, planMarketplace } from "../src/mod/plan.ts";
@@ -716,6 +717,20 @@ test("a reconnect that did not finish leaves the SELinux mode unknown: refused a
   dev.permissive = false;   // what a transport sets before connected() runs again
   await assert.rejects(startSession(dev, { log: quiet }), /the SELinux mode is not known/);
   assert.deepEqual(dev.runconModes, [], "no runcon");
+});
+
+test("tg config reads the schema the goggles hold and refuses a value tgd would replace by the default", async () => {
+  const dev = await goggles();
+  const res = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual(await installedSchema(dev, "background"), { enabled: { type: "bool", live: false, secret: false } });
+  const conf = join(dev.root, "data/tinkerglass/config/background.conf");
+  const before = existsSync(conf) ? readFileSync(conf, "utf8") : null;
+  await assert.rejects(changeConfig(dev, "background", { enabled: "maybe" }), ConfigRefused);
+  assert.equal(existsSync(conf) ? readFileSync(conf, "utf8") : null, before, "nothing written");
+  const r = await changeConfig(dev, "background", { enabled: "off" });
+  assert.equal(r.config.enabled, "0");
+  assert.match(readFileSync(conf, "utf8"), /^enabled=0$/m);
 });
 
 linuxC.describe("install", { concurrency: 8 }, () => {

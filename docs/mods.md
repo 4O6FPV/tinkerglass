@@ -460,6 +460,12 @@ device-native mod code runs with device privileges.
   app's form) only while each named setting of the same mod holds that value or one of the listed
   ones, as currently edited. It may name up to four other `bool`, `enum` or `int` settings; values
   are typed like them. A hidden setting keeps its value.
+- `tg config <id> key=value` checks every value against the schema of the installed version before
+  anything is written: a `bool` takes `1`, `true`, `on`, `0`, `false` or `off`; an `enum` one of its
+  options exactly; an `int` a whole number inside `min`..`max` on its `step`. An unknown key or one
+  bad value refuses the whole change (`--json`: `refused` lists each with what is allowed). These are
+  `cfg_get`'s rules, except that a value it would replace by the default or bring into range is
+  refused instead.
 - `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
   `1`/`0`), only those someone set. Read them with `host->cfg_get()` (or `host->cfg_get_many()`
   to read several keys from one config revision atomically): it returns the stored value

@@ -302,14 +302,59 @@ export function needsReload(m: Manifest, keys: string[]): boolean {
   return keys.some((k) => !m.config?.[k]?.live);
 }
 
-/** The keys of values to hide unless the user asks for secrets. The values come from the installed
- *  version, which this manifest (the local checkout's) may not match and the goggles do not describe:
- *  only a key this manifest declares, and not as secret, is shown. */
-export function hiddenSettings(m: Manifest | undefined, values: Record<string, unknown>): string[] {
+/** The keys of values to hide unless the user asks for secrets: only a key `m` declares, and not as
+ *  secret, is shown. `m` is the installed version's schema, or a local checkout's manifest, which
+ *  may not match the installed version. */
+export function hiddenSettings(m: { config?: Record<string, { secret?: boolean }> } | undefined, values: Record<string, unknown>): string[] {
   return Object.keys(values).filter((k) => {
     const f = m?.config && Object.hasOwn(m.config, k) ? m.config[k] : undefined;
     return !f || f.secret === true;
   });
+}
+
+/** What a setting's values must satisfy, as a settings file (plan.ts settingsText) describes them. */
+export interface SettingRule {
+  type: string;
+  options?: string[];
+  min?: number;
+  max?: number;
+  step?: number;
+}
+
+export type SettingCheck =
+  | { ok: true; value: string }
+  | { ok: false; reason: string; allowed: { values: string[] } | { options: string[] } | { min?: number; max?: number; step: number } };
+
+const BOOL_ON = ["1", "true", "on"], BOOL_OFF = ["0", "false", "off"];
+
+/** Whether the goggles take `raw` as it is, and the form they store. The rules are tgc_cfg_normalize's
+ *  (device/runtime/common/tgc.c), except that a value it would replace by the default or clamp, and an
+ *  int off its step, is refused; device/runtime/common/test/cfg-normalize.test.ts compares the two. */
+export function checkSettingValue(f: SettingRule, raw: string): SettingCheck {
+  if (f.type === "bool") {
+    if (BOOL_ON.includes(raw)) return { ok: true, value: "1" };
+    if (BOOL_OFF.includes(raw)) return { ok: true, value: "0" };
+    const values = [...BOOL_ON, ...BOOL_OFF];
+    return { ok: false, reason: `is not one of ${values.join(", ")}`, allowed: { values } };
+  }
+  if (f.type === "enum") {
+    const options = f.options ?? [];
+    if (options.includes(raw)) return { ok: true, value: raw };
+    return { ok: false, reason: `is not one of ${options.join(", ")}`, allowed: { options } };
+  }
+  if (f.type !== "int") return { ok: true, value: raw };
+  const { min, max } = f;
+  const step = f.step !== undefined && f.step > 0 ? f.step : 1;
+  const allowed = { min, max, step };
+  const bounded = min !== undefined && max !== undefined;
+  const bounds = bounded ? `${min} to ${max}` : "any";
+  const range = step === 1 ? bounds : `${bounds} in steps of ${step}`;
+  // strtol's syntax: leading white space, a sign, decimal digits, nothing after
+  const n = /^[ \t\n\v\f\r]*[+-]?[0-9]+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n)) return { ok: false, reason: `is not a whole number (${range})`, allowed };
+  if (bounded && (n < min || n > max)) return { ok: false, reason: `is out of range (${range})`, allowed };
+  if ((n - (min ?? 0)) % step !== 0) return { ok: false, reason: `is not on the step (${range})`, allowed };
+  return { ok: true, value: String(n) };
 }
 
 /** Whether a setting applies: every setting its `when` names holds one of the listed values

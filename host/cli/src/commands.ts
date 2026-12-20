@@ -10,7 +10,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootMode, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
@@ -36,6 +36,7 @@ import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkTe
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
+import { changeConfig, ConfigRefused } from "./config-cmd.ts";
 import { enablePlan } from "../../core/src/duml.ts";
 
 /** `--serial S` (with a space) parses as a bare flag and a positional: refused, or the command would act on
@@ -619,12 +620,11 @@ register("start", {
   },
 });
 
-/** Show a mod's settings, or change some through the goggles' one writer (`tgd config set`:
- *  checked against the installed schema); a change that is not live reloads the session. */
+/** Show a mod's settings, or change some through the goggles' one writer (`tgd config set`) once
+ *  they pass the installed schema; a change that is not live reloads the session. */
 async function config(a: Args, out: Out, mod: string, values: Record<string, string>) {
   const dev = await connectDevice(serial(a));
-  if (!Object.keys(values).length) return { config: await getConfig(dev, mod), reload: false };
-  const r = await setConfig(dev, mod, values);
+  const r = await changeConfig(dev, mod, values);
   if (r.reload) {
     const s = await reloadSession(dev, { log: progress(a, out) });
     if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
@@ -632,14 +632,14 @@ async function config(a: Args, out: Out, mod: string, values: Record<string, str
   return r;
 }
 
-/** This checkout's manifest of a mod; undefined (everything hidden) when the checkout cannot say. */
+/** This checkout's manifest of a mod; undefined when the checkout cannot say. */
 function localManifest(mod: string): Manifest | undefined {
   try { return discoverMods(ROOT).find((m) => m.manifest.id === mod)?.manifest; }
   catch { return undefined; }   // a broken mod.json elsewhere must not fail a change already made
 }
 
 register("config", {
-  summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live reloads the UI with the mods); passwords, and settings this checkout's mod.json does not declare, show only with --show-secrets",
+  summary: "show or change a mod's settings (every value is checked against the installed version's schema first: an unknown key or a value it does not allow refuses the whole change; a change that is not live reloads the UI with the mods); passwords, and settings neither the installed version nor this checkout's mod.json declares, show only with --show-secrets",
   usage: "tg config <mod> [key=value ...] [--show-secrets]",
   run: async (a, out) => {
     const [mod, ...sets] = a.pos;
@@ -656,14 +656,21 @@ register("config", {
       if (values.channel_5g === "off") delete values.channel_5g;
       Object.assign(values, toConfig(networkChanges(new Map(enums))));
     }
-    const r = await config(a, out, mod, values);
-    const manifest = localManifest(mod);
-    const hidden = showAll ? [] : hiddenSettings(manifest, r.config);
+    let r;
+    try { r = await config(a, out, mod, values); }
+    catch (e) {
+      if (!(e instanceof ConfigRefused)) throw e;
+      out(`error: ${e.message}`, { ok: false, error: e.message, mod, refused: e.problems });
+      return 1;
+    }
+    // the installed version describes its values; this checkout's mod.json only when the goggles cannot
+    const declared = r.schema && Object.keys(r.schema).length ? r.schema : localManifest(mod)?.config;
+    const hidden = showAll ? [] : hiddenSettings({ config: declared }, r.config);
     const shown = Object.fromEntries(Object.entries(r.config).filter(([k]) => !hidden.includes(k)));
     const text = Object.entries(r.config).map(([k, v]) => {
       if (!hidden.includes(k)) return `${k}=${v}`;
-      const unknown = !(manifest?.config && Object.hasOwn(manifest.config, k));
-      return `${k}=(hidden: ${unknown ? "not in this checkout's mod.json; " : ""}--show-secrets shows it)`;
+      const unknown = !(declared && Object.hasOwn(declared, k));
+      return `${k}=(hidden: ${unknown ? "not declared by the installed version or this checkout; " : ""}--show-secrets shows it)`;
     });
     out(text.join("\n"), { ok: true, config: shown, hidden, reload: r.reload });
     return 0;
