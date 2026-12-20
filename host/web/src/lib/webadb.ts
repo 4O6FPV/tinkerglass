@@ -1,12 +1,13 @@
-// The goggles over WebUSB: ya-webadb for ADB, implementing the host core's
-// Device interface. Also exposes the raw Adb for mod panels (PTY) and the USBDevice (the
-// control link and the video interface, claimed per interface next to ADB's).
+// The goggles over WebUSB: ya-webadb for ADB, implementing the host core's Device interface
+// (only used to push/start the host's own control server when the USB control link is absent).
+// Also exposes the underlying USBDevice for the control link.
 import { Adb, AdbDaemonTransport } from "@yume-chan/adb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbConnection } from "@yume-chan/adb-daemon-webusb";
 import { ReadableStream } from "@yume-chan/stream-extra";
 import { device as contract, type FirmwareInfo } from "#core/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
+import { usbStateBusy, type Pipe } from "#core/link.ts";
 import { connected } from "#core/selinux.ts";
 
 const filters = [{ vendorId: contract.usb.vid }];
@@ -35,15 +36,26 @@ export const HANDSHAKE_MS = 5000;
 
 class HandshakeTimeout extends Error {}
 
+const ADB_CLAIM_TRIES = 10;
+const ADB_CLAIM_MS = 150;
+
 async function claim(d: AdbDaemonWebUsbDevice): Promise<AdbDaemonWebUsbConnection> {
-  try {
-    return await d.connect();
-  } catch (e) {
-    if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
-      throw new Error("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
-        "- an adb server: run adb kill-server (Android Studio and scrcpy start one)\n" +
-        "- another tab or window with this app");
-    throw e;
+  for (let i = 0; ; i++) {
+    try {
+      return await d.connect();
+    } catch (e) {
+      // the page's own link side shares this USBDevice, so its close/open can be in flight
+      if (i < ADB_CLAIM_TRIES && usbStateBusy(e)) {
+        await sleep(ADB_CLAIM_MS);
+        continue;
+      }
+      if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
+        throw new Error("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
+          "- DJI Assistant 2 (on a PC) or DJI Fly (on an Android phone)\n" +
+          "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n" +
+          "- Another tab or window with tinkerglass");
+      throw e;
+    }
   }
 }
 
@@ -92,7 +104,6 @@ export class WebAdbDevice implements Device {
   usb: USBDevice;
   /** set by selinux.ts `connected`; unset again while a reconnect has not finished it */
   firmware?: FirmwareInfo;
-  permissive = true;
 
   private constructor(adb: Adb, serial: string, usb: USBDevice) {
     this.adb = adb;
@@ -114,13 +125,62 @@ export class WebAdbDevice implements Device {
     return parseRc(await this.adb.subprocess.noneProtocol.spawnWaitText(wrapRc(cmd)));
   }
 
-  async push(path: string, data: Uint8Array, mode = 0o644): Promise<void> {
+  /** The server in a shell without a terminal (kept open: closing it ends the server); the frames
+   *  on its abstract socket, which ya-webadb opens directly (no forward needed). */
+  async connectServer(cmd: string, ready: string, socket: string, timeoutMs: number): Promise<Pipe> {
+    const what = "the goggles' server";
+    const p = await this.adb.subprocess.noneProtocol.spawn(cmd);
+    const output = p.output.getReader();
+    let said = "", gone: Error | null = null;
+    void p.exited.then(() => { gone = new Error(`${what} ended${said.trim() ? `: ${said.trim().slice(-400)}` : ""}`); }, () => {});
+    try {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`${what} was not ready within ${timeoutMs / 1000} s${said.trim() ? `: ${said.trim().slice(-400)}` : ""}`)), timeoutMs); });
+      const lines = (async () => {
+        const dec = new TextDecoder();
+        for (;;) {
+          const r = await output.read();
+          if (r.done) throw new Error(`${what} ended before it was ready${said.trim() ? `: ${said.trim().slice(-400)}` : ""}`);
+          said = (said + dec.decode(r.value, { stream: true })).slice(-2000);
+          if (said.split(/\r?\n/).includes(ready)) return;
+        }
+      })();
+      try { await Promise.race([lines, late]); } finally { clearTimeout(timer); }
+    } catch (e) {
+      await p.kill();
+      throw e;
+    }
+    // keep reading what it says (unread, it would hold up the ADB connection's other sockets)
+    void (async () => { const dec = new TextDecoder(); for (;;) { const r = await output.read().catch(() => ({ done: true as const, value: undefined })); if (r.done) break; said = (said + dec.decode(r.value)).slice(-2000); } })();
+    let sock;
+    try {
+      sock = await this.adb.createSocket(`localabstract:${socket}`);
+    } catch (e) {
+      await p.kill();
+      throw new Error(`${what}: cannot open its socket: ${e instanceof Error ? e.message : e}`);
+    }
+    const reader = sock.readable.getReader(), writer = sock.writable.getWriter();
+    return {
+      send: async (d) => { if (gone) throw gone; await writer.write(d); },
+      async recv() {
+        // the server's socket closes when it ends, also when its shell went first (stdin closed)
+        const r = await reader.read().catch((e: unknown) => { throw new Error(`${what}: ${e instanceof Error ? e.message : String(e)}`); });
+        if (r.done) throw gone ?? new Error(`${what} closed the connection`);
+        return r.value;
+      },
+      async close() {
+        try { await sock.close(); } catch { /* already closed */ }
+        await p.kill();
+      },
+    };
+  }
+
+  async push(path: string, data: Uint8Array): Promise<void> {
     const sync = await this.adb.sync();
     try {
       await sync.write({
         filename: path,
         file: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(data); c.close(); } }),
-        permission: mode,
       });
     } finally {
       await sync.dispose();
@@ -159,8 +219,7 @@ export class WebAdbDevice implements Device {
   }
 
   private async reopen(): Promise<void> {
-    // a new connection's SELinux mode is not known until connected() finished
-    this.permissive = false;
+    // a new connection is not set up until connected() finished
     this.firmware = undefined;
     try { await this.adb.close(); } catch { /* already gone */ }
     let last: unknown = new Error("the goggles did not come back over USB");

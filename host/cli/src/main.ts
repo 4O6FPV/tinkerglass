@@ -10,7 +10,7 @@ import "./mod-fetch.ts";
 import "./mod-proxy.ts";
 import "./mod-proxy-admin.ts";
 import "./ui.ts";
-import { generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
+import { checkProtocolBump, generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
 import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
 import { alias, commands, DEV, MOD, register, ROOT, type Args, type Out } from "./registry.ts";
 import "./web.ts";
@@ -92,11 +92,16 @@ register(`${DEV}panel`, {
 });
 
 register(`${DEV}proto`, {
-  summary: "regenerate the control link protobuf code; --ts-only generates only the host TypeScript",
-  usage: "tg dev proto [--ts-only]",
+  summary: "regenerate the control link protobuf code; --ts-only generates only the host TypeScript; --check-bump: fail when the schema changed since the last release (v* tag) without a new protocol",
+  usage: "tg dev proto [--ts-only | --check-bump]",
   run: async (a, out) => {
     for (const flag of a.flags.keys())
-      if (!["ts-only", "json"].includes(flag)) throw new Error(`unknown proto option --${flag}`);
+      if (!["ts-only", "check-bump", "json"].includes(flag)) throw new Error(`unknown proto option --${flag}`);
+    if (a.flags.has("check-bump")) {
+      const r = checkProtocolBump(ROOT);
+      out(r.skipped ? `note: ${r.message}` : r.ok ? r.message : `error: ${r.message}`, r);
+      return r.ok ? 0 : 1;
+    }
     const changed = a.flags.has("ts-only") ? generateProtoTs(ROOT) : generateProto(ROOT);
     out(changed.length ? changed.map((c) => `updated ${c}`).join("\n") : "up to date", { ok: true, changed });
     return 0;
@@ -149,7 +154,7 @@ function wrap(text: string, width: number): string[] {
 function help(out: Out) {
   const lines = [
     "tg — tinkerglass CLI (Node >= 24). Add --json to any command for machine output.",
-    "Device commands use the system adb; --serial=S picks a device.",
+    "Device commands use a USB link interface first, falling back to ADB; --adb forces ADB and --serial=S (or $ANDROID_SERIAL) picks an ADB device.",
     "",
   ];
   const listed = Object.entries(commands).filter(([, c]) => !c.hidden);
@@ -188,4 +193,15 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-main(process.argv.slice(2)).then((code) => process.exit(code));
+// Exit once stdout and stderr have flushed: writes to a pipe are asynchronous, and exiting at once
+// would cut off piped output (`tg dev shell … | wc -c`) at the pipe's buffer size. A reader that
+// stopped draining must not hold the exit: the wait is bounded.
+const FLUSH_MS = 2000;
+const flushed = (s: NodeJS.WriteStream) => Promise.race([
+  new Promise<void>((done) => s.write("", () => done())),
+  new Promise<void>((done) => setTimeout(done, FLUSH_MS).unref()),
+]);
+main(process.argv.slice(2)).then(async (code) => {
+  await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+  process.exit(code);
+});

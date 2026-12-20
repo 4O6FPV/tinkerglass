@@ -13,7 +13,8 @@
   import SystemStats from "./SystemStats.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
-  import { readInstalledMods, readInstalledModsFrom, type InstalledMods } from "#core/mod/installed.ts";
+  import type { Manifest } from "#core/mod/manifest.ts";
+  import { readInstalledMods, type InstalledMods } from "#core/mod/installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
   import { IS_DEV } from "#web/site.ts";
 
@@ -23,18 +24,13 @@
   let marketplace = $state<InstalledMods | null>(null);
   let marketplaceError = $state("");
   $effect(() => {
-    const g = app.g, link = app.link, dev = app.dev, dir = installedDir;
+    const g = app.g, dir = installedDir;
     void installedRam;
     marketplace = null;
     marketplaceError = "";
     if (!g || !dir) return;
     let active = true;
-    const read = link ? readInstalledModsFrom(() => g.status(), async (path, limit) => {
-      const bytes = await link.readWhole(path, limit + 1);
-      if (!bytes) throw new Error(`installed file missing: ${path}`);
-      if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
-      return new TextDecoder().decode(bytes);
-    }) : dev ? readInstalledMods(dev) : Promise.reject(new Error("installed metadata is unavailable"));
+    const read = readInstalledMods(g);
     read.then((snapshot) => { if (active) marketplace = snapshot; },
       (error) => { if (active) marketplaceError = error instanceof Error ? error.message : String(error); });
     return () => { active = false; };
@@ -127,6 +123,12 @@
         {/if}
       </div>
     </div>
+    {#if app.linkBusy}
+      <div class="note warn">
+        <Icon name="alert" />
+        <span>The goggles' USB control link is in use by another tab, browser window or program (eyepiece-pc, a tg command), so this page uses ADB. Close the other one, then <button class="link" onclick={app.reconnect} disabled={!!app.busy}>Reconnect</button>.</span>
+      </div>
+    {/if}
     {#if app.finalCheck && app.progress}<Working slim />{/if}
     <div class="chips">
       <span class="chip" class:warn={!fwOk}><Icon name={fwOk ? "check" : "alert"} size={15} /> Firmware {app.fw?.version ?? "unknown"}{fwOk ? "" : " · untested"}</span>
@@ -250,7 +252,7 @@
                 <span class="mod-ico"><Icon name={modIcon(m.manifest?.id ?? m.id)} size={18} /></span>
                 <span class="mod-meta">
                   <span class="mod-name">{m.manifest?.name ?? m.id}</span>
-                  <span class="mod-ver muted">{m.version}</span>
+                  <span class="mod-ver muted">{m.version}{marketplace?.mods.find((item) => item.id === m.id)?.incompatible ? " · incompatible" : ""}</span>
                 </span>
                 {#if dirtyMods[m.id]}
                   <span class="unsaved-dot" title="Unsaved changes" aria-label="Unsaved changes"></span>
@@ -290,7 +292,7 @@
             <h3>Developer mode</h3>
             <p class="muted small">A root terminal, the goggles' screen with remote buttons, raw status, experimental mods.</p>
           </div>
-          <label class="switch"><input type="checkbox" role="switch" checked={app.devMode} onchange={(e) => app.setDevMode(e.currentTarget.checked)} /> <span class="small">{app.devMode ? "On" : "Off"}</span></label>
+          <label class="switch"><input type="checkbox" role="switch" checked={app.devMode} disabled={!!app.busy} onchange={(e) => app.setDevMode(e.currentTarget.checked)} /> <span class="small">{app.devMode ? "On" : "Off"}</span></label>
         </div>
       </div>
       {#if app.devMode}<Developer />{/if}

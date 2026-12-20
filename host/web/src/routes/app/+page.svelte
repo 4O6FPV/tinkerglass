@@ -1,14 +1,18 @@
 <script lang="ts">
   import { afterNavigate } from "$app/navigation";
   import { app } from "#web/app.svelte.ts";
-  import ErrorNote from "#web/components/ErrorNote.svelte";
   import Connect from "#web/components/Connect.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
+  import Message from "#web/components/Message.svelte";
   import Overview from "#web/components/Overview.svelte";
+  import UpdateRequired from "#web/components/UpdateRequired.svelte";
   import Working from "#web/components/Working.svelte";
+  import ReportButtons from "#web/components/ReportButtons.svelte";
+  import ErrorNote from "#web/components/ErrorNote.svelte";
+  import { WRITE_UNKNOWN } from "#web/app.svelte.ts";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
@@ -38,12 +42,23 @@
 <svelte:document onpointerdowncapture={blockedPress} />
 
 <section class="wrap stack page">
+  {#if app.writeUnknown}
+    <ErrorNote title="The goggles may still be writing" text={WRITE_UNKNOWN}>
+      <div class="row"><button onclick={() => void app.checkWrite()}><Icon name="refresh" size={16} /> Check status</button></div>
+      {#if app.writeCheckError}<p role="alert" style="color: var(--bad)">{app.writeCheckError}</p>{/if}
+    </ErrorNote>
+  {/if}
   <!-- the marketplace page shows it beside its buttons -->
   {#if app.error && app.screen !== "working" && app.screen !== "marketplace"}
-    <ErrorNote text={app.error} ondismiss={() => { app.error = null; }} />
+    <div class="note bad" role="alert">
+      <Icon name="alert" />
+      <strong>Something went wrong</strong>
+      <Message text={app.error} />
+      <div class="row"><button class="link" onclick={() => (app.error = null)}>Dismiss</button> <ReportButtons /></div>
+    </div>
   {/if}
 
-  {#if !webusb && !app.dev}
+  {#if !webusb && !app.g}
     <div class="stack unsupported">
       <span class="ico bad"><Icon name="unlink" size={24} /></span>
       {#if ios}
@@ -82,6 +97,8 @@ pnpm install
     <Connect />
   {:else if app.screen === "working"}
     <Working />
+  {:else if app.outdated}
+    <UpdateRequired />
   {:else if app.screen === "install"}
     <Install />
   {:else if app.screen === "marketplace"}

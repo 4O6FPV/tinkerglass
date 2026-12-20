@@ -17,7 +17,7 @@
     compatibleManifest,
     filterMods,
     isInstalledRelease,
-    isLegacyMod,
+    needsReplacement,
     isUntrustedItem,
     mergeRepositories,
     modSelectionKey,
@@ -157,9 +157,10 @@
     if (localActive(mod.id)) onselect?.(mod, false);
     else onversion?.(mod);
   }
-  // installed before the marketplace, or installed locally without Developer mode: replaced by a marketplace release, or removed
+  // installed before the marketplace or built for another tinkerglass version (both without a release), or installed
+  // locally without Developer mode: replaced by a marketplace release, or removed
   const legacyIds = $derived(
-    new Set(installed.filter(isLegacyMod).map((mod) => mod.id)),
+    new Set(installed.filter(needsReplacement).map((mod) => mod.id)),
   );
   const localUntrustedIds = $derived(
     new Set(
@@ -206,7 +207,8 @@
   function shownRepository(id: string): string | undefined {
     const key = selected.find((value) => value.split("\0")[1] === id);
     if (key) return key.split("\0")[0];
-    const source = installed.find((mod) => mod.id === id)?.release?.identity.source;
+    const own = installed.find((mod) => mod.id === id);
+    const source = own?.release?.identity.source ?? own?.incompatible?.source;
     if (source && !removed.includes(id) && !localActive(id) && `${source}\0${id}` in installedVariants) return source;
     return repositories[id] || source;
   }
@@ -221,7 +223,7 @@
       ...(onselectInstalled
         ? installed
             .filter((mod) =>
-              isLegacyMod(mod) || localUntrustedIds.has(mod.id)
+              needsReplacement(mod) || localUntrustedIds.has(mod.id)
                 ? !remote.some((item) => item.id === mod.id) &&
                   !localMods.some((item) => item.id === mod.id)
                 : !(mod.local && localMods.some((item) => item.id === mod.id)) &&
@@ -330,7 +332,7 @@
       status.length > 0 ||
       trust.length > 0,
   );
-  // a legacy or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
+  // a legacy, incompatible or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
   const preselected = new Set<string>();
   $effect(() => {
     if (!onselect || loading || error) return;
@@ -365,9 +367,10 @@
   function migration(
     item: ListedMod,
     isSelected: boolean,
-  ): "migrate" | "remove" | "unlisted" | "local-untrusted" | undefined {
+  ): "migrate" | "remove" | "unlisted" | "local-untrusted" | "incompatible" | undefined {
     const id = item.mod.id;
     if (removed.includes(id)) return "remove";
+    if (item.kind === "installed" && item.mod.incompatible) return "incompatible";
     if (legacyIds.has(id))
       return !isSelected ? "remove" : item.kind === "installed" ? "unlisted" : "migrate";
     if (localUntrustedIds.has(id))
