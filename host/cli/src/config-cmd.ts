@@ -14,11 +14,12 @@ export function parseSettingsSchema(text: string, mod: string): Record<string, S
   for (const line of text.split("\n")) {
     const [kind, owner, key, , , opts] = line.split("\t");
     if (owner !== mod || !key) continue;
+    // a key such as `constructor` is a valid setting name, so only own properties count
     if (kind === "live" || kind === "secret") {
-      if (fields[key]) fields[key][kind] = true;
+      if (Object.hasOwn(fields, key)) fields[key][kind] = true;
       continue;
     }
-    if (!["bool", "int", "enum", "string"].includes(kind) || fields[key]) continue;
+    if (!["bool", "int", "enum", "string"].includes(kind) || Object.hasOwn(fields, key)) continue;
     const field: SchemaField = { type: kind, live: false, secret: false };
     if (kind === "enum") field.options = opts ? opts.split("|") : [];
     if (kind === "int" && opts) [field.min, field.max, field.step] = opts.split("|").slice(0, 3).map(Number);
@@ -33,14 +34,20 @@ export async function installedSchema(dev: Device, mod: string): Promise<Record<
   return r.code === 0 ? parseSettingsSchema(r.out, mod) : null;
 }
 
-export interface ConfigProblem { key: string; value: string; reason: string; allowed?: unknown }
+/** `value` is left out for an unknown key: the schema cannot say it is not a password. */
+export interface ConfigProblem { key: string; value?: string; reason: string; allowed?: unknown }
+
+const problemText = (p: ConfigProblem) => {
+  if (p.value === undefined) return `  ${p.key}: ${p.reason}`;
+  return `  ${p.key}: ${JSON.stringify(p.value)} ${p.reason}`;
+};
 
 /** A change refused before anything was written. */
 export class ConfigRefused extends Error {
   readonly mod: string;
   readonly problems: ConfigProblem[];
   constructor(mod: string, problems: ConfigProblem[]) {
-    super(`settings of ${mod} not changed:\n${problems.map((p) => `  ${p.key}: ${JSON.stringify(p.value)} ${p.reason}`).join("\n")}`);
+    super(`settings of ${mod} not changed:\n${problems.map(problemText).join("\n")}`);
     this.mod = mod;
     this.problems = problems;
   }
@@ -58,7 +65,7 @@ export function checkChanges(
   for (const [key, value] of Object.entries(values)) {
     if (!Object.hasOwn(schema, key)) {
       const reason = known.length ? `is not a setting of ${mod} (settings: ${known.join(", ")})` : `is not a setting: ${mod} has none`;
-      problems.push({ key, value, reason, allowed: { keys: known } });
+      problems.push({ key, reason, allowed: { keys: known } });
       continue;
     }
     const r = checkSettingValue(schema[key], value);

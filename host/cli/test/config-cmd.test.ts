@@ -42,9 +42,22 @@ test("every value outside the schema is refused with the key, the value and what
     { key: "channel", value: "14", reason: "is out of range (1 to 13)", allowed: { min: 1, max: 13, step: 1 } },
     { key: "power", value: "25", reason: "is not on the step (10 to 50 in steps of 10)", allowed: { min: 10, max: 50, step: 10 } },
     { key: "portal", value: "On", reason: "is not one of 1, true, on, 0, false, off", allowed: { values: ["1", "true", "on", "0", "false", "off"] } },
-    { key: "nope", value: "1", reason: "is not a setting of net (settings: mode, ap_psk, channel, power, portal)", allowed: { keys: ["mode", "ap_psk", "channel", "power", "portal"] } },
+    { key: "nope", reason: "is not a setting of net (settings: mode, ap_psk, channel, power, portal)", allowed: { keys: ["mode", "ap_psk", "channel", "power", "portal"] } },
   ]);
   assert.match(checkChanges("gone", {}, { a: "1" }).problems[0].reason, /gone has none/);
+});
+
+test("a setting named like an Object property is read and checked like any other", () => {
+  const own = parseSettingsSchema(settingsText([mod("odd", { constructor: { type: "bool", label: "C", default: false, live: true } })]), "odd");
+  assert.deepEqual(own, { constructor: { type: "bool", live: true, secret: false } });
+  assert.deepEqual(checkChanges("odd", own, { constructor: "off" }), { values: { constructor: "0" }, problems: [] });
+});
+
+test("a value under an unknown key is not shown in the refusal: it may be a password", () => {
+  const e = new ConfigRefused("net", checkChanges("net", schema, { ap_pks: "hunter22" }).problems);
+  assert.doesNotMatch(e.message, /hunter22/);
+  assert.doesNotMatch(JSON.stringify(e.problems), /hunter22/);
+  assert.match(e.message, /^ {2}ap_pks: is not a setting of net/m);
 });
 
 function goggles(settingsFile: string | null) {
