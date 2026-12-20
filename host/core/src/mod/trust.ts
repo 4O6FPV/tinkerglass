@@ -1,5 +1,6 @@
 import proxyContract from "../../../../contract/mod-proxy.json" with { type: "json" };
 import { decodeStatement, GITHUB_ACTIONS_ISSUER, verifyAttestation, type AttestationVerdict } from "../sigstore.ts";
+import { VOUCH_PREDICATE } from "../sigstore-sign.ts";
 import type { ModSource } from "./source.ts";
 
 /**
@@ -28,8 +29,17 @@ export const SIGNIN_ISSUERS: readonly string[] = [
   "https://github.com/login/oauth", "https://accounts.google.com", "https://login.microsoftonline.com",
 ];
 
+/** GitHub account names; an entry with a "/" is a repository, see `repositoryMaintainers` */
 export const githubMaintainers = (policy: Pick<TrustPolicy, "maintainers">): string[] =>
-  policy.maintainers.filter((name) => !name.includes("@"));
+  policy.maintainers.filter((name) => !name.includes("@") && !name.includes("/"));
+/**
+ * Repositories (`owner/repo`) whose workflow vouches for mods on behalf of the maintainers, such as
+ * the mod review's `/attest`. Narrower than an account: only a vouch statement (not any attestation),
+ * only from a run on the repository's `main` branch, so a branch cannot sign.
+ */
+export const repositoryMaintainers = (policy: Pick<TrustPolicy, "maintainers">): string[] =>
+  policy.maintainers.filter((name) => name.includes("/")).map((name) => name.toLowerCase());
+export const VOUCH_REF = "refs/heads/main";
 const emailMaintainers = (policy: Pick<TrustPolicy, "maintainers">): string[] =>
   policy.maintainers.filter((name) => name.includes("@")).map((email) => email.toLowerCase());
 
@@ -106,6 +116,8 @@ export async function assessBundle(
   if (provenance) roles.push("provenance");
   if (provenance && signer.owner === policy.org.toLowerCase()) roles.push("org");
   if (signer && githubMaintainers(policy).some((name) => name.toLowerCase() === signer.owner)) roles.push("maintainer");
+  else if (signer && repositoryMaintainers(policy).includes(`${signer.owner}/${signer.repo}`) &&
+      identity.ref === VOUCH_REF && decodeStatement(bundle).predicateType === VOUCH_PREDICATE) roles.push("maintainer");
   return { verdict, roles };
 }
 
