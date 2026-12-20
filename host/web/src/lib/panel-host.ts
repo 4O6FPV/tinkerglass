@@ -8,6 +8,15 @@ export interface PanelStream {
   close(): Promise<void>;
 }
 
+export interface PanelCaptureOptions { fps: number; width: number; height: number }
+
+/** A screen capture the app made for the panel: the panel gets its frames, never the stream. */
+export interface PanelCaptureSource {
+  frames: ReadableStream<VideoFrame>;   // closes when the capture ends
+  frameRate: number | null;
+  stop(): void;
+}
+
 export interface PanelOperations {
   readAsset(path: string): Promise<Uint8Array>;
   getStatus(): Promise<{ installed: boolean; version: string; running: boolean }>;
@@ -22,7 +31,10 @@ export interface PanelOperations {
   requestRestart(): Promise<boolean>;
   launch(index: number, args: string[]): Promise<{ pid: number }>;
   openStream(pid: number): Promise<PanelStream>;
+  startCapture(opts: PanelCaptureOptions): Promise<PanelCaptureSource>;
 }
+
+type Emit = (message: Record<string, unknown>, transfer: Transferable[]) => void;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -87,10 +99,13 @@ export class PanelSession {
   private closing: Promise<void> | null = null;
   private streamReading = false;
   private streamWriting = false;
+  private capture: { source: PanelCaptureSource; reader: ReadableStreamDefaultReader<VideoFrame> } | null = null;
+  private captureOpening = false;
 
   constructor(
     private readonly manifest: Manifest,
     private readonly ops: PanelOperations,
+    private readonly emit: Emit = () => { throw new Error("no channel for panel events"); },
   ) {}
 
   private slot(value: unknown): { name: string; max: number } {
@@ -216,10 +231,53 @@ export class PanelSession {
       case "stream.close":
         await this.stopStream();
         return null;
+      case "capture.start": {
+        const { fps, width, height } = params;
+        if (!Number.isSafeInteger(fps) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+            (fps as number) < 1 || (fps as number) > 240 ||
+            (width as number) < 1 || (width as number) > 7680 || (height as number) < 1 || (height as number) > 4320)
+          throw new Error("invalid capture request");
+        if (this.capture || this.captureOpening) throw new Error("capture already running");
+        this.captureOpening = true;
+        let source: PanelCaptureSource;
+        try {
+          source = await this.ops.startCapture({ fps: fps as number, width: width as number, height: height as number });
+        } finally { this.captureOpening = false; }
+        if (this.closed) { source.stop(); throw new Error("panel closed"); }
+        this.capture = { source, reader: source.frames.getReader() };
+        void this.pump(this.capture);
+        return { frameRate: source.frameRate };
+      }
+      case "capture.stop":
+        this.stopCapture();
+        return null;
       default:
         throw new Error("unknown panel operation");
     }
   }
+  private async pump(capture: NonNullable<PanelSession["capture"]>): Promise<void> {
+    try {
+      for (;;) {
+        const { value, done } = await capture.reader.read();
+        if (done) break;
+        if (this.capture !== capture) { value.close(); break; }
+        try { this.emit({ version: 1, event: "capture.frame", frame: value }, [value]); }
+        catch (error) { value.close(); throw error; }
+      }
+    } catch { /* the panel went away, or the capture failed: both end it */ }
+    if (this.capture !== capture) return;
+    this.stopCapture();
+    try { this.emit({ version: 1, event: "capture.end" }, []); } catch { /* the panel went away */ }
+  }
+
+  private stopCapture(): void {
+    const capture = this.capture;
+    if (!capture) return;
+    this.capture = null;
+    capture.source.stop();
+    void capture.reader.cancel().catch(() => {});
+  }
+
   private async releaseStream(stream: PanelStream): Promise<void> {
     const closing = stream.close();
     this.streamClosing = closing;
@@ -246,6 +304,7 @@ export class PanelSession {
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.closed = true;
+    this.stopCapture();
     this.closing = this.stopStream();
     return this.closing;
   }
@@ -264,7 +323,10 @@ export class PanelHost {
     ops: PanelOperations,
     private readonly onclose?: () => void,
   ) {
-    this.session = new PanelSession(manifest, ops);
+    this.session = new PanelSession(manifest, ops, (message, transfer) => {
+      if (this.closed) throw new Error("panel closed");
+      this.port.postMessage(message, transfer);
+    });
     port.onmessage = (event: MessageEvent<unknown>) => { void this.receive(event.data); };
     port.start();
   }

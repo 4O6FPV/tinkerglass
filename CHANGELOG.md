@@ -22,6 +22,9 @@ Newest first.
 
 ### Fixed
 
+- Web app: PC Display's "Stream to the goggles" failed in Chrome with `Invalid security origin`,
+  since a sandboxed panel may not ask for screen capture. The app now captures and hands the
+  panel the frames (`capture.start()` in the panel client); panels stay in the opaque-origin sandbox.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
 
@@ -36,6 +39,9 @@ Newest first.
   `use: ["usbvideo"]`) and the USB video interface it opened; a mod streams with tg_stream.h
   instead. The panel API's `video` is now `stream` (`stream.open()` opens a stream to the panel's
   own mod).
+- [panel.ts](device/sdk/panel.ts): `capture.start()` in the panel client: the app captures the screen
+  (a sandboxed panel may not) and the panel reads the frames as a `ReadableStream<VideoFrame>`.
+  `stream.ts` of PC Display uses it instead of `getDisplayMedia`.
 
 ### SDK 1.4.0
 

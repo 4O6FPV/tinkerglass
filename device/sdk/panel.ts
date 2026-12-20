@@ -8,6 +8,15 @@ export interface PanelManifest {
   data?: Record<string, { label: string; accept: string; max_kb: number }>;
 }
 
+/** A screen capture the app made for this panel (a sandboxed panel may not ask the browser itself). */
+export interface PanelCapture {
+  /** The captured frames; the oldest are dropped when the reader is slow. Close each frame. Closes when the capture ends. */
+  frames: ReadableStream<VideoFrame>;
+  /** The capture track's frame rate setting. */
+  frameRate: number | null;
+  stop(): Promise<void>;
+}
+
 export interface PanelClient {
   manifest: PanelManifest;
   asset(path: string): Promise<Uint8Array>;
@@ -31,11 +40,55 @@ export interface PanelClient {
     recv(): Promise<Uint8Array>;
     close(): Promise<void>;
   };
+  capture: {
+    /** Asks the browser to share a screen or window (call it from a click); one capture at a time. */
+    start(opts: { fps: number; width: number; height: number }): Promise<PanelCapture>;
+  };
   close(): void;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
+
+/** Frames from the app: at most two wait for the reader, the oldest is dropped first. */
+class CaptureQueue {
+  readonly frames: ReadableStream<VideoFrame>;
+  private waiting: VideoFrame[] = [];
+  private ended = false;
+  private wake: (() => void) | null = null;
+
+  constructor(private readonly onend: () => void) {
+    this.frames = new ReadableStream<VideoFrame>({
+      pull: async (controller) => {
+        while (!this.waiting.length && !this.ended) await new Promise<void>((resolve) => { this.wake = resolve; });
+        const frame = this.waiting.shift();
+        if (frame) controller.enqueue(frame); else controller.close();
+      },
+      cancel: () => this.end(true),
+    }, { highWaterMark: 0 });
+  }
+
+  push(frame: VideoFrame): void {
+    if (this.ended) { frame.close(); return; }
+    this.waiting.push(frame);
+    while (this.waiting.length > 2) this.waiting.shift()!.close();
+    this.wake?.();
+  }
+
+  /** The capture is over; frames already queued are still delivered unless `discard`. */
+  end(discard = false): void {
+    if (discard) { for (const frame of this.waiting.splice(0)) frame.close(); }
+    if (!this.ended) { this.ended = true; this.onend(); }
+    this.wake?.();
+  }
+
+  /** Over without telling the app: its start request failed. */
+  drop(): void {
+    this.ended = true;
+    for (const frame of this.waiting.splice(0)) frame.close();
+    this.wake?.();
+  }
+}
 
 /** Connect from the panel's sandbox; the host validates requests. */
 export function connectPanel(): Promise<PanelClient> {
@@ -80,6 +133,7 @@ export function connectPanel(): Promise<PanelClient> {
       const port = event.ports[0];
       let next = 1, closed = false;
       const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+      let capture: CaptureQueue | null = null;
       const close = () => {
         if (closed) return;
         closed = true;
@@ -89,10 +143,18 @@ export function connectPanel(): Promise<PanelClient> {
         window.removeEventListener("pagehide", close);
         for (const request of pending.values()) request.reject(new Error("panel connection closed"));
         pending.clear();
+        capture?.end();
       };
       port.onmessageerror = close;
       port.onmessage = (reply: MessageEvent<unknown>) => {
         const data = reply.data;
+        if (record(data) && data.version === 1 && typeof data.event === "string") {
+          if (data.event === "capture.frame" && typeof VideoFrame !== "undefined" && data.frame instanceof VideoFrame) {
+            if (capture) capture.push(data.frame);
+            else data.frame.close();
+          } else if (data.event === "capture.end") capture?.end();
+          return;
+        }
         if (!record(data) || data.version !== 1 || typeof data.id !== "number") return;
         const request = pending.get(data.id);
         if (!request) return;
@@ -171,6 +233,29 @@ export function connectPanel(): Promise<PanelClient> {
           send: (data) => sendBytes("stream.send", data),
           recv: () => bytes("stream.recv"),
           close: () => done("stream.close"),
+        },
+        capture: {
+          start: async (opts) => {
+            if (capture) throw new Error("capture already running");
+            const queue = new CaptureQueue(() => {
+              if (capture === queue) capture = null;
+              if (!closed) void request("capture.stop").catch(() => {});
+            });
+            capture = queue;
+            try {
+              const value = await request("capture.start", opts);
+              if (!record(value)) throw new Error("invalid panel capture response");
+              return {
+                frames: queue.frames,
+                frameRate: typeof value.frameRate === "number" ? value.frameRate : null,
+                stop: async () => { queue.end(true); },
+              };
+            } catch (e) {
+              if (capture === queue) capture = null;
+              queue.drop();
+              throw e;
+            }
+          },
         },
         close,
       });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { device } from "../../core/src/contract.ts";
-import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations, type PanelStream } from "../src/lib/panel-host.ts";
+import { installedPanelAsset, PanelHost, PanelPreferences, type PanelCaptureSource, type PanelOperations, type PanelStream } from "../src/lib/panel-host.ts";
 import { panelDocument, panelHeight } from "../src/lib/panel-frame.ts";
 
 test("panel height messages are scoped to the current frame and bounded", () => {
@@ -36,7 +36,8 @@ test("panel document keeps the doctype and safely embeds host styles", () => {
 });
 
 function fixture(openStream?: (pid: number) => Promise<PanelStream>, readFile?: (path: string) => Promise<Uint8Array>,
-  getPreference?: (key: string) => Promise<string | null>, restartApproved = false, onclose?: () => void) {
+  getPreference?: (key: string) => Promise<string | null>, restartApproved = false, onclose?: () => void,
+  startCapture?: PanelOperations["startCapture"]) {
   const manifest = validateManifest({
     schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test",
     platforms: { zv902: "1.0.1600" },
@@ -69,9 +70,12 @@ function fixture(openStream?: (pid: number) => Promise<PanelStream>, readFile?: 
       recv: async () => new Promise<Uint8Array>((resolve) => { releaseRead = resolve; }),
       close: async () => { calls.push("close"); },
     })),
+    startCapture: startCapture ?? (async () => { throw new Error("no capture"); }),
   };
   const channel = new MessageChannel();
   const host = new PanelHost(channel.port1, manifest, ops, onclose);
+  const events: Record<string, unknown>[] = [];
+  channel.port2.addEventListener("message", (event: MessageEvent<Record<string, unknown>>) => { if (event.data.event) events.push(event.data); });
   let next = 1;
   const request = (method: string, params: object = {}) => new Promise<Record<string, unknown>>((resolve, reject) => {
     const id = next++;
@@ -88,7 +92,7 @@ function fixture(openStream?: (pid: number) => Promise<PanelStream>, readFile?: 
     channel.port2.postMessage({ version: 1, id, method, params });
   });
 
-  return { host, port: channel.port2, calls, request, releaseRead: () => releaseRead?.(new Uint8Array([7])) };
+  return { host, port: channel.port2, calls, events, request, releaseRead: () => releaseRead?.(new Uint8Array([7])) };
 }
 
 test("panel preferences validate requests and propagate storage failures", async () => {
@@ -292,5 +296,61 @@ test("panel close notification invokes onclose callback", async () => {
     f.port.postMessage({ version: 1, id: 100, method: "panel.close", params: {} });
     await done;
     assert.equal(closed, 1);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+function captureSource(calls: string[]) {
+  let end!: () => void;
+  const frames = new ReadableStream<VideoFrame>({ start(controller) { end = () => { try { controller.close(); } catch { /* already ended */ } }; } });
+  const source: PanelCaptureSource = { frames, frameRate: 30, stop: () => { calls.push("capture-stop"); end(); } };
+  return source;
+}
+
+test("capture requests are validated, one at a time, and stopped by the panel or its teardown", async () => {
+  const calls: string[] = [];
+  const f = fixture(undefined, undefined, undefined, false, undefined, async (opts) => {
+    calls.push(`capture:${opts.fps}:${opts.width}x${opts.height}`);
+    return captureSource(calls);
+  });
+  try {
+    for (const params of [{}, { fps: 0, width: 1920, height: 1080 }, { fps: 241, width: 1920, height: 1080 },
+      { fps: "60", width: 1920, height: 1080 }, { fps: 60, width: 1.5, height: 1080 }, { fps: 60, width: 1920, height: 4321 }])
+      assert.equal((await f.request("capture.start", params)).ok, false, JSON.stringify(params));
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(calls, []);
+    assert.deepEqual((await f.request("capture.start", { fps: 60, width: 1920, height: 1080 })).result, { frameRate: 30 });
+    assert.equal((await f.request("capture.start", { fps: 60, width: 1920, height: 1080 })).ok, false);
+    assert.equal((await f.request("capture.stop")).ok, true);
+    assert.deepEqual(calls, ["capture:60:1920x1080", "capture-stop"]);
+    assert.equal((await f.request("capture.start", { fps: 60, width: 1920, height: 1080 })).ok, true);
+    await f.host.close();
+    assert.deepEqual(calls.slice(2), ["capture:60:1920x1080", "capture-stop"]);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a capture that ends on its own is reported to the panel and released", async () => {
+  const calls: string[] = [];
+  let source!: PanelCaptureSource;
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => (source = captureSource(calls)));
+  try {
+    assert.equal((await f.request("capture.start", { fps: 60, width: 1920, height: 1080 })).ok, true);
+    source.stop();
+    for (let i = 0; i < 50 && !f.events.length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(f.events.map((e) => e.event), ["capture.end"]);
+    assert.equal((await f.request("capture.start", { fps: 60, width: 1920, height: 1080 })).ok, true);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a capture the browser refuses is an error and leaves no capture running", async () => {
+  let refuse = true;
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => {
+    if (refuse) throw new Error("Permission denied");
+    return captureSource([]);
+  });
+  try {
+    const refused = await f.request("capture.start", { fps: 60, width: 1920, height: 1080 });
+    assert.deepEqual([refused.ok, refused.error], [false, "Permission denied"]);
+    refuse = false;
+    assert.equal((await f.request("capture.start", { fps: 60, width: 1920, height: 1080 })).ok, true);
   } finally { await f.host.close(); f.port.close(); }
 });
