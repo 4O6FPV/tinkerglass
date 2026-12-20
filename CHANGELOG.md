@@ -18,6 +18,7 @@ Newest first.
   tab, browser or program, it stays on ADB). PC Display 0.6.0 and Screen Cast 0.5.0 stream over the control link (`tg_stream.h`), on
   the client's one connection, also over ADB, and can run at the same time.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
+- Web app and `tg mod apply`: a reviewed plan is now "applied", not "installed", since it can also remove mods.
 
 ### Fixed
 

@@ -10,7 +10,7 @@ export interface Report {
   created: string;
   /** who made it: "web 0.1.0 (abc123)", "tg 0.1.0" */
   client: string;
-  /** the host's browser and OS (the user agent), or Node's platform for tg */
+  /** the host's browser and OS families (reportEnvironment), or Node's platform for tg */
   platform?: string;
   firmware: string | null;
   selinux: string;
