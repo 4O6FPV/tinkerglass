@@ -30,9 +30,11 @@ Newest first.
   (`tg_stream_listen`, `tg_stream_accept`): a client opens one on its connection to the goggles
   (`StreamOpen` with the mod's id) and the mod sees a connected socket, without a USB interface
   of its own.
-- Removed: the `usbvideo` library (`tg_usbvideo.h`, `use: ["usbvideo"]`) and the USB video
-  interface it opened; a mod streams with tg_stream.h instead. The panel API's `video` is now
-  `stream` (`stream.open()` opens a stream to the panel's own mod).
+- **Breaking**, deliberately in a minor version (its only users were tinkerglass' own PC Display
+  and Screen Cast, updated with it). Removed: the `usbvideo` library (`tg_usbvideo.h`,
+  `use: ["usbvideo"]`) and the USB video interface it opened; a mod streams with tg_stream.h
+  instead. The panel API's `video` is now `stream` (`stream.open()` opens a stream to the panel's
+  own mod).
 
 ### SDK 1.4.0
 

@@ -519,7 +519,7 @@ the tags fetched and fails without them, locally it skips with a note.
 | `power` | reboot, or switch off as the power button does: the session does it, as for `tgd power` (`run/power.req`; it stops the apps, the hub and the link first, so the answer comes before the link closes; `CODE_NO_UI` when no session runs) |
 | `start`, `stop`, `boot`, `rollback`, `uninstall`, `leave_ram`, `usb`, `journal` | `tgd start`, `stop`, `arm`/`disarm`/`safe`, `rollback`, `uninstall [--purge]`, `leave-ram`, `usb on|off|switch`, `journal` (below) |
 | `new_stage`, `commit`, `settle`, `revert`, `switch_version` | the install: a stage in the temp folder, the stage's own `tgd commit`, `tgd settle`/`revert` with the receipt's id, and `run/switch.req` for a running session |
-| `shell_exec`, `shell_open`/`input`/`resize`/`close` | root shell for developer tools (one-shot commands and an interactive PTY, streaming output in `ShellData` events): used by the web root terminal, remote screen, file pull, `tg dev shell`/`snap`/`key`/`open`, `tg ui`, `tg logs --all` and `tg screencast --serve`/`--stop`. Each `shell_exec` runs in a process group and a thread of its own, so the interface keeps answering (the web app's status poll included) and its answer may overtake earlier ones; at most `limits.link_shell_execs_max` (4) at once (`CODE_BUSY` beyond), killed with its group at the deadline its client chose (`timeout_ms`, `CODE_TIMEOUT`, also while the client reads none of its output; 0: none, as `tg dev shell <cmd>` sends; the host's helpers use `limits.link_shell_exec_ms`, 60 s, and wait a little longer) or when its client leaves or says Hello again |
+| `shell_exec`, `shell_open`/`input`/`resize`/`close` | root shell for developer tools (one-shot commands and an interactive PTY, streaming output in `ShellData` events): used by the web root terminal, remote screen, file pull, `tg dev shell`/`snap`/`key`/`open`, `tg ui`, `tg logs --all` and `tg screencast --serve`/`--stop`. Each `shell_exec` runs in a process group and a thread of its own, so the interface keeps answering (the web app's status poll included) and its answer may overtake earlier ones; at most `limits.link_shell_execs_max` (4) at once (`CODE_BUSY` beyond), killed with its group at the deadline its client chose (`timeout_ms`, `CODE_TIMEOUT`, also while the client reads none of its output; 0: none, as `tg dev shell <cmd>` sends; the host's helpers use `limits.link_shell_exec_ms`, 60 s, and wait a little longer) or when its client leaves or says Hello again. The answer comes when the command's output ends: a command that leaves a child in the background redirects its output (`foo >/dev/null 2>&1 &`), or the answer waits for the deadline |
 
 A client may `Subscribe` to events: `status` (the session's run files or tgd's state changed),
 `config` (a mod's settings changed, from any client or the goggles' menu) and `log` (the
@@ -532,15 +532,22 @@ session runs: a client takes silence on a link interface as "the mods are not ru
 **Frames and connections.** A frame's header carries a channel: 0 for the protobuf messages
 (at most 16 KiB), 1–255 for the streams opened on that connection (raw bytes, at most
 `limits.link_stream_chunk`, 64 KiB, per frame). Per connection core.link runs a reader (it reads
-every frame and hands control messages to a bounded queue), a worker (it answers them in order),
+every frame and hands control messages to a bounded queue), a worker (it answers them in order,
+so a long one, such as a commit's `tgd` run of up to minutes, holds up the client's next ones),
 an event thread, one pump per stream, and a writer thread that alone writes the endpoint. Senders
 queue a stack frame around their own buffer and wait for its write: no copy, no producer holding
 a lock across transport I/O, and a pump keeps one stream frame in flight so host flow control
-reaches the mod. The single FIFO keeps frames whole and ordered, so a `StreamClose` answer or
-`StreamClosed` event follows every stream frame queued before it. Stopping the connection
+reaches the mod. The writer keeps frames whole in two FIFO queues, stream frames before control
+frames and a waiting control frame after `limits.link_streams_max` stream frames in a row (conn.c);
+each pump has at most one frame queued and sends a `StreamClosed` only once its stream's last
+frame was written, so that event follows every frame of its stream, while a `StreamClose` answer
+may pass the one frame its pump still had queued, which the client drops (it ended the stream
+before asking, and the channel is not handed out again right away). Stopping the connection
 interrupts the writer and discards the queue, so a transport that stops draining cannot hold up
 cleanup. A new Hello or the client's end ends everything of the connection (its streams, shells
-and commands). Nothing transport-specific is in this logic: the reader and writer take a
+and commands). On USB the client's end is known only from an unplug: a host program that goes
+away with the cable in (a closed tab, a killed `tg`) leaves its streams, and the mods' state
+with them, until the next Hello on that interface. Nothing transport-specific is in this logic: the reader and writer take a
 connection's two file descriptors, whatever carries them.
 
 **Streams.** A host opens a byte stream to a mod with `StreamOpen{service}` (the mod's id); the
@@ -670,7 +677,7 @@ warning until a status read shows `/vendor` read-only again.
 2. prepare: the plan; a session that cannot switch in place is stopped;
 3. upload: `new_stage`, then every file with `write_file` into `<stage>/files/`. The host keeps
    up to 8 chunks of 12 KiB in flight (a window of requests), so the link's round trip does not
-   set the speed. Measured with the real bundle (about 2.6 MB): TBD;
+   set the speed;
 4. commit: the stage's own `tgd commit <stage> [--ram]` writes `/vendor`. This is the dangerous
    write: the progress lines say `writing`, and `tg` and the app say so until the step ends;
 5. USB mode: over ADB, a real install puts the goggles into the tinkerglass USB mode

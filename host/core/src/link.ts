@@ -62,7 +62,7 @@ export function utf8Prefix(s: string, max: number): string {
 export const READ_MAX = 32 * 1024 * 1024;
 export const FILE_CHUNK = FIELD_MAX["writeFile.data"];
 /** WriteFile pieces in flight at once: the server takes them in order on its one stream, so a
- *  window only saves the round trips (measured: see docs/architecture.md, "Uploads"). */
+ *  window only saves the round trips (docs/architecture.md, "The install, step by step"). */
 export const WRITE_WINDOW = 8;
 
 /** How long each request may take on the goggles (its name is in the error when it does not
