@@ -18,6 +18,15 @@ test("tg config network refuses the retired off mode before opening a device", a
   assert.deepEqual(refused.map((p) => [p.key, p.value]), [["mode", "off"]]);
 });
 
+test("tg config network refuses channel_5g=off with hotspot_5g=on in the refused shape, before opening a device", async () => {
+  const said: { text: string; data: unknown }[] = [];
+  const code = await commands.config!.run({ cmd: "config", pos: ["network", "hotspot_5g=on", "channel_5g=off"], flags: flags({ serial: true }), json: false },
+    (text, data) => { said.push({ text, data }); });
+  assert.equal(code, 1);
+  const refused = (said[0].data as { refused: { key: string; value?: string; reason: string }[] }).refused;
+  assert.deepEqual(refused, [{ key: "channel_5g", value: "off", reason: "conflicts with hotspot_5g=on" }]);
+});
+
 test("tg network turns flags into checked settings", () => {
   assert.deepEqual(networkChanges(flags({ mode: "join", ssid: "home net", psk: "", channel: "11", json: true })),
     { mode: "join", ssid: "home net", psk: "", channel: 11 });

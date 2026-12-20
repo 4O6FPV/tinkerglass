@@ -85,6 +85,9 @@ test("tg config network: the mod's own check refuses in the same shape, with wha
   assert.deepEqual(networkProblems({ mode: "join", band: "5low", channel_5g: "44", country: "", hotspot_5g: "on" }), []);
   const refused = new ConfigRefused("network", networkProblems({ band: "5.8" }));
   assert.deepEqual(refused.problems, [{ key: "band", value: "5.8", reason: "must be both, 5low, 5, 24", allowed: ["both", "5low", "5", "24", "auto"] }]);
+  // valid alone, refused together
+  assert.deepEqual(networkProblems({ channel_5g: "off", hotspot_5g: "on" }), [{ key: "channel_5g", value: "off", reason: "conflicts with hotspot_5g=on" }]);
+  assert.deepEqual(networkProblems({ channel_5g: "off", hotspot_5g: "off" }), []);
 });
 
 test("a change with any refused value writes nothing", async () => {

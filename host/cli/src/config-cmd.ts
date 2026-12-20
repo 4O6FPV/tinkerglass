@@ -79,6 +79,9 @@ export function networkProblems(values: Record<string, string>): ConfigProblem[]
     const allowed = NETWORK_CHECKED[key as Field];
     out.push(allowed ? { key, value, reason, allowed } : { key, value, reason });
   }
+  // each is valid alone; together networkChanges refuses them
+  if (["1", "on", "true"].includes(values.hotspot_5g ?? "") && values.channel_5g === "off")
+    out.push({ key: "channel_5g", value: "off", reason: `conflicts with hotspot_5g=${values.hotspot_5g}` });
   return out;
 }
 
