@@ -415,7 +415,7 @@ class App {
       try { await this.afterConnect(); } catch (e) {
         this.log(`connecting once more after: ${e instanceof Error ? e.message : String(e)}`);
         await dev.close();
-        this.dev = await WebAdbDevice.connect(false, undefined, this.fw?.platform);
+        this.dev = await WebAdbDevice.connect(false, dev.usb, this.fw?.platform);
         await this.afterConnect();
       }
     } catch (e) {

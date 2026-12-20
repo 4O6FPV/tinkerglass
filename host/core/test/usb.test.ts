@@ -187,9 +187,10 @@ test("enableAdb on the N3 reports a command that did not run, and closes the dev
 
 test("enableAdb on the N3: a script that reports success counts only once the goggles switch", async () => {
   const session = () => {
-    const s = fakeUsbSession(N3_XML, () => 0x00);
+    let ran = false;
+    const s = fakeUsbSession(N3_XML, (cmd) => { if (cmd === ADB_COMMAND) ran = true; return 0x00; });
     const logs: string[] = [];
-    return { ...s, logs, opts: { log: (l: string) => { logs.push(l); }, pick: async () => s.dev, confirmFirmware: async () => true } };
+    return { ran: () => ran, ...s, logs, opts: { log: (l: string) => { logs.push(l); }, pick: async () => s.dev, confirmFirmware: async () => true } };
   };
   const stuck = session();
   await assert.rejects(enableAdb(stuck.usb, { ...stuck.opts, switchMs: 200 }), /stayed in their normal USB mode/);
@@ -197,8 +198,11 @@ test("enableAdb on the N3: a script that reports success counts only once the go
   assert.ok(!stuck.logs.some((l) => l.startsWith("ADB enabled")), stuck.logs.join("\n"));
   const ok = session();
   const adb = { vendorId: device.usb.vid, configurations: [{ interfaces: [{ alternates: [{ interfaceClass: 0xff, interfaceSubclass: 0x42, interfaceProtocol: 1 }] }] }] };
-  Object.assign(ok.usb, { getDevices: async () => [ok.dev, adb] });
+  Object.assign(ok.usb, { getDevices: async () => ok.ran() ? [ok.dev, adb] : [ok.dev] });
   assert.equal((await enableAdb(ok.usb, ok.opts)).cmdId, firmware.platforms.zv300.n3_adb.cmd_id);
+  const other = session();
+  Object.assign(other.usb, { getDevices: async () => [other.dev, adb] });
+  await assert.rejects(enableAdb(other.usb, { ...other.opts, switchMs: 200 }), /stayed in their normal USB mode/, "other goggles were in ADB mode before");
 });
 
 test("enableAdb on the N3: no reply and no disconnect is not a switch", async () => {

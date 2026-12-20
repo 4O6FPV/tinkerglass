@@ -9,7 +9,7 @@ import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type
 import { BUILD_ID_SH, firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { flatBinName } from "../../core/src/flat.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
-import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, supportsPlatform, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
@@ -269,7 +269,8 @@ export async function build(root: string, opts: BuildOpts & { platform?: string 
       if (other) {
         target(undefined);
         gen(root, false);
-        for (const mod of selectBuildMods(root, opts)) genMod(mod.dir, mod.manifest.id, false);
+        // a mod for other goggles only need not have values for the Goggles 3
+        for (const mod of selectBuildMods(root, opts)) if (supportsPlatform(mod.manifest, device.platform)) genMod(mod.dir, mod.manifest.id, false);
       }
     }
   } finally { target(before); }

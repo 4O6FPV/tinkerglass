@@ -113,6 +113,7 @@ export class WebAdbDevice implements Device {
     let d = await grantedAdbDevice(expected);
     if (!d && pick && !expected) d = await manager().requestDevice({ filters });
     if (!d) throw new Error(expected ? "the connected goggles are not in ADB mode" : "no goggles in ADB mode");
+    let known = expected ?? d.raw;   // the same goggles in every try, also when others are granted
     for (let left = CONNECT_TRIES - 1; ; left--) {
       try {
         if (!d) throw new Error("the goggles left USB while connecting");
@@ -123,7 +124,8 @@ export class WebAdbDevice implements Device {
         if (!left || e instanceof NeedsUser) throw e;
         await d?.raw.close().catch(() => {});
         await sleep(1000);
-        d = await grantedAdbDevice(expected ?? d?.raw);   // a new USBDevice after they re-enumerated
+        d = await grantedAdbDevice(known);   // a new USBDevice after they re-enumerated
+        if (d) known = d.raw;
       }
     }
   }

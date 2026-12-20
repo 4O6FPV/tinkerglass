@@ -244,7 +244,7 @@ const HARDCODED_PATH = new RegExp([
   escapeRe(N3_FLAT.vendor_prefix),
   escapeRe(N3_FLAT.boot_so),
 ].join("|"));
-const SELINUX_TOKEN = new RegExp(`\\b${escapeRe(device.paths.dev_mem)}(?!\\w)|\\bsetenforce\\b|\\/sys\\/fs\\/selinux|\\bselinux_state\\b|\\bruncon\\b|\\bsetcon\\s*\\(|\\bdevmem\\b`);
+const SELINUX_TOKEN = new RegExp(`(?<!\\w)${escapeRe(device.paths.dev_mem)}(?!\\w)|\\bsetenforce\\b|\\/sys\\/fs\\/selinux|\\bselinux_state\\b|\\bruncon\\b|\\bsetcon\\s*\\(|\\bdevmem\\b`);
 const BOOT_TRIGGER = new RegExp(`\\b${escapeRe(device.init.payload_marker)}\\b|${escapeRe(device.files.cache_block)}`);
 const MUTATE_CALL = /\b(?:mkdir|mkdirat|symlink|symlinkat|link|linkat|unlink|unlinkat|rename|renameat|renameat2|chmod|fchmodat|chown|fchownat|lchown|mount|umount|umount2|chcon|lsetxattr|setxattr|removexattr)\s*\(/;
 const OPEN_CALL = /\b(?:open|openat|fopen|freopen|creat)\s*\(/;

@@ -97,3 +97,20 @@ test("a connection that breaks while the goggles settle is made again; one in us
   await assert.rejects(WebAdbDevice.connect(false), /in use by another program/);
   assert.equal(asked, 1);
 });
+
+test("goggles that leave during the first connection are not swapped for others that are granted", async (t) => {
+  const goggles = (serial: string) => ({ serial, raw: { vendorId: 1, serialNumber: serial, async close() {} }, async connect() { return {}; } });
+  const a = goggles("goggles-a"), b = goggles("goggles-b");
+  let granted = [a, b];
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: { async getDevices() { return granted; } } });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+  const asked: string[] = [];
+  t.mock.method(AdbDaemonTransport, "authenticate", async ({ serial }: { serial: string }) => {
+    asked.push(serial);
+    granted = [b];
+    throw new Error("The transfer was cancelled.");
+  });
+  await assert.rejects(WebAdbDevice.connect(false), /left USB while connecting/);
+  assert.deepEqual(asked, ["goggles-a"]);
+});

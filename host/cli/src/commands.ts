@@ -394,7 +394,7 @@ const serviceChannel = (a: Args, out: Out, fw: FirmwareInfo) => async (): Promis
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
   const { makeBlackboxServiceRunner } = await import("../../core/src/n3service.ts");
   const usb = new usbMod.WebUSB({ allowAllDevices: true });
-  const d = pickGoggles(await usb.getDevices(), serial(a));
+  const d = pickGoggles(await usb.getDevices(), serial(a) ?? process.env.ANDROID_SERIAL);
   if (!d) throw new Error("the dji_services channel needs the goggles on USB");
   const h = await openBlackboxLink(usb, { pick: async () => d, log: progress(a, out) });
   return { run: makeBlackboxServiceRunner(fw.n3Adb, h.link), close: h.close };

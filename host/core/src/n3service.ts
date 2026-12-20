@@ -190,8 +190,12 @@ export function makeUsbBlackboxLink(dev: UsbLike, epOut: number, epIn: number, r
   };
   return {
     async exchange(frame: Uint8Array, timeoutMs: number): Promise<Uint8Array | null> {
-      await dev.transferOut(epOut, frame);
       const deadline = Date.now() + timeoutMs;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("the goggles do not take data over USB; turn them off and on, then try again")), timeoutMs);
+      });
+      try { await Promise.race([dev.transferOut(epOut, frame), late]); } finally { clearTimeout(timer); }
       const chunks: Uint8Array[] = [];
       while (Date.now() < deadline) {
         if (!pending) pending = dev.transferIn(epIn, 1024).catch(() => FAILED);

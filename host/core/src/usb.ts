@@ -133,7 +133,8 @@ async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: 
   await provisionBootAdb(makeBlackboxServiceRunner(n3, link, opts), (cmd) => blackboxStatusExchange(n3, link, cmd, opts), log);
 
   log(`enabling ADB (N3 blackbox 0x${n3.cmd_set.toString(16)}/0x${n3.cmd_id.toString(16)})…`);
-  const listed = await usb.getDevices().then((l) => l.includes(d), () => false);
+  const before = await usb.getDevices().catch((): USBDevice[] => []), listed = before.includes(d);
+  const had = new Set(before.filter(adbInterfacePresent));   // other goggles already in ADB mode
   let gone = false;
   const onDisc = (e: USBConnectionEvent) => { if (e.device === d) gone = true; };
   usb.addEventListener("disconnect", onDisc);
@@ -153,7 +154,7 @@ async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: 
       const switched = async () => {
         const now = await usb.getDevices().catch(() => null);
         // the `usb` package sends no event for a device that a list already missed
-        return gone || (now !== null && ((listed && !now.includes(d)) || now.some((x) => x !== d && x.vendorId === contract.usb.vid && adbInterfacePresent(x))));
+        return gone || (now !== null && ((listed && !now.includes(d)) || now.some((x) => x !== d && !had.has(x) && x.vendorId === contract.usb.vid && adbInterfacePresent(x))));
       };
       for (const end = Date.now() + switchMs; !gone && Date.now() < end;) { if (await switched()) gone = true; else await sleep(100); }
       if (!gone) throw new Error(st === null

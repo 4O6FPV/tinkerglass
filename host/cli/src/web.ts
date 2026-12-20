@@ -39,7 +39,7 @@ export function launchVite(env: NodeJS.ProcessEnv): ChildProcess {
   return spawn(process.execPath, [vite, "dev", "--open", "/app/"], { cwd: WEB, env, stdio: "inherit" });
 }
 
-async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: string) => void, experimental: boolean): Promise<number> {
+async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: string) => void, experimental: boolean, platform: string): Promise<number> {
   const updateLocalIds = () => {
     const mods = selectedLocalMods(ROOT);
     env.VITE_TG_LOCAL_MODS = JSON.stringify(mods.map(({ manifest, directory }) => ({ id: manifest.id, directory })));
@@ -48,9 +48,10 @@ async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: s
   updateLocalIds();
   const tmp = mkdtempSync(join(tmpdir(), "tg-local-mods-"));
   env.TG_LIVE_BUNDLE_DIR = tmp;
+  env.TG_PLATFORM = platform;   // for the rebuilds
   writeFileSync(join(tmp, "changed"), "initial");
   writeFileSync(join(tmp, "ready"), "initial");
-  copyFileSync(join(WEB, "static/bundle", bundleFileName(targetPlatform())), join(tmp, "bundle.zip"));
+  copyFileSync(join(WEB, "static/bundle", bundleFileName(platform)), join(tmp, "bundle.zip"));
   const controller = new AbortController();
   const vite = join(ROOT, "node_modules/vite/bin/vite.js");
   let stopping = false, restarting = false;
@@ -91,7 +92,7 @@ async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: s
             await exited;
           }
           if (stopping) return;
-          copyFileSync(join(ROOT, result.zip), join(WEB, "static/bundle", bundleFileName(targetPlatform())));
+          copyFileSync(join(ROOT, result.zip), join(WEB, "static/bundle", bundleFileName(platform)));
           copyFileSync(join(ROOT, result.zip), join(tmp, "bundle.zip"));
           writeFileSync(join(tmp, "ready"), revision);
           child = spawn(process.execPath, [vite, "dev"], { cwd: WEB, env, stdio: "inherit" });
@@ -284,7 +285,7 @@ register("web", {
     }
     env = devServerEnv(env);
     out("starting http://localhost:5173/app/ (WebUSB works on localhost); Ctrl-C to stop");
-    if (localMods.length && !a.flags.has("bundle")) return await serveLocalMods(dirs, env, (s) => out(s), a.flags.has("experimental"));
+    if (localMods.length && !a.flags.has("bundle")) return await serveLocalMods(dirs, env, (s) => out(s), a.flags.has("experimental"), platforms[0]);
     const p = launchVite(env);
     return await new Promise<number>((res) => {
       p.once("error", (error) => { out(`dev server failed: ${error.message}`); res(1); });
