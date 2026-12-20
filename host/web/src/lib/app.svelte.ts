@@ -41,7 +41,7 @@ import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
-import { WebAdbDevice, grantedAdbDevice } from "./webadb.ts";
+import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
 import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
 
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean;
@@ -219,7 +219,8 @@ class App {
    *  until the next start, so straight to ADB. */
   private relink = async (o?: { ended?: boolean }): Promise<LinkGoggles> => {
     // the device granted now: a USB-mode switch re-enumerates the goggles, so `this.usb` may be gone
-    const d = this.outdated || o?.ended ? undefined : await this.tinkerglassDevice();
+    // the same goggles: an operation must not move to another pair granted to this page
+    const d = this.outdated || o?.ended ? undefined : await this.tinkerglassDevice(this.usb ?? undefined);
     if (d) {
       for (let i = 0; i < 3; i++) {
         try {
@@ -313,10 +314,11 @@ class App {
 
   // ---- the control link ------------------------------------------------------------------
 
-  /** A granted device in the tinkerglass USB mode (it has link interfaces). */
-  private async tinkerglassDevice(): Promise<USBDevice | undefined> {
+  /** A granted device in the tinkerglass USB mode (it has link interfaces); with `same`, only
+   *  those goggles, whatever USBDevice a re-enumeration gave them. */
+  private async tinkerglassDevice(same?: USBDevice): Promise<USBDevice | undefined> {
     const ds = typeof navigator !== "undefined" && navigator.usb ? await navigator.usb.getDevices() : [];
-    return ds.find(hasLink);
+    return ds.find((d) => (!same || sameUsbDevice(d, same)) && hasLink(d));
   }
 
   /** ADB again after a link attempt closed it: the link is held by another program, so this page
