@@ -246,8 +246,9 @@ async function goggles(serial?: string): Promise<USBDevice> {
 export async function screencast(o: ScreencastOpts): Promise<string> {
   const networked = !!o.host || !!o.discover;
   const usb = networked ? undefined : await goggles(o.serial);
-  // over USB this program's one connection (the lowest free link interface); the stream goes on it
-  const link = usb ? await connectLink(usb, Role.CLI, "tg screencast").catch(async (e) => { await usb.close().catch(() => {}); throw e; }) : undefined;
+  // over USB this program's one connection (the highest free link interface: the web app takes
+  // only the first); the stream goes on it
+  const link = usb ? await connectLink(usb, Role.CLI, "tg screencast", { order: "last-first" }).catch(async (e) => { await usb.close().catch(() => {}); throw e; }) : undefined;
   const pipe = networked ? await openBridge(o) : undefined;
   const health = new Health(false);
   const out: { sink?: Sink } = {};       // made at the first frame, when its format is known

@@ -84,6 +84,14 @@ test("first only (the web app): interface 0 held anywhere is busy, the next one 
   assert.match(FIRST_LINK_BUSY, /another tab, browser window or program[\s\S]*uses ADB[\s\S]*Reconnect/);
 });
 
+test("last first (tg screencast): the highest free interface, else the lower one", async () => {
+  const { dev, state } = fakeDevice(async () => {});
+  assert.equal((await openLink(dev, "last-first")).interfaceNumber, 10);
+  assert.equal((await openLink(dev, "last-first")).interfaceNumber, 9, "the last one held: the first");
+  await assert.rejects(openLink(dev, "last-first"), (e: unknown) => e instanceof InterfaceBusy && e.message === LINKS_BUSY);
+  assert.deepEqual(state.claims, [10, 9]);
+});
+
 test("a claim refused while a state change is in flight is retried, not called busy", async () => {
   let calls = 0;
   const { dev } = fakeDevice(async () => { if (calls++ < 2) throw stateChange(); });

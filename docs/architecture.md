@@ -412,7 +412,8 @@ control link by itself. The mode then lasts until the goggles restart. A tempora
 
 Interfaces 0–4 are those of DJI's stock mode, endpoint addresses included (DUML stays OUT 0x04 /
 IN 0x85). The two link interfaces are identical (`ff/54/01`, same string) and have no role per
-number: a host claims the lowest free one, the web app only the first. Each USB interface is held by one program, so two
+number: a host claims the lowest free one, the web app only the first and `tg screencast` the
+highest free one (so it leaves the first to the web app). Each USB interface is held by one program, so two
 programs can be connected at once (the web app and eyepiece-pc). Values: `contract/device.json` `usb.*`.
 
 - **The endpoint budget.** The controller has 11 IN and 11 OUT endpoints (a hardware limit), and

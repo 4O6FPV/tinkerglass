@@ -911,8 +911,9 @@ export const hasLink = (dev: USBDevice) => dev.configurations.some((c) => c.inte
 
 /** Which link interface to claim: by default the lowest free one. "first-only" (the web app): the
  *  lowest-numbered one or none (FIRST_LINK_BUSY), so a holder in any tab, browser or program is
- *  seen by the claim itself. */
-export type LinkOrder = "lowest-free" | "first-only";
+ *  seen by the claim itself. "last-first" (`tg screencast`): the highest free one, which leaves
+ *  the first to the web app. */
+export type LinkOrder = "lowest-free" | "first-only" | "last-first";
 
 /** Claim a free link interface of an open or closed device (`order`) and make a pipe of its bulk
  *  pair. One this page holds already is skipped; one another program holds refuses the claim.
@@ -934,7 +935,7 @@ export async function openLink(dev: USBDevice, order: LinkOrder = "lowest-free")
       throw e instanceof InterfaceBusy ? new InterfaceBusy(FIRST_LINK_BUSY) : e;
     }
   }
-  for (const iface of links) {
+  for (const iface of order === "last-first" ? links.reverse() : links) {
     if (iface.claimed) continue;
     try {
       return await claim(dev, iface);
