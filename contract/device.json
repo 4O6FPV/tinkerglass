@@ -21,6 +21,7 @@
     "run": "/data/tinkerglass/run",
     "run_ui": "/data/tinkerglass/run/ui",
     "tmp": "/data/tinkerglass/tmp",
+    "shell_tmp": "/data/local/tmp",
     "ui_binary": "/system/bin/dji_glasses",
     "stock_background": "/system/etc/extern_bitmap/background_disconnect.jpg",
     "dji_lib_dir": "/system/lib64",

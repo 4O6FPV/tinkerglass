@@ -56,10 +56,11 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
   const files = new Map<string, Entry>([[STOCK, { data: enc("stock-lib"), mode: "0644" }]]);
   const commands: string[] = [];
   let rw = false, changes = 0;
-  const state = { cutAfter: Infinity, running: false, fails: new Set<string>() };
+  const state = { cutAfter: Infinity, running: false, fails: new Set<string>(), noRun: false };
   const change = (fn: () => void) => { if (changes++ >= state.cutAfter) throw new Error("the cable was pulled"); fn(); };
   const text = (path: string) => { const e = files.get(path); return e ? new TextDecoder().decode(e.data) : null; };
   const put = (path: string, data: Uint8Array | string, mode = "0644") => { files.set(path, { data: typeof data === "string" ? enc(data) : new Uint8Array(data), mode }); };
+  const putFile = (path: string, data: string) => put(path, data);
   const tgdStatus = () => {
     if (changes > state.cutAfter) throw new Error("the cable was pulled");
     const index = parseFlatIndex(text(`${CURRENT}/flat.index`) ?? ""), has = (name: string) => files.has(`${STATE}/${name}`);
@@ -81,6 +82,7 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
       if (cmd === "mount") return ok(`/dev/block/x /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`);
       if (cmd === "ls -a /vendor") return ok([...files.keys()].filter((f) => /^\/vendor\/[^/]+$/.test(f)).map((f) => f.slice(8)).concat(".", "..", "lib64", "tg").join("\n"));
       if (cmd === "test -d /data/local/tmp/tg") return ok("", 1);
+      if (cmd === "test -d '/data/tinkerglass/run'") return ok("", state.noRun ? 1 : 0);
       let m = /^find '([^']+)' -type f$/.exec(cmd);
       if (m) return ok([...files.keys()].filter((f) => f.startsWith(`${m![1]}/`)).join("\n"));
       if ((m = /^test ! -e '([^']+)'$/.exec(cmd))) return ok("", files.has(m[1]) ? 1 : 0);
@@ -107,8 +109,11 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
     },
   };
   const svc = async (cmd: string) => {
-    const tgd = /^\(\/vendor\/tg_tgd (start --detach|arm|disarm|safe off); /.exec(cmd);
+    const tgd = /^\(\/vendor\/tg_tgd (start --detach|arm|disarm|safe off); .*> (\S+)\.\$\$ .*; mv -f \S+ (\S+)$/.exec(cmd);
     if (tgd) {
+      const answer = tgd[3];
+      if (state.noRun && answer.startsWith("/data/tinkerglass/run/")) return;   // sh: cannot create: tgd does not run
+      const put = (path: string, data: string) => putFile(path === ANSWER ? answer : path, data);
       if (!files.has("/vendor/tg_tgd")) return;
       const version = parseFlatIndex(text(`${CURRENT}/flat.index`) ?? "")?.version;
       put(ANSWER, "ok\n0\n");
@@ -308,6 +313,17 @@ test("uninstall disarms the trigger first, removes all of ours, and keeps DJI's 
   p.put("/data/tinkerglass/config/analog.conf", "bandwidth=1\n");
   await N3.uninstall(p.g, true, { log: () => {}, service: p.service });
   assert.deepEqual([...p.dev.files.keys()].filter((f) => f.startsWith("/data/")), []);
+});
+
+test("uninstall removes the boot trigger also when our run folder is gone", async () => {
+  const g = goggles(), logs: string[] = [];
+  await install(g, "0.1.0", ["analog"], true);
+  assert.ok(g.dev.files.has(TRIGGER));
+  g.state.noRun = true;
+  await N3.uninstall(g.g, false, { log: (s: string) => logs.push(s), service: g.service });
+  assert.ok(!g.dev.files.has(TRIGGER), logs.join("\n"));
+  assert.ok(!logs.some((l) => /warning: the boot trigger may stay/.test(l)), logs.join("\n"));
+  assert.ok(g.dev.commands.some((c) => c.startsWith("cat '/data/local/tmp/tinkerglass-host.out'")));
 });
 
 test("an install is refused before it changes anything: RAM, the kill switch, no service channel", async () => {
