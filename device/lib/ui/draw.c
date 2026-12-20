@@ -1146,15 +1146,26 @@ static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out
         const char *nl = strchr(p, '\n');
         int avail = nl ? (int)(nl - p) : (int)strlen(p);
         int take = avail > 159 ? 159 : avail;
+        /* never cut inside a character: its bytes are one 0xxxxxxx then 10xxxxxx each */
+        while (take > 1 && ((unsigned char)p[take] & 0xc0) == 0x80) take--;
         char buf[160];
         for (;;) {
             memcpy(buf, p, (size_t)take);
             buf[take] = 0;
             if (tg_ui_text_width(ui, font, buf) <= max_w) break;
             char *sp = strrchr(buf, ' ');
-            if (!sp) { if (take > 1) take--; else break; continue; }
+            if (!sp) {
+                if (take <= 1) break;
+                take--;
+                while (take > 1 && ((unsigned char)p[take] & 0xc0) == 0x80) take--;
+                continue;
+            }
             take = (int)(sp - buf);
             if (take <= 0) break;
+        }
+        /* one character wider than the line keeps it whole, as fit_bytes does, rather than a byte of it */
+        if (take == 1) {
+            while (take < avail && take < 159 && ((unsigned char)p[take] & 0xc0) == 0x80) take++;
         }
         memcpy(out[lines], p, (size_t)take);
         out[lines][take] = 0;
