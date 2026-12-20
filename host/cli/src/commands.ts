@@ -355,9 +355,29 @@ register("logs", {
     const keep = (l: string) => !!l && (!mod || l.includes(` ${mod}[`)) && (!grep || grep.test(l)) &&
       (since === null || Date.parse(l.slice(0, 24)) >= since);
     if (a.flags.has("all")) {
-      const all = (await timeline(dev, lines)).map((x) => x.line).filter(keep);
-      out(all.join("\n"), { ok: true, lines: all });
-      return 0;
+      const identity = (line: string) => line.replace(/^\d{4}-\d{2}-\d{2}T[^ ]+ /, "");
+      const emitted = new Map<string, number>();
+      const emitNew = (records: string[], initial = false) => {
+        const current = new Map<string, number>(), fresh: string[] = [];
+        for (const line of records) {
+          const id = identity(line), occurrence = current.get(id) ?? 0;
+          current.set(id, occurrence + 1);
+          if (initial || occurrence >= (emitted.get(id) ?? 0)) fresh.push(line);
+        }
+        for (const [id, count] of current) emitted.set(id, count);
+        while (emitted.size > 1000) emitted.delete(emitted.keys().next().value!);
+        for (const line of fresh) if (keep(line)) out(line, { line });
+        return fresh;
+      };
+      const initialWindow = (await timeline(dev, lines)).map((x) => x.line);
+      const initial = initialWindow.filter(keep);
+      for (const line of initialWindow) emitted.set(identity(line), (emitted.get(identity(line)) ?? 0) + 1);
+      out(initial.join("\n"), { ok: true, lines: initial });
+      if (!a.flags.has("follow") && !a.flags.has("f") && !a.pos.includes("-f")) return 0;
+      for (;;) {
+        await sleep(2000);
+        emitNew((await timeline(dev, 200)).map((x) => x.line));
+      }
     }
     const filter = (t: string) => t.split("\n").filter(keep);
     let seen = filter(await tgdLog(dev, lines));
