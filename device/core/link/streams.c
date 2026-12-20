@@ -163,6 +163,13 @@ void do_stream_open(iface *f, const tinkerglass_control_v1_StreamOpen *q, respon
         set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "the stream socket's path is too long: %s/%s", dir, TG_FILE_STREAM_SOCKET);
         return;
     }
+    /* the instance the client launched is gone: whatever listens now is another one, and a mod
+     * that accepts one connection (Screen Cast closes its listener then) must keep it for its client */
+    if (q->pid && kill((pid_t)q->pid, 0) < 0 && errno == ESRCH) {
+        set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "the %s instance the client started (pid %u) has exited",
+                q->service, (unsigned)q->pid);
+        return;
+    }
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     int e = fd < 0 ? errno : 0;
     if (fd >= 0) {

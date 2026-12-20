@@ -1319,6 +1319,7 @@ async function fakeMod(r: Root, mod = "demo") {
   await new Promise<void>((ok) => server.listen(join(r.run, mod, device.files.stream_socket), ok));
   return {
     next: () => conns.length ? Promise.resolve(conns.shift()!) : new Promise<Socket>((ok) => waiting.push(ok)),
+    pending: () => conns.length,
     close: () => new Promise<void>((ok) => server.close(() => ok())),
   };
 }
@@ -1418,11 +1419,16 @@ describe("core.link streams", { timeout: 120_000 }, () => {
 
   test("StreamOpen with a pid: only that process's listener answers", async () => {
     const r = makeRoot();
-    startLink(r);
+    const link = startLink(r);
     const mod = await fakeMod(r);                   // listens in this process
     const l = await connect(r, 0);
     await l.hello(Role.WEB_APP, "test", 4000);
-    await assert.rejects(l.openStream("demo", process.pid + 100000),
+    const gone = spawnSync("true").pid!;            // a pid that has exited
+    await assert.rejects(l.openStream("demo", gone),
+      (e: LinkError) => e.code === Code.NOT_FOUND && /the demo instance the client started \(pid \d+\) has exited/.test(e.message));
+    await sleep(100);
+    assert.equal(mod.pending(), 0, "an exited instance's StreamOpen takes no connection from the listener");
+    await assert.rejects(l.openStream("demo", link.pid!),
       (e: LinkError) => e.code === Code.NOT_FOUND && /another demo instance answered \(pid \d+, not \d+\)/.test(e.message));
     (await mod.next()).destroy();                   // the refused one's connection
     const s = await l.openStream("demo", process.pid);
