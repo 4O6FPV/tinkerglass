@@ -778,23 +778,3 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
     return rc;
 }
 
-int tgc_cfg_mod_name(const char *mod, char *out, size_t n) {
-    char *buf = malloc(65536);
-    if (n) out[0] = 0;
-    if (!buf) return 0;
-    int found = 0;
-    if (cfg_schema(buf, 65536) == 0) {
-        size_t ml = strlen(mod);
-        for (char *l = buf; l && *l && !found;) {
-            if (!strncmp(l, "mod\t", 4) && !strncmp(l + 4, mod, ml) && l[4 + ml] == '\t') {
-                const char *name = l + 5 + ml;
-                cfg_copy(out, n, name, strcspn(name, "\n"));
-                found = 1;
-            }
-            l = strchr(l, '\n');
-            if (l) l++;
-        }
-    }
-    free(buf);
-    return found;
-}

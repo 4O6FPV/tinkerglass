@@ -97,7 +97,7 @@ message Request {
     WriteFile write_file = 7;
     GetDiskUsage disk_usage = 8;
     Reload reload = 9;
-    GetSchema get_schema = 10;
+    GetManifest get_manifest = 10;
     Power power = 11;
     Start start = 12;
     Stop stop = 13;
@@ -161,7 +161,7 @@ message Response {
     FileData file = 8;
     FileWritten written = 9;
     DiskUsage disk_usage = 10;
-    ModSchema schema = 11;
+    ModManifest manifest = 11;
     Stage stage = 12;
     Committed committed = 13;
     Rolled rolled = 14;
@@ -337,28 +337,17 @@ message ConfigSet {
   bool reloading = 3;               // that reload was requested (`apply`)
 }
 
-// What a mod's settings are: enough to show them without its mod.json (eyepiece-pc does).
-message GetSchema {
+// One installed mod's mod.json, for clients that show its settings (eyepiece-pc, phone apps):
+// labels, choices, ranges, help, secret, when and any later field come from it, so a new mod.json
+// field needs no protocol change. The install writes it (files.manifests in contract/device.json,
+// at most limits.mod_manifest_max bytes); the goggles' own code reads the compact settings file.
+message GetManifest {
   string mod = 1;
 }
 
-message ModSchema {
+message ModManifest {
   string mod = 1;
-  string name = 2;                  // the mod's name, as its mod.json has it
-  repeated Field fields = 3;
-}
-
-message Field {
-  string key = 1;
-  string type = 2;                  // "bool", "int", "enum" or "string"
-  string label = 3;
-  string default_value = 4;
-  repeated string options = 5;      // enum: the choices
-  int32 min = 6;                    // int: the range, the step and a unit ("%")
-  int32 max = 7;
-  int32 step = 8;
-  string unit = 9;
-  bool live = 10;                   // the mod applies a change itself (no UI reload)
+  string manifest = 2;              // the mod.json as installed: compact JSON
 }
 
 // Reload the goggles' UI with the mods (what a changed setting that is not live needs).

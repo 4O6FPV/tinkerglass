@@ -125,7 +125,5 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
                 int *reload, char *bad, size_t badn);
 /* The ids of the mods with settings, '\n'-separated; how many. */
 int tgc_cfg_mods(char *out, size_t n);
-/* A mod's name as the schema has it (its mod.json name); 1 found, 0 not. */
-int tgc_cfg_mod_name(const char *mod, char *out, size_t n);
 
 #endif

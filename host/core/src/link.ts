@@ -12,7 +12,7 @@ import { device as contract } from "./contract.ts";
 import {
   BootMode, ClientMessage, Code, PowerAction, Protocol, ServerMessage, UsbAction,
   type Committed, type Config, type ConfigSet, type Event, type FileData, type Launch, type Launched,
-  type ModSchema, type Mount, type Progress, type Request, type Response, type Role, type Rolled, type Setting, type ShellData, type Status, type Topic,
+  type ModManifest, type Mount, type Progress, type Request, type Response, type Role, type Rolled, type Setting, type ShellData, type Status, type Topic,
   type Uninstalled, type UsbState, type Welcome,
 } from "./gen/tinkerglass-control.ts";
 
@@ -35,7 +35,7 @@ export const PROTOCOL = Math.max(...Object.values(Protocol)) as Protocol;
  *  string takes one byte less (nanopb's terminator). */
 export const FIELD_MAX: Readonly<Record<string, number>> = {
   "launch.entry": 64, "launch.args": 64, "launch.args#": 12,
-  "getConfig.mod": 64, "getSchema.mod": 64,
+  "getConfig.mod": 64, "getManifest.mod": 64,
   "setConfig.mod": 64, "setConfig.values#": 32, "setConfig.values.key": 40, "setConfig.values.value": 96,
   "readFile.path": 256, "writeFile.path": 256, "writeFile.data": 12288,
   "commit.stage": 200, "settle.dir": 96, "settle.installId": 33,
@@ -644,9 +644,9 @@ export class ControlLink {
     return reply(await this.ok({ $case: "diskUsage", value: {} }, "reading the disk usage"), "diskUsage")?.mounts ?? [];
   }
 
-  /** What a mod's settings are (types, labels, choices, ranges, defaults), from the installed schema. */
-  async getSchema(mod: string): Promise<ModSchema> {
-    return reply(await this.ok({ $case: "getSchema", value: { mod } }, `reading the settings of ${mod}`), "schema") ?? { mod, name: mod, fields: [] };
+  /** An installed mod's mod.json as the install wrote it (`manifest`, compact JSON). */
+  async getManifest(mod: string): Promise<ModManifest> {
+    return reply(await this.ok({ $case: "getManifest", value: { mod } }, `reading the mod.json of ${mod}`), "manifest") ?? { mod, manifest: "" };
   }
 
   /** Reload the goggles' UI with the mods (as a changed setting that is not live needs). */

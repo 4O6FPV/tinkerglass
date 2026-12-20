@@ -143,7 +143,8 @@ test("planner enforces device file-count and path-length boundaries", async () =
   const selection = { mods: [], bootStart: false };
   const data = new Uint8Array();
   const sha256 = await sha256Hex(data);
-  for (let i = 0; i < device.limits.max_files - 2; i++) {
+  const generated = (await makePlan(b, selection, null)).files.length;   // menu, settings, the manifests
+  for (let i = 0; i < device.limits.max_files - generated; i++) {
     const path = `assets/${i}`;
     b.meta.runtime.files.push({ path, size: 0, sha256, mode: "0644", label: "file" });
     b.files.set(path, data);

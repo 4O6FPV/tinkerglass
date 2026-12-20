@@ -46,6 +46,7 @@
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
 #define TG_FILE_SETTINGS "settings"
+#define TG_FILE_MANIFESTS "manifests"
 #define TG_FILE_MOD_RELEASE "release.json"
 #define TG_FILE_MOD_PANEL "panel"
 #define TG_FILE_MOD_IMAGES "images"
@@ -167,6 +168,7 @@
 #define TG_LIMIT_HUB_STOP_MS 5000
 #define TG_LIMIT_HUB_STOPPER_MS 3000
 #define TG_LIMIT_LINK_PAYLOAD_MAX 16384
+#define TG_LIMIT_MOD_MANIFEST_MAX 12288
 #define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
 #define TG_LIMIT_LINK_READY_MAX_MS 30000
 #define TG_LIMIT_LINK_ACCEPT_MS 10000

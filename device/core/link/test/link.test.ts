@@ -70,6 +70,13 @@ const MENU = [
 // the most that a manifest allows: 16 options of 60 characters
 const LOOKS = Array.from({ length: 16 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"));
 
+// what the install writes to manifests/<id>.json: compact JSON, any field passed through
+const MANIFEST_MAX = device.limits.mod_manifest_max;
+const MANIFESTS = {
+  demo: { schema: 2, id: "demo", name: "Demo", config: { colour: { type: "enum", label: "Colour", default: "teal", options: ["teal", "amber", "ink"], help: "The tint" } } },
+  quick: { schema: 2, id: "quick", name: "Quick", future: { anything: [1, 2] } },
+};
+
 const SETTINGS = [
   "tinkerglass-settings\t1",
   "mod\tdemo\tDemo",
@@ -103,6 +110,8 @@ function makeRoot(): Root {
   }
   writeFileSync(join(version, "menu"), MENU.join("\n") + "\n");
   writeFileSync(join(version, "settings"), SETTINGS.join("\n") + "\n");
+  mkdirSync(join(version, "manifests"));
+  for (const [id, m] of Object.entries(MANIFESTS)) writeFileSync(join(version, "manifests", `${id}.json`), JSON.stringify(m));
   symlinkSync("v1-test", join(dir, "vendor/tinkerglass/current"));   // a bare dir name, as tgd writes it
   mkdirSync(join(dir, "data/tinkerglass/config"), { recursive: true });
   mkdirSync(join(dir, "data/tinkerglass/state"), { recursive: true });
@@ -383,14 +392,16 @@ describe("core.link", { timeout: 60_000 }, () => {
     await assert.rejects(l.getConfig("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND);
     await l.reload();
     assert.ok(existsSync(join(r.run, "reload.req")));
-    const schema = await l.getSchema("demo");
-    assert.equal(schema.name, "Demo");
-    assert.deepEqual(schema.fields.map((f) => [f.key, f.type, f.defaultValue, f.live]),
-      [["colour", "enum", "teal", true], ["volume", "int", "100", true], ["fast", "bool", "0", false], ["name", "string", "goggles", false]]);
-    assert.deepEqual(schema.fields[0].options, ["teal", "amber", "ink"]);
-    assert.deepEqual([schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit], [10, 200, 10, "%"]);
-    await assert.rejects(l.getSchema("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND);
-    assert.deepEqual((await l.getSchema("quick")).fields[1].options, LOOKS, "all 16 options of the longest permitted list");
+    const demo = await l.getManifest("demo");
+    assert.equal(demo.mod, "demo");
+    assert.equal(demo.manifest, JSON.stringify(MANIFESTS.demo), "the installed file as it is");
+    assert.deepEqual(JSON.parse((await l.getManifest("quick")).manifest), MANIFESTS.quick, "fields the goggles don't know pass through");
+    await assert.rejects(l.getManifest("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND && /reinstall/.test(e.message));
+    await assert.rejects(l.getManifest("../demo"), (e: LinkError) => e.code === Code.INVALID, "an id, not a path");
+    writeFileSync(join(r.version, "manifests/demo.json"), "x".repeat(MANIFEST_MAX + 1));
+    await assert.rejects(l.getManifest("demo"), (e: LinkError) => e.code === Code.IO, "longer than the limit");
+    writeFileSync(join(r.version, "manifests/demo.json"), "x".repeat(MANIFEST_MAX));
+    assert.equal((await l.getManifest("demo")).manifest.length, MANIFEST_MAX, "exactly the limit fits one answer");
     set = await l.setConfig("quick", { look: LOOKS[15] }, false);
     assert.equal(settings(set.values).look, LOOKS[15], "the last option is a valid choice, not replaced by the default");
     await l.close();
@@ -849,7 +860,7 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     assert.deepEqual(await l.hello(Role.CLI, "tg test", 4000), { protocol: PROTOCOL, version: "test" });
     const g = new LinkGoggles(l, "adb");
     assert.equal(await g.status(), null, "nothing installed");
-    for (const req of [l.getConfig("demo"), l.getSchema("demo"), l.launch({ entry: "demo" })])
+    for (const req of [l.getConfig("demo"), l.getManifest("demo"), l.launch({ entry: "demo" })])
       await assert.rejects(req, (e: LinkError) => e.code === Code.NOT_INSTALLED && /tinkerglass is not installed/.test(e.message));
     await assert.rejects(l.reload(), (e: LinkError) => e.code === Code.NO_UI, "no session: nobody would reload");
     assert.ok(!existsSync(join(r.run, "reload.req")));

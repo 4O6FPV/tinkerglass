@@ -66,6 +66,10 @@ Newest first.
   waits on a request.
 - The two link interfaces are identical (`ff/54/01`, "link 0" and "link 1" in the log): hosts claim
   the lowest free one; `Welcome` no longer says which interface it is.
+- `GetManifest` (was `GetSchema`) answers with the mod's installed `mod.json`, whole and as is, for
+  any installed mod: a client shows settings, help, secrets and conditions, and any later field, from
+  it. The install writes each mod's to `manifests/<id>.json`; a `mod.json` may be at most
+  12 KiB as compact JSON (`limits.mod_manifest_max`).
 
 ### core.settings 1.6.0
 
