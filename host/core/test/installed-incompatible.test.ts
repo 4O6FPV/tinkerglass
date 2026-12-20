@@ -20,8 +20,9 @@ const PCDISPLAY = githubModSource("https://github.com/tinkerglass-org/tinkerglas
 const txt = (s: string) => new TextEncoder().encode(s);
 
 /** An installed set as tgd indexes it, with each mod's release.json written as the host that installed it did. */
-async function goggles(metadata: Record<string, object>, tamper?: (files: Map<string, Uint8Array>) => void) {
-  const files = new Map<string, Uint8Array>();
+async function goggles(metadata: Record<string, object>, tamper?: (files: Map<string, Uint8Array>) => void,
+  extra: Record<string, Uint8Array> = {}) {
+  const files = new Map<string, Uint8Array>(Object.entries(extra));
   for (const [id, data] of Object.entries(metadata)) {
     files.set(`mods/${id}/bin/${id}_bridge`, txt(`${id} binary`));
     files.set(`mods/${id}/${device.files.mod_release}`, txt(JSON.stringify(data) + "\n"));
@@ -156,4 +157,15 @@ test("updates take a latest release this host cannot load as no update", async (
   // other failures still fail the preview
   await assert.rejects(planMarketplaceUpdates(await platform(), installed, [], null, unexpected,
     async () => { throw new Error("offline"); }), /cannot resolve.*offline/);
+});
+
+test("a panel file that disagrees with the index is an integrity error, even when the manifest is rejected", async () => {
+  const listed = txt("<p>as released</p>"), stored = txt("<p>changed</p>");
+  const panel = { entry: "index.html", files: [{ path: "index.html", size: listed.length, sha256: await sha256Hex(listed) }] };
+  const withPanel = (data: object) => ({ ...data, mod: { ...(data as { mod: object }).mod, panel } });
+  const extra = (id: string) => ({ [`mods/${id}/${device.files.mod_panel}/index.html`]: stored });
+  await assert.rejects(goggles({ pcdisplay: withPanel(await oldRelease("pcdisplay", "0.5.3")) }, undefined, extra("pcdisplay")),
+    /installed panel metadata mismatch for mods\/pcdisplay\/panel\/index.html/);
+  await assert.rejects(goggles({ screencast: withPanel(await oldLocal("screencast", "0.4.1")) }, undefined, extra("screencast")),
+    /installed file metadata mismatch for mods\/screencast\/panel\/index.html/);
 });

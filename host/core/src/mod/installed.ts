@@ -157,20 +157,8 @@ export async function readInstalledModsFrom(
         if (meta.schema !== 1 || typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk || !Array.isArray(meta.files))
           throw new IncompatibleMetadata("unknown local release format");
         // schema-independent checks first: an old manifest that cannot be validated still must
-        // not hide a wrong file list or a native file that disagrees with the index
+        // not hide a wrong file list, or a native or panel file that disagrees with the index
         const localFiles = nativeFiles(meta.files);
-        const manifest = schema(() => validateManifest(meta.manifest, `installed ${mod.id}`));
-        if (manifest.schema !== 3) throw new IncompatibleMetadata(`manifest schema ${manifest.schema}`);
-        if (manifest.id !== mod.id || manifest.version !== mod.version)
-          throw new Error(`installed local identity mismatch for ${mod.id}`);
-        const images: FileEntry[] = (manifest.images ?? []).map((image) => {
-          const imagePath = `mods/${mod.id}/${device.files.mod_images}/${image}`;
-          const indexed = files.get(imagePath);
-          if (!indexed || indexed.mode !== "0644" || indexed.label !== "file" || indexed.size > device.limits.ram_bytes ||
-              paths.has(imagePath)) throw new Error(`invalid local image for ${mod.id}: ${image}`);
-          paths.add(imagePath);
-          return { path: imagePath, sha256: indexed.hash, size: indexed.size, mode: "0644", label: "file" };
-        });
         let panel: ModReleaseMeta["panel"];
         if (meta.panel !== undefined) {
           if (!meta.panel || typeof meta.panel !== "object" || Array.isArray(meta.panel) ||
@@ -190,6 +178,18 @@ export async function readInstalledModsFrom(
             throw new Error(`local panel entry missing for ${mod.id}`);
           panel = { entry: meta.panel.entry, files: panelFiles };
         }
+        const manifest = schema(() => validateManifest(meta.manifest, `installed ${mod.id}`));
+        if (manifest.schema !== 3) throw new IncompatibleMetadata(`manifest schema ${manifest.schema}`);
+        if (manifest.id !== mod.id || manifest.version !== mod.version)
+          throw new Error(`installed local identity mismatch for ${mod.id}`);
+        const images: FileEntry[] = (manifest.images ?? []).map((image) => {
+          const imagePath = `mods/${mod.id}/${device.files.mod_images}/${image}`;
+          const indexed = files.get(imagePath);
+          if (!indexed || indexed.mode !== "0644" || indexed.label !== "file" || indexed.size > device.limits.ram_bytes ||
+              paths.has(imagePath)) throw new Error(`invalid local image for ${mod.id}: ${image}`);
+          paths.add(imagePath);
+          return { path: imagePath, sha256: indexed.hash, size: indexed.size, mode: "0644", label: "file" };
+        });
         if (!!manifest.web?.panel !== !!panel ||
             [...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
           throw new Error(`unlisted local file or panel mismatch for ${mod.id}`);
@@ -206,12 +206,6 @@ export async function readInstalledModsFrom(
       if (meta.schema !== 1 || typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk || !Array.isArray(meta.files))
         throw new IncompatibleMetadata("unknown release format");
       const releaseFiles = nativeFiles(meta.files);
-      const manifest = schema(() => validateManifest(meta.manifest, `installed ${mod.id}`));
-      if (manifest.schema !== 3) throw new IncompatibleMetadata(`manifest schema ${manifest.schema}`);
-      if (manifest.id !== mod.id || manifest.version !== mod.version ||
-          (identity.tag !== manifest.version && identity.tag !== `v${manifest.version}`))
-        throw new Error(`installed release identity mismatch for ${mod.id}`);
-
       let panel: NonNullable<InstalledMod["release"]>["panel"];
       if (meta.panel !== undefined) {
         if (!meta.panel || typeof meta.panel !== "object" || Array.isArray(meta.panel) ||
@@ -246,6 +240,12 @@ export async function readInstalledModsFrom(
           throw new Error(`incomplete installed panel for ${mod.id}`);
         panel = { meta: { entry: meta.panel.entry, files: panelFiles }, stored: present > 0 };
       }
+      const manifest = schema(() => validateManifest(meta.manifest, `installed ${mod.id}`));
+      if (manifest.schema !== 3) throw new IncompatibleMetadata(`manifest schema ${manifest.schema}`);
+      if (manifest.id !== mod.id || manifest.version !== mod.version ||
+          (identity.tag !== manifest.version && identity.tag !== `v${manifest.version}`))
+        throw new Error(`installed release identity mismatch for ${mod.id}`);
+
       if (!!manifest.web?.panel !== !!panel) throw new Error(`installed panel mismatch for ${mod.id}`);
       if ([...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
         throw new Error(`unlisted installed file for ${mod.id}`);
