@@ -34,6 +34,9 @@ test("a preloaded library must export tg_mod_init and TG_MOD's symbols, which th
   ]) assert.throws(() => checkPreloadExports("mod.so", DYNSYM.replace(initRow, row)), /does not export tg_mod_init/, row);
   // dlsym finds these
   checkPreloadExports("mod.so", DYNSYM.replace(initRow, "     4: 0000000000001698    20 FUNC    WEAK   PROTECTED 12 tg_mod_init"));
+  checkPreloadExports("mod.so", DYNSYM.replace(initRow, "     4: 0000000000001698    20 FUNC    GLOBAL DEFAULT    12 tg_mod_init@@TG_1"));
+  // a non-default version is not what dlsym("tg_mod_init") returns
+  assert.throws(() => checkPreloadExports("mod.so", DYNSYM.replace(initRow, "     4: 0000000000001698    20 FUNC    GLOBAL DEFAULT    12 tg_mod_init@TG_1")), /does not export tg_mod_init/);
   assert.throws(() => checkPreloadExports("mod.so", without(/^.* tg_mod_sdk_minor$/m)), /does not export tg_mod_sdk_minor: declare the mod with TG_MOD/);
 });
 

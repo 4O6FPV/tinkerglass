@@ -214,7 +214,8 @@ export function checkPreloadExports(path: string, dynSyms: string): void {
   const exported = new Map<string, string>();
   for (const row of dynSyms.split("\n")) {
     const [, , , type, bind, visibility, section, name] = row.trim().split(/\s+/);
-    if (name && /^\d+$/.test(section) && bind !== "LOCAL" && visibility !== "HIDDEN") exported.set(name, type);
+    // a version script shows a symbol as name@@VERSION, which a plain dlsym finds; name@VERSION it does not
+    if (name && /^\d+$/.test(section) && bind !== "LOCAL" && visibility !== "HIDDEN") exported.set(name.replace(/@@[^@]*$/, ""), type);
   }
   const init = `define it with __attribute__((visibility("default")))`, mod = `declare the mod with TG_MOD("<id>")`;
   const wanted: [string, string, string][] = [["tg_mod_init", "FUNC", init], ["tg_mod_id", "OBJECT", mod],
