@@ -86,7 +86,7 @@
     Show and install untrusted mods: not built in the {TRUST_POLICY.org} organization or trusted by maintainers, including ZIPs and local checkouts (not recommended; this page session only)
   </label>
 
-  {#if app.link}
+  {#if app.g && app.status?.session.running}
     <div class="power">
       <div class="row between">
         <div class="stack tight">

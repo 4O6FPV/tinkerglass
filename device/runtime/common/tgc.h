@@ -22,6 +22,18 @@
 char *tgc_path(char *out, size_t n, const char *abs);
 /* tgc_path of "<dir>/<name>" */
 char *tgc_join(char *out, size_t n, const char *dir, const char *name);
+/* From now on tgc_path maps the data tree (paths.data_root) to the one versions up to 0.3.0 kept
+ * (paths.legacy_data_root), if that is the tree in use: it has a state folder, and data_root has
+ * none (a commit moves it over) or 0.3.0 or older is installed (a downgrade or a rollback leaves
+ * both trees). For the host's server reading an older install (`tinkerglass_link --socket`); checked
+ * again at each call. 1 when mapped. */
+int tgc_legacy_data(void);
+
+/* The temp folder (paths.tmp): what the ADB shell runs from outside /vendor (a host's server, tgd's
+ * copy of itself). Never mapped to the legacy tree. Every user gets its path here. The first of our processes that asks after a boot empties
+ * it (under a lock; its own program is kept if it lives inside), so a host starts its server (which
+ * asks at once) before it writes anything else there. 0, or -1 with errno. */
+int tgc_tmp_dir(char *out, size_t n);
 
 int tgc_exists(const char *path);          /* real path */
 int tgc_is_dir(const char *path);
@@ -34,6 +46,11 @@ int tgc_mkdirs(const char *path, mode_t mode);
 int tgc_rm_rf(const char *path);
 int tgc_fsync_dir(const char *dir);
 int tgc_copy_file(const char *src, const char *dst, mode_t mode);
+
+/* The session's line in run/session (tgd writes it) and the loader's report in run/health; `tgd
+ * status` and core.link read them back (state.c) and tgd's JSON prints them again. */
+#define TGC_SESSION_FMT "mode=%s tgd=%d ui=%d started=%lld healthy=%d dir=%s"
+#define TGC_HEALTH_FMT "pid=%d loaded=%d expected=%d frames=%ld t=%d"
 
 /* 1 if a session (tgd start/boot) currently holds the session lock. */
 int tgc_session_running(void);

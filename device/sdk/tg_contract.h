@@ -24,8 +24,8 @@
 #define TG_PATH_LOG "/data/tinkerglass/log"
 #define TG_PATH_RUN "/data/tinkerglass/run"
 #define TG_PATH_RUN_UI "/data/tinkerglass/run/ui"
-#define TG_PATH_STAGE "/data/tinkerglass/stage"
 #define TG_PATH_UPLOADS "/data/tinkerglass/uploads"
+#define TG_PATH_TMP "/data/tinkerglass/tmp"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
 #define TG_PATH_STOCK_BACKGROUND "/system/etc/extern_bitmap/background_disconnect.jpg"
 #define TG_PATH_DJI_LIB_DIR "/system/lib64"
@@ -171,6 +171,7 @@
 #define TG_LIMIT_LINK_PAYLOAD_MAX 16384
 #define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
 #define TG_LIMIT_LINK_READY_MAX_MS 30000
+#define TG_LIMIT_LINK_ACCEPT_MS 10000
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
 #define TG_LIMIT_SETTINGS_STRINGS 6

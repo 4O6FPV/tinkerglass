@@ -14,7 +14,17 @@
 
 /* ---- paths ---------------------------------------------------------------- */
 
-char *tgc_path(char *out, size_t n, const char *abs) {
+static volatile int g_legacy_data;   /* tgc_legacy_data: the data tree is the one of 0.3.0 and older */
+
+static char *map_path(char *out, size_t n, const char *abs, int legacy) {
+    char mapped[TGC_PATH_MAX];
+    size_t l = sizeof TG_PATH_DATA_ROOT - 1;
+    size_t t = sizeof TG_PATH_TMP - 1;       /* the temp folder is the host's, whatever is installed */
+    int tmp = !strncmp(abs, TG_PATH_TMP, t) && (abs[t] == '/' || !abs[t]);
+    if (legacy && !tmp && !strncmp(abs, TG_PATH_DATA_ROOT, l) && (abs[l] == '/' || !abs[l])) {
+        snprintf(mapped, sizeof mapped, "%s%s", TG_PATH_LEGACY_DATA_ROOT, abs + l);
+        abs = mapped;
+    }
 #ifdef TG_HOST
     const char *root = getenv("TG_ROOT");
     if (root && *root && abs[0] == '/' && strncmp(abs, root, strlen(root)) != 0) {
@@ -24,6 +34,27 @@ char *tgc_path(char *out, size_t n, const char *abs) {
 #endif
     snprintf(out, n, "%s", abs);
     return out;
+}
+
+char *tgc_path(char *out, size_t n, const char *abs) {
+    return map_path(out, n, abs, g_legacy_data);
+}
+
+/* The installed index of 0.3.0 and older says "sdk 1"; later SDKs have three numbers. */
+static int legacy_install(void) {
+    char p[TGC_PATH_MAX], head[512];
+    tgc_join(p, sizeof p, TG_PATH_CURRENT, TG_FILE_INDEX);
+    return tgc_read(p, head, sizeof head) > 0 && strstr(head, "\nsdk 1\n") != NULL;
+}
+
+int tgc_legacy_data(void) {
+    char state[TGC_PATH_MAX], old[TGC_PATH_MAX];
+    /* never cleared on the way: the event thread maps paths meanwhile */
+    map_path(state, sizeof state, TG_PATH_STATE, 0);
+    tgc_join(old, sizeof old, TG_PATH_LEGACY_DATA_ROOT, "state");
+    /* both trees after a downgrade or a rollback to 0.3.0: the installed version's */
+    g_legacy_data = tgc_is_dir(old) && (!tgc_is_dir(state) || legacy_install());
+    return g_legacy_data;
 }
 
 char *tgc_join(char *out, size_t n, const char *dir, const char *name) {
@@ -174,6 +205,60 @@ int tgc_copy_file(const char *src, const char *dst, mode_t mode) {
     close(in);
     close(out);
     if (rc < 0) unlink(dst);
+    return rc;
+}
+
+/* ---- the temp folder ------------------------------------------------------ */
+
+/* everything in dir except keep (and the lock); a directory on keep's way is emptied, not removed */
+static int empty_but(const char *dir, const char *keep) {
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !strcmp(e->d_name, ".lock")) continue;
+        char p[TGC_PATH_MAX];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        size_t l = strlen(p);
+        if (!strcmp(p, keep)) continue;
+        if (!strncmp(keep, p, l) && keep[l] == '/') { if (empty_but(p, keep) < 0) rc = -1; continue; }
+        if (tgc_rm_rf(p) < 0) rc = -1;
+    }
+    closedir(d);
+    return rc;
+}
+
+static void boot_id(char *out, size_t n) {
+#ifdef TG_HOST
+    const char *t = getenv("TG_TEST_BOOT_ID");
+    if (t) { snprintf(out, n, "%s\n", t); return; }
+#endif
+    if (tgc_read("/proc/sys/kernel/random/boot_id", out, n) < 0) out[0] = 0;
+}
+
+int tgc_tmp_dir(char *out, size_t n) {
+    tgc_path(out, n, TG_PATH_TMP);
+    if (tgc_mkdirs(out, 0755) < 0) return -1;
+    char lock[TGC_PATH_MAX], mark[TGC_PATH_MAX], now[64], was[64], exe[TGC_PATH_MAX];
+    snprintf(lock, sizeof lock, "%s/.lock", out);
+    snprintf(mark, sizeof mark, "%s/.boot", out);
+    boot_id(now, sizeof now);
+    if (!now[0]) return 0;                   /* no boot id: nothing to compare, nothing removed */
+    int fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    int rc;
+    while ((rc = flock(fd, LOCK_EX)) < 0 && errno == EINTR) {}
+    if (!rc && (tgc_read(mark, was, sizeof was) < 0 || strcmp(was, now))) {
+        ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
+        exe[k > 0 ? k : 0] = 0;
+        if (empty_but(out, exe) < 0) tgc_log('W', "tgc", "%s: not everything of the last boot could be removed", out);
+        /* without the marker the next of our programs would empty it again, this boot */
+        if (tgc_write_str(mark, now) < 0) rc = -1;
+    }
+    int e = errno;
+    close(fd);
+    errno = e;
     return rc;
 }
 

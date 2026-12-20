@@ -7,8 +7,7 @@ import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, 
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
-import { requirePermissive } from "./selinux.ts";
-import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
+import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
 
@@ -116,7 +115,6 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
  * a running one is started again here. Returns the new connection; when tgd refuses (mode off,
  * rc not loadable) the old one comes back unchanged. */
 export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
-  requirePermissive(dev);
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
   try {
@@ -134,8 +132,7 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
     try {
       const c = await o.reconnect();
       const u = await tgd(c, "usb");
-      // the start that follows needs permissive: a connection whose switch did not settle is retried
-      if (u.ok && u.active) { requirePermissive(c); d = c; }
+      if (u.ok && u.active) d = c;
     } catch (e) { log(`waiting for ADB in the new mode: ${(e as Error).message}`); }
     if (!d) await sleep(1500);
   }
@@ -184,7 +181,6 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   if (ram && !fitsRamInstall(plan))
     throw new Error("install exceeds RAM size limit");
   for (const w of plan.warnings) log(`warning: ${w}`);
-  requirePermissive(dev);
   await opts.preflight?.();
   const legacy = opts.replaceNatartos ? await detectLegacy(dev) : null;
   // natartos never starts by itself (no init script); a running one was started from a shell
@@ -305,7 +301,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
 async function canSwitch(dev: Device, before: TgdStatus, plan: Plan, ram: boolean, log: (s: string) => void): Promise<boolean> {
   if (!!before.ram !== ram) return false;
   const tgdFile = plan.files.find((f) => f.path === device.files.tgd);
-  const pid = kv(before.session.info).tgd;
+  const pid = before.session.info?.tgdPid;
   if (!tgdFile || !pid) return false;
   const r = await dev.sh(`sha256sum /proc/${pid}/exe 2>/dev/null`);
   const same = r.out.split(/\s/)[0] === tgdFile.entry.sha256;
@@ -334,7 +330,6 @@ const LOCAL_TMP = "/data/local/tmp";
 
 /** `left` counts versions still in use, kept on /vendor; null means unknown. */
 export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
-  requirePermissive(dev);
   const args = `uninstall${purge ? " --purge" : ""}`;
   const removing = () => log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
   let r: Record<string, unknown>, left: number | null;
@@ -372,9 +367,10 @@ export async function uninstall(dev: Device, purge: boolean, log: (s: string) =>
   return { left };
 }
 
-/** Copies of a leftover's tgd from a cut-off run, and the `tinkerglass-dev` dir of earlier dev tools. */
+/** Copies of a leftover's tgd from a cut-off run, and the `tinkerglass-dev` dir of earlier dev
+ *  tools. */
 async function removeLocalTmp(dev: Device): Promise<void> {
-  await dev.sh(`rm -rf ${LOCAL_TMP}/tinkerglass*`).catch(() => null);
+  await dev.sh(`rm -rf ${LOCAL_TMP}/tinkerglass-*`).catch(() => null);
 }
 
 /** The version dirs on /vendor and whether each still has an executable tgd. */
@@ -383,45 +379,13 @@ async function versionDirs(dev: Device): Promise<{ name: string; tgd: boolean }[
   return r.out.split("\n").map((l) => /^([x-]) (v[A-Za-z0-9._+-]+)$/.exec(l)).filter((m) => !!m).map((m) => ({ name: m[2], tgd: m[1] === "x" }));
 }
 
-export interface ConfigResult {
-  /** every setting of the mod, as stored (checked against the schema, defaults filled in) */
-  config: Record<string, string>;
-  /** a changed setting is not live: the UI shows it after a reload */
-  reload: boolean;
-}
-
-/** A mod's settings over ADB (`tgd config get`; the control link has GetConfig). */
-export async function getConfig(dev: Device, mod: string): Promise<Record<string, string>> {
-  return (await tgdOk(dev, `config get ${shq(mod)}`)).config as Record<string, string>;
-}
-
-/** Change some settings of a mod over ADB, through the goggles' one writer (`tgd config set`:
- *  checked against the installed schema, merged with the others, written atomically). */
-export async function setConfig(dev: Device, mod: string, values: Record<string, string>): Promise<ConfigResult> {
-  const args = Object.entries(values).map(([k, v]) => shq(`${k}=${v}`)).join(" ");
-  const r = await tgdOk(dev, `config set ${shq(mod)} ${args}`);
-  return { config: r.config as Record<string, string>, reload: !!r.reload };
-}
-
-/** Upload a user-data file (e.g. a background picture) for a mod: written next to it and renamed,
- * so a mod that watches the file (background) never reads a half-written one. */
-export async function writeData(dev: Device, mod: string, file: string, data: Uint8Array): Promise<void> {
-  if (!/^[A-Za-z0-9._-]{1,64}$/.test(file)) throw new Error("bad file name");
-  const path = devPath("data", `${dirName(mod)}/${file}`);
-  await dev.push(`${path}.part`, data, 0o644);
-  await shOk(dev, `mv -f ${shq(`${path}.part`)} ${shq(path)}`);
-}
-
 /** Boot start on (plant the trigger; also re-arms after boot start paused itself) or off. */
 export async function setBootStart(dev: Device, on: boolean) {
-  requirePermissive(dev);
   return tgdOk(dev, on ? "arm" : "disarm");
 }
 
-/** Kill switch: on stops the session first; off plants the trigger again if armed. "on" is only
- *  our state file, so it is tried also under enforcing. */
+/** Kill switch: on stops the session first; off plants the trigger again if armed. */
 export async function setSafeMode(dev: Device, on: boolean) {
-  if (!on) requirePermissive(dev);
   if (on) await tgd(dev, "stop");
   return tgdOk(dev, `safe ${on ? "on" : "off"}`);
 }
@@ -437,7 +401,6 @@ export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
  * before arming (arm refuses while it is on) and puts it back if arming fails. */
 export async function setBootMode(dev: Device, mode: BootMode) {
   if (mode === "never") return setSafeMode(dev, true);
-  requirePermissive(dev);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
   if (mode === "on" && s?.ram) throw new Error("a temporary install is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
@@ -459,7 +422,6 @@ export async function setBootMode(dev: Device, mode: BootMode) {
 /** (Re)start the session as at boot: tgd in the stock UI's domain, SELinux permissive; wait for
  * health. */
 export async function startSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
-  requirePermissive(dev);
   const { log } = o;
   log("starting the mods…");
   await retrying(dev, () => tgdOk(dev, "stop"), 4, log).catch(() => {});

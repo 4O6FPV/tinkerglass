@@ -1,9 +1,10 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
 import { firmwareInfo } from "#core/contract.ts";
+import { SessionMode, type ControlLink } from "#core/link.ts";
 import type { TgdStatus } from "#core/tgd.ts";
 import { app } from "./app.svelte.ts";
-import { AdbGoggles } from "#core/goggles.ts";
+import { LinkGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
 import type { WebAdbDevice } from "./webadb.ts";
@@ -22,12 +23,25 @@ Filesystem              1K-blocks    Used Available Use% Mounted on
 
 const fakeDev = {
   label: "USB demo",
-  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : "", code: 0 }),
+  sh: async () => ({ out: "", code: 0 }),
   push: async () => {},
   pull: async () => new Uint8Array(),
   close: async () => {},
   reconnect: async () => {},
 } as unknown as WebAdbDevice;
+
+// the goggles' server: memory, storage, no files, no settings
+const [MEMINFO, DF] = SYSINFO.split("@@df\n");
+const fakeLink = {
+  readWhole: async (path: string) => (path === "/proc/meminfo" ? new TextEncoder().encode(MEMINFO) : null),
+  readFile: async () => ({ exists: false, offset: 0, data: new Uint8Array() }),
+  diskUsage: async () => DF.trim().split("\n").slice(1).map((l) => {
+    const [device, total, used, avail, , path] = l.split(/\s+/);
+    return { device, path, totalKb: Number(total), usedKb: Number(used), availKb: Number(avail) };
+  }),
+  getConfig: async () => ({ mods: [] }),
+  close: async () => {},
+} as unknown as ControlLink;
 
 function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): TgdStatus {
   const mods = (app.bundle?.meta.mods ?? []).filter((m) => m.manifest.default || m.manifest.id.startsWith("core."))
@@ -36,7 +50,10 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
     ok: true, tgd: "0.1.0", installed: true, version: app.bundle?.meta.version ?? "0.1.0", dir: "v0.1.0", mods, other_versions: [],
     boot_start_installed: true, boot_trigger: false, armed: false, disabled: false, attempts: 0, attempts_max: 2,
     build: { current: "10.00.67.17", installed: "10.00.67.17" }, last_boot: null, last_crash: null,
-    session: running ? { running: true, info: `mode=start tgd=100 ui=200 started=${Date.now() - 40000} healthy=${healthy ? 1 : 0}`, health: "pid=200 loaded=4 expected=4 frames=310 t=30" }
+    session: running ? {
+      running: true, info: { mode: SessionMode.START, tgdPid: 100, uiPid: 200, startedMs: Date.now() - 40000, healthy, dir: "v0.1.0" },
+      health: { pid: 200, loaded: 4, expected: 4, frames: 310, seconds: 30 },
+    }
       : { running: false, info: null, health: null },
     stock_ui: running ? "stopped" : "running", vendor_ro: true, ram: false, tree: null,
     battery: { soc: 82, charging: true, temp_c10: 275 }, ...p,
@@ -48,7 +65,7 @@ export async function demo(name: string) {
   const fw = name.includes("untested") ? firmwareInfo("01.00.1500") : firmwareInfo("01.00.1600");
   const connect = () => {
     app.dev = fakeDev;
-    app.g = new AdbGoggles(fakeDev);
+    app.g = new LinkGoggles(fakeLink, "adb");
     app.fw = fw;
     connection.fw = fw;
     connection.connected = true;
@@ -132,7 +149,7 @@ export async function demo(name: string) {
       g.getConfig = async (mod) => ({ ...config[mod] });
       g.setConfig = async (mod, values) => {
         config[mod] = { ...config[mod], ...values };
-        return { config: { ...config[mod] }, reload: false };
+        return { config: { ...config[mod] }, reload: false, reloading: false };
       };
       // the replay is in place before Start can be pressed, and bound to this fake device as the
       // panel sees it ($state wraps the object): real goggles connected later in the page cast for real

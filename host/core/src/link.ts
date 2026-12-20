@@ -1,16 +1,17 @@
 /// <reference types="w3c-web-usb" />
-// The control link: tinkerglass' control protocol (contract/tinkerglass-control.proto) on the two
-// control interfaces of the tinkerglass USB mode, served on the goggles by core.link. One client
-// for any byte pipe; `openInterface` gives one over the WebUSB API (navigator.usb in the browser),
-// which also opens the video interface for PC Display.
+// The control link: tinkerglass' control protocol (contract/tinkerglass-control.proto), served on
+// the goggles by core.link: on the two control interfaces of the tinkerglass USB mode, or by the
+// host's own `tinkerglass_link --socket` over ADB (adblink.ts). One client for any byte pipe;
+// `openInterface` gives one over the WebUSB API (navigator.usb in the browser), which also opens
+// the video interface for PC Display.
 //
 // The messages, their types and the enums are ts-proto's code (./gen, `./tg dev proto`), exported
 // from here; the host tests run them against core.link's nanopb code (device/core/link/test).
 import { device as contract } from "./contract.ts";
 import {
   ClientMessage, Code, PowerAction, Protocol, ServerMessage,
-  type Capability, type Config, type ConfigSet, type Event, type FileData, type Launch, type Launched,
-  type ModSchema, type Request, type Response, type Role, type Setting, type Status, type Topic, type Welcome,
+  type Config, type ConfigSet, type Event, type FileData, type Launch, type Launched,
+  type ModSchema, type Mount, type Request, type Response, type Role, type Setting, type Status, type Topic, type Welcome,
 } from "./gen/tinkerglass-control.ts";
 
 export * from "./gen/tinkerglass-control.ts";
@@ -19,6 +20,9 @@ export const FRAME_MAGIC = 0x54;          // 'T'
 export const FRAME_VERSION = 1;
 export const FRAME_HEADER = 8;
 export const PAYLOAD_MAX = contract.limits.link_payload_max;
+/** The protocol this client speaks: the schema's highest. It talks only to a server of the same
+ *  one; goggles that answer with an older one need an update first (OutdatedGoggles). */
+export const PROTOCOL = Math.max(...Object.values(Protocol)) as Protocol;
 /** bytes per ReadFile/WriteFile piece (the server's limit) */
 export const FILE_CHUNK = 12 * 1024;
 
@@ -91,6 +95,18 @@ export class LinkError extends Error {
   constructor(message: string, code?: Code) { super(message); this.code = code; }
 }
 
+/** The goggles run a tinkerglass whose control protocol is older than this client's: update
+ *  them first (over ADB), the link is not used until then. */
+export class OutdatedGoggles extends LinkError {
+  readonly version: string;
+  readonly protocol: number;
+  constructor(w: Welcome) {
+    super(`the goggles run tinkerglass ${w.version || "?"} (control protocol ${w.protocol}); this app needs protocol ${PROTOCOL}: update the goggles first`);
+    this.version = w.version;
+    this.protocol = w.protocol;
+  }
+}
+
 const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
   new Promise<T>((ok, fail) => {
     const t = setTimeout(() => fail(new LinkError(what)), ms);
@@ -115,9 +131,6 @@ export class ControlLink {
 
   readonly pipe: Pipe;
   constructor(pipe: Pipe) { this.pipe = pipe; }
-
-  /** Is this request known to the server (its Welcome lists the capability)? */
-  can(capability: Capability) { return !!this.welcome?.capabilities.includes(capability); }
 
   /** Events of the subscribed topics, and a closing/lost notice; returns the unsubscribe. */
   onEvent(fn: (e: LinkEvent) => void): () => void {
@@ -163,7 +176,7 @@ export class ControlLink {
   async hello(role: Role, client: string, timeoutMs = 2000): Promise<Welcome> {
     let step = "write";
     const exchange = (async () => {
-      await this.pipe.send(send({ body: { $case: "hello", value: { role, protocol: Protocol.V1, client } } }));
+      await this.pipe.send(send({ body: { $case: "hello", value: { role, protocol: PROTOCOL, client } } }));
       step = "reply";
       for (;;) {                              // skip a reply that was queued for an earlier client
         const m = (await this.next()).body;
@@ -181,10 +194,10 @@ export class ControlLink {
     } finally {
       clearTimeout(timer);
     }
-    // another protocol's messages decode without error but mean something else (protocol 2
-    // moved the tgd status to another field): an empty status read as "too old"
-    if (this.welcome.protocol !== Protocol.V1)
-      throw new LinkError(`the goggles run tinkerglass ${this.welcome.version || "?"} with control protocol ${this.welcome.protocol}; this app speaks ${Protocol.V1}`);
+    if (this.welcome.protocol < PROTOCOL) throw new OutdatedGoggles(this.welcome);
+    // a newer protocol's messages decode without error but may mean something else
+    if (this.welcome.protocol > PROTOCOL)
+      throw new LinkError(`the goggles run tinkerglass ${this.welcome.version || "?"} with control protocol ${this.welcome.protocol}; this app speaks ${PROTOCOL}: update the app`);
     this.pump();
     return this.welcome;
   }
@@ -269,9 +282,9 @@ export class ControlLink {
     await this.ok({ $case: "writeFile", value: { path, offset: 0, data: new Uint8Array(), last: false, remove: true } }, `deleting ${path}`);
   }
 
-  /** `df -k` of the goggles */
-  async diskUsage(): Promise<string> {
-    return reply(await this.ok({ $case: "diskUsage", value: {} }, "reading the disk usage"), "diskUsage")?.df ?? "";
+  /** The goggles' mounted block devices and their space */
+  async diskUsage(): Promise<Mount[]> {
+    return reply(await this.ok({ $case: "diskUsage", value: {} }, "reading the disk usage"), "diskUsage")?.mounts ?? [];
   }
 
   /** What a mod's settings are (types, labels, choices, ranges, defaults), from the installed schema. */

@@ -8,7 +8,7 @@
   import { dataPath } from "#core/goggles.ts";
   import { sha256Hex } from "#core/bundle.ts";
   import { device } from "#core/contract.ts";
-  import { connectControl, openInterface, Role, USB_PROTOCOL } from "#core/link.ts";
+  import { openInterface, USB_PROTOCOL } from "#core/link.ts";
   import type { InstalledMod, InstalledMods } from "#core/mod/installed.ts";
   import { app } from "#web/app.svelte.ts";
   import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
@@ -117,9 +117,7 @@
           if (entry) {
             const goggles = current();
             const fullPath = `${device.paths.vendor_root}/${snapshot.dir}/${entry.path}`;
-            const bytes = app.link && goggles.via === "link"
-              ? await app.link.readWhole(fullPath, entry.size + 1)
-              : await goggles.readFile(fullPath, entry.size + 1);
+            const bytes = await goggles.link.readWhole(fullPath, entry.size + 1);
             if (!bytes || bytes.length !== entry.size || await sha256Hex(bytes) !== entry.sha256)
               throw new Error("panel asset failed integrity check");
             return bytes;
@@ -140,11 +138,7 @@
         await app.setConfig(mod.id, values);
         if (app.error) throw new Error(app.error);
       },
-      readData: async (slot, limit) => {
-        const goggles = current();
-        if (app.link && goggles.via === "link") return app.link.readWhole(file(slot), limit + 1);
-        return goggles.readFile(file(slot), limit + 1);
-      },
+      readData: async (slot, limit) => current().link.readWhole(file(slot), limit + 1),
       writeData: async (slot, bytes) => {
         current(); idle();
         await app.setData(mod.id, manifest.data![slot].file, bytes);
@@ -156,15 +150,7 @@
         if (app.error) throw new Error(app.error);
       },
       readFile: async (path, limit) => {
-        const goggles = current();
-        let bytes: Uint8Array | null;
-        if (goggles.via === "link") {
-          if (!app.link) throw new Error("control link disconnected");
-          bytes = await app.link.readWhole(path, limit + 1);
-        } else {
-          if (!app.dev) throw new Error("ADB disconnected");
-          bytes = await app.dev.pull(path, limit);
-        }
+        const bytes = await current().link.readWhole(path, limit + 1);
         current();
         if (!bytes) throw new Error("file not found");
         if (bytes.length > limit) throw new Error("file exceeds size limit");
@@ -188,17 +174,10 @@
         return true;
       },
       launch: async (index, args) => {
-        current(); idle();
+        const goggles = current(); idle();
         const token = request;
-        const usb = app.usb ?? app.dev?.usb;
-        if (!usb) throw new Error("goggles disconnected");
-        const existing = app.link;
-        const control = existing ?? await connectControl(usb, 0, Role.WEB_APP, "tinkerglass panel host");
-        try {
-          current();
-          if (destroyed || token !== request) throw new Error("panel closed");
-          await control.launch({ entry: `${mod.id}.${index}`, args, replace: true, readyTimeoutMs: device.limits.link_ready_max_ms });
-        } finally { if (!existing) await control.close(); }
+        if (destroyed || token !== request) throw new Error("panel closed");
+        await goggles.link.launch({ entry: `${mod.id}.${index}`, args, replace: true, readyTimeoutMs: device.limits.link_ready_max_ms });
       },
       openVideo: async () => {
         current(); idle();

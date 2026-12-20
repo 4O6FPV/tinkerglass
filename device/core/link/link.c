@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /*
- * core.link — serves the two control interfaces of the tinkerglass USB mode ("control 0" and
- * "control 1", docs/architecture.md, "Control link"): the control protocol of
- * contract/tinkerglass-control.proto, the same on both interfaces.
+ * core.link — serves the control protocol of contract/tinkerglass-control.proto
+ * (docs/architecture.md, "Control link"): on the two control interfaces of the tinkerglass USB mode
+ * ("control 0" and "control 1"), or to one client on an abstract Unix socket.
  *
  *   tinkerglass_link <version dir>     started by tgd with every session (like the hub)
+ *   tinkerglass_link --socket <name>   started by a host over ADB, from its own bundle (in the
+ *                                      temp folder): the same frames and requests, for whatever
+ *                                      version is installed (or none), to the one client that
+ *                                      connects to @<name> (adb forward); prints "listening <name>"
+ *                                      once it may; ends with that client, when nobody connects
+ *                                      in time, or when stdin (the host's ADB shell) closes
  *
  * Why its own process: tgd stays small (it is the safety-critical part), tg-usbd only holds
  * the interfaces' ep0 and outlives sessions (restarting it unbinds USB, and it keeps the binary
@@ -24,6 +30,10 @@
  * order. Launch leaves core.menu a launch request (tg_request.h; the path of a menu tap) and
  * waits for the app to report ready (`ready` with its pid in its run dir).
  *
+ * --socket runs in the ADB shell's domain (su), the interfaces in the session's (dji_services): the
+ * same code, other permissions. Not stdin and stdout: Windows' adb.exe translates them as text
+ * (0x1a ends its stdin, LF becomes CRLF); a forwarded socket carries bytes as they are.
+ *
  * Host test builds (-DTG_HOST) put every device path under $TG_ROOT (tgc_path).
  */
 #ifndef _GNU_SOURCE
@@ -36,9 +46,14 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -50,6 +65,7 @@
 #include "tg_request.h"
 #include "tgc.h"
 #include "tinkerglass-control.pb.h"
+#include "tgd.h"
 
 #ifndef TG_BUILD_VERSION
 #define TG_BUILD_VERSION "dev"
@@ -64,21 +80,25 @@
 #define BUF_CAP (((FRAME_HDR + PAYLOAD_MAX + PACKET - 1) / PACKET + 1) * PACKET)
 #define MAX_ENTRIES 32
 #define MAX_ARGS_TOTAL 12
+#define PROTOCOL _tinkerglass_control_v1_Protocol_MAX   /* the schema's highest: the one spoken */
 
 typedef tinkerglass_control_v1_ClientMessage client_msg;
 typedef tinkerglass_control_v1_ServerMessage server_msg;
 typedef tinkerglass_control_v1_Response response;
 
 static const char *const g_func[NIF] = { TG_USB_FUNCTIONS_CONTROL0, TG_USB_FUNCTIONS_CONTROL1 };
-static char g_version_dir[TGC_PATH_MAX];
+static char g_version_dir[TGC_PATH_MAX];  /* the session's; "" with --socket: what `current` names */
+static int g_adb;                         /* --socket: a host's server over ADB */
 static volatile sig_atomic_t g_term;
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_launch_mu = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct iface {
     int n;
+    char name[16];                       /* for the log: "control 0", "control 1", "adb" */
     int out, in;                         /* ep1 (we read), ep2 (we write; under wmu) */
-    int fifo;                            /* host tests: the endpoints are fifos */
+    int fifo;                            /* a stream, not an endpoint (--socket, host tests): EOF ends */
+    int refused;                         /* its Hello had another protocol: nothing is served */
     pthread_mutex_t wmu;                 /* one writer at a time: answers and events */
     atomic_uint topics;                  /* the subscription: 1 << Topic */
     pthread_t thread, ev_thread;
@@ -115,11 +135,22 @@ typedef struct entry {
     char run[TGC_PATH_MAX];              /* the program's real path */
 } entry;
 
+/* The version's directory: the session's, or with --socket the one `current` names now (an install may
+ * change it while a host is connected). 0, or -1 when nothing is installed. */
+static int version_dir(char *out, size_t n) {
+    if (g_version_dir[0]) { snprintf(out, n, "%s", g_version_dir); return 0; }
+    char cur[128];
+    if (tgd_current_dir(cur, sizeof cur) < 0 || !cur[0]) return -1;
+    tgc_join(out, n, TG_PATH_VENDOR_ROOT, cur);
+    return 0;
+}
+
 /* App entries of the running version's menu file (the format core.menu reads:
  * <id>\t<priority>\t<label>\t<subtitle>\t<icon>\t<run>\t<args>). */
 static int load_entries(entry *e, int max) {
-    char path[TGC_PATH_MAX];
-    snprintf(path, sizeof path, "%s/%s", g_version_dir, TG_FILE_MENU);
+    char path[TGC_PATH_MAX], dir[TGC_PATH_MAX];
+    if (version_dir(dir, sizeof dir) < 0) return 0;
+    snprintf(path, sizeof path, "%s/%s", dir, TG_FILE_MENU);
     FILE *f = fopen(path, "re");
     if (!f) return 0;
     char line[1024];
@@ -136,7 +167,7 @@ static int load_entries(entry *e, int max) {
         char *dot = strrchr(x->mod, '.');          /* mod id: the entry id before its last '.' */
         if (dot) *dot = 0;
         snprintf(x->label, sizeof x->label, "%s", field[2]);
-        snprintf(x->run, sizeof x->run, "%s/%s", g_version_dir, field[5]);
+        snprintf(x->run, sizeof x->run, "%s/%s", dir, field[5]);
     }
     fclose(f);
     return n;
@@ -230,9 +261,13 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
     static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
     int n = load_entries(e, MAX_ENTRIES);
     const entry *x = find_entry(e, n, l->entry);
+    char vdir[TGC_PATH_MAX];
     if (!x) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED,
-                "no app \"%s\" in the installed tinkerglass version (is its mod installed?)", l->entry);
+        if (version_dir(vdir, sizeof vdir) < 0)
+            set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED, "tinkerglass is not installed");
+        else
+            set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED,
+                    "no app \"%s\" in the installed tinkerglass version (is its mod installed?)", l->entry);
         goto out;
     }
     char line[1000];
@@ -309,34 +344,14 @@ out:
     pthread_mutex_unlock(&g_launch_mu);
 }
 
-static long session_field(const char *s, const char *key, char *word, size_t n) {
-    char k[32];
-    snprintf(k, sizeof k, "%s=", key);
-    const char *f = strstr(s, k);
-    if (!f) return -1;
-    f += strlen(k);
-    if (word) {
-        size_t l = strcspn(f, " \n");
-        if (l >= n) l = n - 1;
-        memcpy(word, f, l);
-        word[l] = 0;
-    }
-    return strtol(f, NULL, 10);
-}
-
-static void tgd_status(char *out, size_t n);
-
 static void do_status(response *r) {
     r->which_body = tinkerglass_control_v1_Response_status_tag;
     tinkerglass_control_v1_Status *s = &r->body.status;
     snprintf(s->version, sizeof s->version, "%s", TG_BUILD_VERSION);
-    char p[TGC_PATH_MAX], info[256];
-    tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_SESSION);
-    if (tgc_read(p, info, sizeof info) > 0) {
-        session_field(info, "mode", s->session, sizeof s->session);
-        s->healthy = session_field(info, "healthy", NULL, 0) == 1;
-    }
-    tgd_status(s->tgd, sizeof s->tgd);
+    tgd_status_fill(&s->tgd_status);     /* the same as `tgd status` (tgd's state.c) */
+    s->has_tgd_status = true;
+    /* this program is the host's, not the installed version's: tgd's build is the installed one */
+    if (g_adb) snprintf(s->tgd_status.tgd, sizeof s->tgd_status.tgd, "%s", s->tgd_status.version);
     pthread_mutex_lock(&g_launch_mu);
     static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
     int n = load_entries(e, MAX_ENTRIES);
@@ -351,66 +366,14 @@ static void do_status(response *r) {
     pthread_mutex_unlock(&g_launch_mu);
 }
 
-/* ---- status: tgd's own ------------------------------------------------------------------- */
-
-/* Runs argv (no shell) and keeps its stdout in out; the exit status, -1 if it did not run. */
-static int run_capture(char *const argv[], char *out, size_t n) {
-    int fd[2];
-    if (n) out[0] = 0;
-    if (pipe2(fd, O_CLOEXEC) < 0) return -1;
-    pid_t pid = fork();
-    if (pid < 0) { close(fd[0]); close(fd[1]); return -1; }
-    if (pid == 0) {
-        dup2(fd[1], 1);
-        int dn = open("/dev/null", O_RDWR);
-        if (dn >= 0) { dup2(dn, 0); dup2(dn, 2); }
-        execv(argv[0], argv);
-        _exit(127);
-    }
-    close(fd[1]);
-    size_t len = 0;
-    for (;;) {
-        ssize_t r = read(fd[0], out + len, len + 1 < n ? n - 1 - len : 0);
-        if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) break;
-        len += (size_t)r;
-        if (len + 1 >= n) {             /* too long: drain the rest */
-            char sink[512];
-            while (read(fd[0], sink, sizeof sink) > 0) {}
-            break;
-        }
-    }
-    if (n) out[len < n ? len : n - 1] = 0;
-    close(fd[0]);
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-}
-
-/* `tgd status`: its one JSON line (the last line that starts with '{'). */
-static void tgd_status(char *out, size_t n) {
-    char tgd[TGC_PATH_MAX];
-    const char *own = getenv("TG_LINK_TGD");          /* host tests: the host build of tgd */
-    if (own && *own) snprintf(tgd, sizeof tgd, "%s", own);
-    else snprintf(tgd, sizeof tgd, "%s/%s", g_version_dir, TG_FILE_TGD);
-    static __thread char buf[16384];
-    char *argv[] = { tgd, "status", NULL };
-    out[0] = 0;
-    if (run_capture(argv, buf, sizeof buf) < 0) return;
-    char *line = NULL;
-    for (char *p = buf; p && *p;) {
-        if (*p == '{') line = p;
-        p = strchr(p, '\n');
-        if (p) p++;
-    }
-    if (!line) return;
-    size_t l = strcspn(line, "\n");
-    if (l >= n) return;                              /* never a cut JSON */
-    memcpy(out, line, l);
-    out[l] = 0;
-}
-
 /* ---- settings ------------------------------------------------------------------------------ */
+
+/* A mod without settings: none in the installed version, or no version installed */
+static void no_settings(response *r, const char *mod) {
+    char dir[TGC_PATH_MAX];
+    if (version_dir(dir, sizeof dir) < 0) set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED, "tinkerglass is not installed");
+    else set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no settings in the installed version", mod);
+}
 
 static int fill_mod(tinkerglass_control_v1_ModConfig *mc, const char *mod) {
     static __thread tgc_cfg_field f[32];
@@ -431,7 +394,7 @@ static void do_get_config(const tinkerglass_control_v1_GetConfig *q, response *r
     if (q->mod[0]) {
         if (fill_mod(&c->mods[0], q->mod) <= 0) {
             r->which_body = 0;
-            set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no settings in the installed version", q->mod);
+            no_settings(r, q->mod);
             return;
         }
         c->mods_count = 1;
@@ -464,7 +427,7 @@ static void do_get_schema(const tinkerglass_control_v1_GetSchema *q, response *r
     static __thread tgc_cfg_field f[16];
     int n = tgc_valid_token(q->mod, sizeof q->mod - 1) ? tgc_cfg_fields(q->mod, f, 16) : -1;
     if (n <= 0) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no settings in the installed version", q->mod);
+        no_settings(r, q->mod);
         return;
     }
     r->which_body = tinkerglass_control_v1_Response_schema_tag;
@@ -491,8 +454,10 @@ static void do_get_schema(const tinkerglass_control_v1_GetSchema *q, response *r
     }
 }
 
+/* The session reloads its UI (run/reload.req); -1 with ESRCH when none runs (--socket). */
 static int request_reload(void) {
     char p[TGC_PATH_MAX];
+    if (!tgc_session_running()) { errno = ESRCH; return -1; }
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_RELOAD_REQ);
     return tgc_write_str(p, "link\n");
 }
@@ -527,7 +492,8 @@ static void do_set_config(const tinkerglass_control_v1_SetConfig *q, response *r
 
 static void do_reload(response *r) {
     if (request_reload() < 0) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot request the reload: %s", strerror(errno));
+        if (errno == ESRCH) set_msg(r, tinkerglass_control_v1_Code_CODE_NO_UI, "no session runs: start the mods");
+        else set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot request the reload: %s", strerror(errno));
         return;
     }
     lg('I', "UI reload requested");
@@ -669,16 +635,15 @@ static void do_write_file(const tinkerglass_control_v1_WriteFile *q, response *r
     r->body.written.size = size;
 }
 
-/* `df -k` as toybox prints it, for the mounted block devices (statvfs of each mount point) */
+/* The mounted block devices (statvfs of each mount point); host tests give their own mount list */
 static void do_disk_usage(response *r) {
     r->which_body = tinkerglass_control_v1_Response_disk_usage_tag;
-    char *out = r->body.disk_usage.df;
-    size_t cap = sizeof r->body.disk_usage.df, len = 0;
-    len += (size_t)snprintf(out, cap, "Filesystem 1K-blocks Used Available Use%% Mounted on\n");
-    FILE *f = fopen("/proc/mounts", "re");
+    tinkerglass_control_v1_DiskUsage *du = &r->body.disk_usage;
+    char mounts[TGC_PATH_MAX];
+    FILE *f = fopen(tgc_path(mounts, sizeof mounts, "/proc/mounts"), "re");
     if (!f) return;
     char line[512];
-    while (fgets(line, sizeof line, f) && len + 160 < cap) {
+    while (fgets(line, sizeof line, f) && du->mounts_count < sizeof du->mounts / sizeof du->mounts[0]) {
         char dev[256], mnt[256];
         if (sscanf(line, "%255s %255s", dev, mnt) != 2 || strncmp(dev, "/dev/", 5)) continue;
         struct statvfs v;
@@ -686,14 +651,19 @@ static void do_disk_usage(response *r) {
         unsigned long long fr = v.f_frsize ? v.f_frsize : v.f_bsize;
         unsigned long long total = v.f_blocks * fr / 1024, avail = v.f_bavail * fr / 1024,
                            used = (v.f_blocks - v.f_bfree) * fr / 1024;
-        unsigned pct = total ? (unsigned)((used * 100 + total - 1) / total) : 0;
-        len += (size_t)snprintf(out + len, cap - len, "%s %llu %llu %llu %u%% %s\n", dev, total, used, avail, pct, mnt);
+        tinkerglass_control_v1_Mount *m = &du->mounts[du->mounts_count++];
+        snprintf(m->device, sizeof m->device, "%s", dev);
+        snprintf(m->path, sizeof m->path, "%s", mnt);
+        m->total_kb = total;
+        m->used_kb = used;
+        m->avail_kb = avail;
     }
     fclose(f);
 }
 
 static void handle_request(const tinkerglass_control_v1_Request *q, response *r) {
     r->id = q->id;
+    if (g_adb) tgc_legacy_data();     /* an install of 0.3.0 or older keeps its data elsewhere */
     switch (q->which_body) {
     case tinkerglass_control_v1_Request_launch_tag: do_launch(&q->body.launch, r); break;
     case tinkerglass_control_v1_Request_status_tag: do_status(r); break;
@@ -718,24 +688,26 @@ static uint32_t le32(const uint8_t *b) { return b[0] | b[1] << 8 | b[2] << 16 | 
 enum { FRAME_OK = 0, FRAME_BAD = 1, FRAME_IO = -1 };
 
 /* One message: reads until the header's length is complete (a transfer may arrive in pieces).
- * FRAME_BAD: not ours (dropped; the next transfer starts fresh). */
+ * FRAME_BAD: not ours (dropped; the next transfer starts fresh). A stream has no transfers: there
+ * it reads exactly the header, then exactly the payload, so the next message stays in the stream. */
 static int read_frame(const iface *f, uint8_t *buf, size_t *len) {
     int fd = f->out;
-    size_t have = 0;
+    size_t have = 0, want = f->fifo ? FRAME_HDR : BUF_CAP;
     for (;;) {
         if (have >= 1 && buf[0] != FRAME_MAGIC) return FRAME_BAD;
         if (have >= FRAME_HDR) {
             uint32_t n = le32(buf + 4);
             if (buf[1] != FRAME_VERSION || (buf[2] | buf[3]) || n > PAYLOAD_MAX) return FRAME_BAD;
             if (have >= FRAME_HDR + n) { *len = n; return FRAME_OK; }
+            if (f->fifo) want = FRAME_HDR + n;
         }
-        ssize_t r = read(fd, buf + have, BUF_CAP - have);
+        ssize_t r = read(fd, buf + have, want - have);
         if (r < 0 && errno == EINTR && !g_term) continue;
         if (r < 0) return FRAME_IO;
         if (r == 0) {
-            /* a zero-length packet ends a transfer of whole packets; on a host test's fifo it is
-             * the end of the client */
-            if (f->fifo) return FRAME_IO;
+            /* a zero-length packet ends a transfer of whole packets; on a stream it is the end of
+             * the client */
+            if (f->fifo) { errno = 0; return FRAME_IO; }
             continue;
         }
         have += (size_t)r;
@@ -757,7 +729,7 @@ static int send_msg(iface *f, const server_msg *m) {
     static __thread uint8_t out[FRAME_HDR + PAYLOAD_MAX];
     pb_ostream_t os = pb_ostream_from_buffer(out + FRAME_HDR, PAYLOAD_MAX);
     if (!pb_encode(&os, tinkerglass_control_v1_ServerMessage_fields, m)) {
-        lg('E', "control %d: cannot encode a reply: %s", f->n, PB_GET_ERROR(&os));
+        lg('E', "%s: cannot encode a reply: %s", f->name, PB_GET_ERROR(&os));
         return 0;
     }
     uint32_t n = (uint32_t)os.bytes_written;
@@ -765,7 +737,7 @@ static int send_msg(iface *f, const server_msg *m) {
     out[4] = n & 0xff; out[5] = n >> 8 & 0xff; out[6] = n >> 16 & 0xff; out[7] = n >> 24;
     pthread_mutex_lock(&f->wmu);
     int rc = f->in < 0 ? -1 : write_all(f->in, out, FRAME_HDR + n);
-    if (rc == 0 && (FRAME_HDR + n) % PACKET == 0) {
+    if (rc == 0 && !f->fifo && (FRAME_HDR + n) % PACKET == 0) {
         ssize_t z = write(f->in, out, 0);            /* a zero-length packet ends the transfer */
         (void)z;
     }
@@ -876,6 +848,19 @@ static void *event_thread(void *arg) {
 
 /* ---- one interface ------------------------------------------------------------------------- */
 
+/* After the Welcome to a Hello of another protocol: what to update, as the only other message. */
+static void refuse(iface *f, const tinkerglass_control_v1_Hello *h) {
+    tinkerglass_control_v1_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.which_body = tinkerglass_control_v1_Event_closing_tag;
+    snprintf(ev.body.closing.reason, sizeof ev.body.closing.reason,
+             "this tinkerglass (%s) speaks control protocol %d, \"%s\" speaks %u: update %s", TG_BUILD_VERSION, PROTOCOL,
+             h->client, (unsigned)h->protocol, h->protocol < PROTOCOL ? (h->client[0] ? h->client : "the client")
+                                                                      : "tinkerglass on the goggles");
+    lg('W', "%s: %s", f->name, ev.body.closing.reason);
+    send_event(f, &ev);
+}
+
 static void serve(iface *f) {
     static __thread uint8_t buf[BUF_CAP];
     static __thread client_msg in;
@@ -885,38 +870,40 @@ static void serve(iface *f) {
         size_t len = 0;
         int r = read_frame(f, buf, &len);
         if (r == FRAME_IO) {
-            if (!g_term) lg('I', "control %d: endpoint closed (%s)", f->n, strerror(errno));
+            /* a host's client leaving is the normal end, not worth a line */
+            if (!g_term && (!g_adb || errno)) lg('I', "%s: closed (%s)", f->name, errno ? strerror(errno) : "end of input");
             return;
         }
         if (r == FRAME_BAD) {
-            if (bad++ < 3) lg('W', "control %d: dropped a transfer that is not a control frame", f->n);
+            if (bad++ < 3) lg('W', "%s: dropped a transfer that is not a control frame", f->name);
             continue;
         }
         memset(&in, 0, sizeof in);
         pb_istream_t is = pb_istream_from_buffer(buf + FRAME_HDR, len);
         if (!pb_decode(&is, tinkerglass_control_v1_ClientMessage_fields, &in)) {
-            if (bad++ < 3) lg('W', "control %d: undecodable message: %s", f->n, PB_GET_ERROR(&is));
+            if (bad++ < 3) lg('W', "%s: undecodable message: %s", f->name, PB_GET_ERROR(&is));
             continue;
         }
         memset(&out, 0, sizeof out);
+        if (f->refused && in.which_body != tinkerglass_control_v1_ClientMessage_hello_tag) continue;
         switch (in.which_body) {
         case tinkerglass_control_v1_ClientMessage_hello_tag: {
             const tinkerglass_control_v1_Hello *h = &in.body.hello;
-            lg('I', "control %d: hello from \"%s\" (role %d, protocol %u)", f->n, h->client, (int)h->role,
+            lg('I', "%s: hello from \"%s\" (role %d, protocol %u)", f->name, h->client, (int)h->role,
                (unsigned)h->protocol);
             atomic_store(&f->topics, 0);
             out.which_body = tinkerglass_control_v1_ServerMessage_welcome_tag;
             tinkerglass_control_v1_Welcome *w = &out.body.welcome;
-            w->protocol = tinkerglass_control_v1_Protocol_PROTOCOL_V1;
+            w->protocol = PROTOCOL;
             snprintf(w->version, sizeof w->version, "%s", TG_BUILD_VERSION);
             w->interface = (uint32_t)f->n;
-            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_LAUNCH;
-            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_STATUS;
-            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_CONFIG;
-            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_FILES;
-            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_EVENTS;
-            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_RELOAD;
-            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_SCHEMA;
+            f->refused = h->protocol != PROTOCOL;
+            if (f->refused) {
+                if (send_msg(f, &out) < 0) return;
+                refuse(f, h);
+                if (g_adb) return;       /* --socket: one client, and it is told */
+                continue;
+            }
             break;
         }
         case tinkerglass_control_v1_ClientMessage_subscribe_tag: {
@@ -934,7 +921,7 @@ static void serve(iface *f) {
             continue;                    /* a newer client's message this server does not know */
         }
         if (send_msg(f, &out) < 0) {
-            if (!g_term) lg('I', "control %d: write failed (%s)", f->n, strerror(errno));
+            if (!g_term) lg('I', "%s: write failed (%s)", f->name, strerror(errno));
             return;
         }
     }
@@ -956,7 +943,7 @@ static void *iface_thread(void *arg) {
     int said_missing = 0, said_open = 0;
     while (!g_term) {
         if (access(ep_out, F_OK) || access(ep_in, F_OK)) {
-            if (!said_missing++) lg('I', "control %d: no endpoints at %s (the USB mode is off); waiting", f->n, dir);
+            if (!said_missing++) lg('I', "%s: no endpoints at %s (the USB mode is off); waiting", f->name, dir);
             tgc_sleep_ms(1000);
             continue;
         }
@@ -967,11 +954,12 @@ static void *iface_thread(void *arg) {
         f->in = in;
         pthread_mutex_unlock(&f->wmu);
         if (f->out < 0 || f->in < 0) {
-            if (!g_term) lg('W', "control %d: cannot open its endpoints: %s", f->n, strerror(errno));
+            if (!g_term) lg('W', "%s: cannot open its endpoints: %s", f->name, strerror(errno));
         } else {
             struct stat st;
             f->fifo = fstat(f->out, &st) == 0 && S_ISFIFO(st.st_mode);
-            if (!said_open++) lg('I', "control %d: serving %s", f->n, dir);
+            f->refused = 0;
+            if (!said_open++) lg('I', "%s: serving %s", f->name, dir);
             serve(f);
         }
         pthread_mutex_lock(&f->wmu);
@@ -989,22 +977,142 @@ static void *iface_thread(void *arg) {
 
 /* ---- main ---------------------------------------------------------------------------------- */
 
+static void wake_and_wait(int started) {
+    /* wake the threads out of their blocking calls; bounded */
+    for (int t = 0; t < 40; t++) {
+        int left = 0;
+        for (int i = 0; i < NIF; i++) {
+            if ((started >> i & 1) && !atomic_load(&g_if[i].done)) { left++; pthread_kill(g_if[i].thread, SIGUSR1); }
+            if ((started >> (i + NIF) & 1) && !atomic_load(&g_if[i].ev_done)) { left++; pthread_kill(g_if[i].ev_thread, SIGUSR1); }
+        }
+        if (!left) break;
+        tgc_sleep_ms(50);
+    }
+}
+
+/* The other builds' server folders in the temp folder (host-<sha16>), not this one's: one copy
+ * per host build would pile up until the next boot. A running server whose files go keeps running;
+ * its host pushes them again next time. */
+static void remove_other_servers(const char *tmp) {
+    char exe[TGC_PATH_MAX], own[TGC_PATH_MAX], p[TGC_PATH_MAX];
+    ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    exe[k > 0 ? k : 0] = 0;
+    char *slash = strrchr(exe, '/');
+    snprintf(own, sizeof own, "%.*s", slash ? (int)(slash - exe) : 0, exe);
+    DIR *d = opendir(tmp);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, "host-", 5)) continue;
+        snprintf(p, sizeof p, "%s/%s", tmp, e->d_name);
+        if (!strcmp(p, own)) continue;
+        if (tgc_rm_rf(p) < 0) lg('W', "cannot remove another build's server %s: %s", p, strerror(errno));
+    }
+    closedir(d);
+}
+
+static int g_client = -1;
+
+/* stdin is the host's ADB shell: it ends when the host or its adb goes away. Then so does this
+ * server, connected or not (the client's socket is shut down, which ends serve()). */
+static void *stdin_watch(void *arg) {
+    (void)arg;
+    sigset_t s;
+    sigfillset(&s);
+    pthread_sigmask(SIG_BLOCK, &s, NULL);
+    char b[256];
+    for (;;) {
+        ssize_t r = read(0, b, sizeof b);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+    }
+    g_term = 1;
+    int c = g_client;
+    if (c >= 0) shutdown(c, SHUT_RDWR);
+    return NULL;
+}
+
+/* The name of an abstract socket: what a host may pass, nothing to escape anywhere. */
+static int valid_name(const char *n) {
+    size_t l = strlen(n);
+    if (!l || l > 64) return 0;
+    for (const char *c = n; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '-' || *c == '_' || *c == '.')) return 0;
+    return 1;
+}
+
+/* One client on the abstract socket @name, in this thread; its events from an event thread, as on
+ * an interface. The listening socket closes at the first client: a second one is refused. */
+static int serve_socket(const char *name) {
+    char tmp[TGC_PATH_MAX];
+    if (tgc_tmp_dir(tmp, sizeof tmp) < 0) lg('W', "temp folder %s: %s", TG_PATH_TMP, strerror(errno));
+    else remove_other_servers(tmp);
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    size_t l = strlen(name);
+    memcpy(a.sun_path + 1, name, l);              /* sun_path[0] = 0: abstract, nothing on disk */
+    socklen_t al = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + l);
+    int ls = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (ls < 0 || bind(ls, (struct sockaddr *)&a, al) < 0 || listen(ls, 1) < 0) {
+        lg('E', "adb: cannot listen on @%s: %s", name, strerror(errno));
+        return 1;
+    }
+    pthread_t watch;
+    if (pthread_create(&watch, NULL, stdin_watch, NULL) == 0) pthread_detach(watch);
+    printf("listening %s\n", name);
+    fflush(stdout);
+    struct pollfd pf = { .fd = ls, .events = POLLIN };
+    int64_t end = tgc_mono_ms() + TG_LIMIT_LINK_ACCEPT_MS;
+    int c = -1;
+    while (!g_term && c < 0) {
+        int64_t left = end - tgc_mono_ms();
+        if (left <= 0) break;
+        int r = poll(&pf, 1, left > 200 ? 200 : (int)left);  /* short: g_term from the stdin watch */
+        if (r > 0) c = accept4(ls, NULL, NULL, SOCK_CLOEXEC);
+        else if (r < 0 && errno != EINTR) break;
+    }
+    close(ls);
+    if (c < 0) {
+        lg('W', "adb: %s", g_term ? "the host's shell closed before it connected" : "nobody connected in time");
+        return 1;
+    }
+    g_client = c;
+    if (g_term) shutdown(c, SHUT_RDWR);          /* the watch may have looked before g_client was set */
+    iface *f = &g_if[0];
+    *f = (iface){ .n = 0, .out = c, .in = c, .fifo = 1, .name = "adb" };
+    pthread_mutex_init(&f->wmu, NULL);
+    tgc_legacy_data();                           /* before the event thread's first look, not at the first request */
+    int started = pthread_create(&f->ev_thread, NULL, event_thread, f) == 0 ? 1 << NIF : 0;
+    atomic_store(&f->done, 1);
+    serve(f);
+    g_term = 1;
+    wake_and_wait(started);
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 2 || argv[1][0] != '/') {
-        fprintf(stderr, "usage: tinkerglass_link <version dir>   (tgd starts it with the session)\n");
+    g_adb = argc == 3 && !strcmp(argv[1], "--socket") && valid_name(argv[2]);
+    if (!g_adb && (argc != 2 || argv[1][0] != '/')) {
+        fprintf(stderr, "usage: tinkerglass_link <version dir>     (tgd starts it with the session)\n"
+                        "       tinkerglass_link --socket <name>   (a host, over ADB: [A-Za-z0-9._-], at most 64)\n");
         return 2;
     }
-    snprintf(g_version_dir, sizeof g_version_dir, "%s", argv[1]);
-    prctl(PR_SET_PDEATHSIG, SIGTERM);            /* never outlive tgd */
+    umask(022);                                  /* the ADB shell's is 000 */
+    if (!g_adb) snprintf(g_version_dir, sizeof g_version_dir, "%s", argv[1]);
+    prctl(PR_SET_PDEATHSIG, SIGTERM);            /* never outlive tgd (or the host's shell) */
 
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_term;                     /* no SA_RESTART: blocking calls return */
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);                /* adbd's, when the host's adb went away */
     sa.sa_handler = on_wake;
     sigaction(SIGUSR1, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
+
+    if (g_adb) _exit(serve_socket(argv[2]));
 
     char lock[TGC_PATH_MAX];
     tgc_join(lock, sizeof lock, TG_PATH_RUN, TG_FILE_LINK_LOCK);
@@ -1013,11 +1121,12 @@ int main(int argc, char **argv) {
         lg('E', "another link holds %s; exiting", lock);
         _exit(1);
     }
-    lg('I', "started (protocol %d, build %s)", tinkerglass_control_v1_Protocol_PROTOCOL_V1, TG_BUILD_VERSION);
+    lg('I', "started (protocol %d, build %s)", PROTOCOL, TG_BUILD_VERSION);
 
     int started = 0;
     for (int i = 0; i < NIF; i++) {
         g_if[i] = (iface){ .n = i, .out = -1, .in = -1 };
+        snprintf(g_if[i].name, sizeof g_if[i].name, "control %d", i);
         pthread_mutex_init(&g_if[i].wmu, NULL);
         if (pthread_create(&g_if[i].thread, NULL, iface_thread, &g_if[i]) != 0) {
             lg('E', "control %d: no thread", i);
@@ -1029,17 +1138,7 @@ int main(int argc, char **argv) {
         } else started |= 1 << (i + NIF);
     }
     while (!g_term) tgc_sleep_ms(200);
-
-    /* wake the threads out of their blocking endpoint calls; bounded */
-    for (int t = 0; t < 40; t++) {
-        int left = 0;
-        for (int i = 0; i < NIF; i++) {
-            if ((started >> i & 1) && !atomic_load(&g_if[i].done)) { left++; pthread_kill(g_if[i].thread, SIGUSR1); }
-            if ((started >> (i + NIF) & 1) && !atomic_load(&g_if[i].ev_done)) { left++; pthread_kill(g_if[i].ev_thread, SIGUSR1); }
-        }
-        if (!left) break;
-        tgc_sleep_ms(50);
-    }
+    wake_and_wait(started);
     lg('I', "stopped");
     _exit(0);
 }
