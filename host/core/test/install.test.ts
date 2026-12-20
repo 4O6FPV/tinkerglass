@@ -442,6 +442,18 @@ test("an update that never gets healthy is rolled back", async () => {
   assert.match(readFileSync(join(f.root, "data/tinkerglass/state/last_crash"), "utf8"), /not healthy/);
 });
 
+test("a rollback that throws is still a result: rollbackError, suspect kept", async () => {
+  const f = await goggles();
+  await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  writeFileSync(join(f.root, "ui.mode"), "silent");
+  f.g.link.revert = () => Promise.reject(new Error("revert: no answer within 90 s"));
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ healthTimeoutMs: 15000 }));
+  assert.equal(res.ok, false);
+  assert.equal(res.rolledBack, false);
+  assert.equal(res.rollbackError, "rollback: revert: no answer within 90 s");
+  assert.match(String(res.error), /did not become healthy.*; rollback: revert: no answer/);
+});
+
 test("a healthy update whose settle leaves /vendor writable fails, and nothing after it runs", async () => {
   const f = await goggles();
   await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());

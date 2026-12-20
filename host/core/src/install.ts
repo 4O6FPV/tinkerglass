@@ -336,15 +336,20 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   let rolledBack = false, rollbackError: string | undefined;
   if (previous && !ram) {
     log(`rolling back to ${previous}…`);
-    // a revert stops the session: over the USB link that is this link's session
-    if (c.g.via === "usb" && (await c.status().catch(() => null))?.session.running) await c.stop(log);
-    const rb = await (await c.live()).link.revert(dir, installId, previous, opts.detail);
-    rolledBack = !!rb.rolled?.swapped;
-    if (rb.code !== Code.OK) {
-      rollbackError = `rollback: ${rb.message}`;
-      log(rollbackError);
-    } else log(rb.message);
-    if (rolledBack) await (await c.live()).link.start(opts.detail).then(log, (e) => log(`start after the rollback: ${(e as Error).message}`));
+    try {
+      // a revert stops the session: over the USB link that is this link's session
+      if (c.g.via === "usb" && (await c.status().catch(() => null))?.session.running) await c.stop(log);
+      const rb = await (await c.live()).link.revert(dir, installId, previous, opts.detail);
+      rolledBack = !!rb.rolled?.swapped;
+      if (rb.code !== Code.OK) rollbackError = `rollback: ${rb.message}`;
+      else log(rb.message);
+    } catch (e) {
+      // a stop, reconnect or revert that failed: still the result, with the suspect (tgd may still
+      // be at /vendor, so the caller's status read says what state it is in)
+      rollbackError = `rollback: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    if (rollbackError) log(rollbackError);
+    if (rolledBack) await c.live().then((g) => g.link.start(opts.detail)).then(log, (e) => log(`start after the rollback: ${(e as Error).message}`));
   }
   return {
     ok: false, plan, status: await c.status().catch(() => null), rolledBack,
