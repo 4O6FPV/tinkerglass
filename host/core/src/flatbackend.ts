@@ -27,6 +27,11 @@ function refuseKilled(s: TgdStatus | null): void {
   if (s?.disabled) throw new Error("the kill switch is on (start at power-on is set to never): turn it off first");
 }
 
+/** Throws when nothing is installed: there is no tgd the service channel could run. */
+function needInstall(s: TgdStatus | null): void {
+  if (!s) throw new Error("tinkerglass is not installed");
+}
+
 /** `c`'s connection as a Device: a root shell and files through the server. */
 const dev = (c: Conn) => c.g.device();
 
@@ -69,8 +74,9 @@ async function arm(c: Conn, fw: FirmwareInfo, run: ServiceRunner, on: boolean): 
 
 export const flatBackend = (fw: FirmwareInfo): Backend => {
   const start: Backend["start"] = async (g, o) => {
-    const c = new Conn(g, o);
-    refuseKilled(await c.status());
+    const c = new Conn(g, o), s = await c.status();
+    needInstall(s);
+    refuseKilled(s);
     return withService(o, "starting the mods", async (run) => {
       await stopRunning(c, o.log);
       return launch(c, fw, run, o);
@@ -85,6 +91,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
     async setBootMode(g, mode: BootMode, o) {
       if (mode === "never") return setBootMode(g, mode, o.detail);
       if (mode === "on" && !fw.bootStart) throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
+      needInstall(await g.status());
       return withService(o, "changing start at power-on", (run) => arm(new Conn(g, { log: () => {}, ...o }), fw, run, mode === "on"));
     },
 

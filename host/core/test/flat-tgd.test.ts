@@ -70,6 +70,8 @@ async function goggles() {
 test("install, settings, reload, start, stop and uninstall", async () => {
   const { dev, g, o, root, read, install } = await goggles();
   assert.equal(await g.status(), null);
+  await assert.rejects(N3.start(g, o), /tinkerglass is not installed/);
+  await assert.rejects(N3.setBootMode(g, "on", o), /tinkerglass is not installed/);
   const res = await install("0.1.0");
   assert.equal(res.ok, true, res.error);
   assert.deepEqual([res.status?.version, res.status?.tree, res.status?.armed, res.status?.vendor_ro], ["0.1.0", null, false, true]);
