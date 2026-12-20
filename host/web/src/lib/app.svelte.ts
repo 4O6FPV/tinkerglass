@@ -213,10 +213,12 @@ class App {
   }
 
   /** A new link after the one in use went during an operation: the same USB interface first
-   *  (a session switch restarts core.link: no re-enumeration), else ADB with the page's server. */
-  private relink = async (): Promise<LinkGoggles> => {
+   *  (a session switch restarts core.link: no re-enumeration), else ADB with the page's server.
+   *  `ended`: this page stopped the session, and core.link with it: nothing answers on the link
+   *  until the next start, so straight to ADB. */
+  private relink = async (o?: { ended?: boolean }): Promise<LinkGoggles> => {
     // the device granted now: a USB-mode switch re-enumerates the goggles, so `this.usb` may be gone
-    const d = this.outdated ? undefined : await this.tinkerglassDevice();
+    const d = this.outdated || o?.ended ? undefined : await this.tinkerglassDevice();
     if (d) {
       for (let i = 0; i < 3; i++) {
         try {
@@ -231,7 +233,7 @@ class App {
       }
     }
     await this.closeLink();
-    this.log("the control link did not come back: using ADB");
+    this.log(o?.ended ? "the session stopped, and the control link with it: using ADB" : "the control link did not come back: using ADB");
     if (!this.dev) this.adopt(await WebAdbDevice.connect(false, this.usb ?? undefined));
     return this.overAdb(this.dev!);
   };
