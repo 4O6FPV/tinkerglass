@@ -1347,7 +1347,7 @@ async function recvN(s: { recv(): Promise<Uint8Array> }, n: number): Promise<Buf
 }
 
 /** The test mod of mod_stream.c in its own process (tg_stream.h), listening once this resolves. */
-async function modStream(r: Root, mode: "timeout" | "echo" | "flood", mod = "demo") {
+async function modStream(r: Root, mode: "timeout" | "echo" | "flood" | "full", mod = "demo") {
   const p = spawn(MOD_STREAM, [mod, mode], { env: { ...r.env, TG_RUN_ROOT: r.run }, stdio: ["ignore", "pipe", "inherit"] });
   procs.push(p);
   let out = "";
@@ -1481,6 +1481,23 @@ describe("core.link streams", { timeout: 120_000 }, () => {
     await ended(c2);
     await exited(p);
     await mod.close();
+  });
+
+  test("a StreamOpen still connecting when a new Hello comes publishes no stream", async () => {
+    const r = makeRoot();
+    startLink(r);
+    const mod = await modStream(r, "full");
+    const l = await connect(r, 0);
+    await l.hello(Role.WEB_APP, "test", 4000);
+    const open = frame(ClientMessage.encode({ body: { $case: "request", value: { id: 77, body: { $case: "streamOpen", value: { service: "demo", pid: 0 } } } } }).finish());
+    l.fifo.raw(Buffer.concat([open, hello(PROTOCOL, "the next client")]));
+    await sleep(300);                                // the connect waits on the full queue; the Hello is read
+    mod.p.kill("SIGUSR1");
+    await exited(mod.p);
+    assert.equal(mod.out(), "listening\nclosed\n");
+    await until(() => linkLines(r).some((x) => /hello from "the next client"/.test(x)), 2000, "the Hello");
+    assert.ok(!linkLines(r).some((x) => /stream \d+ to demo/.test(x)), "the replaced client's stream is not published");
+    await l.close();
   });
 
   test("control requests are answered while a stream runs at full rate both ways", async () => {

@@ -3,7 +3,10 @@
  *   mod_stream <mod> timeout   accept with 200 ms to wait and nobody connecting: prints "timeout"
  *   mod_stream <mod> echo      one stream: sends back what arrives; prints "eof" at its end
  *   mod_stream <mod> flood     one stream: reads and drops what arrives, writes as fast as it can
+ *   mod_stream <mod> full      its accept queue full (core.link's connect waits) until SIGUSR1; then
+ *                              prints "closed" if core.link drops its connection within 2 s, else "open"
  * Prints "listening" once core.link may connect. */
+#define _GNU_SOURCE                      /* struct ucred */
 #include <pthread.h>
 #include <signal.h>
 
@@ -18,12 +21,44 @@ static void *drain(void *arg) {
     return NULL;
 }
 
+/* Fills its own accept queue, so a nonblocking connect gets EAGAIN until SIGUSR1 empties it. */
+static int full(const char *mod, int ls, const sigset_t *usr1) {
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    tg_stream_path(mod, a.sun_path, sizeof a.sun_path);
+    listen(ls, 0);
+    for (int i = 0; i < 16; i++) {
+        int c = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        if (connect(c, (struct sockaddr *)&a, sizeof a) < 0) { close(c); break; }
+    }
+    printf("listening\n");
+    int sig;
+    sigwait(usr1, &sig);
+    for (;;) {
+        int c = tg_stream_accept(ls, 3000);
+        if (c < 0) { printf("no connection\n"); return 1; }
+        struct ucred cr;
+        socklen_t cl = sizeof cr;
+        if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &cl) == 0 && cr.pid == getpid()) continue;
+        struct pollfd p = { c, POLLIN, 0 };
+        char b[1];
+        printf(poll(&p, 1, 2000) > 0 && read(c, b, 1) == 0 ? "closed\n" : "open\n");
+        return 0;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, NULL, _IONBF, 0);
+    sigset_t usr1;
+    sigemptyset(&usr1);
+    sigaddset(&usr1, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &usr1, NULL);
     int ls = tg_stream_listen(argv[1]);
     if (ls < 0) { perror("tg_stream_listen"); return 1; }
+    if (!strcmp(argv[2], "full")) return full(argv[1], ls, &usr1);
     printf("listening\n");
     if (!strcmp(argv[2], "timeout")) {
         int c = tg_stream_accept(ls, 200);

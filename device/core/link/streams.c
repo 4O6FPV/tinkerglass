@@ -21,6 +21,15 @@ void streams_end(iface *f) {
     pthread_mutex_unlock(&f->smu);
 }
 
+/* The reader's, for a Hello it queues: the old client's streams end, and a StreamOpen of that
+ * client still in the queue ahead of the Hello publishes nothing (do_stream_open). */
+void streams_hello(iface *f) {
+    pthread_mutex_lock(&f->smu);
+    f->hellos_read++;
+    for (int i = 0; i < STREAMS_MAX; i++) stream_end(f, i);
+    pthread_mutex_unlock(&f->smu);
+}
+
 /* To the client that opened the stream only (gen): a later client may use the same channel. */
 static void send_stream_closed(iface *f, int channel, const char *reason, unsigned gen) {
     static __thread server_msg m;
@@ -209,6 +218,12 @@ void do_stream_open(iface *f, const tinkerglass_control_v1_StreamOpen *q, respon
     int size = TG_LIMIT_LINK_STREAM_BUFFER;      /* the kernel caps it at net.core.wmem_max */
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
     pthread_mutex_lock(&f->smu);
+    if (f->hellos_read != f->hellos_taken) {     /* a newer client said Hello while this connected */
+        pthread_mutex_unlock(&f->smu);
+        close(fd);
+        set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s: the client that asked has been replaced", q->service);
+        return;
+    }
     int ch = free_channel(f);
     f->streams[slot].busy = 1;
     f->streams[slot].channel = ch;

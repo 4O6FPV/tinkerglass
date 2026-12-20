@@ -361,6 +361,11 @@ static void *worker(void *arg) {
     int bad = 0, early = 0;
     size_t len;
     while (queue_get(f, buf, &len) == 0) {
+        if (len && buf[0] == 0x0a) {     /* the reader's test, so the counts match even if it does not decode */
+            pthread_mutex_lock(&f->smu);
+            f->hellos_taken++;
+            pthread_mutex_unlock(&f->smu);
+        }
         memset(&in, 0, sizeof in);
         pb_istream_t is = pb_istream_from_buffer(buf, len);
         if (!pb_decode(&is, tinkerglass_control_v1_ClientMessage_fields, &in)) {
@@ -435,6 +440,7 @@ void serve(iface *f) {
     f->reader = pthread_self();
     f->qhead = f->qn = f->qclosed = 0;
     f->pump_slot = -1;
+    f->hellos_read = f->hellos_taken = 0;
     atomic_store(&f->ending, 0);
     atomic_store(&f->reading, 1);
     if (!buf || out_start(f) < 0 || pthread_create(&w, NULL, worker, f) != 0) {
@@ -462,7 +468,7 @@ void serve(iface *f) {
         }
         /* a Hello (field 1 of ClientMessage, frozen: its first byte) ends the client's streams
          * here, not when the worker gets to it: a stream frame after it reaches no old mod */
-        if (!ch && len && buf[FRAME_HDR] == 0x0a) streams_end(f);
+        if (!ch && len && buf[FRAME_HDR] == 0x0a) streams_hello(f);
         if (ch) stream_in(f, ch, buf + FRAME_HDR, len);
         else if (queue_put(f, buf + FRAME_HDR, len) < 0) break;
     }

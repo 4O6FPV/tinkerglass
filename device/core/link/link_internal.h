@@ -93,6 +93,7 @@ typedef struct iface {
     stream streams[STREAMS_MAX];
     int next_channel;
     int pump_slot;                       /* a stream the request being answered opened, -1: none */
+    unsigned hellos_read, hellos_taken;  /* Hello frames the reader queued / the worker took (under smu) */
     atomic_int greeted;                  /* a client said a matching Hello: only then is it served */
     int refused;                         /* its Hello had another protocol (the worker's) */
     pthread_mutex_t wmu;                 /* the writer queue and f->in; never held across a write */
@@ -155,6 +156,7 @@ void do_stream_close(iface *f, const tinkerglass_control_v1_StreamClose *q, resp
 void start_pump(iface *f);
 void stream_in(iface *f, int channel, const uint8_t *b, size_t n);
 void streams_end(iface *f);
+void streams_hello(iface *f);
 
 /* shell.c: the interactive PTY and one-shot commands */
 void do_shell_open(iface *f, const tinkerglass_control_v1_ShellOpen *q, response *r);
