@@ -24,6 +24,9 @@ export function platformManifests(manifest: Manifest, only?: string): { platform
   });
 }
 
+/** A release's mod archives: `tinkerglass-mod.zip`, or `tinkerglass-mod-<variant>.zip` for several variants. */
+export const isModArchiveName = (name: string) => name === MOD_RELEASE_ASSET || /^tinkerglass-mod-.+\.zip$/.test(name);
+
 export interface PanelFile {
   path: string;
   size: number;
