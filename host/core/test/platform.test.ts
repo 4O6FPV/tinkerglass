@@ -96,8 +96,8 @@ test("firmware 01.00.0900 resolves to distinct entries on zv300 vs zv902", () =>
   assert.match(g3.bootStartNote ?? "", /01\.00\.1600/);
 
   assert.equal(n3.platform, "zv300");
-  assert.equal(n3.status, "untested");
-  assert.equal(n3.latest, null);
+  assert.equal(n3.status, "supported");
+  assert.equal(n3.latest, "01.00.0900");
   assert.equal(n3.adbCmdId, null);
   assert.deepEqual(n3.scanCmdIds, []);
   assert.deepEqual(n3.selinuxState, []);
@@ -119,7 +119,7 @@ test("N3 stays enforcing without running devmem and refuses permissive-only oper
 
   assert.equal(dev.firmware?.platform, "zv300");
   assert.equal(dev.firmware?.version, "01.00.0900");
-  assert.equal(dev.firmware?.status, "untested");
+  assert.equal(dev.firmware?.status, "supported");
   assert.equal(dev.firmware?.bootStart, true);
   assert.equal(dev.permissive, false);
   assert.equal(dev.mode, "Enforcing");

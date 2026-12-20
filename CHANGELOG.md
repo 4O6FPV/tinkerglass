@@ -16,7 +16,7 @@ Newest first.
 
 ### Goggles N3
 
-- Goggles N3 (`zv300`, firmware `01.00.0900`) core support on the enforcing flat backend: executables
+- Goggles N3 (`zv300`, supported firmware `01.00.0900`) core support on the enforcing flat backend: executables
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
   in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
   `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
