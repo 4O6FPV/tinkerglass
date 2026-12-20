@@ -57,7 +57,7 @@ describe("start", () => {
     }
   });
 
-  test("status, read by a program: a last JSON line tells hosts of v0.4.0 and earlier to update (temporary)", () => {
+  test("status ends with a JSON line that tells hosts of v0.4.0 and earlier to update (temporary)", () => {
     const res = tgd(makeRoot(), "status");
     assert.equal(res.ok, true);
     const j = JSON.parse(res.line) as { ok: boolean; error: string };
