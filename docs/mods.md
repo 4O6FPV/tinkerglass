@@ -261,7 +261,11 @@ An opaque origin may not ask the browser for screen capture, so `capture.start()
 it: the browser asks the user to pick a screen or window (call it from a click), and the panel
 receives the frames as a `ReadableStream<VideoFrame>` (at most two wait for the reader, the
 oldest is dropped first; close each frame). The panel never gets the `MediaStream`; one capture
-runs at a time and ends with `stop()`, when the user stops sharing, or when the panel closes.
+runs at a time and ends with `stop()` (it answers once the app let go of the screen, and rejects if
+it could not be told: call it again), when the user stops sharing, or when the panel closes. The
+app sends only a few frames before it hears that the panel received one. Frame timestamps are on
+the app page's clock: `timeOrigin` is its `performance.timeOrigin`, to convert them to the panel's.
+An app without `capture` makes `start()` fail with a message to update it.
 
 Mods with generated nanopb code can declare it in `build.protos`:
 

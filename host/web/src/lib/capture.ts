@@ -25,17 +25,25 @@ export async function captureDisplay(opts: PanelCaptureOptions): Promise<PanelCa
   video.muted = true;
   try { await video.play(); } catch (e) { stop(); throw e; }
   let live = true;
+  let finish = () => {};
   const frames = new ReadableStream<VideoFrame>({
     start(controller) {
+      finish = () => {
+        if (!live) return;
+        live = false;
+        video.pause();
+        try { controller.close(); } catch { /* cancelled */ }
+      };
       const next = () => {
         if (!live) return;
         controller.enqueue(new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) }));
         video.requestVideoFrameCallback(next);
       };
       video.requestVideoFrameCallback(next);
-      track.addEventListener("ended", () => { try { controller.close(); } catch { /* cancelled */ } });
+      track.addEventListener("ended", finish);
     },
     cancel() { live = false; video.pause(); },
   }, { highWaterMark: 1 });
-  return { frames, frameRate, stop };
+  // stopping a track does not fire "ended" on it
+  return { frames, frameRate, stop: () => { stop(); finish(); } };
 }

@@ -40,6 +40,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const has = (value: object, key: string) => Object.hasOwn(value, key);
 const MAX_PENDING = 8;
+const MAX_CAPTURE_IN_FLIGHT = 4;   // frames posted to the panel and not yet received
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
 const MAX_PREFERENCES_LENGTH = 4096;
 const PREFERENCE_KEY = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -99,7 +100,7 @@ export class PanelSession {
   private closing: Promise<void> | null = null;
   private streamReading = false;
   private streamWriting = false;
-  private capture: { source: PanelCaptureSource; reader: ReadableStreamDefaultReader<VideoFrame> } | null = null;
+  private capture: { id: number; source: PanelCaptureSource; reader: ReadableStreamDefaultReader<VideoFrame>; inFlight: number } | null = null;
   private captureOpening = false;
 
   constructor(
@@ -233,6 +234,8 @@ export class PanelSession {
         return null;
       case "capture.start": {
         const { fps, width, height } = params;
+        const id = params.capture;
+        if (!Number.isSafeInteger(id) || (id as number) < 1) throw new Error("invalid capture request");
         if (!Number.isSafeInteger(fps) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
             (fps as number) < 1 || (fps as number) > 240 ||
             (width as number) < 1 || (width as number) > 7680 || (height as number) < 1 || (height as number) > 4320)
@@ -244,12 +247,14 @@ export class PanelSession {
           source = await this.ops.startCapture({ fps: fps as number, width: width as number, height: height as number });
         } finally { this.captureOpening = false; }
         if (this.closed) { source.stop(); throw new Error("panel closed"); }
-        this.capture = { source, reader: source.frames.getReader() };
+        this.capture = { id: id as number, source, reader: source.frames.getReader(), inFlight: 0 };
         void this.pump(this.capture);
-        return { frameRate: source.frameRate };
+        // the panel's clock differs from this page's: it needs the origin to compare frame timestamps
+        return { frameRate: source.frameRate, timeOrigin: performance.timeOrigin };
       }
       case "capture.stop":
-        this.stopCapture();
+        // a stop belongs to one capture: a late one must not end its successor
+        if (this.capture?.id === params.capture) this.stopCapture();
         return null;
       default:
         throw new Error("unknown panel operation");
@@ -261,13 +266,21 @@ export class PanelSession {
         const { value, done } = await capture.reader.read();
         if (done) break;
         if (this.capture !== capture) { value.close(); break; }
-        try { this.emit({ version: 1, event: "capture.frame", frame: value }, [value]); }
+        // a panel that does not receive frames must not make this page queue them
+        if (capture.inFlight >= MAX_CAPTURE_IN_FLIGHT) { value.close(); continue; }
+        try { this.emit({ version: 1, event: "capture.frame", capture: capture.id, frame: value }, [value]); }
         catch (error) { value.close(); throw error; }
+        capture.inFlight++;
       }
     } catch { /* the panel went away, or the capture failed: both end it */ }
     if (this.capture !== capture) return;
     this.stopCapture();
-    try { this.emit({ version: 1, event: "capture.end" }, []); } catch { /* the panel went away */ }
+    try { this.emit({ version: 1, event: "capture.end", capture: capture.id }, []); } catch { /* the panel went away */ }
+  }
+
+  /** The panel received a frame of this capture. */
+  frameReceived(id: unknown): void {
+    if (this.capture && this.capture.id === id && this.capture.inFlight > 0) this.capture.inFlight--;
   }
 
   private stopCapture(): void {
@@ -332,6 +345,10 @@ export class PanelHost {
   }
 
   private async receive(message: unknown): Promise<void> {
+    if (!this.closed && isRecord(message) && message.version === 1 && message.event === "capture.received") {
+      this.session.frameReceived(message.capture);
+      return;
+    }
     if (this.closed || !isRecord(message) || message.version !== 1 ||
         !Number.isSafeInteger(message.id) || typeof message.id !== "number" || message.id < 1 ||
         typeof message.method !== "string" || message.method.length > 32) return;
@@ -342,7 +359,7 @@ export class PanelHost {
       return;
     }
     if (this.pending.has(id)) return;
-    if (this.pending.size >= MAX_PENDING) {
+    if (this.pending.size >= MAX_PENDING && message.method !== "capture.stop") {
       this.port.postMessage({ version: 1, id, ok: false, error: "too many requests" });
       return;
     }

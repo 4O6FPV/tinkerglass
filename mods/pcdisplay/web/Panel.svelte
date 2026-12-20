@@ -63,7 +63,7 @@
         onStop: (r) => { note = `stopped: ${r}`; handle = null; stats = null; running = null; pose?.reset(); },
       });
     } catch (e) {
-      void shared?.stop();
+      void shared?.stop().catch(() => {});
       note = e instanceof Error ? e.message : String(e);
       handle = null; running = null;
     } finally {

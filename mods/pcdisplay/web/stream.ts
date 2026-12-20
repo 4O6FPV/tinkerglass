@@ -176,7 +176,10 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
 
   // ---- capture (user picks screen/window) ----
   const capture = o.capture;
+  const releaseCapture = () => capture.stop().catch((e: Error) => say("capture: could not stop sharing: " + e.message));
   const trackFps = () => capture.frameRate;
+  // frame timestamps are on the app page's clock; the capture → send time needs them on this one
+  const originShiftUs = capture.timeOrigin === null ? null : (capture.timeOrigin - performance.timeOrigin) * 1000;
   // Chromium sends a captured frame only when the screen changed, so the capture rate is at most
   // the shared screen's refresh rate (a 60 Hz monitor gives 60 fps in the 100 fps mode)
   say(`capture: track frame rate ${trackFps() ?? "?"} (asked for ${fps})`);
@@ -193,7 +196,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     videoOpened = true;
     o.signal?.throwIfAborted();
   } catch (e) {
-    void capture.stop();
+    await releaseCapture();
     try { encoder.close(); } catch { /* ignore */ }
     if (videoOpened) await video.close();
     throw e;
@@ -261,7 +264,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
   const abandon = async (why: string) => {            // before the stats exist
     running = false;
     clearInterval(ping);
-    void capture.stop();
+    await releaseCapture();
     try { encoder.close(); } catch { /* ignore */ }
     writer.close();
     await video.close();
@@ -294,8 +297,8 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     const tIn = capTs.get(chunk.timestamp);
     capTs.delete(chunk.timestamp);
     if (tIn !== undefined) st.enc.push((t - tIn) / 1000);
-    // capture → send, if the frame timestamp is on the performance.now() clock (Chromium: yes)
-    const age = t - chunk.timestamp;
+    // capture → send, if the app's clock is known (Chromium stamps frames with performance.now())
+    const age = originShiftUs === null ? NaN : t - (chunk.timestamp + originShiftUs);
     if (age > 0 && age < 500_000) st.cap.push(age / 1000);
     if (writer.needsKeyframe && chunk.type !== "key") { st.encDropped++; return; }
     const au = new Uint8Array(chunk.byteLength);
@@ -365,9 +368,9 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     o.signal?.removeEventListener("abort", abortStream);
     clearInterval(ping); clearInterval(statT);
     readerAbort?.();
-    void capture.stop();
     try { encoder.close(); } catch { /* ignore */ }
     writer.discardVideo();
+    await releaseCapture();
     await Promise.race([
       send(encode.control(CONTROL.QUIT)),   // the -1 bridge exits → UI restored
       new Promise<void>((resolve) => setTimeout(resolve, 1000)),
