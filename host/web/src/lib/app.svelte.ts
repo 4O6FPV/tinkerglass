@@ -33,6 +33,7 @@ import { readLocalModRelease } from "#core/mod/compose.ts";
 import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
+import { reportEnvironment } from "#core/report-environment.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog } from "./keptlog.ts";
@@ -1158,7 +1159,8 @@ class App {
   report = async (): Promise<string> => {
     const base = {
       client: `web ${this.bundle?.meta.version ?? "?"} (${this.bundle?.meta.git ?? "?"})`,
-      platform: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
+      // browser and OS families only: no model names or full user agents in a shared report
+      platform: typeof navigator !== "undefined" ? reportEnvironment(navigator.userAgent, navigator.maxTouchPoints) : undefined,
       firmware: this.fw?.version ?? null, status: this.status, host: this.hostLog,
     };
     const g = this.g && !this.g.link.lost ? this.g : null;

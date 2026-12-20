@@ -302,7 +302,7 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
           throw new Error("mod apply needs --confirm=<hash> from mod plan or --yes when it cannot ask");
         out(lines.join("\n"));
         const rl = createInterface({ input: process.stdin, output: process.stdout });
-        const answer = await rl.question("install this plan? [y/N] ").finally(() => rl.close());
+        const answer = await rl.question("apply this plan? [y/N] ").finally(() => rl.close());
         if (!/^y(es)?$/i.test(answer.trim())) {
           out("not installed; the goggles are unchanged", { ok: false, aborted: true });
           return 1;
