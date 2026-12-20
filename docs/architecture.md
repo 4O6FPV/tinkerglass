@@ -84,17 +84,22 @@ policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/loc
 
 ### Two layouts, two backends
 
-The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, where that tree
-cannot be created: its libraries, programs, boot rc, boot starter and launcher are flat `/vendor/tg_*`
-files, written through `dji_services`, and the rest is in `/data/tinkerglass/current` with `flat.index`
-as its index.
+The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, because no address of
+its `selinux_state` is known, and there that tree cannot be created: the root shell (`su`) may remount
+`/vendor` but not write in it, and `dji_services` may write files there but not create directories. So its
+libraries, programs, boot rc, boot starter and launcher are flat `/vendor/tg_*` files: `su` remounts and
+puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
+([vendorpush.ts](../host/core/src/vendorpush.ts)). The commands reach `dji_services` through DJI's
+`dji_blackbox` DUML handler ([blackbox.ts](../host/core/src/blackbox.ts); the contract's `blackbox`). The
+rest is in `/data/tinkerglass/current` with `flat.index` as its index.
 
 The host has a backend for each, with the same operations (status, installed mods, install,
 uninstall, start, reload, stop, start at power-on, settings): the versioned one is
 [install.ts](../host/core/src/install.ts) and `tgd`, the flat one
 [flatbackend.ts](../host/core/src/flatbackend.ts). [backend.ts](../host/core/src/backend.ts) picks one
-from the firmware contract. `tg` and the web app call the backend and ask what it `can` do (a RAM
-try, the USB mode); they never look at the layout, so a change for one model stays out of the
+from the firmware contract. Parts that only some goggles have (a RAM try, the USB mode, the kill
+switch, rollback, reboot and switch-off) are optional in the interface: `tg` and the web app look
+whether a part is there and never at the layout, so a change for one model stays out of the
 other's code. On the N3 `tgd` only reads and writes the mods' settings, which keeps one writer for them.
 
 There is one set of files on the N3, replaced in place ([flatinstall.ts](../host/core/src/flatinstall.ts)).
@@ -808,5 +813,4 @@ The N3 uses the same saved-command files with `/vendor/tg_boot.rc`: its `tinkerg
 starts the stock `dji_glasses` binary with `/vendor/tg_bootstrap.so` preloaded in `dji_services`;
 the starter replaces the process with `/system/bin/sh /vendor/tg_boot.sh boot`, which is the N3
 launcher. The trigger is planted and removed by the launcher's `arm`/`disarm` modes
-through `dji_services`; boot mode plants the next boot's pair before any early exit. DJI's
-`gps.default.so` stays untouched.
+through `dji_services`; boot mode plants the next boot's pair before any early exit.
