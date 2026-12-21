@@ -174,7 +174,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
 
   /** a variant of a cached release, with its repository's URL */
   type Owner = Pick<ReleaseRow, "mod" | "tag" | "mod_id" | "sha256" | "manifest"> & { url: string };
-  const ownerKey = (o: Owner) => `${o.mod}@${o.tag}/${o.mod_id}/${o.sha256}`;
+  const ownerKey = (o: Pick<ReleaseRow, "mod" | "tag" | "mod_id" | "sha256">) => `${o.mod}@${o.tag}/${o.mod_id}/${o.sha256}`;
 
   async function trustOf(o: Owner): Promise<ModTrust> {
     const trust = { ...NO_TRUST };
@@ -191,34 +191,58 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
 
   const liveOwners = (digest: string) => store.releasesByDigest(digest, GITHUB_HOST).filter((o) => o.yanked === null);
 
-  function announce(kind: AnnouncementKind, o: Owner, trust: ModTrust) {
-    const manifest = JSON.parse(o.manifest) as { name?: string; summary?: string };
+  async function announce(kind: AnnouncementKind, o: Owner, trust: ModTrust) {
+    if (!notifier) return;
     const repo = o.mod.slice(GITHUB_HOST.length + 1);
-    notifier?.send({
+    // the channel may have a wider audience than whoever the proxy's token lets read a private repository
+    if (!(await forge.isPublic(repo).catch(() => false))) {
+      log(`discord: not announcing ${ownerKey(o)}; the repository is not known to be public`);
+      return;
+    }
+    const manifest = JSON.parse(o.manifest) as { name?: string; summary?: string };
+    notifier.send({
       kind, repo, url: `${o.url}/releases/tag/${encodeURIComponent(o.tag)}`, modId: o.mod_id, tag: o.tag,
       name: manifest.name ?? o.mod_id, ...(manifest.summary ? { summary: manifest.summary } : {}), trust: trustSummary(trust),
     });
   }
 
-  /** Runs a change to the attestations of a digest and announces the variants it made trusted. */
-  async function watchTrust<T>(digest: string, change: () => T): Promise<T> {
-    if (!notifier) return change();
-    const before = new Set<string>();
-    try {
-      for (const o of liveOwners(digest)) if (isTrusted(await trustOf(o))) before.add(ownerKey(o));
-    } catch (error) { log(`trust ${digest}: ${error instanceof Error ? error.message : error}`); }
-    const result = change();
-    try {
-      for (const o of liveOwners(digest)) {
-        if (before.has(ownerKey(o))) continue;
-        const trust = await trustOf(o);
-        if (isTrusted(trust)) announce("trusted", o, trust);
-      }
-    } catch (error) { log(`trust ${digest}: ${error instanceof Error ? error.message : error}`); }
+  const digestLocks = new Map<string, Promise<unknown>>();
+  /** One at a time per digest: a trust change is only attributable to the write between its two assessments. */
+  function locked<T>(digest: string, run: () => Promise<T>): Promise<T> {
+    const result = (digestLocks.get(digest) ?? Promise.resolve()).then(run);
+    const tail = result.catch(() => {}).finally(() => { if (digestLocks.get(digest) === tail) digestLocks.delete(digest); });
+    digestLocks.set(digest, tail);
     return result;
   }
 
+  /**
+   * Runs a change to the attestations of a digest and announces the variants it made trusted.
+   * `change` must be synchronous and recheck what it depends on, since the assessment before it awaits.
+   * `skip`: variants announced some other way; `committed`: false when `change` stored nothing.
+   */
+  function watchTrust<T>(digest: string, change: () => T,
+    options: { committed?: (result: T) => boolean; skip?: ReadonlySet<string> } = {}): Promise<T> {
+    if (!notifier) return Promise.resolve().then(change);
+    return locked(digest, async () => {
+      const before = new Set<string>();
+      try {
+        for (const o of liveOwners(digest)) if (isTrusted(await trustOf(o))) before.add(ownerKey(o));
+      } catch (error) { log(`trust ${digest}: ${error instanceof Error ? error.message : error}`); }
+      const result = change();
+      if (options.committed && !options.committed(result)) return result;
+      try {
+        for (const o of liveOwners(digest)) {
+          if (before.has(ownerKey(o)) || options.skip?.has(ownerKey(o))) continue;
+          const trust = await trustOf(o);
+          if (isTrusted(trust)) await announce("trusted", o, trust);
+        }
+      } catch (error) { log(`trust ${digest}: ${error instanceof Error ? error.message : error}`); }
+      return result;
+    });
+  }
+
   async function announceRelease(ref: Ref, rows: ReleaseRow[], kinds: Map<string, AnnouncementKind>) {
+    if (!notifier) return;
     // concurrent callers share one result; whoever gets here first announces it
     const pending = [...kinds];
     kinds.clear();
@@ -230,12 +254,12 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           const found = await trustOf(variant);
           for (const role of ["provenance", "org", "maintainer"] as const) trust[role] ||= found[role];
         }
-        announce(kind, variants[0], trust);
+        await announce(kind, variants[0], trust);
       } catch (error) { log(`announce ${ref.key}@${rows[0]?.tag} ${modId}: ${error instanceof Error ? error.message : error}`); }
     }
   }
 
-  async function lookup(ref: Ref, tag: string, digest: string, quiet = false): Promise<void> {
+  async function lookup(ref: Ref, tag: string, digest: string, skip?: ReadonlySet<string>): Promise<void> {
     // GitHub scopes attestations to a repository, so the same bytes elsewhere need a lookup of their own
     const version = store.releaseLookupGeneration(ref.key, tag, digest);
     if (version === undefined) return;
@@ -246,9 +270,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         for (const { bundle, githubId } of found) {
           items.set(bundleId(bundle), { text: canonicalJson(bundle), ...(githubId !== undefined ? { githubId } : {}) });
         }
-        // a new release is announced with its trust, not twice
-        const finish = () => store.finishLookup(digest, version, [...items].map(([id, item]) => ({ id, ...item })), iso(), null);
-        if (quiet) finish(); else await watchTrust(digest, finish);
+        await watchTrust(digest,
+          () => store.finishLookup(digest, version, [...items].map(([id, item]) => ({ id, ...item })), iso(), null),
+          { committed: Boolean, ...(skip ? { skip } : {}) });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (store.finishLookup(digest, version, [], iso(), message))
@@ -257,8 +281,10 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     });
   }
 
-  async function lookupRelease(ref: Ref, tag: string, rows: ReleaseRow[], quiet = false) {
-    for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, tag, digest, quiet);
+  /** `announced`: the release is new and announced with its own trust, so only its other owners of a digest are checked */
+  async function lookupRelease(ref: Ref, tag: string, rows: ReleaseRow[], announced = false) {
+    for (const digest of new Set(rows.map((row) => row.sha256)))
+      await lookup(ref, tag, digest, announced ? new Set(rows.filter((row) => row.sha256 === digest).map(ownerKey)) : undefined);
   }
 
   async function resolve(
@@ -689,14 +715,17 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (!verdict.verified) throw new ProxyError(422, `bundle does not verify: ${verdict.error ?? "not verified"}`);
       }
     }
-    const known = new Set(store.bundleIds(digest));
-    const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
-    if (!store.variant(ref.key, tag, modId, digest)) throw new ProxyError(404, "mod variant not found");
-    if (store.releasesByDigest(digest, GITHUB_HOST).every((owner) => owner.yanked !== null))
-      throw new ProxyError(410, "release yanked");
-    if (anonymousUpload && known.size + fresh.length > MAX_ANONYMOUS_ATTESTATIONS_PER_DIGEST)
-      throw new ProxyError(413, `at most ${MAX_ANONYMOUS_ATTESTATIONS_PER_DIGEST} attestations per archive without an admin token`);
-    if (fresh.length) await watchTrust(digest, () => store.addBundles(digest, fresh));
+    await watchTrust(digest, () => {
+      // nothing may await between these checks and the write
+      const known = new Set(store.bundleIds(digest));
+      const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
+      if (!store.variant(ref.key, tag, modId, digest)) throw new ProxyError(404, "mod variant not found");
+      if (store.releasesByDigest(digest, GITHUB_HOST).every((owner) => owner.yanked !== null))
+        throw new ProxyError(410, "release yanked");
+      if (anonymousUpload && known.size + fresh.length > MAX_ANONYMOUS_ATTESTATIONS_PER_DIGEST)
+        throw new ProxyError(413, `at most ${MAX_ANONYMOUS_ATTESTATIONS_PER_DIGEST} attestations per archive without an admin token`);
+      if (fresh.length) store.addBundles(digest, fresh);
+    });
     return jsonResponse(200, attestationSet(digest));
   }
 

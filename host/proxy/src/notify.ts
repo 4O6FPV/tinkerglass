@@ -56,11 +56,18 @@ export function discordMessage(a: Announcement, at: string): unknown {
   };
 }
 
+/** A backlog behind a slow or failing webhook is bounded; what waited longer than this is no news any more. */
+export const MAX_PENDING = 50;
+export const MAX_AGE_MS = 10 * 60_000;
+
 export function discordNotifier(options: {
   url: string; fetch: typeof fetch; now: () => number; log: (line: string) => void;
 }): Notifier {
   const { url, now, log } = options;
-  let chain: Promise<void> = Promise.resolve();
+  const queue: { announcement: Announcement; at: number }[] = [];
+  let running: Promise<void> | undefined;
+
+  const describe = (a: Announcement) => `discord ${a.kind} ${a.repo} ${a.modId}@${a.tag}`;
 
   async function post(announcement: Announcement) {
     const body = JSON.stringify(discordMessage(announcement, new Date(now()).toISOString()));
@@ -80,12 +87,23 @@ export function discordNotifier(options: {
     }
   }
 
+  async function drain() {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      if (now() - item.at > MAX_AGE_MS) { log(`${describe(item.announcement)}: dropped, too old`); continue; }
+      // the webhook URL is a secret and never goes into the log
+      try { await post(item.announcement); }
+      catch (error) { log(`${describe(item.announcement)}: ${error instanceof Error ? error.message : error}`); }
+    }
+  }
+
   return {
     send(announcement) {
-      // one at a time, in order; the webhook URL is a secret and never goes into the log
-      chain = chain.then(() => post(announcement)).catch((error) =>
-        log(`discord ${announcement.kind} ${announcement.repo} ${announcement.modId}@${announcement.tag}: ${error instanceof Error ? error.message : error}`));
+      if (queue.length >= MAX_PENDING) { log(`${describe(announcement)}: dropped, ${MAX_PENDING} announcements are waiting`); return; }
+      queue.push({ announcement, at: now() });
+      if (running) return;
+      const start = (): Promise<void> => running = drain().finally(() => { running = undefined; if (queue.length) void start(); });
+      void start();
     },
-    idle: () => chain,
+    async idle() { while (running) await running; },
   };
 }

@@ -225,9 +225,16 @@ With `discordWebhookUrl` set, the proxy posts one embed per mod to the channel:
 - a mod that was untrusted and became trusted because an attestation was added (uploaded or found upstream). The
   trust rules are the client's (`isTrusted`: built by the tinkerglass organization, or attested by a maintainer).
 
-Each announcement is posted after the release is cached, so a repeated announcement of the same release is silent.
-Posts are sequential, retried once after a Discord rate limit (`retry-after` up to 10 s) and never fail the request;
-failures are logged without the URL, which is a secret. Mods announced while the webhook is down are not posted later.
+Each announcement is posted after the release is cached, so a repeated announcement of the same release is silent. A
+trust change is announced once per variant, by the attestation upload or lookup that caused it. A new release carries
+its own trust and is not announced a second time, but other cached releases of the same archive that this attestation
+made trusted are.
+
+Only repositories that anonymous GitHub requests can read are announced, so a token that reaches a private repository
+does not leak it to the channel. Posts are sequential, retried once after a Discord rate limit (`retry-after` up to
+10 s) and never fail the request; failures are logged without the URL, which is a secret. At most 50 announcements wait
+for delivery and those older than 10 minutes are dropped, so announcements made while the webhook is down or slow are
+not posted later.
 
 ### Admin tokens
 
