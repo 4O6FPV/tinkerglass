@@ -211,6 +211,23 @@ export function buildVersion(root: string): string {
   return `${base}-${suffix}`;
 }
 
+/** The loader finds a mod by dlsym: a library built with -fvisibility=hidden whose entry point or TG_MOD
+ *  symbols are not exported loads, logs "not a tinkerglass module" on the goggles and never runs. */
+export function checkPreloadExports(path: string, dynSyms: string): void {
+  const exported = new Map<string, string>();
+  for (const row of dynSyms.split("\n")) {
+    const [, , , type, bind, visibility, section, name] = row.trim().split(/\s+/);
+    // a version script shows a symbol as name@@VERSION, which a plain dlsym finds; name@VERSION it does not
+    if (name && /^\d+$/.test(section) && bind !== "LOCAL" && visibility !== "HIDDEN") exported.set(name.replace(/@@[^@]*$/, ""), type);
+  }
+  const init = `define it with __attribute__((visibility("default")))`, mod = `declare the mod with TG_MOD("<id>")`;
+  const wanted: [string, string, string][] = [["tg_mod_init", "FUNC", init], ["tg_mod_id", "OBJECT", mod],
+    ["tg_mod_sdk_major", "OBJECT", mod], ["tg_mod_sdk_minor", "OBJECT", mod], ["tg_mod_sdk_patch", "OBJECT", mod]];
+  for (const [name, type, fix] of wanted) {
+    if (exported.get(name) !== type) throw new Error(`${path} does not export ${name}: ${fix}`);
+  }
+}
+
 /** tgd's sources: the flat layout's build (TG_FLAT in the contract header) has no installer of its
  *  own and no switch to permissive. */
 export const tgdSources = (root: string, flat: boolean): string[] =>
@@ -335,22 +352,25 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   const jobs: Promise<string>[] = [];
   const lines: (string | Promise<string>)[] = [];
   const say = (s: string) => lines.push(s);
-  const compile = (kind: "exe" | "lib", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
+  const compile = (kind: "exe" | "lib" | "preload", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
+    const shared = kind !== "exe";
     const dst = join(stage, relOut);
     mkdirSync(dirname(dst), { recursive: true });
-    const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(kind === "lib" ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
-    const extra = kind === "lib" ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
+    const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(shared ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
+    const extra = shared ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
     files.set(relOut, { local: dst, mode: kind === "exe" ? "0755" : "0644", label: kind === "exe" ? "exec" : "lib" });
     jobs.push((async () => {
       const objects = await allSettledOrThrow(srcs.map((s) => cache.object(s, flags)));
       await cache.run(async () => {
         await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, "-x", "none", ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
-        await exec(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
+        await exec(tc.strip, [shared ? "--strip-unneeded" : "--strip-all", dst]);
       });
       const dyn = execFileSync(tc.readelf, ["-d", dst]).toString();
       for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
         if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${relOut} needs ${m[1]}, which is not allowed`);
       if (/TEXTREL/.test(dyn)) throw new Error(`${relOut} has text relocations`);
+      if (kind === "preload")
+        checkPreloadExports(relOut, execFileSync(tc.readelf, ["--dyn-syms", "--wide", dst], { encoding: "utf8" }));
       return `  ${relOut} (${statSync(dst).size} bytes)`;
     })());
     jobs[jobs.length - 1].catch(() => {});   // reported after allSettled below
@@ -411,7 +431,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     const rootRel = modRoot(m.id);
     if (m.build?.preload) {
       const [sources, unit] = withLibs(m.build.preload, expand(dir, m.build.preload.src), dir);
-      compile("lib", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
+      compile("preload", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
     }
 
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
