@@ -278,9 +278,31 @@ export function requireFreshDirectory(dir: string): void {
     throw new Error(`${dir} exists and is not empty; extract into a new or empty directory`);
 }
 
+/** On a case-insensitive filesystem two paths that differ only in case would overwrite each other: refuse them. */
+function requireDistinctCase(releases: { name: string; release: ModRelease }[]): void {
+  const seen = new Map<string, string>();
+  const add = (path: string) => {
+    const parts = path.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const prefix = parts.slice(0, i).join("/");
+      const other = seen.get(prefix.toLowerCase());
+      if (other !== undefined && other !== prefix) throw new Error(`${other} and ${prefix} differ only in case; refusing to extract`);
+      seen.set(prefix.toLowerCase(), prefix);
+    }
+  };
+  for (const { name, release } of releases) {
+    const root = name.replace(/\.zip$/, "");
+    add(`${root}/release.json`);
+    for (const file of release.files.keys()) add(`${root}/files/${file}`);
+    for (const file of release.panel.keys()) add(`${root}/panel/${file}`);
+    for (const file of release.images.keys()) add(`${root}/images/${file}`);
+  }
+}
+
 /** The release tree for reading: release.json, files/, panel/ and images/ of each verified archive. */
 export function extractReleases(dir: string, releases: { name: string; release: ModRelease }[]): void {
   requireFreshDirectory(dir);
+  requireDistinctCase(releases);
   const stage = join(dirname(dir), `.${basename(dir)}-${randomUUID().slice(0, 8)}`);
   const write = (file: string, data: Uint8Array | string) => {
     mkdirSync(dirname(file), { recursive: true });

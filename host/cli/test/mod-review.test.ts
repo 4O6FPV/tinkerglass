@@ -207,6 +207,22 @@ test("extraction never mixes two releases", async () => {
   } finally { rmSync(root, { recursive: true }); }
 });
 
+test("paths that differ only in case are refused before anything is written", async () => {
+  const root = mkdtempSync(join(tmpdir(), "review-"));
+  const dir = join(root, "out");
+  try {
+    const { releases } = await reviewModRelease(source, "v1.0.0", world().deps);
+    const [{ release: one }] = releases;
+    const files = new Map([...one.files, [path.replace("alpha.so", "Alpha.so"), file]]);
+    assert.throws(() => extractReleases(dir, [{ name: "tinkerglass-mod.zip", release: { ...one, files } }]), /differ only in case/);
+    const roots = [{ name: "tinkerglass-mod-zv902.zip", release: one }, { name: "tinkerglass-mod-ZV902.zip", release: one }];
+    assert.throws(() => extractReleases(dir, roots), /differ only in case/);
+    const dirs = new Map([...one.files, ["Mods/x.so", file]]);
+    assert.throws(() => extractReleases(dir, [{ name: "tinkerglass-mod.zip", release: { ...one, files: dirs } }]), /differ only in case/);
+    assert.deepEqual(readdirSync(root), [], "nothing is written");
+  } finally { rmSync(root, { recursive: true }); }
+});
+
 test("an archive provenance is shown beside it", async () => {
   const { deps } = world();
   const commits = ["aaa", "bbb"];
