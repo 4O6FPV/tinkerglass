@@ -68,6 +68,10 @@ Newest first.
 - CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
 - Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
+- `tg` is published to npm: `npm i -g tinkerglass` (or `npx tinkerglass`) needs only Node.js. Each version
+  carries its own device bundle and web app, so `tg install` installs and `tg web` serves them without
+  downloading anything, and `npm i -g tinkerglass@latest` updates it. `release.yml` publishes it with
+  trusted publishing and provenance.
 - `tg dev build` refuses a preloaded mod library that does not export `tg_mod_init` or `TG_MOD`'s
   symbols; the loader would skip it on the goggles.
 
@@ -85,6 +89,8 @@ Newest first.
   the client's one connection, also over ADB, and can run at the same time.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 - Web app and `tg mod apply`: a reviewed plan is now "applied", not "installed", since it can also remove mods.
+- The `./tg` and `tg.cmd` launchers are gone: `pnpm tg …` in a checkout, `tg` when installed. An installed `tg`
+  stops with "needs a checkout" for what builds from source (`tg web --build`, `tg dev build`, …).
 
 ### Fixed
 

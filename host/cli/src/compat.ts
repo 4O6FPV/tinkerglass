@@ -8,7 +8,7 @@ import {
   COMPAT_RULES, checkModDir, checkRelease, discoverModDirs, getCompatProfile,
   relativeModPath, type CompatReport, type CompatTarget,
 } from "../../core/src/mod/compat.ts";
-import { DEV, register, ROOT, type Args, type Out } from "./registry.ts";
+import { DEV, register, requireCheckout, ROOT, type Args, type Out } from "./registry.ts";
 
 const FLAGS = new Set(["dir", "release", "target", "firmware", "strict", "list-rules", "json"]);
 
@@ -87,6 +87,7 @@ register(`${DEV}check`, {
     } else {
       if (dirFlag !== undefined) throw new Error("--dir needs a mod checkout");
       if (releaseFlag !== undefined) throw new Error("--release needs a tinkerglass-mod.zip archive");
+      requireCheckout("tg dev check without --dir or --release");
       // default repo check covers the optional mods under mods/; core modules are first-party and
       // N3-verified as part of the runtime. Use --dir for any other checkout (including core).
       const mods = discoverModDirs(ROOT)

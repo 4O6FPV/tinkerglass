@@ -76,7 +76,7 @@ export function leaseBase(info = readFileSync("/proc/self/mountinfo", "utf8")): 
   return null;
 }
 
-export const leasePrerequisite = "needs an executable non-overlay temp directory; ./tg dev test --container supplies one";
+export const leasePrerequisite = "needs an executable non-overlay temp directory; tg dev test --container supplies one";
 
 export interface Root {
   dir: string;

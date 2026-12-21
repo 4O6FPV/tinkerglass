@@ -14,7 +14,7 @@ import "./mod-review.ts";
 import "./ui.ts";
 import { checkProtocolBump, generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
 import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
-import { alias, commands, DEV, MOD, register, ROOT, type Args, type Out } from "./registry.ts";
+import { alias, commands, DEV, MOD, register, requireCheckout, ROOT, type Args, type Out } from "./registry.ts";
 import "./web.ts";
 
 export function parseArgs(argv: string[]): Args {
@@ -181,6 +181,9 @@ function help(out: Out) {
   out(lines.join("\n"), { ok: true, commands: Object.fromEntries(listed.map(([n, c]) => [n, c.usage])) });
 }
 
+/** What builds or generates from the sources; the old top-level names of the moved ones count too. */
+const CHECKOUT_ONLY = new Set(["build", "pack", "panel", "proto", "proto-mod", "schema", "test"].map((c) => DEV + c));
+
 export async function main(argv: string[]): Promise<number> {
   const a = parseArgs(argv);
   const out: Out = (human, data) => {
@@ -190,10 +193,11 @@ export async function main(argv: string[]): Promise<number> {
   if (a.cmd === "help" || a.flags.has("help")) { help(out); return 0; }
   const c = commands[a.cmd];
   if (!c) {
-    out(`unknown command: ${a.cmd} (see ./tg help)`, { ok: false, error: `unknown command ${a.cmd}` });
+    out(`unknown command: ${a.cmd} (see tg help)`, { ok: false, error: `unknown command ${a.cmd}` });
     return 2;
   }
   try {
+    if (CHECKOUT_ONLY.has(DEV + a.cmd) || CHECKOUT_ONLY.has(a.cmd)) requireCheckout(`tg ${a.cmd}`);
     return await c.run(a, out);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

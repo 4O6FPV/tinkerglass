@@ -81,17 +81,14 @@
         computer, or in Chrome on an Android phone, plug in the goggles and click Connect. Nothing needs installing.</p>
 
       <h2>No such browser? Install with the command line</h2>
-      <p class="muted">The same install is available as a command, <code>tg</code>, from the
-        <a href="https://github.com/tinkerglass-org/tinkerglass">source repository</a>. You need
-        <a href="https://nodejs.org">Node.js</a> 24 or newer, <a href="https://pnpm.io">pnpm</a>, git and Android's
-        <code>adb</code> on a computer:</p>
-      <pre class="cmd">git clone https://github.com/tinkerglass-org/tinkerglass
-cd tinkerglass
-pnpm install
-./tg doctor     # checks this computer's tools and the goggles
-./tg adb        # turns on ADB over USB (the goggles on, plugged in)
-./tg install    # installs tinkerglass with its default mods</pre>
-      <p class="small muted">On Windows use <code>.\tg</code> instead of <code>./tg</code>. <code>tg status</code> shows what is
+      <p class="muted">The same install is available as a command, <code>tg</code>, from
+        <a href="https://www.npmjs.com/package/tinkerglass">npm</a>. You need <a href="https://nodejs.org">Node.js</a> 24 or newer
+        and Android's <code>adb</code> on a computer:</p>
+      <pre class="cmd">npm i -g tinkerglass
+tg doctor     # checks this computer's tools and the goggles
+tg adb        # turns on ADB over USB (the goggles on, plugged in)
+tg install    # installs the published release with its default mods</pre>
+      <p class="small muted"><code>tg status</code> shows what is
         installed, and <code>tg logs -f</code> follows the goggles' log. The CLI installs, updates and removes tinkerglass,
         starts and stops the mods and sets their options (<code>tg config</code>); the app in the browser stays the nicer way to
         manage and set up mods. Details: <a href="https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/dev.md">docs/dev.md</a>.</p>

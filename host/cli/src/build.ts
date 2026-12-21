@@ -12,6 +12,7 @@ import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateMa
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
+import { INSTALLED, packageVersion, requireCheckout } from "./registry.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -201,6 +202,7 @@ export function selectBuildMods(
  * release or another build. TG_VERSION_SUFFIX: unset → `dev-<commit>` (plain without git),
  * `none` → no suffix (release and site workflows), else that suffix (CI: `pr-<n>-<commit>`). */
 export function buildVersion(root: string): string {
+  if (INSTALLED) return packageVersion();   // the package is its bundle's version
   const base = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
   const env = process.env.TG_VERSION_SUFFIX?.trim();
   if (env === "none") return base;
@@ -265,6 +267,7 @@ type BuildOpts = {
  *  whole. The tree's generated headers are those of the Goggles 3; a build for other goggles leaves
  *  them alone (`contractHeaders`). */
 export async function build(root: string, opts: BuildOpts = {}): Promise<BuildResult> {
+  requireCheckout("building the mods (without --bundle=<zip>)");
   const before = process.env.TG_PLATFORM;
   const target = (id: string | undefined) => { if (id === undefined) delete process.env.TG_PLATFORM; else process.env.TG_PLATFORM = id; };
   if (opts.platform) target(opts.platform);
@@ -326,7 +329,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   // Generated contract headers and platform protobuf code must be current.
   const contract = contractHeaders(root, out, mods, log);
   const proto = protoStatus(root);
-  if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
+  if (!proto.current) throw new Error(`${proto.problem}: run tg dev proto`);
   for (const mod of mods) checkModProtos(mod.dir, mod.manifest.build?.protos);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());

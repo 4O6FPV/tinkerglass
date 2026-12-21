@@ -30,7 +30,8 @@ import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
-import { DEV, MOD, ROOT, register, type Args, type Out } from "./registry.ts";
+import { DEV, ghRepo, INSTALLED, MOD, ROOT, register, type Args, type Out } from "./registry.ts";
+import { embeddedBundle } from "./packaged.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./ci.ts";
 import { treeServer } from "./treeserver.ts";
@@ -78,6 +79,8 @@ const deviceFirmware = (dev: Device): FirmwareInfo => (dev as AdbDevice).firmwar
 async function loadBundle(a: Args, out: Out, platform: string, includeLocalMods: boolean, namedLocalMods: boolean): Promise<Bundle> {
   const file = flagStr(a, "bundle");
   if (file) return readBundle(new Uint8Array(readFileSync(file)), "local");
+  // nothing to build from: the bundle this package carries (local mods and `dev push` still need a checkout)
+  if (INSTALLED && !includeLocalMods && !namedLocalMods) return embeddedBundle(ROOT, platform);
   // every built file only with --verbose; otherwise what changed in the tree and a summary
   const verbose = a.flags.has("verbose");
   const r = await build(ROOT, {
@@ -91,8 +94,8 @@ async function loadBundle(a: Args, out: Out, platform: string, includeLocalMods:
   return readBundle(new Uint8Array(readFileSync(join(ROOT, r.zip))), "local");
 }
 
-/** The server of --bundle= (or --pr=), else this tree's (treeserver.ts), built for these goggles;
- *  found once per command. */
+/** The server of --bundle= (or --pr=), else the bundle an installed package carries, else this tree's
+ *  (treeserver.ts), built for these goggles; found once per command. */
 const serverFor = new Map<string, Promise<{ server: Server; version: string }>>();
 function hostServer(a: Args, platform: string) {
   const file = flagStr(a, "bundle");
@@ -100,6 +103,7 @@ function hostServer(a: Args, platform: string) {
   if (!s) {
     s = file
       ? readBundle(new Uint8Array(readFileSync(file)), "local").then((b) => { requireBundleFor(b, platform); return { server: serverOf(b), version: b.meta.version }; })
+      : INSTALLED ? embeddedBundle(ROOT, platform).then((b) => ({ server: serverOf(b), version: b.meta.version }))
       : treeServer(ROOT, (line) => process.stderr.write(`${line}\n`), platform);
     serverFor.set(platform, s);
   }
@@ -194,7 +198,7 @@ function reading(run: (a: Args, out: Out) => Promise<number>): (a: Args, out: Ou
 async function framesNote(g: LinkGoggles, out: Out): Promise<void> {
   const r = sessionView(await g.status().catch(() => null)).report;
   if (r && r.frames === 0)
-    out(`warning: the UI drew no frames in its first ${r.t} s (screens off? something else holding the display? ./tg logs --all)`);
+    out(`warning: the UI drew no frames in its first ${r.t} s (screens off? something else holding the display? tg logs --all)`);
 }
 
 function describe(s: TgdStatus | null, fw: FirmwareInfo): string {
@@ -202,8 +206,8 @@ function describe(s: TgdStatus | null, fw: FirmwareInfo): string {
   const lines = [
     `tinkerglass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
     `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
-    s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
-    `boot start: ${s.armed ? `armed (${failedStarts(s)}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
+    s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until tg boot on or off)" :
+    `boot start: ${s.armed ? `armed (${failedStarts(s)}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (tg boot on)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
       `${s.ram && s.armed ? " (from the /vendor install; the temporary install has no boot rc)" : ""}`,
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (temporary install: a restart brings back what is on /vendor)" : ""}`,
     `/vendor: ${s.vendor_ro === null ? "unknown" : s.vendor_ro ? "read-only" : "READ-WRITE"}`,
@@ -613,7 +617,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
 }
 
 register("install", {
-  summary: "install on /vendor (persistent); --bundle=zip or the working tree",
+  summary: "install on /vendor (persistent); --bundle=zip, the working tree, or (an installed copy, without a checkout) the bundle it carries",
   usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--adb]",
   run: (a, out) => installCmd(a, out, "vendor"),
 });
@@ -628,7 +632,7 @@ register(`${DEV}push`, {
     return withGoggles(a, async ({ g, firmware: fw }) => {
       requirePart(fw(await g.status()), "ram", "a temporary install");
       const r = await g.link.leaveRam();
-      out(r.message + (/^RAM try ended/.test(r.message) ? " (./tg start runs it)" : ""), { ok: true, message: r.message });
+      out(r.message + (/^RAM try ended/.test(r.message) ? " (tg start runs it)" : ""), { ok: true, message: r.message });
       return 0;
     });
   },
@@ -648,7 +652,7 @@ register("uninstall", {
 });
 
 /** What boot start does by itself, for safety (the web app shows the same note, host/core). */
-const ARMED_NOTE = `armed. ${bootStartText("with ./tg boot on")}\n./tg status shows the last boot.`;
+const ARMED_NOTE = `armed. ${bootStartText("with tg boot on")}\ntg status shows the last boot.`;
 
 register("stop", {
   summary: "stop the mods; the stock UI comes back",
@@ -725,12 +729,12 @@ register("boot", {
     if (!BOOT_MODES.includes(mode)) throw new Error(`usage: tg boot ${BOOT_MODES.join("|")}`);
     return withGoggles(a, async ({ g, firmware, o }) => {
     const s = await g.status().catch(() => null), fw = firmware(s);
-    if (mode === "on" && s?.ram) throw new Error("a temporary install is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
+    if (mode === "on" && s?.ram) throw new Error("a temporary install is running: tg dev push --undo (or restart the goggles) first, then tg boot on");
     const r = { ok: true, message: await backendOf(fw).setBootMode(g, mode, { ...o(out), service: serviceChannel(a, out, fw) }) };
     if (mode === "on") await usbIfWanted(g, o(out));
     out(mode === "on" ? ARMED_NOTE
-      : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
-      : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
+      : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until tg boot on or off"
+      : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: tg dev push --undo (or a restart), then tg boot on" : ""}`, r);
     return 0;
     });
   },
@@ -746,7 +750,7 @@ register("start", {
     g = await usbIfWanted(g, opts);
     const r = a.flags.has("full") ? await backend.start(g, opts) : await backend.reload(g, opts);
     out(r.ok ? "running and healthy"
-      : r.status?.session.running ? "not healthy after 90 s; see ./tg logs" : `stopped: ${r.status?.last_crash ?? "see ./tg logs"}`,
+      : r.status?.session.running ? "not healthy after 90 s; see tg logs" : `stopped: ${r.status?.last_crash ?? "see tg logs"}`,
     { ok: r.ok, status: r.status });
     if (r.ok && !a.json) await framesNote(g, out);
     if (g !== g0) await g.link.close().catch(() => {});
@@ -761,7 +765,7 @@ async function config(a: Args, out: Out, mod: string, values: Record<string, str
     const r = await changeConfig(g, mod, values);
     if (r.reload) {
       const fw = firmware(await g.status()), s = await backendOf(fw).reload(g, { ...o(out), service: serviceChannel(a, out, fw) });
-      if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
+      if (!s.ok) throw new Error("the mods did not come back after the reload (tg logs)");
     }
     return r;
   });
@@ -921,15 +925,16 @@ register("doctor", {
     const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
     const has = (c: string, arg = "--version") => spawnSync(c, [arg], { encoding: "utf8" }).status === 0;
     add("node >= 24", Number(process.versions.node.split(".")[0]) >= 24, `${process.versions.node}${Number(process.versions.node.split(".")[0]) >= 24 ? "" : " — https://nodejs.org"}`);
-    add("dependencies", existsSync(join(ROOT, "node_modules/fflate")), existsSync(join(ROOT, "node_modules/fflate")) ? "installed" : "pnpm install");
+    const depsOk = INSTALLED || existsSync(join(ROOT, "node_modules/fflate"));
+    add("dependencies", depsOk, depsOk ? "installed" : "pnpm install");
     add("adb", adbAvailable(), adbAvailable() ? "found" : "Android platform-tools: https://developer.android.com/tools/releases/platform-tools");
     add("ndk", !!findNdk(), findNdk() ?? ndkMissing());
-    add("gh", has("gh"), has("gh") ? "found" : "only for --pr and ./tg web without an NDK: https://cli.github.com");
+    add("gh", has("gh"), has("gh") ? "found" : "only for --pr, tg web without an NDK in a checkout: https://cli.github.com");
     // the host tests: all of them natively on Linux with a C compiler, else in a container
     const native = nativeComplete(), rt = native ? null : containerRuntime();
-    add("tests", native || !!rt, native ? "Linux with a C compiler: ./tg dev test runs every test here"
-      : rt ? `${rt}: ./tg dev test runs them in host/dev/Dockerfile's container`
-      : `only for ./tg dev test: ${noRuntimeReason()} (until then, what needs Linux and a C compiler is skipped)`);
+    add("tests", native || !!rt, native ? "Linux with a C compiler: tg dev test runs every test here"
+      : rt ? `${rt}: tg dev test runs them in host/dev/Dockerfile's container`
+      : `only for tg dev test: ${noRuntimeReason()} (until then, what needs Linux and a C compiler is skipped)`);
     if (process.platform === "win32") {
       const iface = DUML_PORTS[0].iface;
       const duml = windowsDrivers(device.usb.vid, device.usb.pid).find((d) => d.iface === iface);
@@ -1108,7 +1113,7 @@ function unopenedReason(usbMod: UsbModule): string {
 /** Install a pull request's CI bundle (push/install --pr=<n>; needs gh). */
 async function withPrBundle(a: Args, out: Out, pr: string, run: () => Promise<number>): Promise<number> {
   if (!/^\d+$/.test(pr)) throw new Error("--pr needs a pull request number");
-  const repo = flagStr(a, "repo") ? ["-R", flagStr(a, "repo")!] : [];
+  const repo = ghRepo(a);
   const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"]).toString().trim();
   out(`PR #${pr} (${sha.slice(0, 8)}): downloading its CI bundle…`);
   // goggles on the USB link only: the Goggles 3, which have one

@@ -21,7 +21,8 @@ import { build, findNdk, localBuildModDirs, selectBuildMods } from "./build.ts";
 import { headCiBundle } from "./ci.ts";
 import { watchLocalMods } from "./local-watch.ts";
 import { proxyOptions } from "./proxy-options.ts";
-import { ROOT, register, type Args } from "./registry.ts";
+import { embeddedSite } from "./packaged.ts";
+import { ghRepo, INSTALLED, packageVersion, requireCheckout, ROOT, register, type Args } from "./registry.ts";
 
 const WEB = join(ROOT, "host/web");
 
@@ -73,7 +74,7 @@ async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: s
         out("local mod changed; rebuilding…");
         try {
           const { stdout } = await promisify(execFile)(process.execPath, [
-            ...process.execArgv, join(ROOT, "host/cli/src/main.ts"), "dev", "build", "--json", `--out=${tmp}`,
+            join(ROOT, "bin/tg.js"), "dev", "build", "--json", `--out=${tmp}`,
             ...(experimental ? ["--experimental"] : []),
           ], { cwd: ROOT, env, signal: controller.signal, maxBuffer: 2 * 1024 * 1024 });
           const result = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as { ok?: boolean; zip?: string; error?: string };
@@ -148,7 +149,7 @@ async function placeBundles(zips: string[], coreOnly: boolean): Promise<void> {
   for (const zip of zips) {
     const data = new Uint8Array(readFileSync(zip)), bundle = await readBundle(data, "local");
     if (coreOnly && bundle.meta.mods.some(({ manifest }) => !isCore(manifest.id)))
-      throw new Error("static sites require a core-only bundle; build one with ./tg dev build --core-only");
+      throw new Error("static sites require a core-only bundle; build one with tg dev build --core-only");
     const name = bundleFileName(bundle.meta.platform ?? device.platform);
     if (files.has(name)) throw new Error(`two bundles for ${bundle.meta.platform ?? device.platform}`);
     files.set(name, data);
@@ -182,7 +183,9 @@ const TYPES: Record<string, string> = {
 export function staticServer(dir: string) {
   const root = normalize(dir + sep);
   return createServer((req, res) => {
-    const url = decodeURIComponent((req.url ?? "/").split("?")[0]);
+    let url: string;
+    try { url = decodeURIComponent((req.url ?? "/").split("?")[0]); }
+    catch { res.writeHead(400).end("bad request"); return; }
     let p = normalize(join(root, url));
     if (!p.startsWith(root)) { res.writeHead(403).end(); return; }
     if (existsSync(p) && statSync(p).isDirectory()) p = join(p, "index.html");
@@ -194,10 +197,12 @@ export function staticServer(dir: string) {
   });
 }
 
-function serveStatic(dir: string, port: number): Promise<number> {
+/** Serves `dir` until Ctrl-C; `ready` runs once the port is bound, and a failure to bind (port taken) rejects. */
+export function serveStatic(dir: string, port: number, ready: () => void): Promise<number> {
   const server = staticServer(dir);
-  return new Promise((resolve) => {
-    server.listen(port, "127.0.0.1");
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", ready);
     process.on("SIGINT", () => { server.close(); resolve(0); });
   });
 }
@@ -220,10 +225,22 @@ export function setProxyEnv(a: Args, env: NodeJS.ProcessEnv) {
 }
 
 register("web", {
-  summary: "start the web app with this tree's mods (--build: static site; --pr=<n>: a pull request's CI site, local; --platform=zv902,zv300: with a build for each of these goggles); the app uses the public mod proxy, or with --local-proxy one the dev server runs",
-  usage: "tg web [--bundle=zip[,zip]|--platform=<id,...>] [--build] [--base=/path] [--experimental] [--pr=<n> [--repo=owner/name]] [--local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]]",
+  summary: "start the web app with this tree's mods (an installed copy, without a checkout: the site it carries; --build: static site; --pr=<n>: a pull request's CI site, local; --platform=zv902,zv300: with a build for each of these goggles); the app uses the public mod proxy, or with --local-proxy one the dev server runs",
+  usage: "tg web [--bundle=zip[,zip]|--platform=<id,...>] [--build] [--base=/path] [--experimental] [--pr=<n> [--repo=owner/name]] [--port=<n>] [--local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]]",
   run: async (a, out) => {
     let env = { ...process.env };
+    if (INSTALLED && !a.flags.has("pr")) {
+      const needs = ["build", "bundle", "platform", "base", "experimental", "local-proxy"].find((k) => a.flags.has(k));
+      if (needs) requireCheckout(`tg web --${needs}`);
+      // the site of this package's version, as released; 5199 is also the port of the release zip's own server
+      const given = a.flags.get("port");
+      const port = given === undefined ? 5199 : typeof given === "string" && /^\d+$/.test(given) ? Number(given) : NaN;
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("--port needs a port number");
+      const site = embeddedSite(ROOT);
+      if (!existsSync(join(site, "index.html"))) throw new Error(`this tinkerglass package has no site (${site}): reinstall it with npm i -g tinkerglass`);
+      const url = `http://localhost:${port}/app/`, version = packageVersion();
+      return await serveStatic(site, port, () => out(`tinkerglass ${version} at ${url} ; Ctrl-C to stop`, { ok: true, url, version }));
+    }
     setProxyEnv(a, env);
     const staticBuild = a.flags.has("build");
     const modsRoot = join(ROOT, "mods-external");
@@ -235,13 +252,13 @@ register("web", {
     const pr = typeof a.flags.get("pr") === "string" ? String(a.flags.get("pr")) : "";
     if (pr) {
       if (!/^\d+$/.test(pr)) throw new Error("usage: tg web --pr=<number>");
-      const repo = typeof a.flags.get("repo") === "string" ? ["-R", String(a.flags.get("repo"))] : [];
+      const repo = ghRepo(a);
       out(`downloading the site CI built for PR #${pr}…`);
       const { dir, sha } = prArtifact(pr, "site", repo);
       const port = 20000 + (Number(pr) % 10000);
-      out(`PR #${pr} (${sha.slice(0, 8)}) at http://localhost:${port}/app/ — its own origin; Ctrl-C to stop`,
+      const ready = () => out(`PR #${pr} (${sha.slice(0, 8)}) at http://localhost:${port}/app/ — its own origin; Ctrl-C to stop`,
         { ok: true, url: `http://localhost:${port}/app/`, sha });
-      try { return await serveStatic(dir, port); } finally { rmSync(dir, { recursive: true, force: true }); }
+      try { return await serveStatic(dir, port, ready); } finally { rmSync(dir, { recursive: true, force: true }); }
     }
     const list = (flag: string) => typeof a.flags.get(flag) === "string" ? String(a.flags.get(flag)).split(",").filter(Boolean) : [];
     const zips = list("bundle"), platforms = list("platform");

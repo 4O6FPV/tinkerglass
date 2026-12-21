@@ -5,7 +5,7 @@ name (`tinkerglass-mod-<id>` is only a convention); the mod ID comes from `mod.j
 install rejects two repositories with the same ID. Announce the repository to a proxy to add it
 to that proxy's catalog.
 The build compiles it with the Android NDK (bionic, API 28) into a standalone release;
-the app and `./tg` compose it with the platform bundle.
+the app and `tg` compose it with the platform bundle.
 
 ## What a mod can contain
 
@@ -105,7 +105,7 @@ select variants.
 For a schema 3 mod in a separate checkout, build a release archive with:
 
 ```sh
-./tg dev pack --dir=../tinkerglass-mod-my_mod
+tg dev pack --dir=../tinkerglass-mod-my_mod
 ```
 
 It builds one archive for each goggles model in the manifest's `platforms`, as a build has one model's addresses
@@ -179,11 +179,11 @@ Only the first two are trusted. The catalog and installs accept only trusted mod
 Developer setting (this page session) and the CLI's `--allow-untrusted` also allow the rest, including mods without any
 attestation, ZIPs and local checkouts. The CLI checks every release it reads, through a proxy or straight from GitHub
 (for GitHub it asks the API for the repository's and the maintainers' attestations itself), including the installed
-releases `mod plan` and `mod apply` read again. The catalog filters by trust; `./tg mod list` lists trusted mods
+releases `mod plan` and `mod apply` read again. The catalog filters by trust; `tg mod list` lists trusted mods
 and takes `--allow-untrusted` and `--trust=provenance|org|maintainer`.
 Any workflow in a repository can satisfy a check for that repository, so trust proves who built or vouched for the
 archive, not that the workflow or the mod is safe.
-`./tg mod attest <repository URL>` makes a personal attestation: it reads the release through the proxy (so the proxy has it
+`tg mod attest <repository URL>` makes a personal attestation: it reads the release through the proxy (so the proxy has it
 cached), signs in through Sigstore's public identity provider in the browser (GitHub, Google or Microsoft;
 `--oidc-provider=` picks one), gets a short-lived Fulcio certificate for that account's email, signs a
 `https://tinkerglass.org/attestation/vouch/v1` statement about the archive's digest and records it in Rekor. The bundle is
@@ -221,8 +221,8 @@ release panels. They use `web/LegacyPanel.svelte` and their manifests do not dec
 Build and pack a standalone panel with:
 
 ```sh
-./tg dev panel --dir=../tinkerglass-mod-my_mod
-./tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
+tg dev panel --dir=../tinkerglass-mod-my_mod
+tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
 ```
 
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
@@ -257,7 +257,7 @@ Panels have no separate open/close controls. Device access
 closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
 need a reinstall; panels are never downloaded from the marketplace.
 For local checkout development, put the checkout under `./mods-external` and run
-`./tg web`. Web edits rebuild the panel and reload its sandboxed iframe without
+`tg web`. Web edits rebuild the panel and reload its sandboxed iframe without
 reinstalling the mod. Reloading resets panel state and closes its device session. The client
 is scoped to the installed manifest. For a local checkout only the rebuilt `index.html` is
 available through `asset()`; other panel assets require an installed panel. The install bundle
@@ -287,17 +287,17 @@ Mods with generated nanopb code can declare it in `build.protos`:
 ```
 
 Paths are relative to the mod checkout. The build checks that each generated file's schema
-and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
-requires the same nanopb generator as `./tg dev proto`.
+and options hash is current. Regenerate with `tg dev proto-mod --dir=<mod checkout>`; it
+requires the same nanopb generator as `tg dev proto`.
 
 End any temporary install before previewing or applying a persistent installation with the
-CLI, so the preview includes the underlying persistent mod set (`./tg dev push --undo`, or a
+CLI, so the preview includes the underlying persistent mod set (`tg dev push --undo`, or a
 restart). In the app a persistent install made while a temporary one runs plans from the
 running set and lists "End the temporary install" as its first step in the review; the
 install then ends the try and installs the reviewed plan. The overview's "End try" does the
 first step alone.
 
-`./tg mod fetch <URL>` downloads and
+`tg mod fetch <URL>` downloads and
 validates a repository's latest stable release without installing it, adding it to the same
 registry and content-addressed cache as `tg mod proxy` (default `$XDG_CACHE_HOME/tinkerglass/mods`,
 or `~/.cache/tinkerglass/mods` if XDG is unset or relative;
@@ -312,7 +312,7 @@ repositories not yet listed. Repositories must have the `tinkerglass-mod` topic;
 report how to add it. Adding an eligible repository fetches its latest release and selects its
 sole compatible, verified variant per mod. When several variants qualify, select one in the catalog.
 The untrusted-mod Developer setting also applies when adding a repository.
-`./tg mod list` refreshes and lists the local proxy's catalog, including variant digests; `--all` includes cached older releases.
+`tg mod list` refreshes and lists the local proxy's catalog, including variant digests; `--all` includes cached older releases.
 Use `--mod-proxy=<url>` for a running
 proxy, or `--proxy-dir` and `--proxy-config` for a different local cache and configuration. Sort
 the list with `--sort=downloads` or `--sort=stars`.
@@ -340,8 +340,8 @@ mods to select checkouts; a plan containing a checkout can only be tried until r
 Other plans use only the platform from the local bundle.
 The review
 shows the final mod changes and warns about experimental mods and third-party releases or ZIPs.
-`./tg web` starts a local proxy. Static sites default to `https://api.tinkerglass.org`.
-To use another proxy, pass `--mod-proxy=<url>` to `./tg web --build` or set `VITE_TG_MOD_PROXY`
+`tg web` starts a local proxy. Static sites default to `https://api.tinkerglass.org`.
+To use another proxy, pass `--mod-proxy=<url>` to `tg web --build` or set `VITE_TG_MOD_PROXY`
 at build time. Relative URLs resolve under the site's base path; the site must route them to a proxy
 configured with the matching `--prefix`.
 Trust the proxy operator: the proxy supplies release identities and digests, so archive checks
@@ -353,7 +353,7 @@ fetches for topic-tagged repositories using configured forge tokens, and list or
 those tokens can read. Keep a token-enabled proxy on a trusted network; do not expose it publicly if
 private releases must remain private. See [proxy configuration](mod-proxy.md#configuration).
 
-`./tg mod installed` reads the current installed set and shows each mod's release source and
+`tg mod installed` reads the current installed set and shows each mod's release source and
 digest, or marks it as legacy when no release metadata was indexed. Metadata that is intact but
 that this tinkerglass's schema rejects (a mod built for another version) marks the mod
 *incompatible*: no plan keeps it, a plan that brings the same mod ID replaces it (`--updates` from the
@@ -363,12 +363,12 @@ index (hash, size, files) or is not JSON stays an error.
 Preview a complete marketplace selection without changing the goggles:
 
 ```sh
-./tg dev build --core-only
-./tg mod plan --bundle=out/tinkerglass-0.1.1.zip https://github.com/owner/tinkerglass-mod-my_mod
-./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --remove=old_mod
-./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates
-./tg mod plan --bundle=out/tinkerglass-0.1.1.zip ./tinkerglass-mod.zip
-./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates --temporary
+pnpm tg dev build --core-only
+tg mod plan --bundle=out/tinkerglass-0.1.1.zip https://github.com/owner/tinkerglass-mod-my_mod
+tg mod plan --bundle=out/tinkerglass-0.1.1.zip --remove=old_mod
+tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates
+tg mod plan --bundle=out/tinkerglass-0.1.1.zip ./tinkerglass-mod.zip
+tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates --temporary
 ```
 
 Replace the example bundle name with the build output. URL arguments select the latest release;
@@ -413,16 +413,16 @@ layout: preload libraries and executables live as flat `/vendor/tg_*` files, dat
 USB mode are unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
 range covering the firmware, and its code must respect those constraints.
 
-`./tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
+`tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
 
 | Command | Does |
 |---|---|
-| `./tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
-| `./tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
-| `./tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
-| `./tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
-| `./tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
-| `./tg dev check --list-rules` | print the rule catalogue |
+| `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
+| `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
+| `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
+| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
+| `tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
+| `tg dev check --list-rules` | print the rule catalogue |
 
 It is also a library in [`host/core/src/mod/compat.ts`](../host/core/src/mod/compat.ts):
 `checkModDir(dir, opts)`, `checkRelease(zip, opts)`, `checkManifest(manifest, opts)`,
@@ -616,7 +616,7 @@ only it touches) go in `contract.json` next to `mod.json`, as blocks of named va
 }
 ```
 
-`./tg dev build` generates `gen/tg_<id>_contract.h` in the mod's directory from it, one
+`tg dev build` generates `gen/tg_<id>_contract.h` in the mod's directory from it, one
 `#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and adds `gen/` to the include
 path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
 already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
@@ -713,7 +713,7 @@ Rules:
 - Everything happens in `tg_mod_init`; no constructors (their order is undefined).
 - Export `tg_mod_init` (and `tg_mod_changed` if you define it) with
   `__attribute__((visibility("default")))`: libraries compile with `-fvisibility=hidden`.
-  `TG_MOD` exports its own symbols. `./tg dev build` refuses a library without `tg_mod_init`
+  `TG_MOD` exports its own symbols. `tg dev build` refuses a library without `tg_mod_init`
   or `TG_MOD`'s symbols in its dynamic symbol table.
 - Hooks run on the UI's threads: no blocking I/O, no sleeping, no locks the UI might hold.
 - Interposed functions (`open`, `ioctl`, …) must also work in processes where `tg_mod_init` was
@@ -781,8 +781,8 @@ New providers (screen grant, buttons) come through this repository as part of
 ## Test
 
 ```sh
-./tg dev build --only=my_mod      # compile, ELF dependency check, size budget
-./tg dev check my_mod             # static N3 compatibility check (manifest, source, built ELF with --release)
-./tg dev push my_mod              # RAM install on G3 (ask before running on someone's goggles; N3 has no RAM try)
-./tg logs -f --mod=my_mod
+pnpm tg dev build --only=my_mod      # compile, ELF dependency check, size budget
+pnpm tg dev check my_mod             # static N3 compatibility check (manifest, source, built ELF with --release)
+pnpm tg dev push my_mod              # RAM install on G3 (ask before running on someone's goggles; N3 has no RAM try)
+tg logs -f --mod=my_mod
 ```

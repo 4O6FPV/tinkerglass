@@ -6,7 +6,7 @@
 // the browser). A client holds one connection and opens all its streams on it (`openStream`); the
 // second interface is for a second client.
 //
-// The messages, their types and the enums are ts-proto's code (./gen, `./tg dev proto`), exported
+// The messages, their types and the enums are ts-proto's code (./gen, `tg dev proto`), exported
 // from here; the host tests run them against core.link's nanopb code (device/core/link/test).
 import { device as contract } from "./contract.ts";
 import {
