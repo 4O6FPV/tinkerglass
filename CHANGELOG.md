@@ -71,6 +71,11 @@ Newest first.
 
 ### Changed
 
+- `tg config` checks each value against the installed version's settings schema and refuses the
+  whole change for an unknown key or a value the schema does not allow; before, the goggles stored
+  the default, or the nearest value in range, in its place (still so when the goggles' settings file
+  cannot be read). It also takes the secret marks from the installed version, so it no longer needs
+  the mod's checkout to show a setting.
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
 - USB mode: two identical link interfaces (9 and 10) instead of control 0, control 1 and video
   (bcdDevice 0x0542); hosts claim the lowest free one, the web app only the first (held by another
