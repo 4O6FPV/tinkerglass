@@ -114,6 +114,25 @@ test("the release needs tinkerglass-mod.zip or tinkerglass-mod-<variant>.zip", a
   assert.match(detail(await run({}, { state: "starter" }), "assets"), /not uploaded/);
 });
 
+test("the release must name itself on the GitHub API", async () => {
+  const at = (url: string) => run({ release: { ...release(), url } });
+  for (const url of [
+    "https://evil.example/repos/owner/tinkerglass-mod-alpha/releases/21",
+    "http://api.github.com/repos/owner/tinkerglass-mod-alpha/releases/21",
+    "https://api.github.com/repos/owner/tinkerglass-mod-alpha/releases/21?x=1",
+    "https://api.github.com/repos/owner/tinkerglass-mod-alpha/releases/21#x",
+    "https://api.github.com/repos/owner/tinkerglass-mod-alpha/releases/22",
+  ]) assert.equal(detail(await at(url), "release"), "invalid release identity", url);
+});
+
+test("an asset listed twice under another name fails", async () => {
+  const twice = release();
+  twice.assets.push({ ...twice.assets[0], name: "tinkerglass-mod-zv902.zip" });
+  const review = await run({ release: twice });
+  assert.equal(status(review).assets, "fail");
+  assert.match(detail(review, "assets"), /tinkerglass-mod-zv902\.zip is listed twice/);
+});
+
 test("an archive over the size limit fails before it is downloaded", async () => {
   const w = world({}, { size: device.limits.ram_bytes + 1 });
   const { review } = await reviewModRelease(source, "v1.0.0", w.deps);

@@ -120,8 +120,10 @@ export async function reviewModRelease(
         typeof release.draft !== "boolean" || typeof release.prerelease !== "boolean") {
       set("release", "fail", "GitHub sent an invalid release response");
     } else {
-      const identity = new URL(release.url).pathname.match(/^\/repos\/([^/]+\/[^/]+)\/releases\/([0-9]+)$/);
-      if (!identity || identity[2] !== String(release.id)) set("release", "fail", "invalid release identity");
+      const url = new URL(release.url);
+      const identity = url.pathname.match(/^\/repos\/([^/]+\/[^/]+)\/releases\/([0-9]+)$/);
+      if (url.origin !== API || url.search || url.hash || !identity || identity[2] !== String(release.id))
+        set("release", "fail", "invalid release identity");
       else if (identity[1].toLowerCase() !== path) set("release", "fail", `the repository moved to ${identity[1]}; review it there`);
       else if (release.draft || release.prerelease) set("release", "fail", `${tag} is a ${release.draft ? "draft" : "prerelease"}; only stable releases are accepted`);
       else if (release.tag_name !== tag || !isStableTag(tag)) set("release", "fail", `${tag} is not a stable SemVer tag such as v1.2.3`);
@@ -129,15 +131,17 @@ export async function reviewModRelease(
         set("release", "pass", `${tag}, release ${release.id}`);
         const named = release.assets.filter((a) => record(a) && typeof a.name === "string" && isModArchiveName(a.name));
         const seen = new Set<string>();
+        const ids = new Set<number>();
         const problems: string[] = [];
         for (const a of named) {
           const name = String((a as { name: unknown }).name);
           const value = a as Record<string, unknown>;
           if (value.state !== "uploaded" || !Number.isSafeInteger(value.id)) problems.push(`${name} is not uploaded`);
-          else if (seen.has(name)) problems.push(`${name} is listed twice`);
+          else if (seen.has(name) || ids.has(value.id as number)) problems.push(`${name} is listed twice`);
           else if (typeof value.size !== "number" || !Number.isSafeInteger(value.size) || value.size < 0) problems.push(`${name} has no valid size`);
           else {
             seen.add(name);
+            ids.add(value.id as number);
             assets.push({
               id: value.id as number, name, size: value.size,
               ...(typeof value.digest === "string" && /^sha256:[0-9a-f]{64}$/.test(value.digest) ? { digest: value.digest.slice(7) } : {}),
