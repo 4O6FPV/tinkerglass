@@ -35,4 +35,5 @@ test("a vouch note names a workflow signer, not a person", () => {
   const vouch = "https://tinkerglass.org/attestation/vouch/v1";
   assert.match(predicateNote(vouch, { issuer: "https://token.actions.githubusercontent.com" }) ?? "", /workflow/);
   assert.match(predicateNote(vouch, { issuer: "https://github.com/login/oauth" }) ?? "", /person/);
+  assert.match(predicateNote(vouch) ?? "", /could not be verified/, "no identity claims nothing");
 });
