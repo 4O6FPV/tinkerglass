@@ -401,6 +401,29 @@ test("a capture the browser refuses is an error and leaves no capture running", 
   } finally { await f.host.close(); f.port.close(); }
 });
 
+test("a stop that names a capture still waiting for the browser stops it when it arrives", async () => {
+  const calls: string[] = [];
+  let grant!: () => void;
+  const f = fixture(undefined, undefined, undefined, false, undefined,
+    () => new Promise<PanelCaptureSource>((resolve) => { grant = () => resolve(captureSource(calls)); }));
+  try {
+    const starting = f.request("capture.start", start(4));
+    await settle();
+    assert.equal((await f.request("capture.stop", { capture: 3 })).ok, true);
+    assert.equal((await f.request("capture.stop", { capture: 4 })).ok, true);
+    grant();
+    const refused = await starting;
+    assert.deepEqual([refused.ok, refused.error], [false, "capture stopped"]);
+    assert.deepEqual(calls, ["capture-stop"]);
+    // the next capture is not cancelled by that stop
+    const next = f.request("capture.start", start(5));
+    await settle();
+    grant();
+    assert.equal((await next).ok, true);
+    assert.deepEqual(calls, ["capture-stop"]);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
 test("a capture stop is not refused when the panel's requests are all pending", async () => {
   const calls: string[] = [];
   const f = fixture(undefined, undefined, async () => new Promise<string | null>(() => {}), false, undefined, async () => captureSource(calls));

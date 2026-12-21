@@ -101,7 +101,9 @@ export class PanelSession {
   private streamReading = false;
   private streamWriting = false;
   private capture: { id: number; source: PanelCaptureSource; reader: ReadableStreamDefaultReader<VideoFrame>; inFlight: number } | null = null;
-  private captureOpening = false;
+  /** The capture whose start is waiting for the browser, and whether the panel stopped it meanwhile. */
+  private captureOpening: number | null = null;
+  private captureCancelled = false;
 
   constructor(
     private readonly manifest: Manifest,
@@ -240,13 +242,15 @@ export class PanelSession {
             (fps as number) < 1 || (fps as number) > 240 ||
             (width as number) < 1 || (width as number) > 7680 || (height as number) < 1 || (height as number) > 4320)
           throw new Error("invalid capture request");
-        if (this.capture || this.captureOpening) throw new Error("capture already running");
-        this.captureOpening = true;
+        if (this.capture || this.captureOpening !== null) throw new Error("capture already running");
+        this.captureOpening = id as number;
+        this.captureCancelled = false;
         let source: PanelCaptureSource;
         try {
           source = await this.ops.startCapture({ fps: fps as number, width: width as number, height: height as number });
-        } finally { this.captureOpening = false; }
+        } finally { this.captureOpening = null; }
         if (this.closed) { source.stop(); throw new Error("panel closed"); }
+        if (this.captureCancelled) { source.stop(); throw new Error("capture stopped"); }
         this.capture = { id: id as number, source, reader: source.frames.getReader(), inFlight: 0 };
         void this.pump(this.capture);
         // the panel's clock differs from this page's: it needs the origin to compare frame timestamps
@@ -255,6 +259,8 @@ export class PanelSession {
       case "capture.stop":
         // a stop belongs to one capture: a late one must not end its successor
         if (this.capture?.id === params.capture) this.stopCapture();
+        // one still waiting for the browser is stopped as soon as it arrives
+        else if (this.captureOpening !== null && this.captureOpening === params.capture) this.captureCancelled = true;
         return null;
       default:
         throw new Error("unknown panel operation");
