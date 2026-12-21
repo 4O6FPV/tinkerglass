@@ -193,8 +193,8 @@ email listed in `trusted_maintainers`. The signing and the sign-in against the l
 `tg mod attest` also signs in GitHub Actions: with `SIGSTORE_ID_TOKEN` (or `--identity-token`) set to the job's OIDC token for the audience `sigstore`
 (`id-token: write`) it needs no browser. Fulcio then binds the certificate to the workflow (`job_workflow_ref`, with the repository and the ref in
 its extensions) and the statement's subject is the archive's SHA-256. The mod review repository's `/attest` comment does this, and
-`tinkerglass-org/tinkerglass-mods` in `trusted_maintainers` makes those bundles count; protect that repository's `main`, since anyone who can
-change its workflows there can attest. These bundles live in Rekor and in the proxy (uploaded), not in GitHub's attestation store, so a client
+`tinkerglass-org/tinkerglass-mods` in `trusted_maintainers` makes those bundles count: only vouch statements signed by that repository's
+`.github/workflows/mod-attest.yml` on `main` (the certificate's Build Signer URI), so protect that file on `main`, since anyone who can change it there can attest. These bundles live in Rekor and in the proxy (uploaded), not in GitHub's attestation store, so a client
 that reads straight from GitHub without a proxy does not see them.
 The proxy caches GitHub provenance, SBOM and other attestation bundles by archive digest for later
 verification, including the ones the maintainers' accounts published for it. It checks structure and subject digest
