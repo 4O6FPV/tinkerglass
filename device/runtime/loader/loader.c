@@ -53,6 +53,10 @@ static const char *dir_name(const char *mod) {
     return strncmp(mod, "core.", 5) == 0 ? mod + 5 : mod;
 }
 
+/* Flat /vendor backend (Goggles N3): the install directory is under /data instead of the versioned
+ * /vendor/tinkerglass/current; tgd passes it in TG_CURRENT_DIR there (tgc_current_dir). */
+static const char *current_dir(void) { return tgc_current_dir(); }
+
 static int host_path_for(const char *mod_id, int kind, const char *mod, char *out, int outlen) {
     const char *m = mod ? mod : mod_id;
     char abs[TGC_PATH_MAX];
@@ -61,8 +65,8 @@ static int host_path_for(const char *mod_id, int kind, const char *mod, char *ou
     case TG_PATH_KIND_DATA: snprintf(abs, sizeof abs, "%s/%s", TG_PATH_DATA, dir_name(m)); break;
     case TG_PATH_KIND_CONFIG: snprintf(abs, sizeof abs, "%s/%s.conf", TG_PATH_CONFIG, m); break;
     case TG_PATH_KIND_FILES:
-        if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", TG_PATH_CURRENT);
-        else snprintf(abs, sizeof abs, "%s/mods/%s", TG_PATH_CURRENT, m);
+        if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", current_dir());
+        else snprintf(abs, sizeof abs, "%s/mods/%s", current_dir(), m);
         break;
     default: return -1;
     }
@@ -310,10 +314,22 @@ __attribute__((constructor)) static void tg_loader_init(void) {
     snprintf(list, sizeof list, "%s", pl ? pl : "");
     tgc_log('I', "loader", "SDK %s, %d module(s) expected", TG_SDK_VERSION, g_expected);
 
+    /* The loader itself is the first LD_PRELOAD entry and must not be probed as a
+     * module. TG_FILE_LOADER names the versioned layout's file; the flat N3 layout
+     * loads it as /vendor/tg_loader.so, so also compare against the file the linker
+     * actually loaded us from (dladdr). */
+    Dl_info self;
+    int have_self = dladdr((void *)&tg_loader_init, &self) && self.dli_fname;
+
     int idx = 0;
     char *save = NULL;
     for (char *p = strtok_r(list, ": ", &save); p; p = strtok_r(NULL, ": ", &save)) {
         if (strstr(p, TG_FILE_LOADER)) continue;
+        if (have_self) {
+            const char *a = strrchr(p, '/'), *b = strrchr(self.dli_fname, '/');
+            a = a ? a + 1 : p; b = b ? b + 1 : self.dli_fname;
+            if (!strcmp(a, b)) continue;
+        }
         if (idx >= MAX_MODS) { tgc_log('E', "loader", "too many modules"); break; }
         init_module(p, idx++);
     }

@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { serverOf, type Server } from "../../core/src/adblink.ts";
 import { readBundle } from "../../core/src/bundle.ts";
+import { targetPlatform } from "../../core/src/contract.ts";
 import { build, buildVersion, findNdk } from "./build.ts";
 import { headCiBundle } from "./ci.ts";
 
@@ -34,11 +35,11 @@ function writeWhole(path: string, data: string | Uint8Array) {
   renameSync(`${path}.${process.pid}.tmp`, path);
 }
 
-/** The built server for `key`, from `<out>/cache/server` or made by `make` (and remembered there;
+/** The built server for `key`, from `<out>/cache/server<name>` or made by `make` (and remembered there;
  *  one entry, the latest). The binary is checked against its recorded sha256: a half-written or
  *  damaged one is made again. */
-export async function cachedServer(out: string, key: string, make: () => Promise<TreeServer>): Promise<TreeServer & { cached: boolean }> {
-  const dir = join(out, "cache/server"), meta = join(dir, "server.json"), bin = join(dir, "tinkerglass_link");
+export async function cachedServer(out: string, key: string, make: () => Promise<TreeServer>, name = ""): Promise<TreeServer & { cached: boolean }> {
+  const dir = join(out, `cache/server${name}`), meta = join(dir, "server.json"), bin = join(dir, "tinkerglass_link");
   try {
     const m = JSON.parse(readFileSync(meta, "utf8")) as { key: string; version: string; sha256: string };
     const data = new Uint8Array(readFileSync(bin));
@@ -56,16 +57,17 @@ const fromZip = async (zip: string): Promise<TreeServer> => {
   return { server: serverOf(bundle), version: bundle.meta.version };
 };
 
-export async function treeServer(root: string, log: (s: string) => void = () => {}): Promise<TreeServer> {
+/** For the goggles of `platform`: each model has its own build. */
+export async function treeServer(root: string, log: (s: string) => void = () => {}, platform = targetPlatform()): Promise<TreeServer> {
   const out = join(root, "out"), ndk = findNdk();
   if (!ndk) {
     const dirty = execFileSync("git", ["-C", root, "status", "--porcelain", "--", "device", "contract"]).toString().trim();
-    const { zip, sha } = headCiBundle(root, out);
+    const { zip, sha } = headCiBundle(root, out, platform);
     if (dirty) log(`note: no Android NDK, so the goggles run the server of ${sha.slice(0, 8)}'s CI bundle, without your changes under device/ or contract/`);
     return fromZip(zip);
   }
   // its own output folder: another command's build of this tree writes out/'s bundle meanwhile;
   // core only: a broken local mod must not cost the reads their server
   return cachedServer(out, serverKey(root, ndk), async () =>
-    fromZip(join(root, (await build(root, { out: join(out, "cache/server-build"), coreOnly: true })).zip)));
+    fromZip(join(root, (await build(root, { platform, out: join(out, `cache/server-build-${platform}`), coreOnly: true })).zip)), `-${platform}`);
 }

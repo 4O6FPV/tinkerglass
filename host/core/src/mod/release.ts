@@ -1,11 +1,37 @@
-import { lte, major, valid } from "semver";
+import { lte, major, prerelease, valid } from "semver";
 import { strFromU8, strToU8, Unzip, UnzipInflate, UnzipPassThrough, zipSync } from "fflate";
 import { sha256Hex, type FileEntry } from "../bundle.ts";
-import { device } from "../contract.ts";
+import { device, KNOWN_PLATFORMS } from "../contract.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
 import { validateReleaseSchema } from "../schema.ts";
 
 export const MOD_RELEASE_ASSET = "tinkerglass-mod.zip";
+
+/** The release asset with the build for one goggles model; the Goggles 3's keeps the name from before there were others. */
+export const modReleaseAsset = (platform: string): string =>
+  platform === device.platform ? MOD_RELEASE_ASSET : `tinkerglass-mod-${platform}.zip`;
+
+/** The manifests of a mod's archives, one for each goggles model. A build has one model's addresses and limits compiled
+ *  in, so its archive names that model only: every reader then refuses it on the others. */
+export function platformManifests(manifest: Manifest, only?: string): { platform: string; manifest: Manifest }[] {
+  if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
+  const { platforms } = manifest;
+  const ids = only === undefined ? Object.keys(platforms) : [only];
+  return ids.map((platform) => {
+    if (!Object.hasOwn(platforms, platform)) throw new Error(`${manifest.id} does not list platform ${platform}`);
+    if (!KNOWN_PLATFORMS.includes(platform)) throw new Error(`${manifest.id} lists platform ${platform}, which this tinkerglass cannot build for; known: ${KNOWN_PLATFORMS.join(", ")}`);
+    return { platform, manifest: { ...manifest, platforms: { [platform]: platforms[platform] } } };
+  });
+}
+
+/** A release's mod archives: `tinkerglass-mod.zip`, or `tinkerglass-mod-<variant>.zip` for several variants. */
+export const isModArchiveName = (name: string) => name === MOD_RELEASE_ASSET || /^tinkerglass-mod-.+\.zip$/.test(name);
+
+/** A release tag the marketplace accepts: a stable SemVer version such as `v1.2.3` or `1.2.3`, at most 64 characters. */
+export function isStableTag(tag: string): boolean {
+  const version = tag.replace(/^v/, "");
+  return tag.length <= 64 && /^v?\d/.test(tag) && !!valid(version) && !prerelease(version);
+}
 
 export interface PanelFile {
   path: string;

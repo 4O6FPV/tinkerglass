@@ -19,7 +19,16 @@
   let confirm = $state<"reboot" | "off" | null>(null);
   let scan = $state((() => { try { return localStorage.getItem("tg.scan") === "1"; } catch { return false; } })());
 
+  /** the terminal's code is being loaded: a second click must not open a second one */
+  let opening = $state(false);
   async function openTerminal() {
+    if (opening) return;
+    opening = true;
+    try { await startTerminal(); }
+    catch (e) { app.error = `terminal: ${e instanceof Error ? e.message : e}`; }
+    finally { opening = false; }
+  }
+  async function startTerminal() {
     if (!app.g || (term && !ended) || !termEl) return;
     await shell?.close().catch(() => {});
     shell = null;
@@ -154,7 +163,7 @@
     {:else}
       <p class="small muted">Runs as root through the control link. <code>exit</code> ends it.</p>
       <div class="term" bind:this={termEl}></div>
-      {#if !term || ended}<div><button class="danger" onclick={openTerminal}><Icon name="terminal" size={18} /> {ended ? "Open a new root terminal" : "Open root terminal"}</button></div>{/if}
+      {#if !term || ended}<div><button class="danger" disabled={opening} onclick={openTerminal}><Icon name="terminal" size={18} /> {opening ? "Opening…" : ended ? "Open a new root terminal" : "Open root terminal"}</button></div>{/if}
     {/if}
   </details>
 

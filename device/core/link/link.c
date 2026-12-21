@@ -106,10 +106,7 @@ typedef struct entry {
  * change it while a host is connected). 0, or -1 when nothing is installed. */
 static int version_dir(char *out, size_t n) {
     if (g_version_dir[0]) { snprintf(out, n, "%s", g_version_dir); return 0; }
-    char cur[128];
-    if (tgd_current_dir(cur, sizeof cur) < 0 || !cur[0]) return -1;
-    tgc_join(out, n, TG_PATH_VENDOR_ROOT, cur);
-    return 0;
+    return tgd_version_path(out, n);
 }
 
 /* App entries of the running version's menu file (the format core.menu reads:
@@ -840,6 +837,7 @@ static int valid_name(const char *n) {
  * an interface. The listening socket closes at the first client: a second one is refused. */
 static int serve_socket(const char *name) {
     char tmp[TGC_PATH_MAX];
+#ifndef TG_FLAT   /* the flat layout works under enforcing: what needs the session's domain its hosts do elsewhere */
     /* Anything but "permissive" needs the switch: under enforcing the goggles deny the read of
      * /sys/fs/selinux/enforce itself, so a stock boot answers "unknown", not "enforcing". */
     if (selinux_enforcing() != 0) {
@@ -854,6 +852,7 @@ static int serve_socket(const char *name) {
             return 3;
         }
     }
+#endif
     if (tgc_tmp_dir(tmp, sizeof tmp) < 0) lg('W', "temp folder %s: %s", TG_PATH_TMP, strerror(errno));
     else remove_other_servers(tmp);
     struct sockaddr_un a;
