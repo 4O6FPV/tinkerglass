@@ -1,5 +1,5 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
-// Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
+// Loaded only by the dev server (`tg web`, `?demo=<name>` on /app/); builds strip it.
 import { firmwareInfo } from "#core/contract.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import type { TgdStatus } from "#core/tgd.ts";

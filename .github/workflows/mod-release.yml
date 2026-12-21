@@ -65,7 +65,7 @@ jobs:
       - name: Build panel
         if: steps.mod.outputs.panel == 'true'
         working-directory: platform
-        run: ./tg dev panel --dir=../mod
+        run: pnpm tg dev panel --dir=../mod
       - name: Build mod release
         working-directory: platform
         env:
@@ -73,9 +73,9 @@ jobs:
           HAS_PANEL: ${{ steps.mod.outputs.panel }}
         run: |
           if [ "$HAS_PANEL" = true ]; then
-            ./tg dev pack --dir=../mod --panel="out/panels/$MOD_ID"
+            pnpm tg dev pack --dir=../mod --panel="out/panels/$MOD_ID"
           else
-            ./tg dev pack --dir=../mod
+            pnpm tg dev pack --dir=../mod
           fi
       - name: Attest mod provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4

@@ -215,7 +215,7 @@ class App {
     return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
   };
 
-  /** Sessions run as at boot, exactly as from ./tg (same core code). */
+  /** Sessions run as at boot, exactly as from tg (same core code). */
   private session(): SessionOpts & HostOpts {
     return {
       log: this.log,
@@ -297,10 +297,10 @@ class App {
     const platform = this.platform;
     if (this.bundle && this.bundlePlatform === platform) return this.bundle;
     this.bundle = null;
-    // the bundles are copied into static/ at build time (./tg web, CI), so they are not typed assets
+    // the bundles are copied into static/ at build time (tg web, CI), so they are not typed assets
     const site = BUNDLES[platform];
     const r = site && await fetch((asset as (p: string) => string)(site.path));
-    if (!r?.ok) throw new Error(`this site has no tinkerglass build for ${platformName(platform)} (run ./tg web --platform=${platform}, or use the release build)`);
+    if (!r?.ok) throw new Error(`this site has no tinkerglass build for ${platformName(platform)} (run tg web --platform=${platform}, or use the release build)`);
     const zip = new Uint8Array(await r.arrayBuffer());
     // app and bundle are one pair: never install a bundle of another deploy with this code
     if (site.sha256 && (await sha256Hex(zip)) !== site.sha256)
@@ -1302,7 +1302,7 @@ class App {
   }
 
   /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and
-   *  every setting stay as they are. Other programs (adb, ./tg, eyepiece-pc) can use the goggles
+   *  every setting stay as they are. Other programs (adb, tg, eyepiece-pc) can use the goggles
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     this.disconnected = true;
