@@ -616,7 +616,8 @@ class App {
         const r = await enableAdb(navigator.usb, {
           log: this.log,
           allowScan: this.devMode && stored("tg.scan", false),
-          confirmFirmware: async (fw) => await this.acceptRisks() && (fw.status === "supported" || await this.askFirmware(fw, "connect")),
+          confirmEnable: () => this.acceptRisks(),
+          confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
         });
         this.setFw(r.alreadyEnabled ? null : r.firmware);
         // the goggles picked just now may be in the tinkerglass mode

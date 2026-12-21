@@ -1,5 +1,6 @@
 <script lang="ts">
   // The risks, accepted once per browser before ADB is first enabled over DUML.
+  import { onMount } from "svelte";
   import { app } from "#web/app.svelte.ts";
   import { SITE_URL, SOURCE } from "#web/site.ts";
 
@@ -18,7 +19,13 @@
     { mark: "2", warn: false, label: "Test on the ground",
       detail: "Try tinkerglass and every new mod on the bench before you fly with them. A problem on the ground is harmless; in the air it is not." },
   ];
-  let open = $state<Item | null>(null);
+  let open = $state.raw<Item | null>(null);
+  let dlg = $state<HTMLDialogElement>();
+  // showModal() contains focus, makes the page inert and restores focus on close; leaving the page cancels
+  onMount(() => {
+    dlg?.showModal();
+    return () => app.answerRisks(false);
+  });
 </script>
 
 {#snippet list(items: Item[])}
@@ -34,8 +41,8 @@
   </ul>
 {/snippet}
 
-<div class="scrim" role="presentation">
-  <div class="card dialog" role="alertdialog" aria-labelledby="risk-title" aria-describedby="risk-body" aria-modal="true" data-testid="risk-dialog">
+<dialog bind:this={dlg} class="card dialog" role="alertdialog" aria-labelledby="risk-title" aria-describedby="risk-body" data-testid="risk-dialog"
+  oncancel={(e) => { e.preventDefault(); app.answerRisks(false); }}>
     <header>
       <svg class="mark" viewBox="66 132 380 248" aria-hidden="true"><defs><linearGradient id="risk-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent-2)"/></linearGradient></defs><circle class="left" cx="190" cy="256" r="104" fill="none" stroke="url(#risk-mark)" stroke-width="40"/><circle class="dot" cx="190" cy="256" r="38" fill="var(--accent)"/><circle class="right" cx="322" cy="256" r="104" fill="none" stroke="url(#risk-mark)" stroke-width="40" opacity="0.45"/></svg>
       <h2 id="risk-title">Before you continue</h2>
@@ -54,13 +61,12 @@
       <button class="primary" onclick={() => app.answerRisks(true)}>I understand, continue</button>
       <button onclick={() => app.answerRisks(false)}>Cancel</button>
     </div>
-  </div>
-</div>
+</dialog>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: color-mix(in srgb, var(--bg) 60%, rgb(0 0 0 / 0.35)); backdrop-filter: blur(3px); display: grid; padding: 16px; z-index: 20; overflow-y: auto; }
-  /* auto margins centre it and, unlike place-items, never push its top off a short screen */
-  .dialog { margin: auto; max-width: 520px; box-shadow: var(--shadow-lg); border-top: 5px solid var(--warn); padding: 28px; display: grid; gap: 18px; }
+  dialog::backdrop { background: color-mix(in srgb, var(--bg) 60%, rgb(0 0 0 / 0.35)); backdrop-filter: blur(3px); }
+  .dialog { margin: auto; width: min(520px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; color: inherit; box-shadow: var(--shadow-lg); border-top: 5px solid var(--warn); padding: 28px; gap: 18px; }
+  .dialog[open] { display: grid; }
   header { display: grid; justify-items: center; gap: 6px; text-align: center; text-wrap: balance; }
   h2 { margin: 4px 0 0; }
   p { margin: 0; }
