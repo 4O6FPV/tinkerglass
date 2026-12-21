@@ -228,7 +228,7 @@ Build and pack a standalone panel with:
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
 `restart()`, `requestRestart()`, `launch(menuIndex, args)` (answers the started app's `pid`) and
-`stream.open({ pid })/send/recv/close`. All operations are
+`stream.open({ pid })/send/recv/close` and `capture.start({ fps, width, height })`. All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
 Builds flatten source asset globs, so use `assets/<basename>` for installed assets;
 `restart()` and `requestRestart()` ask the host to confirm before reloading the goggles' UI;
@@ -263,10 +263,17 @@ is scoped to the installed manifest. For a local checkout only the rebuilt `inde
 available through `asset()`; other panel assets require an installed panel. The install bundle
 rebuilds separately before it can be previewed.
 Installed panels run in an opaque-origin iframe without direct WebUSB access, but **can
-access the network** and use every panel operation. All panels can request screen capture;
-the browser asks for consent. Only open panels from publishers you trust.
-Firefox does not permit screen capture from this opaque-origin iframe; PC Display capture
-therefore requires a supported browser.
+access the network** and use every panel operation. Only open panels from publishers you trust.
+
+An opaque origin may not ask the browser for screen capture, so `capture.start()` has the app do
+it: the browser asks the user to pick a screen or window (call it from a click), and the panel
+receives the frames as a `ReadableStream<VideoFrame>` (at most two wait for the reader, the
+oldest is dropped first; close each frame). The panel never gets the `MediaStream`; one capture
+runs at a time and ends with `stop()` (it answers once the app let go of the screen, and rejects if
+it could not be told: call it again), when the user stops sharing, or when the panel closes. The
+app sends only a few frames before it hears that the panel received one. Frame timestamps are on
+the app page's clock: `timeOrigin` is its `performance.timeOrigin`, to convert them to the panel's.
+An app without `capture` makes `start()` fail with a message to update it.
 
 Mods with generated nanopb code can declare it in `build.protos`:
 

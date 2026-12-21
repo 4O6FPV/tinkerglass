@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { device } from "../../core/src/contract.ts";
-import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations, type PanelStream } from "../src/lib/panel-host.ts";
+import { CaptureQueue } from "../../../device/sdk/panel.ts";
+import { installedPanelAsset, PanelHost, PanelPreferences, type PanelCaptureSource, type PanelOperations, type PanelStream } from "../src/lib/panel-host.ts";
 import { panelDocument, panelHeight } from "../src/lib/panel-frame.ts";
 
 test("panel height messages are scoped to the current frame and bounded", () => {
@@ -36,7 +37,8 @@ test("panel document keeps the doctype and safely embeds host styles", () => {
 });
 
 function fixture(openStream?: (pid: number) => Promise<PanelStream>, readFile?: (path: string) => Promise<Uint8Array>,
-  getPreference?: (key: string) => Promise<string | null>, restartApproved = false, onclose?: () => void) {
+  getPreference?: (key: string) => Promise<string | null>, restartApproved = false, onclose?: () => void,
+  startCapture?: PanelOperations["startCapture"]) {
   const manifest = validateManifest({
     schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test",
     platforms: { zv902: "1.0.1600" },
@@ -69,9 +71,12 @@ function fixture(openStream?: (pid: number) => Promise<PanelStream>, readFile?: 
       recv: async () => new Promise<Uint8Array>((resolve) => { releaseRead = resolve; }),
       close: async () => { calls.push("close"); },
     })),
+    startCapture: startCapture ?? (async () => { throw new Error("no capture"); }),
   };
   const channel = new MessageChannel();
   const host = new PanelHost(channel.port1, manifest, ops, onclose);
+  const events: Record<string, unknown>[] = [];
+  channel.port2.addEventListener("message", (event: MessageEvent<Record<string, unknown>>) => { if (event.data.event) events.push(event.data); });
   let next = 1;
   const request = (method: string, params: object = {}) => new Promise<Record<string, unknown>>((resolve, reject) => {
     const id = next++;
@@ -88,7 +93,7 @@ function fixture(openStream?: (pid: number) => Promise<PanelStream>, readFile?: 
     channel.port2.postMessage({ version: 1, id, method, params });
   });
 
-  return { host, port: channel.port2, calls, request, releaseRead: () => releaseRead?.(new Uint8Array([7])) };
+  return { host, port: channel.port2, calls, events, request, releaseRead: () => releaseRead?.(new Uint8Array([7])) };
 }
 
 test("panel preferences validate requests and propagate storage failures", async () => {
@@ -293,4 +298,175 @@ test("panel close notification invokes onclose callback", async () => {
     await done;
     assert.equal(closed, 1);
   } finally { await f.host.close(); f.port.close(); }
+});
+
+function captureSource(calls: string[], produce?: (enqueue: (frame: VideoFrame) => void) => void) {
+  let end!: () => void;
+  const frames = new ReadableStream<VideoFrame>({
+    start(controller) {
+      end = () => { try { controller.close(); } catch { /* already ended */ } };
+      produce?.((frame) => controller.enqueue(frame));
+    },
+  });
+  const source: PanelCaptureSource = { frames, frameRate: 30, stop: () => { calls.push("capture-stop"); end(); } };
+  return source;
+}
+
+// a transferable stand-in for a VideoFrame
+const fakeFrame = (closed: number[], n: number) => Object.assign(new ArrayBuffer(8), { close: () => { closed.push(n); } }) as unknown as VideoFrame;
+const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+const start = (id = 1) => ({ fps: 60, width: 1920, height: 1080, capture: id });
+
+test("capture requests are validated, one at a time, and stopped by the panel or its teardown", async () => {
+  const calls: string[] = [];
+  const f = fixture(undefined, undefined, undefined, false, undefined, async (opts) => {
+    calls.push(`capture:${opts.fps}:${opts.width}x${opts.height}`);
+    return captureSource(calls);
+  });
+  try {
+    for (const params of [{}, { ...start(), capture: 0 }, { ...start(), capture: "1" }, { ...start(), fps: 0 }, { ...start(), fps: 241 },
+      { ...start(), fps: "60" }, { ...start(), width: 1.5 }, { ...start(), height: 4321 }])
+      assert.equal((await f.request("capture.start", params)).ok, false, JSON.stringify(params));
+    assert.deepEqual(calls, []);
+    const started = (await f.request("capture.start", start(1))).result as Record<string, unknown>;
+    assert.deepEqual(started, { frameRate: 30, timeOrigin: performance.timeOrigin });
+    assert.equal((await f.request("capture.start", start(2))).ok, false);
+    assert.equal((await f.request("capture.stop", { capture: 1 })).ok, true);
+    assert.deepEqual(calls, ["capture:60:1920x1080", "capture-stop"]);
+    assert.equal((await f.request("capture.start", start(2))).ok, true);
+    await f.host.close();
+    assert.deepEqual(calls.slice(2), ["capture:60:1920x1080", "capture-stop"]);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a stop for an earlier capture leaves its successor running", async () => {
+  const calls: string[] = [];
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => captureSource(calls));
+  try {
+    assert.equal((await f.request("capture.start", start(2))).ok, true);
+    assert.equal((await f.request("capture.stop", { capture: 1 })).ok, true);
+    assert.equal((await f.request("capture.stop", {})).ok, true);
+    assert.deepEqual(calls, []);
+    assert.equal((await f.request("capture.stop", { capture: 2 })).ok, true);
+    assert.deepEqual(calls, ["capture-stop"]);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a capture that ends on its own is reported to the panel with its id and released", async () => {
+  const calls: string[] = [];
+  let source!: PanelCaptureSource;
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => (source = captureSource(calls)));
+  try {
+    assert.equal((await f.request("capture.start", start(7))).ok, true);
+    source.stop();
+    for (let i = 0; i < 50 && !f.events.length; i++) await settle(10);
+    assert.deepEqual(f.events.map((e) => [e.event, e.capture]), [["capture.end", 7]]);
+    assert.equal((await f.request("capture.start", start(8))).ok, true);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a panel that does not acknowledge frames gets a bounded number of them", async () => {
+  const closed: number[] = [];
+  let send!: (frame: VideoFrame) => void;
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => captureSource([], (enqueue) => { send = enqueue; }));
+  try {
+    assert.equal((await f.request("capture.start", start(3))).ok, true);
+    for (let n = 0; n < 6; n++) send(fakeFrame(closed, n));
+    await settle();
+    assert.deepEqual(f.events.map((e) => [e.event, e.capture]), Array(4).fill(["capture.frame", 3]));
+    assert.deepEqual(closed, [4, 5]);
+    // an acknowledgement frees one slot, for its own capture only
+    f.port.postMessage({ version: 1, event: "capture.received", capture: 99 });
+    f.port.postMessage({ version: 1, event: "capture.received", capture: 3 });
+    await settle();
+    send(fakeFrame(closed, 6));
+    send(fakeFrame(closed, 7));
+    await settle();
+    assert.equal(f.events.length, 5);
+    assert.deepEqual(closed, [4, 5, 7]);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a capture the browser refuses is an error and leaves no capture running", async () => {
+  let refuse = true;
+  const f = fixture(undefined, undefined, undefined, false, undefined, async () => {
+    if (refuse) throw new Error("Permission denied");
+    return captureSource([]);
+  });
+  try {
+    const refused = await f.request("capture.start", start());
+    assert.deepEqual([refused.ok, refused.error], [false, "Permission denied"]);
+    refuse = false;
+    assert.equal((await f.request("capture.start", start())).ok, true);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a stop that names a capture still waiting for the browser stops it when it arrives", async () => {
+  const calls: string[] = [];
+  let grant!: () => void;
+  const f = fixture(undefined, undefined, undefined, false, undefined,
+    () => new Promise<PanelCaptureSource>((resolve) => { grant = () => resolve(captureSource(calls)); }));
+  try {
+    const starting = f.request("capture.start", start(4));
+    await settle();
+    assert.equal((await f.request("capture.stop", { capture: 3 })).ok, true);
+    assert.equal((await f.request("capture.stop", { capture: 4 })).ok, true);
+    grant();
+    const refused = await starting;
+    assert.deepEqual([refused.ok, refused.error], [false, "capture stopped"]);
+    assert.deepEqual(calls, ["capture-stop"]);
+    // the next capture is not cancelled by that stop
+    const next = f.request("capture.start", start(5));
+    await settle();
+    grant();
+    assert.equal((await next).ok, true);
+    assert.deepEqual(calls, ["capture-stop"]);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a capture stop is not refused when the panel's requests are all pending", async () => {
+  const calls: string[] = [];
+  const f = fixture(undefined, undefined, async () => new Promise<string | null>(() => {}), false, undefined, async () => captureSource(calls));
+  try {
+    assert.equal((await f.request("capture.start", start())).ok, true);
+    for (let i = 0; i < 8; i++) void f.request("preference.get", { key: "k" }).catch(() => {});
+    await settle();
+    assert.equal((await f.request("preference.get", { key: "k" })).ok, false);
+    assert.equal((await f.request("capture.stop", { capture: 1 })).ok, true);
+    assert.deepEqual(calls, ["capture-stop"]);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("a stopped capture queue closes its stream without a read; a natural end delivers what is queued", async () => {
+  const closed: number[] = [];
+  let released = 0;
+  const queue = new CaptureQueue(1, () => {}, async () => { released++; });
+  const reader = queue.frames.getReader();
+  queue.push(fakeFrame(closed, 1));
+  queue.push(fakeFrame(closed, 2));
+  queue.push(fakeFrame(closed, 3));
+  assert.deepEqual(closed, [1]);
+  await queue.end(true);
+  assert.deepEqual(closed, [1, 2, 3]);
+  await reader.closed;
+  assert.equal(released, 1);
+
+  const natural = new CaptureQueue(2, () => {}, async () => { released++; });
+  const naturalReader = natural.frames.getReader();
+  natural.push(fakeFrame(closed, 4));
+  await natural.end(false, false);
+  const { value, done } = await naturalReader.read();
+  assert.equal(done, false);
+  assert.ok(value);
+  assert.equal((await naturalReader.read()).done, true);
+  assert.equal(released, 1);
+});
+
+test("a capture queue retries a release that failed", async () => {
+  let attempts = 0;
+  const queue = new CaptureQueue(1, () => {}, async () => { if (++attempts === 1) throw new Error("busy"); });
+  await assert.rejects(queue.end(true), /busy/);
+  await queue.end(true);
+  await queue.end(true);
+  assert.equal(attempts, 2);
 });
