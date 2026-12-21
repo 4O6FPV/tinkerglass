@@ -19,8 +19,8 @@ Update an installed copy with `npm i -g tinkerglass@latest`.
 The package is the CLI compiled to one file (`dist/tg.js`) with the site of its version beside it (`site/`, which embeds the device
 bundle of that version): `tg install` installs the bundle it carries, `tg web` serves the site on `localhost:5199` (`--port=<n>`),
 so a `tg` never needs to download a matching bundle. It has no sources, devDependencies or git history, so `tg web --build|--bundle|--base|--local-proxy`,
-`tg dev build|pack|panel|proto|proto-mod|schema|test`, `tg dev push` that builds this tree (without `--bundle` or `--pr`; `tg dev push --bundle=<zip>|--pr=<n>|--undo`
-work) and installing named mods refuse and ask for a checkout. `--pr=<n>` (install, push, web) downloads a CI build with `gh`, of
+`tg dev build|pack|panel|proto|proto-mod|schema|test` and `tg dev push` or `tg install` with named mods or repository URLs refuse
+and ask for a checkout. A bare `tg dev push` tries the bundle it carries in RAM; `--bundle=<zip>`, `--pr=<n>` and `--undo` work too. `--pr=<n>` (install, push, web) downloads a CI build with `gh`, of
 `tinkerglass-org/tinkerglass` unless `--repo=owner/name` says otherwise.
 
 `tg doctor` says what is missing (and checks the goggles when connected). Without the NDK you can still work on the web app: `tg web`

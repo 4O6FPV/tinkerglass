@@ -124,8 +124,8 @@ pnpm tg dev test        # Run host test suite (tgd safety, install flow, planner
 
 Development stays on a checkout with [pnpm](https://pnpm.io): `pnpm tg <command>` runs this tree's copy of `tg`; the docs write `tg`.
 The installed `tg` talks to the goggles (`tg status`, `install`, `config`, `logs`, …; `--pr=<n>` needs the [GitHub CLI](https://cli.github.com)).
-What builds from source (`tg dev build|pack|panel|proto|schema|test`, `tg dev push` without `--bundle` or `--pr`,
-`tg web --build|--bundle|--base|--local-proxy`, installing named mods) needs a checkout.
+What builds from source (`tg dev build|pack|panel|proto|schema|test`, `tg web --build|--bundle|--base|--local-proxy`,
+`tg dev push` or `tg install` with named mods) needs a checkout; a bare `tg dev push` tries the bundle it carries in RAM.
 
 Documentation: [Development & releases](docs/dev.md) · [Writing a mod](docs/mods.md) · [Architecture](docs/architecture.md) · [Safety & hardware status](docs/safety.md) · [Agent instructions](AGENTS.md)
 
