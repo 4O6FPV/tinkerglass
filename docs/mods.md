@@ -525,6 +525,17 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   app's form) only while each named setting of the same mod holds that value or one of the listed
   ones, as currently edited. It may name up to four other `bool`, `enum` or `int` settings; values
   are typed like them. A hidden setting keeps its value.
+- `tg config <id> key=value` checks every value against the schema of the installed version before
+  anything is written: a `bool` takes `1`, `true`, `on`, `0`, `false` or `off`; an `enum` one of its
+  options exactly; an `int` a whole number inside `min`..`max` on its `step`; a `string` up to 95 bytes
+  (the goggles turn line breaks into spaces), and a longer one fails the whole change before anything
+  is written. An unknown key or one bad value
+  refuses the whole change (`--json`: `refused` lists each with what is allowed; for `network`
+  also what the mod's own check refuses first). These are
+  `cfg_get`'s rules, except that a value it would replace by the default or bring into range is
+  refused instead, and that `cfg_get` does not enforce `step`. When the installed settings file
+  cannot be read, only the goggles' own checks apply: they refuse an unknown key and store the
+  rest as `cfg_get` would.
 - `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
   `1`/`0`), only those someone set. Read them with `host->cfg_get()` (or `host->cfg_get_many()`
   to read several keys from one config revision atomically): it returns the stored value
@@ -689,6 +700,8 @@ Rules:
 - Everything happens in `tg_mod_init`; no constructors (their order is undefined).
 - Export `tg_mod_init` (and `tg_mod_changed` if you define it) with
   `__attribute__((visibility("default")))`: libraries compile with `-fvisibility=hidden`.
+  `TG_MOD` exports its own symbols. `./tg dev build` refuses a library without `tg_mod_init`
+  or `TG_MOD`'s symbols in its dynamic symbol table.
 - Hooks run on the UI's threads: no blocking I/O, no sleeping, no locks the UI might hold.
 - Interposed functions (`open`, `ioctl`, …) must also work in processes where `tg_mod_init` was
   never called: `dji_glasses`' children inherit `LD_PRELOAD`. Resolve the real function lazily.

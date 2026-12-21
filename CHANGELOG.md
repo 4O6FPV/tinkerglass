@@ -70,9 +70,16 @@ Newest first.
   carries its own device bundle and web app, so `tg install` installs and `tg web` serves them without
   downloading anything, and `npm i -g tinkerglass@latest` updates it. `release.yml` publishes it with
   trusted publishing and provenance.
+- `tg dev build` refuses a preloaded mod library that does not export `tg_mod_init` or `TG_MOD`'s
+  symbols; the loader would skip it on the goggles.
 
 ### Changed
 
+- `tg config` checks each value against the installed version's settings schema and refuses the
+  whole change for an unknown key or a value the schema does not allow; before, the goggles stored
+  the default, or the nearest value in range, in its place (still so when the goggles' settings file
+  cannot be read). It also takes the secret marks from the installed version, so it no longer needs
+  the mod's checkout to show a setting.
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
 - USB mode: two identical link interfaces (9 and 10) instead of control 0, control 1 and video
   (bcdDevice 0x0542); hosts claim the lowest free one, the web app only the first (held by another
