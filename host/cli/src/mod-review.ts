@@ -355,8 +355,9 @@ register(`${MOD}review`, {
     try {
       const { review, releases } = await reviewModRelease(source, tag, forge);
       const markdown = reviewMarkdown(review);
-      if (typeof a.flags.get("markdown") === "string") writeFileSync(resolve(String(a.flags.get("markdown"))), markdown);
+      // extract first: a report written into the extraction directory would make it non-empty
       if (review.ok && extract) extractReleases(extract, releases);
+      if (typeof a.flags.get("markdown") === "string") writeFileSync(resolve(String(a.flags.get("markdown"))), markdown);
       out(markdown.trimEnd(), review);
       return review.ok ? 0 : 1;
     } finally { controller.abort(); }
