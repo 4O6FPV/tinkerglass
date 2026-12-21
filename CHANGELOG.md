@@ -90,6 +90,8 @@ Newest first.
   the client's one connection, also over ADB, and can run at the same time.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 - Web app and `tg mod apply`: a reviewed plan is now "applied", not "installed", since it can also remove mods.
+- `tg_ui_detail` and `tg_ui_dialog` break their text at `\n` (an empty line is a paragraph), and
+  `tg_ui_detail` returns 1 for OK where it returned 0, so a mod can tell closing from exiting.
 - The `./tg` and `tg.cmd` launchers are gone: `pnpm tg …` in a checkout, `tg` when installed. An installed `tg`
   stops with "needs a checkout" for what builds from source (`tg web --build`, `tg dev build`, …).
 
