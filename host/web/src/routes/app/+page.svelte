@@ -87,7 +87,7 @@
       <pre class="cmd">npm i -g tinkerglass
 tg doctor     # checks this computer's tools and the goggles
 tg adb        # turns on ADB over USB (the goggles on, plugged in)
-tg install    # installs this version with its default mods</pre>
+tg install    # installs the published release with its default mods</pre>
       <p class="small muted"><code>tg status</code> shows what is
         installed, and <code>tg logs -f</code> follows the goggles' log. The CLI installs, updates and removes tinkerglass,
         starts and stops the mods and sets their options (<code>tg config</code>); the app in the browser stays the nicer way to

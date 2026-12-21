@@ -233,7 +233,8 @@ register("web", {
       const needs = ["build", "bundle", "platform", "base", "experimental", "local-proxy"].find((k) => a.flags.has(k));
       if (needs) requireCheckout(`tg web --${needs}`);
       // the site of this package's version, as released; 5199 is also the port of the release zip's own server
-      const port = a.flags.get("port") === undefined ? 5199 : Number(a.flags.get("port"));
+      const given = a.flags.get("port");
+      const port = given === undefined ? 5199 : typeof given === "string" && /^\d+$/.test(given) ? Number(given) : NaN;
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("--port needs a port number");
       const site = embeddedSite(ROOT);
       if (!existsSync(join(site, "index.html"))) throw new Error(`this tinkerglass package has no site (${site}): reinstall it with npm i -g tinkerglass`);

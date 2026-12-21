@@ -79,11 +79,12 @@ test("the compiled CLI runs away from the checkout, and refuses what needs one",
   assert.match(doctor.stdout, /"dependencies"/);
   // Node 24.11 (the CI container) says "SQLite is experimental" on stderr: only git's complaint is meant
   assert.doesNotMatch(doctor.stderr, /fatal|not a git repository/, "no git noise away from a checkout");
-  for (const args of [["dev", "build"], ["web", "--build"], ["web", "--bundle=x.zip"], ["dev", "proto"], ["dev", "test"]]) {
+  for (const args of [["dev", "build"], ["web", "--build"], ["web", "--bundle=x.zip"], ["dev", "proto"], ["dev", "test"], ["dev", "check"]]) {
     const r = tg(out, ...args, "--json");
     assert.equal(r.status, 1, args.join(" "));
     assert.match(r.stdout, /needs a checkout/, args.join(" "));
   }
+  assert.match(tg(out, "web", "--port", "--json").stdout, /--port needs a port number/);
   assert.equal(tg(out, "self-update").status, 2);   // gone: `npm i -g tinkerglass@latest`
 });
 
