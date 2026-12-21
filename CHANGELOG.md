@@ -65,6 +65,8 @@ Newest first.
 
 ### Added
 
+- CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
+- Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
 - `tg` is published to npm: `npm i -g tinkerglass` (or `npx tinkerglass`) needs only Node.js. Each version
   carries its own device bundle and web app, so `tg install` installs and `tg web` serves them without
@@ -92,6 +94,9 @@ Newest first.
 
 ### Fixed
 
+- Web app: PC Display's "Stream to the goggles" failed in Chrome with `Invalid security origin`,
+  since a sandboxed panel may not ask for screen capture. The app now captures and hands the
+  panel the frames (`capture.start()` in the panel client); panels stay in the opaque-origin sandbox.
 - `core.menu`: menu icons copy the stock bitmap's frame count, so an entry's icon stays visible when its
   row is selected on the Goggles N3 main sidebar.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
@@ -107,6 +112,9 @@ Newest first.
 - `tg_ui_color`, `tg_ui_corner` and `tg_ui_style` in [tg_ui.h](device/lib/ui/tg_ui.h): read the
   palette role colors and shapes in effect, so an app that draws its own screens (the text, cards
   and rows of a `tg_ui_pane` page) follows the theme like the toolkit does.
+- [panel.ts](device/sdk/panel.ts): `capture.start()` in the panel client: the app captures the screen
+  (a sandboxed panel may not) and the panel reads the frames as a `ReadableStream<VideoFrame>`.
+  `stream.ts` of PC Display uses it instead of `getDisplayMedia`.
 
 ### SDK 1.5.0
 

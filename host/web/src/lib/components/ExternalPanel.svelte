@@ -7,6 +7,7 @@
   import { installedPath, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
   import { app } from "#web/app.svelte.ts";
   import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
+  import { captureDisplay } from "#web/capture.ts";
   import { panelDocument, panelHeight } from "#web/panel-frame.ts";
   import { PANEL_THEME_MESSAGE } from "#web/theme.ts";
   import { theme } from "#web/theme.svelte.ts";
@@ -181,6 +182,12 @@
         try { current(); } catch (e) { await stream.close(); throw e; }
         return stream;
       },
+      startCapture: async (opts) => {
+        current(); idle();
+        const source = await captureDisplay(opts);
+        try { current(); } catch (e) { source.stop(); throw e; }
+        return source;
+      },
     };
   }
 
@@ -251,7 +258,7 @@
     <p class="small muted" role="status">Loading panel…</p>
   {/if}
   {#if !loading && html !== null}
-    <iframe bind:this={frame} class:pending={!measured} title="{mod.id} panel" sandbox="allow-scripts" allow="display-capture"
+    <iframe bind:this={frame} class:pending={!measured} title="{mod.id} panel" sandbox="allow-scripts"
       srcdoc={html} onload={loaded} style:height="{height}px"></iframe>
   {/if}
   {#if restartConfirm}

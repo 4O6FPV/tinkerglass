@@ -172,7 +172,7 @@ the CLI do, from the SHA-256 of the downloaded bytes and the Sigstore bundles st
 | Trust | Meaning |
 |---|---|
 | Built by tinkerglass | a build provenance attestation signed by the workflow of the mod's own repository, in the `tinkerglass-org` organization, at the release tag (`refs/tags/<tag>`) |
-| Trusted by maintainers | an attestation of the archive from a maintainer (`trusted_maintainers` in `contract/mod-proxy.json`): a personal Sigstore sign-in (GitHub, Google or Microsoft) of a maintainer's email address, or, for an entry that is a GitHub account name, a workflow in a repository of that account; a maintainer can vouch for a repository that is not theirs |
+| Trusted by maintainers | an attestation of the archive from a maintainer (`trusted_maintainers` in `contract/mod-proxy.json`): a personal Sigstore sign-in (GitHub, Google or Microsoft) of a maintainer's email address, or, for an entry that is a GitHub account name, a workflow in a repository of that account, or, for an `owner/repo` entry, a vouch statement (`https://tinkerglass.org/attestation/vouch/v1`) signed by a workflow run of that repository on `main`; a maintainer can vouch for a repository that is not theirs |
 | Built by GitHub Actions | a build provenance attestation signed by the mod's own repository's workflow at the release tag, whoever owns it |
 
 Only the first two are trusted. The catalog and installs accept only trusted mods by default; the web app's
@@ -190,6 +190,12 @@ cached), signs in through Sigstore's public identity provider in the browser (Gi
 uploaded to the proxy (`--url`, default the public one) with no token: the proxy accepts bundles that verify. `--out` also
 saves it, `--no-upload` only does that. Verification recognises it as a maintainer's when the signing certificate names an
 email listed in `trusted_maintainers`. The signing and the sign-in against the live Sigstore services have not been exercised.
+`tg mod attest` also signs in GitHub Actions: with `SIGSTORE_ID_TOKEN` (or `--identity-token`) set to the job's OIDC token for the audience `sigstore`
+(`id-token: write`) it needs no browser. Fulcio then binds the certificate to the workflow (`job_workflow_ref`, with the repository and the ref in
+its extensions) and the statement's subject is the archive's SHA-256. The mod review repository's `/attest` comment does this, and
+`tinkerglass-org/tinkerglass-mods` in `trusted_maintainers` makes those bundles count: only vouch statements signed by that repository's
+`.github/workflows/mod-attest.yml` on `main` (the certificate's Build Signer URI), so protect that file on `main`, since anyone who can change it there can attest. These bundles live in Rekor and in the proxy (uploaded), not in GitHub's attestation store, so a client
+that reads straight from GitHub without a proxy does not see them.
 The proxy caches GitHub provenance, SBOM and other attestation bundles by archive digest for later
 verification, including the ones the maintainers' accounts published for it. It checks structure and subject digest
 only; see [GitHub attestations](mod-proxy.md#attestations).
@@ -222,7 +228,7 @@ tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
 `restart()`, `requestRestart()`, `launch(menuIndex, args)` (answers the started app's `pid`) and
-`stream.open({ pid })/send/recv/close`. All operations are
+`stream.open({ pid })/send/recv/close` and `capture.start({ fps, width, height })`. All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
 Builds flatten source asset globs, so use `assets/<basename>` for installed assets;
 `restart()` and `requestRestart()` ask the host to confirm before reloading the goggles' UI;
@@ -257,10 +263,17 @@ is scoped to the installed manifest. For a local checkout only the rebuilt `inde
 available through `asset()`; other panel assets require an installed panel. The install bundle
 rebuilds separately before it can be previewed.
 Installed panels run in an opaque-origin iframe without direct WebUSB access, but **can
-access the network** and use every panel operation. All panels can request screen capture;
-the browser asks for consent. Only open panels from publishers you trust.
-Firefox does not permit screen capture from this opaque-origin iframe; PC Display capture
-therefore requires a supported browser.
+access the network** and use every panel operation. Only open panels from publishers you trust.
+
+An opaque origin may not ask the browser for screen capture, so `capture.start()` has the app do
+it: the browser asks the user to pick a screen or window (call it from a click), and the panel
+receives the frames as a `ReadableStream<VideoFrame>` (at most two wait for the reader, the
+oldest is dropped first; close each frame). The panel never gets the `MediaStream`; one capture
+runs at a time and ends with `stop()` (it answers once the app let go of the screen, and rejects if
+it could not be told: call it again), when the user stops sharing, or when the panel closes. The
+app sends only a few frames before it hears that the panel received one. Frame timestamps are on
+the app page's clock: `timeOrigin` is its `performance.timeOrigin`, to convert them to the panel's.
+An app without `capture` makes `start()` fail with a message to update it.
 
 Mods with generated nanopb code can declare it in `build.protos`:
 

@@ -10,6 +10,7 @@ import "./devtest.ts";
 import "./mod-fetch.ts";
 import "./mod-proxy.ts";
 import "./mod-proxy-admin.ts";
+import "./mod-review.ts";
 import "./ui.ts";
 import { checkProtocolBump, generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
 import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
