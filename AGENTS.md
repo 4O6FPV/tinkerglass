@@ -35,7 +35,7 @@ Everything goes through `tg` (in this checkout `pnpm tg …`, which is what the 
 one per line for `logs -f`). Exit code 0 = success.
 
 ```sh
-tg help                    # all commands
+tg --help | tg dev --help | tg mod --help | tg <command> --help   # commands and their options
 tg dev build               # NDK build → out/tinkerglass-<version>.zip
 tg web [--build]           # app with this tree's bundle (dev server or static build)
 pnpm test                    # host tests (~30 s); what needs Linux or a C compiler is skipped elsewhere

@@ -69,9 +69,27 @@ program at a time open an interface: the browser cannot use ADB while an `adb` s
 
 ## Commands
 
-`tg help` lists them all. Every command takes `--json`. The ones for developing tinkerglass
-itself (build this tree, try it in RAM, drive the goggles, test) are grouped under `tg dev`; their
-old top-level names (`tg build`, `tg push`, …) still work but are no longer listed.
+`tg --help` shows the top-level commands and the `dev` and `mod` groups (`tg dev --help`,
+`tg mod --help` list theirs). `tg <command> --help` shows a command's arguments and options, for example `tg dev proto --help`
+or `tg mod proxy --help`.
+
+Commands for developing tinkerglass itself (build this tree, try it in RAM, drive the goggles,
+test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
+
+### Invocation and output
+
+- Use `tg <command> [arguments] [options]`: options go after the command, not before it
+  (`tg status --serial=S`, not `tg --serial=S status`). Value options take `--name=value` or
+  `--name value`; switches take no value, e.g. `--experimental`. `--json` is accepted before or after the command (for `tg dev shell`, before the remote command).
+  An unknown option or a missing value is an error (exit `1`), an unknown command exit `2`.
+  `--serial` defaults to `$ANDROID_SERIAL`.
+- Use `--` before positional arguments that begin with `-`, such as
+  `tg dev shell -- echo --help` (`tg dev shell ls -la` needs none: the shell's command starts at its first argument).
+- Every command accepts `--json` for machine-readable results. Most commands write one JSON
+  object; `logs -f` writes one object per new log line. `screencast --stdout` reserves stdout
+  for the video stream and writes diagnostics to stderr.
+- Exit code `0` means success; nonzero means command or runtime failure. Unknown commands return
+  `2`.
 
 | Command | Does |
 |---|---|
