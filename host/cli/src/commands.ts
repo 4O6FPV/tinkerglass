@@ -11,7 +11,7 @@ import { fromLink, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd
 import { connectAdb, serverOf, type Server } from "../../core/src/adblink.ts";
 import { LinkGoggles, LogJoin } from "../../core/src/goggles.ts";
 import { Code, Role, Topic, UsbAction } from "../../core/src/link.ts";
-import { bootStartText, failedStarts } from "../../core/src/bootstart.ts";
+import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { backendOf, requirePart, type ServiceChannel } from "../../core/src/backend.ts";
 import { installsEnforcing } from "../../core/src/selinux.ts";
@@ -45,6 +45,7 @@ import { modReader, modSelection, modSourceOptions, modVariantOptions, type ModS
 import { changeConfig, ConfigRefused, networkProblems } from "./config-cmd.ts";
 import { connectCliUsb, openCliGoggles } from "./usblink.ts";
 import { pickGoggles } from "./usbpick.ts";
+import { statusText, terminalStyle } from "./status.ts";
 import { DUML_PORTS } from "../../core/src/duml.ts";
 
 /** What a command that talks to the goggles takes, besides `--json`. */
@@ -194,31 +195,12 @@ async function framesNote(g: LinkGoggles, out: Out): Promise<void> {
     out(`warning: the UI drew no frames in its first ${r.t} s (screens off? something else holding the display? tg logs --all)`);
 }
 
-function describe(s: TgdStatus | null, fw: FirmwareInfo): string {
-  if (!s) return "tinkerglass is not installed";
-  const lines = [
-    `tinkerglass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
-    `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
-    s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until tg boot on or off)" :
-    `boot start: ${s.armed ? `armed (${failedStarts(s)}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (tg boot on)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
-      `${s.ram && s.armed ? " (from the /vendor install; the temporary install has no boot rc)" : ""}`,
-    `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (temporary install: a restart brings back what is on /vendor)" : ""}`,
-    `/vendor: ${s.vendor_ro === null ? "unknown" : s.vendor_ro ? "read-only" : "READ-WRITE"}`,
-  ];
-  if (backendOf(fw).usbMode) lines.push(`USB mode: ${s.usb.enabled ? "on" : "off"} at boot start, ${s.usb.active ? "active now" : "not active now"}${s.usb.restart ? " (restart the goggles once: an older boot.rc is loaded)" : ""}`);
-  if (s.tree) lines.push(`directories: ${s.tree} (repaired at the next start)`);
-  if (s.last_boot) lines.push(`last boot: ${s.last_boot}`);
-  if (s.last_crash) lines.push(`last crash: ${s.last_crash}`);
-  if (s.other_versions.length) lines.push(`other versions: ${s.other_versions.join(", ")}`);
-  return lines.join("\n");
-}
-
 const png = (w: number, h: number, rgba: Uint8Array) => Buffer.from(encodePng(w, h, rgba));
 
 readingOptions(program.command("status").description("what is installed and running on the goggles"))
   .action(act<DeviceOpts & BundleOpts>(reading(async (r) => withGoggles(r, async ({ g, firmware: fw }) => {
     const s = await g.status();
-    r.out(describe(s, fw(s)), { ok: true, installed: !!s, status: s, suspect: suspect(s) });
+    r.out(statusText(s, fw(s), terminalStyle()), { ok: true, installed: !!s, status: s, suspect: suspect(s) });
     return 0;
   }, { forceAdb: !!(r.opts.pr || r.opts.bundle) }))));
 
