@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { prerelease, valid } from "semver";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { device } from "../../core/src/contract.ts";
-import { isModArchiveName, readModRelease, type ModRelease } from "../../core/src/mod/release.ts";
+import { isModArchiveName, isStableTag, readModRelease, type ModRelease } from "../../core/src/mod/release.ts";
 import { githubModSource, ModRepositoryError, requireGitHubModTopic, type ModSource } from "../../core/src/mod/source.ts";
 import { assessBundle, TRUST_POLICY } from "../../core/src/mod/trust.ts";
 import { JSON_LIMIT, makeForge, type Forge } from "../../proxy/src/forge.ts";
@@ -64,11 +63,6 @@ const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const mib = (bytes: number) => `${(bytes / 1048576).toFixed(2)} MiB`;
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-
-function stableTag(tag: string): boolean {
-  const version = tag.replace(/^v/, "");
-  return tag.length <= 64 && /^v?\d/.test(tag) && !!valid(version) && !prerelease(version);
-}
 
 interface Asset {
   id: number;
@@ -130,7 +124,7 @@ export async function reviewModRelease(
       if (!identity || identity[2] !== String(release.id)) set("release", "fail", "invalid release identity");
       else if (identity[1].toLowerCase() !== path) set("release", "fail", `the repository moved to ${identity[1]}; review it there`);
       else if (release.draft || release.prerelease) set("release", "fail", `${tag} is a ${release.draft ? "draft" : "prerelease"}; only stable releases are accepted`);
-      else if (release.tag_name !== tag || !stableTag(tag)) set("release", "fail", `${tag} is not a stable SemVer tag such as v1.2.3`);
+      else if (release.tag_name !== tag || !isStableTag(tag)) set("release", "fail", `${tag} is not a stable SemVer tag such as v1.2.3`);
       else {
         set("release", "pass", `${tag}, release ${release.id}`);
         const named = release.assets.filter((a) => record(a) && typeof a.name === "string" && isModArchiveName(a.name));
