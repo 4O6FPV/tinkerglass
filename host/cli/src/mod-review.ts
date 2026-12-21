@@ -8,7 +8,7 @@ import { isModArchiveName, isStableTag, readModRelease, type ModRelease } from "
 import { githubModSource, ModRepositoryError, requireGitHubModTopic, type ModSource } from "../../core/src/mod/source.ts";
 import { assessBundle, TRUST_POLICY } from "../../core/src/mod/trust.ts";
 import { JSON_LIMIT, makeForge, type Forge } from "../../proxy/src/forge.ts";
-import { MOD, register } from "./registry.ts";
+import { act, mod } from "./registry.ts";
 
 export type CheckStatus = "pass" | "fail" | "warn" | "skip";
 
@@ -338,28 +338,24 @@ export function parseReleaseRef(input: string, tag?: string): { source: ModSourc
   return { source: githubModSource(repository), tag: found };
 }
 
-register(`${MOD}review`, {
-  summary: "check a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) as GitHub shows it, without asking the proxy; exit 1 if one fails",
-  usage: "tg mod review <release URL | repository URL --tag=<tag>> [--markdown=<file>] [--extract=<new or empty dir>]",
-  run: async (a, out) => {
-    for (const flag of a.flags.keys())
-      if (!["tag", "markdown", "extract", "json"].includes(flag)) throw new Error(`unknown mod review option --${flag}`);
-    for (const key of ["tag", "markdown", "extract"])
-      if (a.flags.get(key) === true || a.flags.get(key) === "") throw new Error(`--${key} needs a value`);
-    if (a.pos.length !== 1) throw new Error("provide one release URL");
-    const extract = typeof a.flags.get("extract") === "string" ? resolve(String(a.flags.get("extract"))) : undefined;
-    if (extract) requireFreshDirectory(extract);
-    const { source, tag } = parseReleaseRef(a.pos[0], typeof a.flags.get("tag") === "string" ? String(a.flags.get("tag")) : undefined);
-    const controller = new AbortController();
-    const forge = makeForge({ fetch, signal: controller.signal, timeoutMs: 60_000, env: process.env });
-    try {
-      const { review, releases } = await reviewModRelease(source, tag, forge);
-      const markdown = reviewMarkdown(review);
-      // extract first: a report written into the extraction directory would make it non-empty
-      if (review.ok && extract) extractReleases(extract, releases);
-      if (typeof a.flags.get("markdown") === "string") writeFileSync(resolve(String(a.flags.get("markdown"))), markdown);
-      out(markdown.trimEnd(), review);
-      return review.ok ? 0 : 1;
-    } finally { controller.abort(); }
-  },
-});
+mod.command("review").description("check a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) as GitHub shows it, without asking the proxy; exit 1 if one fails")
+  .argument("<url>", "release URL (…/releases/tag/<tag>), or a repository URL with --tag")
+  .option("--tag <tag>", "release tag (with a repository URL)")
+  .option("--markdown <file>", "write the report here as Markdown")
+  .option("--extract <dir>", "extract the verified archives into this new or empty directory")
+  .action(act<{ tag?: string; markdown?: string; extract?: string }>(async ({ opts, args, out }) => {
+  const extract = opts.extract ? resolve(opts.extract) : undefined;
+  if (extract) requireFreshDirectory(extract);
+  const { source, tag } = parseReleaseRef(args[0], opts.tag);
+  const controller = new AbortController();
+  const forge = makeForge({ fetch, signal: controller.signal, timeoutMs: 60_000, env: process.env });
+  try {
+    const { review, releases } = await reviewModRelease(source, tag, forge);
+    const markdown = reviewMarkdown(review);
+    // extract first: a report written into the extraction directory would make it non-empty
+    if (review.ok && extract) extractReleases(extract, releases);
+    if (opts.markdown) writeFileSync(resolve(opts.markdown), markdown);
+    out(markdown.trimEnd(), review);
+    return review.ok ? 0 : 1;
+  } finally { controller.abort(); }
+}));
