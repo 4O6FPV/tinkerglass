@@ -1,0 +1,249 @@
+<script lang="ts">
+  // Read-only recovery mode: collect logs, directory listings, system info, and check for
+  // tinkerglass and other mods or leftover shims over plain ADB.
+  import { resolve } from "$app/paths";
+  import { app } from "#web/app.svelte.ts";
+  import { recovery } from "#web/recovery.svelte.ts";
+  import Icon from "./Icon.svelte";
+  import Message from "./Message.svelte";
+  import UsbClaimNote from "./UsbClaimNote.svelte";
+
+  let copied = $state(false);
+  const connected = $derived(!!app.dev || (!!app.g && !app.g.link.lost));
+  const res = $derived(recovery.result);
+  const summary = $derived(res?.summary ?? null);
+
+  function fmtBytes(n: number): string {
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
+    return `${n} B`;
+  }
+
+  async function copy() {
+    if (await recovery.copySummary()) {
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    }
+  }
+</script>
+
+<div class="recovery stack">
+  <div class="card main">
+    <div class="head">
+      <span class="badge"><Icon name="shield" size={28} /></span>
+      <div class="stack tight">
+        <span class="eyebrow">Diagnostics</span>
+        <h2>Recovery mode</h2>
+      </div>
+    </div>
+
+    <div class="note info" role="status">
+      <Icon name="info" />
+      <strong>Read-only: nothing on the goggles is changed.</strong>
+      <span>Collects system info, directory listings, tinkerglass logs/state, and curated <code>/blackbox/system</code>
+        logs, and checks for other mods or leftover shims. Works over plain ADB even if normal connect fails or SELinux stays enforcing.
+        Serial numbers and Wi-Fi passwords (<code>config/*.conf</code>) are excluded.</span>
+    </div>
+
+    <div class="row actions">
+      {#if recovery.needClick}
+        <button class="primary big" onclick={recovery.pickDevice} disabled={recovery.running}>
+          <Icon name="plug" /> Choose the goggles
+        </button>
+      {:else}
+        <button class="primary big" onclick={recovery.run} disabled={recovery.running}>
+          <Icon name={recovery.running ? "refresh" : "download"} />
+          {recovery.running
+            ? "Scanning…"
+            : connected
+              ? "Run recovery scan"
+              : "Connect & run recovery scan"}
+        </button>
+      {/if}
+      <a class="small" href={resolve("/app")}>Back to app</a>
+    </div>
+
+    {#if recovery.running}
+      <p class="small muted" aria-live="polite">
+        {#if recovery.stage === "usb"}
+          Enabling ADB over USB…
+        {:else if recovery.stage === "waiting"}
+          Waiting for the goggles to reconnect in ADB mode…
+        {:else}
+          {recovery.progress?.detail ?? "Scanning…"}
+          {#if recovery.progress?.total}
+            ({(recovery.progress.done ?? 0) + 1}/{recovery.progress.total})
+          {/if}
+        {/if}
+      </p>
+    {/if}
+
+    {#if recovery.claimError !== null && !recovery.running}
+      <UsbClaimNote reason={recovery.claimError} ondismiss={() => (recovery.claimError = null)} />
+    {/if}
+
+    {#if recovery.error}
+      <div class="note bad" role="alert">
+        <Icon name="alert" />
+        <strong>Recovery scan failed</strong>
+        <Message text={recovery.error} />
+      </div>
+    {/if}
+  </div>
+
+  {#if res && summary}
+    {#if summary.otherMods.blocking.length > 0}
+      <div class="note bad" role="alert">
+        <Icon name="alert" />
+        <strong>Other mods or leftover shims detected ({summary.otherMods.blocking.length})</strong>
+        <span>Remove these before installing tinkerglass. Installing is refused while any of these are present.</span>
+        <ul class="findings small">
+          {#each summary.otherMods.blocking as f (`${f.mod}:${f.path}:${f.kind}`)}
+            <li>
+              <span class="pill">{f.mod}</span>
+              <span class="pill">{f.kind}</span>
+              <code>{f.path}</code> — {f.detail}
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {:else if summary.otherMods.warnings.length > 0}
+      <div class="note warn" role="status">
+        <Icon name="alert" />
+        <strong>No blocking mods found, {summary.otherMods.warnings.length} warning(s)</strong>
+        <ul class="findings small">
+          {#each summary.otherMods.warnings as f (`${f.mod}:${f.path}:${f.kind}`)}
+            <li>
+              <span class="pill">{f.mod}</span>
+              <span class="pill">{f.kind}</span>
+              <code>{f.path}</code> — {f.detail}
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {:else}
+      <div class="note ok" role="status">
+        <Icon name="check" />
+        <strong>No other mods or leftover shims detected</strong>
+        <span>None of the checked directories, boot properties, triggers, or shims showed another mod.</span>
+      </div>
+    {/if}
+
+    <div class="card">
+      <div class="row between">
+        <div class="stack tight">
+          <strong>Recovery archive ready</strong>
+          <span class="small muted mono">{res.filename} · {summary.collected.length} file(s) · {fmtBytes(res.zip.length)}</span>
+        </div>
+        <div class="row">
+          <button class="primary" onclick={() => recovery.download()}>
+            <Icon name="download" size={18} /> Download recovery archive
+          </button>
+          <button onclick={copy}>{copied ? "Copied" : "Copy summary JSON"}</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Device info</h3>
+        <dl class="kv small">
+          <dt>Platform</dt><dd>{summary.device.platform ?? "unknown"}</dd>
+          <dt>Firmware</dt><dd>{summary.device.firmware ?? "unknown"}{summary.device.firmwareStatus ? ` (${summary.device.firmwareStatus})` : ""}</dd>
+          <dt>Build</dt><dd class="mono">{summary.device.buildVersion ?? "—"}</dd>
+          <dt>Incremental</dt><dd class="mono">{summary.device.incremental ?? "—"}</dd>
+          <dt>Active slot</dt><dd class="mono">{summary.device.slotSuffix ?? "—"}</dd>
+          <dt>SELinux</dt><dd>{summary.device.selinux}</dd>
+          <dt>Kernel</dt><dd class="mono">{summary.device.uname ?? "—"}</dd>
+        </dl>
+      </div>
+
+      <div class="card">
+        <h3>Tinkerglass files</h3>
+        <dl class="kv small">
+          <dt>Installed</dt><dd>{summary.tinkerglass.installed ? "yes" : "no"}</dd>
+          <dt>Layout</dt><dd>{summary.tinkerglass.layout}</dd>
+          <dt>Version</dt><dd class="mono">{summary.tinkerglass.version ?? "—"}</dd>
+          <dt>Boot start</dt><dd>{summary.tinkerglass.disabled ? "disabled (kill switch)" : summary.tinkerglass.armed ? "armed" : "off"}</dd>
+          <dt>Boot trigger</dt><dd>{summary.tinkerglass.bootTrigger}</dd>
+          <dt>Attempts</dt><dd class="mono">{summary.tinkerglass.attempts ?? "—"}</dd>
+          <dt>Last boot</dt><dd class="mono">{summary.tinkerglass.lastBoot ?? "—"}</dd>
+          <dt>Last crash</dt><dd class="mono">{summary.tinkerglass.lastCrash ?? "—"}</dd>
+        </dl>
+        {#if summary.tinkerglass.vendorPaths.length}
+          <p class="small muted">Vendor: <code>{summary.tinkerglass.vendorPaths.join(", ")}</code></p>
+        {/if}
+        {#if summary.tinkerglass.dataPaths.length}
+          <p class="small muted">Data: <code>{summary.tinkerglass.dataPaths.join(", ")}</code></p>
+        {/if}
+      </div>
+    </div>
+
+    <div class="card details-card">
+      <details>
+        <summary>Collected files ({summary.collected.length})</summary>
+        <ul class="file-list small mono">
+          {#each summary.collected as f (f.archivePath)}
+            <li>
+              <span>{f.archivePath}</span>
+              <span class="muted">
+                {fmtBytes(f.bytes)}{#if f.truncated} (truncated from {fmtBytes(f.totalBytes ?? f.bytes)}){/if}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      </details>
+
+      {#if summary.skipped.length || summary.otherMods.unreadable.length}
+        <details>
+          <summary>Skipped / unreadable ({summary.skipped.length + summary.otherMods.unreadable.length})</summary>
+          <ul class="file-list small mono">
+            {#each summary.otherMods.unreadable as p (p)}
+              <li><span>{p}</span><span class="muted">unreadable</span></li>
+            {/each}
+            {#each summary.skipped as s (s.path)}
+              <li><span>{s.path}</span><span class="muted">{s.reason}</span></li>
+            {/each}
+          </ul>
+        </details>
+      {/if}
+
+      <details>
+        <summary>Raw summary.json</summary>
+        <pre class="log">{JSON.stringify(summary, null, 2)}</pre>
+      </details>
+
+      {#if recovery.lines.length}
+        <details>
+          <summary>Scan log</summary>
+          <pre class="log">{recovery.lines.join("\n")}</pre>
+        </details>
+      {/if}
+    </div>
+  {:else if recovery.lines.length && (recovery.needClick || recovery.error)}
+    <div class="card">
+      <details open><summary>Scan log</summary><pre class="log">{recovery.lines.join("\n")}</pre></details>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .recovery { max-width: 820px; margin-inline: auto; width: 100%; }
+  .main { padding: 26px; gap: 16px; }
+  .head { display: flex; gap: 16px; align-items: center; }
+  .badge { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); flex: none; }
+  .tight { gap: 4px; }
+  .actions { gap: 14px; align-items: center; flex-wrap: wrap; }
+  .findings { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .details-card { display: grid; gap: 8px; }
+  .file-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+  .file-list li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  @media (max-width: 600px) {
+    .main { padding: 18px; }
+    .actions .big { width: 100%; }
+  }
+</style>

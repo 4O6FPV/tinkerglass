@@ -1,5 +1,6 @@
 <script lang="ts">
   import { afterNavigate } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import UsbClaimNote from "#web/components/UsbClaimNote.svelte";
   import Connect from "#web/components/Connect.svelte";
@@ -58,7 +59,7 @@
       <Icon name="alert" />
       <strong>Something went wrong</strong>
       <Message text={app.error} />
-      <div class="row"><button class="link" onclick={() => (app.error = null)}>Dismiss</button> <ReportButtons /></div>
+      <div class="row"><button class="link" onclick={() => (app.error = null)}>Dismiss</button> <ReportButtons /> <a class="small" href={resolve("/app/recovery")}>Recovery mode</a></div>
     </div>
   {/if}
 

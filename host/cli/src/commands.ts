@@ -25,13 +25,15 @@ import { modSource, type ModSource } from "../../core/src/mod/source.ts";
 import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { defaultSelection, fitsRamInstall } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
+import { detectOtherMods } from "../../core/src/other-mods.ts";
+import { collectRecovery } from "../../core/src/recovery.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
 import { Argument, Command, Option } from "commander";
-import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, program, ROOT, type Run, serialOption } from "./registry.ts";
+import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
 import { embeddedBundle } from "./packaged.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./ci.ts";
@@ -922,6 +924,17 @@ readingOptions(program.command("doctor").description("read-only check of this ma
           if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");
         }
         if (t) add("stock UI service", t.stock_ui === "running" || t.session.running, `init.svc.dji_glasses=${t.stock_ui || "?"}${t.session.running ? " (session running)" : ""}`);
+        await detectOtherMods(g.device()).then((m) => {
+          if (m.blocking.length > 0) {
+            const detail = m.blocking.map((f) => `${f.mod}:${f.path}`).join(", ");
+            add("other mods", false, `blocking: ${detail}`);
+          } else if (m.warnings.length > 0) {
+            const detail = m.warnings.map((f) => `${f.mod}:${f.path}`).join(", ");
+            add("other mods", true, `none blocking; warnings: ${detail}`);
+          } else {
+            add("other mods", true, "none found");
+          }
+        }, (e: Error) => add("other mods", false, e.message));
       } finally {
         await g.link.close().catch(() => {});
       }
@@ -929,6 +942,32 @@ readingOptions(program.command("doctor").description("read-only check of this ma
     out(checks.map((c) => `${c.ok ? "ok  " : "WARN"} ${c.name.padEnd(18)} ${c.detail}`).join("\n"), { ok: checks.every((c) => c.ok), checks });
     return 0;
   })));
+
+program.command("recovery").description("read-only recovery scan over plain ADB: collects system info, directory listings, tinkerglass logs/state, curated /blackbox/system logs, and checks for other mods or leftover shims")
+  .addOption(serialOption())
+  .option("--out <file>", "output archive path (default: tinkerglass-recovery-<timestamp>.zip)")
+  .action(act<{ serial?: string; out?: string }>(async (r) => {
+    const dev = await connectDevice(r.opts.serial);
+    const res = await collectRecovery(dev, {
+      client: `tg ${packageVersion()}`,
+      platform: process.platform,
+      onProgress: (p) => { if (p.detail) progress(r)(p.detail); },
+    });
+    const outPath = r.opts.out ?? res.filename;
+    writeFileSync(outPath, res.zip);
+    const { device: d, tinkerglass: tg, otherMods: om, collected, skipped } = res.summary;
+    const kb = Math.round(res.zip.length / 1024);
+    const lines = [
+      `device:      ${d.platform ?? "unknown"} fw ${d.firmware ?? "unknown"} (${d.selinux})`,
+      `tinkerglass: ${tg.installed ? `${tg.layout}${tg.version ? ` ${tg.version}` : ""}` : "not installed"}; boot trigger: ${tg.bootTrigger}`,
+      `other mods:  ${om.blocking.length ? `${om.blocking.length} blocking` : "none blocking"}${om.warnings.length ? `, ${om.warnings.length} warning(s)` : ""}`,
+    ];
+    for (const f of om.blocking) lines.push(`  BLOCKING [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
+    for (const f of om.warnings) lines.push(`  warning  [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
+    lines.push(`archive:     ${outPath} (${collected.length} files, ${kb} KB${skipped.length ? `, ${skipped.length} skipped` : ""})`);
+    r.out(lines.join("\n"), { ok: true, file: outPath, bytes: res.zip.length, summary: res.summary });
+    return 0;
+  }));
 
 networkOptions(readingOptions(program.command("network").description("show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → tinkerglass → Mods → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg screencast --discover)")))
   .option("--show-psk", "show the passwords")

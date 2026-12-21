@@ -704,6 +704,8 @@ class App {
     this.riskQuestion?.answer(ok);
   }
 
+  confirmRisks = (): Promise<boolean> => this.acceptRisks();
+
   private askFirmware(fw: FirmwareInfo, when: "connect" | "install"): Promise<boolean> {
     return new Promise((resolve) => {
       this.fwQuestion = { fw, when, answer: (ok) => { this.fwQuestion = null; if (ok) this.fwAccepted = true; resolve(ok); } };
