@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { writeModRelease, type ModReleaseMeta } from "../../core/src/mod/release.ts";
 import { githubModSource } from "../../core/src/mod/source.ts";
 import type { assessBundle } from "../../core/src/mod/trust.ts";
-import { extractReleases, parseReleaseRef, reviewMarkdown, reviewModRelease, type ReviewDeps } from "../src/mod-review.ts";
+import { extractReleases, parseReleaseRef, requireFreshDirectory, reviewMarkdown, reviewModRelease, type ReviewDeps } from "../src/mod-review.ts";
 
 const source = githubModSource("https://github.com/owner/tinkerglass-mod-alpha");
 const file = strToU8("library");
@@ -76,8 +76,10 @@ test("a release that meets every rule passes", async () => {
   const review = await run();
   assert.equal(review.ok, true);
   assert.deepEqual(Object.values(status(review)), ["pass", "pass", "pass", "pass", "pass", "pass", "pass"]);
-  assert.equal(review.commit, "c0ffee");
-  assert.deepEqual(review.archives, [{ name: "tinkerglass-mod.zip", size: archive.length, sha256: digest, mod: "alpha", version: "1.0.0" }]);
+  assert.deepEqual(review.archives, [{
+    name: "tinkerglass-mod.zip", size: archive.length, sha256: digest, mod: "alpha", version: "1.0.0",
+    commit: "c0ffee", signer: SHARED, runUrl: "https://github.com/run/1",
+  }]);
   assert.match(reviewMarkdown(review), /All checks passed/);
 });
 
@@ -165,6 +167,38 @@ test("the verified tree is written for reading", async () => {
     assert.equal(readFileSync(join(dir, "tinkerglass-mod", "files", path), "utf8"), "library");
     assert.match(readFileSync(join(dir, "tinkerglass-mod", "release.json"), "utf8"), /"id": "alpha"/);
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("extraction never mixes two releases", async () => {
+  const root = mkdtempSync(join(tmpdir(), "review-"));
+  const dir = join(root, "out");
+  try {
+    const { releases } = await reviewModRelease(source, "v1.0.0", world().deps);
+    extractReleases(dir, releases);
+    assert.throws(() => extractReleases(dir, releases), /not empty/);
+    assert.throws(() => requireFreshDirectory(dir), /not empty/);
+    assert.deepEqual(readdirSync(root), ["out"], "no staging directory is left behind");
+    rmSync(dir, { recursive: true });
+    mkdirSync(dir);
+    extractReleases(dir, releases);
+    assert.equal(existsSync(join(dir, "tinkerglass-mod", "release.json")), true);
+    const file = join(root, "file");
+    writeFileSync(file, "");
+    assert.throws(() => requireFreshDirectory(file), /not empty/);
+  } finally { rmSync(root, { recursive: true }); }
+});
+
+test("an archive provenance is shown beside it", async () => {
+  const { deps } = world();
+  const commits = ["aaa", "bbb"];
+  const { review } = await reviewModRelease(source, "v1.0.0", {
+    ...deps, assess: async () => ({
+      verdict: { verified: true, identity: { signer: SHARED, repository: source.url, repositoryDigest: commits.shift(), runUrl: "https://github.com/run/2" } },
+      roles: ["provenance"],
+    }),
+  });
+  assert.equal(review.archives[0].commit, "aaa");
+  assert.match(reviewMarkdown(review), /`aaa` \(\[run\]\(https:\/\/github.com\/run\/2\)\)/);
 });
 
 test("a release is named by its URL or by a repository and a tag", () => {

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { prerelease, valid } from "semver";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { device } from "../../core/src/contract.ts";
@@ -25,6 +26,10 @@ export interface ReviewedArchive {
   sha256: string;
   mod?: string;
   version?: string;
+  /** what the verified provenance attestation of this archive says; each archive is attested on its own */
+  commit?: string;
+  signer?: string;
+  runUrl?: string;
 }
 
 export interface Review {
@@ -33,11 +38,6 @@ export interface Review {
   tag: string;
   checks: Check[];
   archives: ReviewedArchive[];
-  /** the commit the provenance attestation says the release was built from */
-  commit?: string;
-  /** the workflow that built it */
-  signer?: string;
-  runUrl?: string;
 }
 
 export interface ReviewDeps {
@@ -81,6 +81,7 @@ interface Archive extends Asset {
   bytes: Uint8Array;
   sha256: string;
   release?: ModRelease;
+  provenance?: { commit?: string; signer?: string; runUrl?: string };
 }
 
 /** Everything the marketplace requires of a mod release, with the same functions it uses; nothing in the archive is executed. */
@@ -217,9 +218,9 @@ export async function reviewModRelease(
             reasons.push(`signed by ${verdict.identity?.repository ?? verdict.identity?.subject ?? "an unknown signer"}, not by ${source.url} at ${tag}`);
           else if (!found) {
             found = true;
-            review.commit ??= verdict.identity?.repositoryDigest;
-            review.signer ??= verdict.identity?.signer;
-            review.runUrl ??= verdict.identity?.runUrl;
+            archive.provenance = {
+              commit: verdict.identity?.repositoryDigest, signer: verdict.identity?.signer, runUrl: verdict.identity?.runUrl,
+            };
             if (!verdict.identity?.signer?.startsWith(SHARED_WORKFLOW))
               foreign.push(`${archive.name} (${verdict.identity?.signer ?? "unknown workflow"})`);
           }
@@ -231,7 +232,7 @@ export async function reviewModRelease(
       set("provenance", "fail", failures.join("; "));
       skip(["build-workflow"], "no verified provenance");
     } else {
-      set("provenance", "pass", `built by GitHub Actions in ${source.owner}/${source.repo} at ${tag}${review.commit ? `, commit ${review.commit}` : ""}`);
+      set("provenance", "pass", `${archives.length === 1 ? "archive" : "every archive"} built by GitHub Actions in ${source.owner}/${source.repo} at ${tag}`);
       set("build-workflow", foreign.length ? "warn" : "pass", foreign.length
         ? `${foreign.join(", ")} not built by the shared ${TRUST_POLICY.org}/tinkerglass mod-release.yml: review the repository's own .github/workflows too`
         : "built by the shared mod-release.yml");
@@ -243,6 +244,9 @@ export async function reviewModRelease(
   review.archives = archives.map((a) => ({
     name: a.name, size: a.size, sha256: a.sha256,
     ...(a.release ? { mod: a.release.meta.manifest.id, version: a.release.meta.manifest.version } : {}),
+    ...(a.provenance?.commit ? { commit: a.provenance.commit } : {}),
+    ...(a.provenance?.signer ? { signer: a.provenance.signer } : {}),
+    ...(a.provenance?.runUrl ? { runUrl: a.provenance.runUrl } : {}),
   }));
   review.ok = review.checks.every((c) => c.status !== "fail");
   for (const a of archives) if (a.release) releases.push({ name: a.name, release: a.release });
@@ -259,25 +263,46 @@ export function reviewMarkdown(review: Review): string {
     ...review.checks.map((c) => `| ${ICONS[c.status]} | ${c.title} | ${cell(c.detail)} |`),
   ];
   if (review.archives.length) {
-    lines.push("", "| Archive | Mod | Size | SHA-256 |", "|---|---|---|---|",
-      ...review.archives.map((a) => `| ${cell(a.name)} | ${a.mod ? `${a.mod} ${a.version}` : "invalid"} | ${mib(a.size)} | \`${a.sha256}\` |`));
+    lines.push("", "| Archive | Mod | Size | SHA-256 | Built from |", "|---|---|---|---|---|",
+      ...review.archives.map((a) => {
+        const built = a.commit ? `\`${a.commit}\`${a.runUrl ? ` ([run](${a.runUrl}))` : ""}` : "";
+        return `| ${cell(a.name)} | ${a.mod ? `${a.mod} ${a.version}` : "invalid"} | ${mib(a.size)} | \`${a.sha256}\` | ${built} |`;
+      }));
   }
-  if (review.commit) lines.push("", `Built from commit \`${review.commit}\`${review.runUrl ? ` in [this run](${review.runUrl})` : ""}.`);
+  lines.push("", "These checks run against GitHub only. The marketplace proxy pins a tag's archives on first sight and refuses a different set under the same tag; this review does not ask it.");
   return lines.join("\n") + "\n";
+}
+
+/** Extraction only ever makes a new tree, so a directory of an earlier review is never mixed with this one. */
+export function requireFreshDirectory(dir: string): void {
+  if (!existsSync(dir)) return;
+  if (!statSync(dir).isDirectory() || readdirSync(dir).length)
+    throw new Error(`${dir} exists and is not empty; extract into a new or empty directory`);
 }
 
 /** The release tree for reading: release.json, files/, panel/ and images/ of each verified archive. */
 export function extractReleases(dir: string, releases: { name: string; release: ModRelease }[]): void {
+  requireFreshDirectory(dir);
+  const stage = join(dirname(dir), `.${basename(dir)}-${randomUUID().slice(0, 8)}`);
   const write = (file: string, data: Uint8Array | string) => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, data);
   };
-  for (const { name, release } of releases) {
-    const root = join(dir, name.replace(/\.zip$/, ""));
-    write(join(root, "release.json"), JSON.stringify(release.meta, null, 2) + "\n");
-    for (const [file, data] of release.files) write(join(root, "files", file), data);
-    for (const [file, data] of release.panel) write(join(root, "panel", file), data);
-    for (const [file, data] of release.images) write(join(root, "images", file), data);
+  mkdirSync(dirname(dir), { recursive: true });
+  mkdirSync(stage);
+  try {
+    for (const { name, release } of releases) {
+      const root = join(stage, name.replace(/\.zip$/, ""));
+      write(join(root, "release.json"), JSON.stringify(release.meta, null, 2) + "\n");
+      for (const [file, data] of release.files) write(join(root, "files", file), data);
+      for (const [file, data] of release.panel) write(join(root, "panel", file), data);
+      for (const [file, data] of release.images) write(join(root, "images", file), data);
+    }
+    if (existsSync(dir)) rmdirSync(dir);
+    renameSync(stage, dir);
+  } catch (error) {
+    rmSync(stage, { recursive: true, force: true });
+    throw error;
   }
 }
 
@@ -294,14 +319,16 @@ export function parseReleaseRef(input: string, tag?: string): { source: ModSourc
 }
 
 register(`${MOD}review`, {
-  summary: "check a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance); exit 1 if one fails",
-  usage: "tg mod review <release URL | repository URL --tag=<tag>> [--markdown=<file>] [--extract=<dir>]",
+  summary: "check a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) as GitHub shows it, without asking the proxy; exit 1 if one fails",
+  usage: "tg mod review <release URL | repository URL --tag=<tag>> [--markdown=<file>] [--extract=<new or empty dir>]",
   run: async (a, out) => {
     for (const flag of a.flags.keys())
       if (!["tag", "markdown", "extract", "json"].includes(flag)) throw new Error(`unknown mod review option --${flag}`);
     for (const key of ["tag", "markdown", "extract"])
       if (a.flags.get(key) === true || a.flags.get(key) === "") throw new Error(`--${key} needs a value`);
     if (a.pos.length !== 1) throw new Error("provide one release URL");
+    const extract = typeof a.flags.get("extract") === "string" ? resolve(String(a.flags.get("extract"))) : undefined;
+    if (extract) requireFreshDirectory(extract);
     const { source, tag } = parseReleaseRef(a.pos[0], typeof a.flags.get("tag") === "string" ? String(a.flags.get("tag")) : undefined);
     const controller = new AbortController();
     const forge = makeForge({ fetch, signal: controller.signal, timeoutMs: 60_000, env: process.env });
@@ -309,7 +336,7 @@ register(`${MOD}review`, {
       const { review, releases } = await reviewModRelease(source, tag, forge);
       const markdown = reviewMarkdown(review);
       if (typeof a.flags.get("markdown") === "string") writeFileSync(resolve(String(a.flags.get("markdown"))), markdown);
-      if (review.ok && typeof a.flags.get("extract") === "string") extractReleases(resolve(String(a.flags.get("extract"))), releases);
+      if (review.ok && extract) extractReleases(extract, releases);
       out(markdown.trimEnd(), review);
       return review.ok ? 0 : 1;
     } finally { controller.abort(); }
