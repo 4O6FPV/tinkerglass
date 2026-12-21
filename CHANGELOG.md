@@ -65,6 +65,7 @@ Newest first.
 
 ### Added
 
+- Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
 - `tg dev build` refuses a preloaded mod library that does not export `tg_mod_init` or `TG_MOD`'s
   symbols; the loader would skip it on the goggles.
