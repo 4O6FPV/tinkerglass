@@ -11,8 +11,13 @@ export async function captureDisplay(opts: PanelCaptureOptions): Promise<PanelCa
     video: { frameRate: { ideal: opts.fps, max: opts.fps }, width: { ideal: opts.width }, height: { ideal: opts.height } } as MediaTrackConstraints,
     audio: false,
   });
-  const track = media.getVideoTracks()[0];
   const stop = () => media.getTracks().forEach((t) => t.stop());
+  // the user shared the screen: a failure from here on must not leave it shared with nobody to stop it
+  try { return await frameSource(media, stop); } catch (e) { stop(); throw e; }
+}
+
+async function frameSource(media: MediaStream, stop: () => void): Promise<PanelCaptureSource> {
+  const track = media.getVideoTracks()[0];
   try { (track as MediaStreamTrack & { contentHint: string }).contentHint = "motion"; } catch { /* ignore */ }
   const frameRate = track.getSettings().frameRate ?? null;
   const Processor = (window as unknown as { MediaStreamTrackProcessor?: Processor }).MediaStreamTrackProcessor;
@@ -23,7 +28,7 @@ export async function captureDisplay(opts: PanelCaptureOptions): Promise<PanelCa
   const video = document.createElement("video");
   video.srcObject = media;
   video.muted = true;
-  try { await video.play(); } catch (e) { stop(); throw e; }
+  await video.play();
   let live = true;
   let finish = () => {};
   const frames = new ReadableStream<VideoFrame>({
