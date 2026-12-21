@@ -33,9 +33,9 @@ const plain = (text: string) => text.replace(/[\\*_~|`>[\]()#@<:]/g, "\\$&");
 
 export function discordMessage(a: Announcement, at: string): unknown {
   const title = {
-    "new-mod": `New mod ${a.modId}`,
-    "new-version": `${a.modId} ${a.tag}`,
-    trusted: `${a.modId} ${a.tag} is now trusted`,
+    "new-mod": `🆕 New mod ${a.modId}`,
+    "new-version": `📦 ${a.modId} ${a.tag}`,
+    trusted: `🛡️ ${a.modId} ${a.tag} is now trusted`,
   }[a.kind];
   return {
     username: "Tinkerglass mod proxy",

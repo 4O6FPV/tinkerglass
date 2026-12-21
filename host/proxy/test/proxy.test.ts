@@ -2103,7 +2103,7 @@ test("discord webhook: new mod, new version and newly trusted mods are announced
   try {
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     await h.proxy.close();
-    assert.deepEqual(titles(), ["New mod alpha"]);
+    assert.deepEqual(titles(), ["🆕 New mod alpha"]);
     assert.equal(posts[0].url, hook);
     assert.deepEqual(posts[0].body.embeds[0].fields.find((f) => f.name === "Trust")?.value, "no verified attestation");
     assert.ok(!h.logs.some((l) => l.includes("secret-token")));
@@ -2114,7 +2114,7 @@ test("discord webhook: new mod, new version and newly trusted mods are announced
     assert.equal((await again.handle(new Request(`${BASE}${REPO}/-/releases/v1.1.0`, { method: "POST" }))).status, 200);
     assert.equal((await again.handle(new Request(`${BASE}${REPO}/-/releases/v1.1.0`, { method: "POST" }))).status, 200);
     await again.close();
-    assert.deepEqual(titles(), ["alpha v1.1.0"], "a known release again and a repeated version stay quiet");
+    assert.deepEqual(titles(), ["📦 alpha v1.1.0"], "a known release again and a repeated version stay quiet");
 
     posts.length = 0;
     const last = h.open();
@@ -2122,7 +2122,7 @@ test("discord webhook: new mod, new version and newly trusted mods are announced
     assert.equal((await up(bundle(sha1, "a"))).status, 200);
     assert.equal((await up(bundle(sha1, "b"))).status, 200);
     await last.close();
-    assert.deepEqual(titles(), ["alpha v1.0.0 is now trusted"], "only the change from untrusted");
+    assert.deepEqual(titles(), ["🛡️ alpha v1.0.0 is now trusted"], "only the change from untrusted");
     assert.equal(posts[0].body.embeds[0].fields.find((f) => f.name === "Trust")?.value, "Trusted by maintainers");
   } finally { rmSync(h.dir, { recursive: true, force: true }); }
 });
