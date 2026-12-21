@@ -67,6 +67,7 @@ Newest first.
 
 - CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
 - Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.
+- Web app: a one-time risk dialog (warranty, no guarantees, what can break, removing other mods first) before ADB is first enabled over DUML; previews link to tinkerglass.org.
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
 - `tg` is published to npm: `npm i -g tinkerglass` (or `npx tinkerglass`) needs only Node.js. Each version
   carries its own device bundle and web app, so `tg install` installs and `tg web` serves them without
