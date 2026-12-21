@@ -58,6 +58,9 @@ export type ConnectStage = "usb" | "waiting" | "reading";
 /** Shown while `writeUnknown`: a commit ended without its answer. */
 export const WRITE_UNKNOWN = "The install's write to /vendor was not confirmed, so the goggles may still be writing. Do not switch them off or unplug them; check the status before anything else (this note goes once it shows /vendor read-only).";
 
+/** set once the user accepted the risk dialog in this browser; a new key asks everyone again */
+const RISKS_KEY = "tg.risks.v1";
+
 export type OpKind = "install" | "try" | "update" | "downgrade" | "restart" | "save";
 
 function stored(key: string, dflt: boolean): boolean {
@@ -133,6 +136,8 @@ class App {
   fwQuestion = $state<{ fw: FirmwareInfo; when: "connect" | "install"; answer: (ok: boolean) => void } | null>(null);
   /** the user said yes to this untested firmware (asked once per connection) */
   fwAccepted = $state(false);
+  /** pending risk question: the flow waits for the user's answer */
+  riskQuestion = $state<{ answer: (ok: boolean) => void } | null>(null);
 
   /** the status poll (see HEALTH_MS); runs while a connection is open */
   private healthTimer: ReturnType<typeof setInterval> | undefined;
@@ -611,7 +616,8 @@ class App {
         const r = await enableAdb(navigator.usb, {
           log: this.log,
           allowScan: this.devMode && stored("tg.scan", false),
-          confirmFirmware: (fw) => fw.status === "supported" ? Promise.resolve(true) : this.askFirmware(fw, "connect"),
+          confirmEnable: () => this.acceptRisks(),
+          confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
         });
         this.setFw(r.alreadyEnabled ? null : r.firmware);
         // the goggles picked just now may be in the tinkerglass mode
@@ -682,6 +688,20 @@ class App {
     await this.loadBundle();
     this.screen = this.status?.installed ? "overview" : "install";
     return true;
+  }
+
+  /** The risks, accepted once per browser before ADB is first enabled over DUML. Remembered, as
+   *  DUML runs again after every restart without a running session (ADB does not persist); a
+   *  connection that needs no DUML (ADB already on, the link) was modified before and is not asked. */
+  private acceptRisks(): Promise<boolean> {
+    if (stored(RISKS_KEY, false)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      this.riskQuestion = { answer: (ok) => { this.riskQuestion = null; if (ok) store(RISKS_KEY, true); resolve(ok); } };
+    });
+  }
+
+  answerRisks(ok: boolean) {
+    this.riskQuestion?.answer(ok);
   }
 
   private askFirmware(fw: FirmwareInfo, when: "connect" | "install"): Promise<boolean> {
