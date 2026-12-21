@@ -10,7 +10,7 @@ import { firmwareInfo } from "../../../../host/core/src/contract.ts";
 
 /** tgd for the Goggles 3, or as it is built for `platform`: its contract header lies next to `out`. */
 export function buildHostTgd(repo: string, out: string, platform?: string): void {
-  gen(repo, false);   // the contract header, as ./tg dev build writes it
+  gen(repo, false);   // the contract header, as tg dev build writes it
   const header = platform ? [`${out}.contract.h`] : [];
   for (const h of header) writeFileSync(h, genHeader(platform));
   const control = join(repo, "device/core/link/gen"), pb = join(repo, "device/lib/nanopb");

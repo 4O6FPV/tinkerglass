@@ -240,6 +240,9 @@ importers:
       '@types/w3c-web-usb':
         specifier: ^1.0.14
         version: 1.0.14
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       svelte:
         specifier: ^5.59.2
         version: 5.59.2

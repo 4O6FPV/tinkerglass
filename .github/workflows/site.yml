@@ -27,8 +27,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: ./tg dev build --core-only --no-cache && ./tg dev build --core-only --no-cache --platform=zv300
-      - run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip | paste -sd, -)"
+      - run: pnpm tg dev build --core-only --no-cache && pnpm tg dev build --core-only --no-cache --platform=zv300
+      - run: pnpm tg web --build --bundle="$(ls out/tinkerglass-*.zip | paste -sd, -)"
         env:
           VITE_TG_MOD_PROXY: ${{ vars.MOD_PROXY_URL }}
       # every bundle the site serves carries the release's version (the tag's, or package.json's when run by hand)

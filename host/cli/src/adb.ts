@@ -191,7 +191,7 @@ export async function connectDevice(serial?: string, platformHint?: string): Pro
     const r = await adb(["-s", want, "get-state"]);
     if (r.out.toString().trim() !== "device") throw new Error(`device ${want} not connected (adb devices)`);
   }
-  if (!want && !devs.length) throw new Error("no ADB device: connect the goggles and run ./tg adb to enable ADB");
+  if (!want && !devs.length) throw new Error("no ADB device: connect the goggles and run tg adb to enable ADB");
   if (!want && devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
   const dev = new AdbDevice(want ?? devs[0].serial);
   await connected(dev, platformHint);

@@ -1,5 +1,5 @@
 // Which mods a bundle carries (--experimental opts alpha in for both tg web and tg dev build),
-// and the version a build gets.
+// the version a build gets, and the symbols a preloaded library must export.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,8 +9,39 @@ import { test } from "node:test";
 import type { Manifest } from "#core/mod/manifest.ts";
 import { readBundle } from "#core/bundle.ts";
 import { device } from "#core/contract.ts";
-import { build, buildVersion, findNdk, modsForBuild } from "../src/build.ts";
+import { build, buildVersion, checkPreloadExports, findNdk, modsForBuild } from "../src/build.ts";
 import { genMod } from "../src/gen.ts";
+
+// llvm-readelf --dyn-syms --wide of a stripped NDK library with TG_MOD and an exported tg_mod_init
+const DYNSYM = `
+Symbol table '.dynsym' contains 9 entries:
+   Num:    Value          Size Type    Bind   Vis       Ndx Name
+     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT   UND
+     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT   UND __cxa_finalize@LIBC
+     4: 0000000000001698    20 FUNC    GLOBAL DEFAULT    12 tg_mod_init
+     5: 0000000000000530     2 OBJECT  GLOBAL DEFAULT     9 tg_mod_id
+     6: 0000000000000534     4 OBJECT  GLOBAL DEFAULT     9 tg_mod_sdk_major
+     7: 0000000000000538     4 OBJECT  GLOBAL DEFAULT     9 tg_mod_sdk_minor
+     8: 000000000000053c     4 OBJECT  GLOBAL DEFAULT     9 tg_mod_sdk_patch
+`;
+const initRow = /^.* tg_mod_init$/m;
+
+test("a preloaded library must export tg_mod_init and TG_MOD's symbols, which the loader looks up by name", () => {
+  checkPreloadExports("mod.so", DYNSYM);
+  const without = (re: RegExp) => DYNSYM.replace(re, "");
+  // with -fvisibility=hidden a tg_mod_init without the attribute is not in .dynsym at all
+  assert.throws(() => checkPreloadExports("mod.so", without(initRow)), /mod\.so does not export tg_mod_init: define it with __attribute__/);
+  for (const row of [
+    "     4: 0000000000000000     0 FUNC    GLOBAL DEFAULT   UND tg_mod_init",
+    "     4: 0000000000001698    20 OBJECT  GLOBAL DEFAULT    12 tg_mod_init",
+  ]) assert.throws(() => checkPreloadExports("mod.so", DYNSYM.replace(initRow, row)), /does not export tg_mod_init/, row);
+  // dlsym finds these
+  checkPreloadExports("mod.so", DYNSYM.replace(initRow, "     4: 0000000000001698    20 FUNC    WEAK   PROTECTED 12 tg_mod_init"));
+  checkPreloadExports("mod.so", DYNSYM.replace(initRow, "     4: 0000000000001698    20 FUNC    GLOBAL DEFAULT    12 tg_mod_init@@TG_1"));
+  // a non-default version is not what dlsym("tg_mod_init") returns
+  assert.throws(() => checkPreloadExports("mod.so", DYNSYM.replace(initRow, "     4: 0000000000001698    20 FUNC    GLOBAL DEFAULT    12 tg_mod_init@TG_1")), /does not export tg_mod_init/);
+  assert.throws(() => checkPreloadExports("mod.so", without(/^.* tg_mod_sdk_minor$/m)), /does not export tg_mod_sdk_minor: declare the mod with TG_MOD/);
+});
 
 const mod = (id: string, experimental = false) =>
   ({ dir: id, manifest: { id, experimental } as Manifest });
@@ -108,7 +139,8 @@ test("a radio image built for other goggles gets their contract values, also thr
       platforms: { zv902: "1.0.1600", zv300: "1.0.900" }, maturity: "stable",
       build: { preload: { src: ["p.c"] }, images: { "probe.bin": { src: "img/probe.c", ld: "img/probe.ld", max: 64 } } },
     }));
-    writeFileSync(join(mod, "p.c"), "int imgtest_loaded;\n");
+    writeFileSync(join(mod, "p.c"), '#include "tg.h"\nTG_MOD("imgtest");\n' +
+      '__attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) { return 0; }\n');
     writeFileSync(join(mod, "contract.json"), JSON.stringify({ probe: { value: { zv902: 1111, zv300: 2222 } } }));
     // the way analog's hook includes it: by a path of its own, so -I cannot pick another copy
     writeFileSync(join(mod, "img/probe.c"), '#include "../gen/tg_imgtest_contract.h"\n' +

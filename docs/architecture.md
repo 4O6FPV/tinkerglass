@@ -503,8 +503,8 @@ programs can be connected at once (the web app and eyepiece-pc). Values: `contra
 `core.link` (`tinkerglass_link`, started by `tgd` with every session) serves the two link
 interfaces with the protocol of [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto)
 (protobuf in a small frame, one frame per bulk transfer; nanopb on the goggles, ts-proto's
-generated code under [link.ts](../host/core/src/link.ts), prost in eyepiece-pc; `./tg dev proto`
-regenerates both, while `./tg dev proto --ts-only` regenerates only TypeScript using Node).
+generated code under [link.ts](../host/core/src/link.ts), prost in eyepiece-pc; `tg dev proto`
+regenerates both, while `tg dev proto --ts-only` regenerates only TypeScript using Node).
 CI checks the generated TypeScript against the committed files. It is what a client uses
 for everything, the developer tools' root shell included; ADB only carries the host's own server
 (below) and `tg adb`.
@@ -541,7 +541,7 @@ without compatibility code: only goggles have to be updatable, not old clients s
 
 Freeze rule: once a version with a protocol is released (a `v*` tag), its schema is frozen. Any
 change to the messages after that needs a new `Protocol` value. `Hello`, `Welcome` and `Closing`
-never change, so every version can say "update" to every other. `./tg dev proto --check-bump`
+never change, so every version can say "update" to every other. `tg dev proto --check-bump`
 compares the schema (comments and whitespace stripped) with the latest `v*` tag; CI runs it with
 the tags fetched and fails without them, locally it skips with a note.
 
@@ -1035,7 +1035,7 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
 While the connected goggles run an untested or unknown firmware, every page shows a sticky
 warning ([firmware.ts](../host/web/src/lib/firmware.ts)). Saving a setting that needs a reload
 writes `run/reload.req` (what the goggles' settings app does: a new UI without the stock UI in
-between) instead of a full restart. `./tg web` serves `/app/?demo=<screen>` with made-up state
+between) instead of a full restart. `tg web` serves `/app/?demo=<screen>` with made-up state
 for design work ([demo.ts](../host/web/src/lib/demo.ts); not in builds).
 
 ## Boot start

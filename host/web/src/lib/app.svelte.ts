@@ -58,6 +58,9 @@ export type ConnectStage = "usb" | "waiting" | "reading";
 /** Shown while `writeUnknown`: a commit ended without its answer. */
 export const WRITE_UNKNOWN = "The install's write to /vendor was not confirmed, so the goggles may still be writing. Do not switch them off or unplug them; check the status before anything else (this note goes once it shows /vendor read-only).";
 
+/** set once the user accepted the risk dialog in this browser; a new key asks everyone again */
+const RISKS_KEY = "tg.risks.v1";
+
 export type OpKind = "install" | "try" | "update" | "downgrade" | "restart" | "save";
 
 function stored(key: string, dflt: boolean): boolean {
@@ -133,6 +136,8 @@ class App {
   fwQuestion = $state<{ fw: FirmwareInfo; when: "connect" | "install"; answer: (ok: boolean) => void } | null>(null);
   /** the user said yes to this untested firmware (asked once per connection) */
   fwAccepted = $state(false);
+  /** pending risk question: the flow waits for the user's answer */
+  riskQuestion = $state<{ answer: (ok: boolean) => void } | null>(null);
 
   /** the status poll (see HEALTH_MS); runs while a connection is open */
   private healthTimer: ReturnType<typeof setInterval> | undefined;
@@ -215,7 +220,7 @@ class App {
     return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
   };
 
-  /** Sessions run as at boot, exactly as from ./tg (same core code). */
+  /** Sessions run as at boot, exactly as from tg (same core code). */
   private session(): SessionOpts & HostOpts {
     return {
       log: this.log,
@@ -297,10 +302,10 @@ class App {
     const platform = this.platform;
     if (this.bundle && this.bundlePlatform === platform) return this.bundle;
     this.bundle = null;
-    // the bundles are copied into static/ at build time (./tg web, CI), so they are not typed assets
+    // the bundles are copied into static/ at build time (tg web, CI), so they are not typed assets
     const site = BUNDLES[platform];
     const r = site && await fetch((asset as (p: string) => string)(site.path));
-    if (!r?.ok) throw new Error(`this site has no tinkerglass build for ${platformName(platform)} (run ./tg web --platform=${platform}, or use the release build)`);
+    if (!r?.ok) throw new Error(`this site has no tinkerglass build for ${platformName(platform)} (run tg web --platform=${platform}, or use the release build)`);
     const zip = new Uint8Array(await r.arrayBuffer());
     // app and bundle are one pair: never install a bundle of another deploy with this code
     if (site.sha256 && (await sha256Hex(zip)) !== site.sha256)
@@ -611,7 +616,8 @@ class App {
         const r = await enableAdb(navigator.usb, {
           log: this.log,
           allowScan: this.devMode && stored("tg.scan", false),
-          confirmFirmware: (fw) => fw.status === "supported" ? Promise.resolve(true) : this.askFirmware(fw, "connect"),
+          confirmEnable: () => this.acceptRisks(),
+          confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
         });
         this.setFw(r.alreadyEnabled ? null : r.firmware);
         // the goggles picked just now may be in the tinkerglass mode
@@ -682,6 +688,20 @@ class App {
     await this.loadBundle();
     this.screen = this.status?.installed ? "overview" : "install";
     return true;
+  }
+
+  /** The risks, accepted once per browser before ADB is first enabled over DUML. Remembered, as
+   *  DUML runs again after every restart without a running session (ADB does not persist); a
+   *  connection that needs no DUML (ADB already on, the link) was modified before and is not asked. */
+  private acceptRisks(): Promise<boolean> {
+    if (stored(RISKS_KEY, false)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      this.riskQuestion = { answer: (ok) => { this.riskQuestion = null; if (ok) store(RISKS_KEY, true); resolve(ok); } };
+    });
+  }
+
+  answerRisks(ok: boolean) {
+    this.riskQuestion?.answer(ok);
   }
 
   private askFirmware(fw: FirmwareInfo, when: "connect" | "install"): Promise<boolean> {
@@ -1302,7 +1322,7 @@ class App {
   }
 
   /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and
-   *  every setting stay as they are. Other programs (adb, ./tg, eyepiece-pc) can use the goggles
+   *  every setting stay as they are. Other programs (adb, tg, eyepiece-pc) can use the goggles
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     this.disconnected = true;
