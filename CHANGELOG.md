@@ -65,6 +65,7 @@ Newest first.
 
 ### Added
 
+- Mod proxy: `discordWebhookUrl` (or `TG_PROXY_DISCORD_WEBHOOK_URL`) posts new mods, new versions and mods that became trusted to a Discord channel ([docs/mod-proxy.md](docs/mod-proxy.md)).
 - CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
 - Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.
 - Web app: a one-time risk dialog (warranty, no guarantees, what can break, removing other mods first) before ADB is first enabled over DUML; previews link to tinkerglass.org.

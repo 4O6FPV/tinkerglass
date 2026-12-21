@@ -214,6 +214,20 @@ database per variant and changed through the admin API; `yanked` is not a config
 | `adminPublicKey` | unset disables cache deletes, yank changes and token uploads (404), not uploads of verifying bundles; Ed25519 public key PEM; `TG_PROXY_ADMIN_PUBLIC_KEY` or `TG_PROXY_ADMIN_PUBLIC_KEY_FILE` (path to the PEM) also work, not both |
 | `requestsPerMinute` | 5; positive integer, per client IP |
 | `trustedProxies` | `[]`; exact IP addresses allowed to supply `CF-Connecting-IP` |
+| `discordWebhookUrl` | unset posts nothing; a `https://discord.com/api/webhooks/<id>/<token>` URL (`discordapp.com`, `ptb.` and `canary.` hosts too); `TG_PROXY_DISCORD_WEBHOOK_URL` also works, the config key wins |
+
+### Discord announcements
+
+With `discordWebhookUrl` set, the proxy posts one embed per mod to the channel:
+
+- a mod ID seen for the first time in a repository (`owner/repo`, mod ID);
+- a new version (release tag) of a mod the repository already had;
+- a mod that was untrusted and became trusted because an attestation was added (uploaded or found upstream). The
+  trust rules are the client's (`isTrusted`: built by the tinkerglass organization, or attested by a maintainer).
+
+Each announcement is posted after the release is cached, so a repeated announcement of the same release is silent.
+Posts are sequential, retried once after a Discord rate limit (`retry-after` up to 10 s) and never fail the request;
+failures are logged without the URL, which is a secret. Mods announced while the webhook is down are not posted later.
 
 ### Admin tokens
 
