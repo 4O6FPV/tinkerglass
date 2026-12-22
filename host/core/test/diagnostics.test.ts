@@ -351,11 +351,14 @@ test("a read error in one file keeps the others; a failing sink ends the collect
     mkdirSync(join(root, "blackbox/system"), { recursive: true });
     writeFileSync(join(root, "blackbox/system/a.log"), "first part, lost rest\n");
     writeFileSync(join(root, "blackbox/system/b.log"), "whole\n");
+    writeFileSync(join(root, "blackbox/system/c.log"), "never read\n");
     class FlakyFake extends DiagnosticsFake {
       override async pullStream(path: string, onChunk: (chunk: Uint8Array) => void | Promise<void>) {
+        if (path.endsWith("/c.log")) throw new Error("no first chunk");
         await super.pullStream(path, onChunk);
         if (path.endsWith("/a.log")) throw new Error("I/O error");
       }
+      override async pull(): Promise<Uint8Array> { throw new Error("read whole into memory"); }
     }
     const res = await collectDiagnostics(new FlakyFake(root), { client: "test 0.5.0" });
     const entries = unzipSync(res.zip!);
@@ -363,6 +366,8 @@ test("a read error in one file keeps the others; a failing sink ends the collect
     assert.equal(strFromU8(entries["blackbox/system/b.log"]), "whole\n");
     assert.equal(res.summary.collected.find((c) => c.archivePath === "blackbox/system/a.log")?.truncated, true);
     assert.ok(res.summary.skipped.some((s) => s.path === "/blackbox/system/a.log" && /I\/O error/.test(s.reason)));
+
+    assert.ok(res.summary.skipped.some((s) => s.path === "/blackbox/system/c.log" && s.reason === "no first chunk"));
 
     let writes = 0;
     await assert.rejects(

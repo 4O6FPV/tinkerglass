@@ -65,7 +65,7 @@
       {#if diagnostics.supportsFilePicker}
         <p class="small muted">You choose where to save the ZIP first, then the scan writes straight to it.</p>
       {:else}
-        <p class="small muted">This browser can't save straight to a file, so the ZIP is limited to 256 MiB and the largest files may be cut short. For everything, use Chrome or Edge on a computer, or <code>tg diagnostics</code>.</p>
+        <p class="small muted">This browser can't save straight to a file, so the ZIP is limited to 256 MiB and the largest files may be cut short. For everything, use Chrome or Edge on a computer, or <code>tg diagnostics{diagnostics.fullBlackbox ? " --full-blackbox" : ""}</code>.</p>
       {/if}
     </div>
 

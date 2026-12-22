@@ -514,26 +514,10 @@ export async function collectDiagnostics(
 
     let truncated = false;
     try {
-      let streamed = false;
       if (dev.pullStream) {
-        try {
-          await dev.pullStream(devicePath, pushChunk);
-          streamed = true;
-        } catch (e) {
-          if (added) throw e;
-        }
-      }
-      if (!streamed) {
-        let data: Uint8Array;
-        try {
-          data = await dev.pull(devicePath);
-        } catch (e) {
-          skipped.push({
-            path: devicePath,
-            reason: e instanceof Error ? e.message : String(e),
-          });
-          return false;
-        }
+        await dev.pullStream(devicePath, pushChunk);
+      } else {
+        const data = await dev.pull(devicePath);
         for (let off = 0; off < data.length; off += FALLBACK_CHUNK_BYTES) {
           await pushChunk(data.subarray(off, Math.min(data.length, off + FALLBACK_CHUNK_BYTES)));
         }
@@ -545,10 +529,15 @@ export async function collectDiagnostics(
       entry.push(new Uint8Array(0), true);
       await flush();
     } catch (e) {
-      if (zipError || !added) throw e;
+      if (zipError) throw e;
+      const reason = e instanceof Error ? e.message : String(e);
+      if (!added) {
+        skipped.push({ path: devicePath, reason });
+        return false;
+      }
       // one file cut short (the budget, a read error) keeps what it has and costs no other file
       truncated = true;
-      skipped.push({ path: devicePath, reason: `cut short: ${e instanceof Error ? e.message : String(e)}` });
+      skipped.push({ path: devicePath, reason: `cut short: ${reason}` });
       entry.push(new Uint8Array(0), true);
       await flush();
     }
