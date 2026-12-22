@@ -3,9 +3,9 @@
 // WebUSB client). Works with navigator.usb in the browser and with the `usb`
 // package's WebUSB implementation in Node. Sends the firmware's known cmd_id
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
-import { detectPlatform, device as contract, firmwareInfo, n3AdbConfig, targetPlatform, type FirmwareInfo, type N3Adb } from "./contract.ts";
+import { detectPlatform, device as contract, firmwareInfo, targetPlatform, type FirmwareInfo, type BlackboxConfig } from "./contract.ts";
 import { DUML_PORTS, enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
-import { makeUsbBlackboxLink, makeBlackboxServiceRunner, blackboxStatusExchange, type BlackboxLink } from "./n3service.ts";
+import { makeUsbBlackboxLink, makeBlackboxServiceRunner, blackboxStatusExchange, type BlackboxLink } from "./blackbox.ts";
 import { provisionBootAdb } from "./bootadb.ts";
 import { sleep } from "./device.ts";
 
@@ -20,19 +20,19 @@ export interface EnableOpts {
   log: (s: string) => void;
   /** Pick the device (default: requestDevice with DJI's vendor id). */
   pick?: () => Promise<USBDevice>;
+  /** Called before anything is sent to goggles that still need ADB enabled; return false to stop. */
+  confirmEnable?: () => Promise<boolean>;
   /** Called after the handshake; return false to stop before enabling. */
   confirmFirmware: (fw: FirmwareInfo) => Promise<boolean>;
   allowScan?: boolean;
   /** how long the N3 gets to leave USB after its command gave no reply (tests) */
   switchMs?: number;
-  /** Override N3 detection (default: the handshake platform has an n3_adb config, i.e. zv300). */
-  isN3?: (hs: { device?: string; firmware?: string }) => boolean;
 }
 
 export class UsbClaimError extends Error {
   readonly reason?: string;
   constructor(reason?: string) {
-    super(`could not claim the goggles' DUML USB interface${reason ? ` (${reason})` : ""} — on Windows Interface 4 needs WinUSB (Zadig), on Linux check the udev rule for 2ca3, or close other programs using the goggles`);
+    super(`could not claim the goggles' DUML USB interface${reason ? ` (${reason})` : ""} — on Windows Interface 4 needs WinUSB (Zadig), on Linux check the udev rule for 2ca3, or close other programs using the goggles (DJI Assistant 2 on a PC, DJI Fly on an Android phone)`);
     this.name = "UsbClaimError";
     this.reason = reason;
   }
@@ -126,13 +126,15 @@ async function sendUntilGone(usb: USB, d: USBDevice, pipe: Pipe, pkts: Uint8Arra
 }
 
 /** Run the N3's allowed ADB command over dji_blackbox; returns its cmd_id once it ran. */
-async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: string) => void, switchMs = 15000): Promise<number> {
+async function enableOverBlackbox(usb: USB, d: USBDevice, pipe: Pipe, cfg: BlackboxConfig, log: (s: string) => void, switchMs = 15000): Promise<number> {
   const link = makeUsbBlackboxLink(d as unknown as Parameters<typeof makeUsbBlackboxLink>[0], pipe.epOut, pipe.epIn);
   const opts = { timeoutMs: 8000, retries: 8, busyDelayMs: 400 };
-  // a fresh unit has no boot-adb.sh: the allowed command would run nothing
-  await provisionBootAdb(makeBlackboxServiceRunner(n3, link, opts), (cmd) => blackboxStatusExchange(n3, link, cmd, opts), log);
+  // a fresh unit has no tg-adb.sh: the allowed command would run nothing
+  await provisionBootAdb(makeBlackboxServiceRunner(cfg, link, opts), (cmd) => blackboxStatusExchange(cfg, link, cmd, opts), log);
 
-  log(`enabling ADB (N3 blackbox 0x${n3.cmd_set.toString(16)}/0x${n3.cmd_id.toString(16)})…`);
+  log(`enabling ADB (dji_blackbox 0x${cfg.cmd_set.toString(16)}/0x${cfg.cmd_id.toString(16)})…`);
+  const before = await usb.getDevices().catch((): USBDevice[] => []), listed = before.includes(d);
+  const had = new Set(before.filter(adbInterfacePresent));   // other goggles already in ADB mode
   let gone = false;
   const onDisc = (e: USBConnectionEvent) => { if (e.device === d) gone = true; };
   usb.addEventListener("disconnect", onDisc);
@@ -141,25 +143,30 @@ async function enableN3(usb: USB, d: USBDevice, pipe: Pipe, n3: N3Adb, log: (s: 
     // can leave the gadget half-reconfigured.
     let st: number | null;
     try {
-      st = await blackboxStatusExchange(n3, link, n3.adb_command, { timeoutMs: 12000, retries: 0 });
+      st = await blackboxStatusExchange(cfg, link, cfg.adb_command, { timeoutMs: 12000, retries: 0 });
     } catch (e) {
       throw new Error(`could not send the N3 ADB command over USB: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (st === null) {
-      // The switch usually cuts the reply off. The event can trail the failed read, and goggles
-      // that just started switch seconds later (fw 0900: not within 2 s), so look for ADB too.
-      const switched = async () => gone || (await usb.getDevices().catch(() => [])).some((x) => x !== d && x.vendorId === contract.usb.vid && adbInterfacePresent(x));
+    if (st === null || st === 0x00 || st === 0xe8) {
+      // The switch usually cuts the reply off, and a status only says that the script ended. The
+      // event can trail the failed read, and goggles that just started switch seconds later
+      // (fw 0900: not within 2 s), so look for ADB too.
+      const switched = async () => {
+        const now = await usb.getDevices().catch(() => null);
+        // the `usb` package sends no event for a device that a list already missed
+        return gone || (now !== null && ((listed && !now.includes(d)) || now.some((x) => x !== d && !had.has(x) && x.vendorId === contract.usb.vid && adbInterfacePresent(x))));
+      };
       for (const end = Date.now() + switchMs; !gone && Date.now() < end;) { if (await switched()) gone = true; else await sleep(100); }
-      if (!gone) throw new Error("the goggles did not switch to ADB: no reply from the command and no USB disconnect; try again");
+      if (!gone) throw new Error(st === null
+        ? "the goggles did not switch to ADB: no reply from the command and no USB disconnect; try again"
+        : `the goggles ran the ADB script (status 0x${st.toString(16)}) but stayed in their normal USB mode; turn them off and on, then connect again`);
       log("the goggles left USB to switch to ADB");
-    } else if (st === 0x00 || st === 0xe8) {
-      log(`boot-adb.sh ran (status 0x${st.toString(16)}); the goggles switch USB within a few seconds`);
     } else if (st === 0xd7) {
       throw new Error("the dji_blackbox exporter was busy; wait a few seconds and try again");
     } else {
       throw new Error(`the goggles did not run the ADB command (status 0x${st.toString(16)}${st === 0xe0 ? ", no handler" : ""})`);
     }
-    return n3.cmd_id;
+    return cfg.cmd_id;
   } finally {
     usb.removeEventListener("disconnect", onDisc);
   }
@@ -175,6 +182,11 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     try { await d.close(); } catch { /* ignore */ }
     log("ADB is already enabled");
     return { alreadyEnabled: true, firmware: firmwareInfo(null), deviceName: d.productName };
+  }
+
+  if (opts.confirmEnable && !(await opts.confirmEnable())) {
+    try { await d.close(); } catch { /* ignore */ }
+    throw new Error("stopped before enabling ADB");
   }
 
   const probe = enablePlan(0, []);
@@ -209,13 +221,11 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     throw new Error("stopped before enabling ADB");
   }
 
-  // N3 handshake XML carries <device id="zv300">, whose platform config holds the
-  // dji_blackbox ADB command (no WMS cmd_id). opts.isN3 overrides the detection.
-  const useN3 = opts.isN3 ? opts.isN3({ device: hsDevice, firmware: fwVersion }) : fw.n3Adb !== null;
+  // goggles without a WMS cmd_id get ADB over dji_blackbox, where the contract has it (Goggles N3)
   let cmdId: number | null;
-  if (useN3) {
+  if (fw.blackbox) {
     try {
-      cmdId = await enableN3(usb, d, live, (fw.n3Adb ?? n3AdbConfig("zv300"))!, log, opts.switchMs);
+      cmdId = await enableOverBlackbox(usb, d, live, fw.blackbox, log, opts.switchMs);
     } catch (e) {
       try { await d.close(); } catch { /* ignore */ }
       throw e;

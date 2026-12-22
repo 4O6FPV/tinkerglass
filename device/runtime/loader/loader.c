@@ -54,7 +54,7 @@ static const char *dir_name(const char *mod) {
 }
 
 /* Flat /vendor backend (Goggles N3): the install directory is under /data instead of the versioned
- * /vendor/tinkerglass/current; the N3 boot launcher passes it in TG_CURRENT_DIR (tgc_current_dir). */
+ * /vendor/tinkerglass/current; tgd passes it in TG_CURRENT_DIR there (tgc_current_dir). */
 static const char *current_dir(void) { return tgc_current_dir(); }
 
 static int host_path_for(const char *mod_id, int kind, const char *mod, char *out, int outlen) {
@@ -175,8 +175,7 @@ static int health_running(long frames) { return g_loaded == g_expected && frames
 
 static void health_report(const char *path, int t, long frames, int last) {
     char line[200];
-    snprintf(line, sizeof line, "pid=%d loaded=%d expected=%d frames=%ld t=%d\n", (int)getpid(), g_loaded,
-             g_expected, frames, t);
+    snprintf(line, sizeof line, TGC_HEALTH_FMT "\n", (int)getpid(), g_loaded, g_expected, frames, t);
     tgc_write_str(path, line);
     if (last) tgc_log('I', "loader", "health at %d s: loaded %d/%d, frames %ld", t, g_loaded, g_expected, frames);
 }

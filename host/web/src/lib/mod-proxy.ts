@@ -119,7 +119,7 @@ export async function addBrowserRepository(
       ? releaseMods[0].yanked : undefined;
     throw new Error(reason !== undefined ? `marketplace: yanked${reason ? `: ${reason}` : ""}` : releaseMods.length
       ? "No non-yanked variants are compatible with the connected goggles and SDK."
-      : "marketplace announcement contained no mods");
+      : "The latest release has no mod this version of tinkerglass can read (an older or newer release format).");
   }
   const selectedMods: KnownMod[] = [];
   for (const id of new Set(compatible.map((mod) => mod.id))) {

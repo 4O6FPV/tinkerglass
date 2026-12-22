@@ -1,6 +1,6 @@
 // Flat /vendor install plan for firmware whose selinux policy stays enforcing (Goggles N3, zv300):
-// preload libraries and the boot files (rc, starter, launcher) live as flat files in /vendor (no new
-// dirs), everything else under /data/tinkerglass/current. Pure (no device access). See docs/t1-enforcing.md.
+// preload libraries, programs and the boot files (rc, starter) live as flat files in /vendor (no new
+// dirs), everything else under /data/tinkerglass/current. Pure (no device access). See docs/architecture.md, "Two layouts, two backends".
 import { sha256Hex } from "./bundle.ts";
 import { device, type FlatInstallConfig, type FirmwareInfo } from "./contract.ts";
 import type { Plan } from "./plan.ts";
@@ -8,6 +8,9 @@ import { dirName } from "./mod/manifest.ts";
 import { flatVendorPath } from "./vendorpush.ts";
 
 const VENDOR_ROOT = "/vendor/";
+
+/** The index below data_current, in the flat format (tgd reads it: index.c). */
+export const FLAT_INDEX = "flat.index";
 
 export interface FlatStageFile {
   /** path inside the bundle/version (as in Plan.files) */
@@ -81,7 +84,7 @@ export interface FlatIndexFile { dest: string; mode: string; hash: string; size:
  *  its /vendor file, so `find` gets there from the bundle path; `files` lists the others. */
 export function flatIndexFiles(text: string, cfg: FlatInstallConfig): { files: Map<string, FlatIndexFile>; all: FlatIndexFile[]; find: (path: string) => FlatIndexFile | undefined } {
   const lines = text.split("\n").map((line) => line.split(" "));
-  const source = new Map([[cfg.boot_so, "lib/bootstrap.so"], [cfg.boot_script, "boot.sh"], [cfg.boot_rc, device.files.boot_rc]]);
+  const source = new Map([[cfg.boot_so, "lib/bootstrap.so"], [cfg.boot_rc, device.files.boot_rc]]);
   for (const f of lines) if (f[0] === "preload" && f.length === 3) source.set(f[1], f[2]);
   const files = new Map<string, FlatIndexFile>(), vendor = new Map<string, FlatIndexFile>();
   const safe = (path: string) => /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) && !path.split("/").some((part) => part === "." || part === "..");
@@ -103,6 +106,31 @@ export function flatIndexFiles(text: string, cfg: FlatInstallConfig): { files: M
   return { files, all: [...files.values(), ...vendor.values()], find: (path) => files.get(path) ?? vendor.get(flatBinName(path, cfg) ?? "") };
 }
 
+export interface FlatIndexInfo {
+  version: string;
+  id: string;
+  mods: { id: string; version: string; kind: "core" | "mod" }[];
+  vendor: string[];
+  preload: string[];
+}
+
+/** Parse flat.index (written by makeFlatPlan): version, id, file/preload/mod lines. */
+export function parseFlatIndex(text: string): FlatIndexInfo | null {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.includes("tinkerglass-flat 1")) return null;
+  let version = "", id = "";
+  const mods: FlatIndexInfo["mods"] = [], vendor: string[] = [], preload: string[] = [];
+  for (const line of lines) {
+    const f = line.split(/\s+/);
+    if (f[0] === "version") version = f[1] ?? "";
+    else if (f[0] === "id") id = f[1] ?? "";
+    else if (f[0] === "mod" && f[1] && f[2]) mods.push({ id: f[1], version: f[2], kind: f[1].startsWith("core.") ? "core" : "mod" });
+    else if (f[0] === "file" && f[1] === "vendor" && f[2]) vendor.push(f[2]);
+    else if (f[0] === "preload" && f[1]) preload.push(f[1]);
+  }
+  return { version, id, mods, vendor, preload };
+}
+
 /** menu file runs whose program moved to flat /vendor become absolute /vendor/... paths. */
 function rewriteMenuRuns(data: Uint8Array, vendorBySrc: Map<string, string>): Uint8Array {
   const text = new TextDecoder().decode(data);
@@ -118,22 +146,21 @@ function rewriteMenuRuns(data: Uint8Array, vendorBySrc: Map<string, string>): Ui
   return new TextEncoder().encode(out);
 }
 
-/** Build the flat plan from a normal (versioned) Plan. Requires a firmware with `install_flat`. */
-/** Flat /vendor device path for a non-preload bundle asset: boot starter, boot script and boot rc. */
-export function flatAssetDest(path: string, cfg: Pick<FlatInstallConfig, "boot_so" | "boot_script" | "boot_rc">): string | null {
+/** Flat /vendor device path for a non-preload bundle asset: boot starter and boot rc. */
+export function flatAssetDest(path: string, cfg: Pick<FlatInstallConfig, "boot_so" | "boot_rc">): string | null {
   if (path === "lib/bootstrap.so") return cfg.boot_so;
-  if (path === "boot.sh") return cfg.boot_script;
   if (path === device.files.boot_rc) return cfg.boot_rc;
   return null;
 }
 
+/** Build the flat plan from a normal (versioned) Plan. Requires a firmware with `install_flat`. */
 export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPlan> {
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg)
     throw new Error(`${fw.platform} firmware ${fw.version ?? "unknown"} does not use the flat /vendor layout`);
   if (!cfg.vendor_prefix.startsWith("/vendor/") || cfg.vendor_prefix.slice("/vendor/".length).includes("/"))
     throw new Error(`flat vendor_prefix must name files directly in /vendor: ${cfg.vendor_prefix}`);
-  for (const need of ["lib/bootstrap.so", "boot.sh", device.files.boot_rc]) {
+  for (const need of ["lib/bootstrap.so", device.files.boot_rc]) {
     if (!plan.files.some((f) => f.path === need))
       throw new Error(`flat /vendor plan needs ${need} in the bundle; build with --platform=${fw.platform} (a zv902 bundle has no N3 boot assets)`);
   }
@@ -181,15 +208,14 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
       sha256 = await sha256Hex(data);
     }
     files.push({ path: f.path, dest, data, mode: f.entry.mode, sha256, kind: vdest ? "vendor" : "data" });
+    if (f.path === device.files.tgd) files.push({ path: f.path, dest: `${cfg.data_current}/${f.path}`, data, mode: f.entry.mode, sha256, kind: "data" });
   }
   for (const p of preload) {
     if (!plan.files.some((f) => f.path === p.src)) throw new Error(`plan has no file for preload ${p.src}`);
   }
   const index = new TextEncoder().encode(flatIndex(plan, cfg, files, preload));
-  const indexPath = "flat.index";
-  const indexPathDest = `${cfg.data_current}/${indexPath}`;
   files.push({
-    path: indexPath, dest: indexPathDest, data: index, mode: "0644",
+    path: FLAT_INDEX, dest: `${cfg.data_current}/${FLAT_INDEX}`, data: index, mode: "0644",
     sha256: await sha256Hex(index), kind: "data",
   });
   const text = new TextDecoder().decode(index);
@@ -203,8 +229,8 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo): Promise<FlatPl
 }
 
 function flatIndex(plan: Plan, cfg: FlatInstallConfig, files: FlatStageFile[], preload: { src: string; dest: string }[]): string {
-  const lines = ["tinkerglass-flat 1", `version ${plan.version}`, `id ${plan.id}`, "layout vendor_flat",
-    `data ${cfg.data_current}`, `boot_so ${cfg.boot_so}`, `boot_script ${cfg.boot_script}`, `boot_rc ${cfg.boot_rc}`];
+  const lines = ["tinkerglass-flat 1", `version ${plan.version}`, `id ${plan.id}`, `sdk ${device.sdk}`, "layout vendor_flat",
+    `data ${cfg.data_current}`, `boot_so ${cfg.boot_so}`, `boot_rc ${cfg.boot_rc}`];
   for (const f of files) lines.push(`file ${f.kind} ${f.dest} ${f.mode} ${f.sha256} ${f.data.length}`);
   for (const p of preload) lines.push(`preload ${p.dest} ${p.src}`);
   for (const m of plan.mods) lines.push(`mod ${m.manifest.id} ${m.manifest.version} ${m.manifest.id.startsWith("core.") ? "core" : "mod"}`);

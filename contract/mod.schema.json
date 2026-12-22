@@ -186,7 +186,7 @@
         "libs": { "$ref": "#/$defs/strings" },
         "cflags": { "$ref": "#/$defs/strings" },
         "include": { "$ref": "#/$defs/strings" },
-        "use": { "type": "array", "items": { "enum": ["ui", "nanopb", "usbvideo"] } }
+        "use": { "type": "array", "items": { "enum": ["ui", "nanopb"] } }
       }
     },
     "imageUnit": {

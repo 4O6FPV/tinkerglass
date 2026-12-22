@@ -334,6 +334,39 @@ static int load_icon(const char *path, int *w, int *h) {
     return 1;
 }
 
+/* Scale an RGBA icon down, in place, to fit maxw x maxh; keeps its shape, never enlarges. The N3's
+ * sidebar clips a larger icon at the sides. Area average with the colour weighted by alpha: plain
+ * averaging pulls the edges towards the transparent pixels' black. */
+static void shrink_icon(unsigned char *px, int *w, int *h, int maxw, int maxh) {
+    int sw = *w, sh = *h, dw = sw, dh = sh;
+    if (dw > maxw) { dh = dh * maxw / dw; dw = maxw; }
+    if (dh > maxh) { dw = sw * maxh / sh; dh = maxh; }
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    if (dw == sw && dh == sh) return;
+    for (int y = 0; y < dh; y++)
+        for (int x = 0; x < dw; x++) {
+            /* in units of 1/dw and 1/dh of a source pixel */
+            int x0 = x * sw, x1 = x0 + sw, y0 = y * sh, y1 = y0 + sh;
+            unsigned long long sum[3] = { 0, 0, 0 }, alpha = 0, area = (unsigned long long)sw * sh;
+            for (int sy = y0 / dh; sy * dh < y1; sy++) {
+                int wy = (y1 < (sy + 1) * dh ? y1 : (sy + 1) * dh) - (y0 > sy * dh ? y0 : sy * dh);
+                for (int sx = x0 / dw; sx * dw < x1; sx++) {
+                    int wx = (x1 < (sx + 1) * dw ? x1 : (sx + 1) * dw) - (x0 > sx * dw ? x0 : sx * dw);
+                    const unsigned char *s = px + ((long)sy * sw + sx) * 4;
+                    unsigned long long a = (unsigned long long)wx * wy * s[3];
+                    for (int c = 0; c < 3; c++) sum[c] += a * s[c];
+                    alpha += a;
+                }
+            }
+            /* never past a source pixel still to be read */
+            unsigned char *d = px + ((long)y * dw + x) * 4;
+            for (int c = 0; c < 3; c++) d[c] = alpha ? (unsigned char)((sum[c] + alpha / 2) / alpha) : 0;
+            d[3] = (unsigned char)((alpha + area / 2) / area);
+        }
+    *w = dw; *h = dh;
+}
+
 static void *make_icon(int w, int h, const unsigned char *src, int frames) {
     if (!g_create_bmp || !g_lock_bmp || !g_unlock_bmp) return NULL;
     XPoint sz = { w, h }, dl = { 0, 0 };
@@ -417,7 +450,9 @@ static void inject(void *self, void *menudata, int add_stock, int main_menu) {
         void *sub = s->subtitle[0] ? g_new_str(s->subtitle) : NULL;
         if (sub) ((unsigned long *)s->act_data)[6] = (unsigned long)sub;
         int w = 0, h = 0;
-        void *icon = s->icon[0] && load_icon(s->icon, &w, &h) ? make_icon(w, h, g_icon_buf, frames) : make_icon(iw, ih, NULL, frames);
+        int loaded = s->icon[0] && load_icon(s->icon, &w, &h);
+        if (loaded && main_menu) shrink_icon(g_icon_buf, &w, &h, iw, ih);
+        void *icon = loaded ? make_icon(w, h, g_icon_buf, frames) : make_icon(iw, ih, NULL, frames);
         memcpy(s->item_data, tmpl, 256);
         unsigned long *d = (unsigned long *)s->item_data;
         d[4] = (unsigned long)s->act_data;
@@ -437,8 +472,8 @@ static void inject(void *self, void *menudata, int add_stock, int main_menu) {
     static int logged_main, logged_more;
     if (main_menu ? !logged_main : !logged_more) {
         if (main_menu) logged_main = 1; else logged_more = 1;
-        TG_LOG(H, TG_INFO, "menu: injected %d core entr%s into %s (%d stock item%s)", g_nslots,
-               g_nslots == 1 ? "y" : "ies", main_menu ? "the main sidebar" : "the More menu", cnt, cnt == 1 ? "" : "s");
+        TG_LOG(H, TG_INFO, "menu: injected %d core entr%s into %s (%d stock item%s, icons %dx%d)", g_nslots,
+               g_nslots == 1 ? "y" : "ies", main_menu ? "the main sidebar" : "the More menu", cnt, cnt == 1 ? "" : "s", iw, ih);
     }
 }
 
@@ -466,8 +501,8 @@ __attribute__((visibility("default")))
 void MxBindableAbstractMenu_Reload(void *self) {
     if (!g_orig_reload || !g_more_menu_vmt || !g_main_vmt) resolve_ew();
     if (!g_orig_reload) return;
-    /* On N3 the visible goggles menu is the main sidebar (DuThemedControlsMainMenu); the More
-     * menu is only reachable in some contexts. Inject into both on zv300. */
+    /* The N3 has no More menu (its ZV300Glasses_IsMoreMenuSupported returns 0): our entries go
+     * into the main sidebar, DuThemedControlsMainMenu. */
     void *vmt = *(void **)self;
     int is_more = vmt == g_more_menu_vmt, is_main = g_main_vmt && vmt == g_main_vmt &&
         !strcmp(TG_PLATFORM, "zv300");

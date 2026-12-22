@@ -82,3 +82,24 @@ test("the More menu: core entries only, and no hidden one", () => {
     "line demo.1|200|Other|||mods/demo/bin/o||app|", "more core.settings.0", "more core.tool.0", "more demo.0", "more demo.1"),
     ["added", "added", "added", "more 1", "more 0", "more 0", "more 0"]);
 });
+
+test("an icon too large for the N3's sidebar is scaled to fit; a smaller one stays as it is", () => {
+  const { drive } = setup();
+  const red = "ff0000ff", blue = "0000ffff", clear = "00000000";
+  const shrink = (w: number, h: number, maxw: number, maxh: number, px: string[]) =>
+    drive(`shrink ${w} ${h} ${maxw} ${maxh} ${px.join(" ")}`)[0];
+  assert.equal(shrink(2, 1, 4, 4, [red, blue]), `2 1 ${red} ${blue}`, "never enlarged");
+  assert.equal(shrink(4, 2, 2, 2, [red, red, blue, blue, red, red, blue, blue]), `2 1 ${red} ${blue}`, "keeps its shape");
+  assert.equal(shrink(2, 4, 8, 2, Array(8).fill(red)), `1 2 ${red} ${red}`, "the height limits too");
+  assert.equal(shrink(2, 1, 1, 1, [red, clear]), "1 1 ff000080", "a half covered edge fades, it does not darken");
+  assert.equal(shrink(3, 1, 2, 1, [red, blue, red]), "2 1 aa0055ff aa0055ff", "a pixel counts by the part covered");
+  // in place at the sizes used on the goggles: no pixel is overwritten before it is read
+  const px = Array.from({ length: 104 * 104 }, (_, i) => `${((i % 104) * 2).toString(16).padStart(2, "0")}${(Math.floor(i / 104) * 2).toString(16).padStart(2, "0")}00ff`);
+  const [w, h, ...out] = shrink(104, 104, 64, 64, px).split(" ");
+  assert.deepEqual([w, h, out.length], ["64", "64", 64 * 64]);
+  for (const [i, v] of out.entries())
+    for (const [at, pos] of [[0, i % 64], [2, Math.floor(i / 64)]]) {
+      const want = ((pos + 0.5) * 104 / 64 - 0.5) * 2;
+      assert.ok(Math.abs(parseInt(v.slice(at, at + 2), 16) - want) <= 1, `pixel ${i}: ${v}, want ${want}`);
+    }
+});

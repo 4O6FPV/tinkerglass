@@ -5,10 +5,11 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import device from "../../../contract/device.json" with { type: "json" };
-import { checkBootRc, checkN3BootRc } from "../src/build.ts";
+import { firmwareInfo } from "../../core/src/contract.ts";
+import { checkBootRc, checkFlatBootRc } from "../src/build.ts";
 
 const rc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../device/runtime/boot/boot.rc"), "utf8");
-const n3rc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../device/runtime/boot/boot.n3.rc"), "utf8");
+const flatRc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../device/runtime/boot/boot.flat.rc"), "utf8");
 
 test("boot.rc matches contract usb.*", () => {
   assert.doesNotThrow(() => checkBootRc(rc));
@@ -18,10 +19,11 @@ test("a renamed function in boot.rc fails the check", () => {
   assert.throws(() => checkBootRc(rc.replaceAll("tgc1", "tgx1")), /tgc1/);
 });
 
-test("boot.n3.rc matches the N3 contract boot files and trigger property", () => {
-  assert.doesNotThrow(() => checkN3BootRc(n3rc));
-  assert.throws(() => checkN3BootRc(n3rc.replaceAll("/vendor/tg_bootstrap.so", "/vendor/other.so")), /tg_bootstrap/);
-  assert.throws(() => checkN3BootRc(n3rc.replaceAll("dji.tinkerglass.boot", "dji.other.boot")), /dji\.tinkerglass\.boot/);
+const flat = firmwareInfo(null, "zv300").flat!;
+test("boot.flat.rc matches the N3 contract boot files and trigger property", () => {
+  assert.doesNotThrow(() => checkFlatBootRc(flatRc, flat));
+  assert.throws(() => checkFlatBootRc(flatRc.replaceAll("/vendor/tg_bootstrap.so", "/vendor/other.so"), flat), /tg_bootstrap/);
+  assert.throws(() => checkFlatBootRc(flatRc.replaceAll("dji.tinkerglass.boot", "dji.other.boot"), flat), /dji\.tinkerglass\.boot/);
 });
 
 /** The interface number each linked function gets: links in f-order, interfaces counted per function. */
@@ -46,7 +48,7 @@ test("boot.rc never links a function with endpoints onto interfaces 5-7 (DJI Ass
     const i = iface.get(`ffs.${f}`);
     assert.ok(i !== undefined && i > 7, `ffs.${f} is interface ${i}`);
   }
-  assert.equal(iface.size, 11);
+  assert.equal(iface.size, 10);
 });
 
 test("the none action removes every link DJI's own none action leaves (f9 and up)", () => {

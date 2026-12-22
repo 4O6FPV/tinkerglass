@@ -1,7 +1,8 @@
 // A bundle is used only for the goggles it was built for.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bundleFileName, requireBundleFor, type Bundle } from "../src/bundle.ts";
+import { strToU8, zipSync } from "fflate";
+import { bundleFileName, readBundle, requireBundleFor, type Bundle } from "../src/bundle.ts";
 import { device, firmwareInfo, KNOWN_PLATFORMS, platformName } from "../src/contract.ts";
 import { backendOf } from "../src/backend.ts";
 import type { Device } from "../src/device.ts";
@@ -21,6 +22,12 @@ test("a bundle for other goggles is refused by name; one that names none passes"
   requireBundleFor(bundle("zv300"), "zv300");
   requireBundleFor(bundle(), "zv300");
   assert.throws(() => requireBundleFor(bundle("zv902"), "zv300"), new RegExp(`build is for ${platformName("zv902")}, the goggles are ${platformName("zv300")}`));
+});
+
+test("a bundle that names unknown goggles is refused: the name becomes part of a file name", async () => {
+  const zip = (platform?: string) => zipSync({ "bundle.json": strToU8(JSON.stringify(bundle(platform).meta)) });
+  for (const platform of [undefined, ...KNOWN_PLATFORMS]) await readBundle(zip(platform), "local");
+  for (const platform of ["../../out/release", "zv999"]) await assert.rejects(readBundle(zip(platform), "local"), /does not know/);
 });
 
 test("an install of the wrong model's bundle stops before it touches the goggles", async () => {
