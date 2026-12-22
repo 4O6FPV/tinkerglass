@@ -1,0 +1,95 @@
+# The desktop app's installers (host/desktop), one artifact each, from the npm package of the calling run (artifact
+# "npm-package": the CLI and the site with its device bundles, so nothing is compiled again). Called by ci.yml and release.yml.
+# Beside an installer are the files its updater reads (latest*.yml, *.blockmap).
+name: Desktop
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, runner: ubuntu-latest, app: linux-unpacked, exe: tinkerglass, resources: resources }
+          - { system: windows, runner: windows-latest, app: win-unpacked, exe: tinkerglass.exe, resources: resources }
+          - { system: macos, runner: macos-latest, app: mac-arm64/tinkerglass.app/Contents, exe: MacOS/tinkerglass, resources: Resources }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir host/desktop install --frozen-lockfile
+      - run: pnpm --dir host/desktop exec tsc -p .
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: out/npm
+      - run: node host/desktop/build.mjs
+      - run: ls -l out/desktop/dist
+      # as the `tg` command that the app installs runs it
+      - name: The CLI in the app runs, with its native modules
+        env:
+          ELECTRON_RUN_AS_NODE: "1"
+          APP: out/desktop/dist/${{ matrix.app }}
+        run: |
+          tg="$APP/${{ matrix.resources }}/app/dist/tg.js"
+          test "$("$APP/${{ matrix.exe }}" "$tg" --version | tr -d '\r')" = "$(node -p 'require("./out/npm/package.json").version')"
+          "$APP/${{ matrix.exe }}" -e 'const r = require("module").createRequire(require("path").resolve(process.argv[1])); r("usb"); if (process.platform === "win32") r("koffi").load("winusb.dll");' "$tg"
+      - name: The window opens and shows the site
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; flags=--no-sandbox; fi
+          $run "out/desktop/dist/${{ matrix.app }}/${{ matrix.exe }}" $flags --remote-debugging-port=9222 & pid=$!
+          for i in $(seq 40); do
+            if curl -s http://127.0.0.1:9222/json | grep -q '"title": "tinkerglass — app"'; then kill $pid; exit 0; fi
+            sleep 1
+          done
+          curl -s http://127.0.0.1:9222/json; echo "::error::no window with the app"; exit 1
+      # an app whose signature does not match is "damaged" to macOS once it was downloaded
+      - name: The app in the dmg is validly signed
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/desktop/dist/tinkerglass-macos-arm64.dmg
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/dmg/tinkerglass.app"
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: desktop-linux-appimage
+          path: |
+            out/desktop/dist/*.AppImage
+            out/desktop/dist/latest-linux.yml
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: desktop-linux-deb
+          path: out/desktop/dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: desktop-windows
+          path: |
+            out/desktop/dist/tinkerglass-*.exe
+            out/desktop/dist/*.blockmap
+            out/desktop/dist/latest.yml
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: desktop-macos
+          path: out/desktop/dist/*.dmg
+          if-no-files-found: error
+          retention-days: 14

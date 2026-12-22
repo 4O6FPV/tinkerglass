@@ -1,5 +1,6 @@
 # Tag v* → GitHub release: one zip with the device bundle and the web app to run locally (host/release),
-# and the npm package `tinkerglass` (the compiled CLI with that bundle and site inside: `npm i -g tinkerglass`).
+# the desktop app's installers (host/desktop, desktop.yml), and the npm package `tinkerglass` (the compiled CLI with
+# that bundle and site inside: `npm i -g tinkerglass`).
 # Publishing to npm is trusted publishing (OIDC, no token): the package's trusted publisher on npmjs.com
 # names this repository and this workflow file (release.yml).
 name: Release
@@ -8,14 +9,12 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
-  id-token: write       # build provenance (below)
-  attestations: write
+  contents: read
 # the plain package.json version (host/cli/src/build.ts buildVersion); unset gives -dev-<commit>
 env:
   TG_VERSION_SUFFIX: none
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -54,21 +53,66 @@ jobs:
           npm pack ./out/npm --pack-destination "$RUNNER_TEMP"
           npm install --global --prefix "$RUNNER_TEMP/prefix" "$RUNNER_TEMP"/tinkerglass-*.tgz
           "$RUNNER_TEMP/prefix/bin/tg" doctor
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: out/npm
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle
+          path: out/tinkerglass-*.zip
+          if-no-files-found: error
+  desktop:
+    needs: build
+    uses: ./.github/workflows/desktop.yml
+  # after the installers: a release is complete from the start, as tinkerglass.org and the app's updater use the latest one's
+  # files. A desktop job that failed (no macOS runner, say) can be run again; until then nothing is published.
+  release:
+    needs: [build, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write       # build provenance and npm's trusted publishing
+      attestations: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: out/npm
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle
+          path: out
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: out/desktop
+          merge-multiple: true
       # Build provenance: links each release file to this commit and workflow run; anyone can check
       # a download with `gh attestation verify <file> -R <owner>/<repo>`. No signing keys to keep.
       # Private repositories need Enterprise Cloud; attestation failure blocks publication.
       - name: Attest release provenance
         uses: actions/attest@v4
         with:
-          subject-path: out/tinkerglass-*.zip
+          subject-path: |
+            out/tinkerglass-*.zip
+            out/desktop/tinkerglass-*
       - uses: softprops/action-gh-release@v3
         with:
           files: |
             out/tinkerglass-*.zip
+            out/desktop/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
       # trusted publishing needs npm 11.5.1 or newer; a prerelease version needs a tag other than latest
       - name: Publish to npm
         run: |
           npm install --global npm@^11.5.1
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then tag=next; else tag=latest; fi
+          chmod +x out/npm/dist/tg.js   # artifacts keep no file modes
           npm publish ./out/npm --provenance --access public --tag "$tag"
