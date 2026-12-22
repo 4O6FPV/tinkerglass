@@ -943,7 +943,7 @@ readingOptions(program.command("doctor").description("read-only check of this ma
     return 0;
   })));
 
-program.command("recovery").description("read-only recovery scan over plain ADB: collects system info, directory listings, tinkerglass logs/state, curated /blackbox/system logs, and checks for other mods or leftover shims")
+program.command("recovery").description("read-only recovery scan over plain ADB: collects broad system info, directory listings, tinkerglass logs/state/configs, crash dumps, and /blackbox logs, and checks for other mods or leftover shims")
   .addOption(serialOption())
   .option("--out <file>", "output archive path (default: tinkerglass-recovery-<timestamp>.zip)")
   .action(act<{ serial?: string; out?: string }>(async (r) => {
@@ -965,6 +965,7 @@ program.command("recovery").description("read-only recovery scan over plain ADB:
     for (const f of om.blocking) lines.push(`  BLOCKING [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
     for (const f of om.warnings) lines.push(`  warning  [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
     lines.push(`archive:     ${outPath} (${collected.length} files, ${kb} KB${skipped.length ? `, ${skipped.length} skipped` : ""})`);
+    lines.push("note:        archive may contain serial numbers, configs (including Wi-Fi passwords) and logs — share only privately with developers");
     r.out(lines.join("\n"), { ok: true, file: outPath, bytes: res.zip.length, summary: res.summary });
     return 0;
   }));

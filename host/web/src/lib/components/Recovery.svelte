@@ -40,9 +40,18 @@
     <div class="note info" role="status">
       <Icon name="info" />
       <strong>Read-only: nothing on the goggles is changed.</strong>
-      <span>Collects system info, directory listings, tinkerglass logs/state, and curated <code>/blackbox/system</code>
-        logs, and checks for other mods or leftover shims. Works over plain ADB even if normal connect fails or SELinux stays enforcing.
-        Serial numbers and Wi-Fi passwords (<code>config/*.conf</code>) are excluded.</span>
+      <span>Connects over plain ADB to collect broad diagnostics — system properties, directory listings,
+        tinkerglass logs/state/configs, crash dumps, and <code>/blackbox</code> logs — and checks for other mods or
+        leftover shims. Works even if normal connect fails or SELinux stays enforcing.</span>
+    </div>
+
+    <div class="note warn" role="alert">
+      <Icon name="alert" />
+      <strong>Private diagnostics — share only with trusted developers</strong>
+      <span>To avoid needing a second dump later, this archive saves broad device data. It may include device
+        identifiers (such as serial numbers and full system properties), tinkerglass configuration files (which can
+        include Wi-Fi passwords), directory listings, and system, crash, camera, and radio logs. Do not post it
+        publicly — send it only privately to developers helping you.</span>
     </div>
 
     <div class="row actions">
