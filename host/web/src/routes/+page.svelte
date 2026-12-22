@@ -1,7 +1,7 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import Icon, { type IconName } from "#web/components/Icon.svelte";
-  import { DISCORD_URL, REPO_URL } from "#web/site.ts";
+  import { DISCORD_URL, REPO_URL, RUN_URL, SOURCE, VERSION } from "#web/site.ts";
   import firmware from "../../../../contract/firmware.json";
 
   const features: { icon: IconName; title: string; text: string }[] = [
@@ -14,6 +14,14 @@
     { icon: "refresh", title: "Falls back by itself", text: "If a mod crashes, the goggles return to their normal menu and the app tells you which mod it was." },
     { icon: "power", title: "You decide what stays", text: "Mods run until you power off. Starting them automatically is a separate switch, and it turns itself off when something looks wrong." },
     { icon: "trash", title: "Removable in one click", text: "Uninstall puts the goggles back as they were. Your settings can be kept for later." },
+  ];
+  // host/desktop/electron-builder.yml names the files; a development build's are artifacts of its CI run
+  const release = `${REPO_URL}/releases/latest`;
+  const downloads = [
+    { system: "Windows", file: "tinkerglass-windows-x64.exe", note: "x64" },
+    { system: "macOS", file: "tinkerglass-macos-arm64.dmg", note: "Apple silicon" },
+    { system: "Linux", file: "tinkerglass-linux-x64.AppImage", note: "AppImage, x64: any distribution" },
+    { system: "Debian, Ubuntu", file: "tinkerglass-linux-x64.deb", note: ".deb, x64: the smaller one" },
   ];
 </script>
 
@@ -36,7 +44,7 @@
         <a class="btn big" href={resolve("/mods")}>See the mods</a>
       </div>
       <p class="small muted">Works in Chrome or Edge on a computer, and Chrome on Android. Free and
-        <a href={REPO_URL}>open source</a>.</p>
+        <a href={REPO_URL}>open source</a>. There is a <a href="#desktop">desktop app</a>, too.</p>
     </div>
     <div class="art" aria-hidden="true">
       <svg viewBox="0 0 360 260" width="100%">
@@ -84,6 +92,24 @@
     <li><span class="n">2</span><div><h3>Install</h3><p class="muted">Pick your mods (the good ones are already ticked) and click Install. It takes about a minute.</p></div></li>
     <li><span class="n">3</span><div><h3>Use</h3><p class="muted">The mods are in the goggles' menu. Want them after every power-on too? One switch.</p></div></li>
   </ol>
+</section>
+
+<section class="wrap block" id="desktop">
+  <h2>Prefer an app?</h2>
+  <p class="muted">The desktop app is the same tinkerglass in a window of its own: it works offline, connects when you plug the
+    goggles in, and brings the <code>tg</code> command line tool.</p>
+  {#if SOURCE === "official"}
+    <div class="grid downloads">
+      {#each downloads as d (d.file)}
+        <a class="card download" href="{release}/download/{d.file}"><Icon name="download" size={20} /><span><strong>{d.system}</strong><br /><span class="small muted">{d.note}</span></span></a>
+      {/each}
+    </div>
+    <p class="small muted">The app is not signed yet. macOS: after the first try, allow it in System Settings → Privacy & Security → Open Anyway.
+      Windows: More info → Run anyway. <a href={release}>All files and release notes</a></p>
+  {:else}
+    <p>The desktop apps of this development build ({VERSION}) are artifacts of {#if RUN_URL}<a href={RUN_URL}>its CI run</a>{:else}its CI run{/if};
+      GitHub asks you to sign in to download them. <a href={release}>The latest release</a></p>
+  {/if}
 </section>
 
 <section class="wrap block">
@@ -152,6 +178,9 @@
   .grid { display: grid; gap: 16px; }
   .three { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
   .two { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px 32px; }
+  .downloads { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
+  .download { display: flex; gap: 14px; align-items: center; color: var(--text); text-decoration: none; }
+  .download:hover { border-color: var(--accent); }
   .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .feature .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
   .feature { gap: 10px; transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; }

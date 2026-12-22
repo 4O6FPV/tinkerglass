@@ -1,79 +1,45 @@
-# Desktop App (Electron)
+# The desktop app
 
-The desktop app packages the full `tinkerglass` web UI, the `tg` CLI, and the mod host runtime into
-one installable app with **zero duplicated dependencies** from the root package.
+`host/desktop` packs the web app, the device bundles and the `tg` CLI into one Electron app for Windows (x64), macOS
+(Apple silicon) and Linux (x64). It adds no features for the goggles: the page in its window is the web app of the same
+version and talks to them itself, over WebUSB.
 
-## How it reuses the normal package
+## How it works
 
-`host/desktop/build.mjs` (or `pnpm tg dev desktop`) builds `out/desktop/` by copying the normal
-`tinkerglass` npm package (`out/npm`, produced by `host/release/pack-npm.mjs`) verbatim into
-`out/desktop/app/` and adding only:
+- `host/desktop/build.mjs` takes the npm package (`out/npm`, `host/release/pack-npm.mjs`: `dist/tg.js` and `site/`), adds
+  `src/` as `dist/main.cjs` and `dist/preload.cjs`, and runs electron-builder.
+- The site is served from `app://tinkerglass`, a scheme of the app: one origin for good, so the page's settings stay, and no
+  local port. There is no service worker, which would keep an old site after an update.
+- DJI's USB devices are granted to that origin, so the page connects by itself when it opens and when goggles are plugged in
+  (`autoConnect` in `host/web/src/lib/app.svelte.ts`). Mod panels are sandboxed frames of another origin and get nothing.
+- `window.tgDesktop` (`DesktopBridge` in `host/core/src/desktop.ts`) is all the page sees of the app: its settings, the `tg`
+  command, updates, and what the menu asks for. `<html data-desktop>` hides the header and footer (`app.css`).
+- Closing the window disconnects the goggles and leaves the tray icon; its menu shows the goggles' state only while the
+  window is open. While an operation runs, closing asks first.
 
-- `dist/desktop-main.js` — thin Electron main process (`host/desktop/electron/main.ts`)
-- `dist/desktop-preload.cjs` — minimal `window.tgDesktop` IPC preload (`host/desktop/electron/preload.ts`)
-- `bin/tg` and `bin/tg.cmd` — shims invoking the same Electron binary with `ELECTRON_RUN_AS_NODE=1`
-  against `resources/app/dist/tg.js`
+## The `tg` command
 
-`host/desktop/package.json` holds only Electron-specific devDependencies (`electron`,
-`electron-builder`). `host/desktop/src/` contains zero Electron imports, so it is typechecked and
-tested alongside `host/core` and `host/cli`.
+The app's executable also runs as Node (`ELECTRON_RUN_AS_NODE`). **App** (or Settings) installs a small script that runs the
+CLI in the app with it: `~/.local/bin/tg`, on Windows `%LOCALAPPDATA%\tinkerglass\bin\tg.cmd` and an entry in the user's
+PATH. An update of the app updates the command too. After moving the app (or the AppImage) the same place offers a repair.
 
-## Decoupled updates
+## Updates and releases
 
-Updates are handled independently across all three layers:
+`release.yml` publishes a release with the installers in it, under names without a version, so that
+`releases/latest/download/<name>` always works. The app checks at start and every six hours, and installs only on a click.
+macOS replaces only signed apps: there the button opens the download page. Development builds (`-dev-`, `-pr-`) have no
+updates; their installers are artifacts of the CI run.
 
-1. **Mod host binaries & ESM modules (`host.bin` / `host.module`):** cached per `<modId>/<version>` in
-   the host cache; updating a mod fetches the matching release artifact, verifies its Sigstore
-   attestation, and prunes older cached versions.
-2. **Web UI + core goggles bundle (`tinkerglass-site.zip`):** `release.yml` publishes and attests
-   `tinkerglass-site.zip` alongside the npm package. In the background,
-   `host/desktop/src/site-cache.ts` checks GitHub Releases, verifies Sigstore provenance from
-   `tinkerglass-org`, stages the update under `<userData>/site-cache/`, and shows the `UpdateNotice`
-   banner (or promotes it automatically on the next app launch) without reinstalling Electron.
-3. **Electron shell (`electron-updater`):** `release.yml`'s `desktop` matrix builds and publishes
-   installers (`AppImage`/`deb`, `nsis`, `dmg`) with GitHub auto-update metadata. Packaged builds
-   download updates in the background and prompt in `UpdateNotice` ("Restart & update"), or apply
-   them automatically on quit.
+The macOS app is signed ad hoc and not notarized: the first start needs System Settings → Privacy & Security → Open Anyway.
+Windows shows a SmartScreen warning (More info → Run anyway).
 
-## Mod host binaries and CLI modules
+## Building
 
-Mods declare optional PC-side artifacts in `mod.json` under `host`, attached to the **same** GitHub
-Release tag as `tinkerglass-mod.zip` and verified with the same Sigstore trust policy:
-
-```json
-"host": {
-  "bin": {
-    "name": "eyepiece-pc",
-    "assets": {
-      "win32-x64":    { "file": "eyepiece-pc-win32-x64.zip",       "exe": "eyepiece-pc.exe" },
-      "linux-x64":    { "file": "eyepiece-pc-linux-x64.tar.gz",    "exe": "eyepiece-pc" },
-      "darwin-arm64": { "file": "eyepiece-pc-macos-arm64.tar.gz",  "exe": "eyepiece-pc" }
-    },
-    "ui": {
-      "args": ["--port", "{port}", "--no-tray", "--no-open-web"],
-      "health": "/api/hello",
-      "embed_path": "/?embed=1"
-    }
-  },
-  "module": {
-    "file": "tinkerglass-host.mjs"
-  }
-}
+```sh
+pnpm --dir host/desktop install    # Electron and electron-builder, once
+pnpm tg dev desktop                # the site with its device bundles, then the installers in out/desktop/dist
+pnpm tg dev desktop --dir          # only the unpacked app: faster
 ```
 
-- `host/cli/src/host-runtime.ts` downloads, Sigstore-verifies, safely extracts (`.zip` / `.tar.gz`),
-  caches, and executes both types identically for `tg` CLI and the desktop UI.
-- `tg host list | clean | run <mod>` inspects or runs cached artifacts; unknown `tg <mod-id> ...`
-  commands automatically dispatch to a cached mod's `host.module` (`cli()`) or `host.bin`.
-- Sandboxed panels access host capabilities through `client.host` (`device/sdk/panel.ts`), only
-  exposed when running inside the desktop app.
-
-## Windows USB drivers
-
-Both `tg` CLI and the desktop app share the same `koffi`-based Win32 transports:
-
-- `host/cli/src/winusb-pipe.ts` — per-interface WinUSB for tinkerglass link interfaces (leaves ADB
-  and the second link interface untouched).
-- `host/cli/src/libusb0-pipe.ts` — direct `kernel32.dll` `DeviceIoControl` client for
-  `libusb0.sys`, the driver DJI Assistant 2 binds to interface 4 (DUML), with no Zadig step and no
-  extra DLLs.
+`--bundle=<zips>` takes built core-only device bundles instead of the NDK, `--no-site` the site already in `host/web/build`.
+An app is built only for the system and processor it is built on.
