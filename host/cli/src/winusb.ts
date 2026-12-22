@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 
 /** The way to a driver that works: DJI's own, which tg and the desktop app use. */
-export const DRIVER_HELP = "Install DJI Assistant 2, which brings the driver, then replug the goggles.";
+export const DRIVER_HELP = "Install DJI Assistant 2, which brings the driver, then replug the goggles. If that does not help, give the interface WinUSB with Zadig (https://zadig.akeo.ie; see docs/dev.md).";
 
 export interface UsbInterfaceDriver { iface: number | null; service: string }
 
