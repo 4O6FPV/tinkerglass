@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { strFromU8, unzipSync } from "fflate";
@@ -47,74 +47,91 @@ class RecoveryFake extends FakeGoggles {
     });
     return { out: (r.stdout ?? "") + (r.stderr ?? ""), code: r.status ?? -1 };
   }
+
+  override async pullStream(path: string, onChunk: (chunk: Uint8Array) => void | Promise<void>) {
+    for await (const chunk of createReadStream(this.root + path, { highWaterMark: 128 * 1024 })) {
+      const b = chunk as Buffer;
+      await onChunk(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
+    }
+  }
 }
 
-test("collectRecovery builds a broad read-only ZIP with tail truncation and selective exclusions", async () => {
+function populateRoot(root: string): { bigLogBytes: number } {
+  mkdirSync(join(root, "vendor/tinkerglass/v0.5.0-abcd1234/manifests"), { recursive: true });
+  mkdirSync(join(root, "vendor/lib64"), { recursive: true });
+  mkdirSync(join(root, "vendor/etc/init"), { recursive: true });
+  mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
+  mkdirSync(join(root, "data/tinkerglass/state"), { recursive: true });
+  mkdirSync(join(root, "data/tinkerglass/config"), { recursive: true });
+  mkdirSync(join(root, "data/tinkerglass/run/pcdisplay"), { recursive: true });
+  mkdirSync(join(root, "data/helmi/log"), { recursive: true });
+  mkdirSync(join(root, "data/tombstones"), { recursive: true });
+  mkdirSync(join(root, "blackbox/info"), { recursive: true });
+  mkdirSync(join(root, "blackbox/system/crash_log"), { recursive: true });
+  mkdirSync(join(root, "blackbox/system/pstore"), { recursive: true });
+  mkdirSync(join(root, "blackbox/system/coredump"), { recursive: true });
+  mkdirSync(join(root, "blackbox/camera/log"), { recursive: true });
+  mkdirSync(join(root, "blackbox/flight0166/sdrs"), { recursive: true });
+  mkdirSync(join(root, "blackbox/flight0167/sdrs"), { recursive: true });
+  mkdirSync(join(root, "blackbox/flight_record"), { recursive: true });
+  mkdirSync(join(root, "cache/upgrade_test"), { recursive: true });
+
+  writeFileSync(join(root, "vendor/default.prop"), "ro.vndk.version=28\n");
+  writeFileSync(join(root, "vendor/build.prop"), "ro.vendor.build.id=test\n");
+  writeFileSync(join(root, "vendor/lib64/gps.default.so"), "stock");
+  writeFileSync(join(root, "vendor/etc/init/persist_adb.rc"), "service persist_adb\n");
+  writeFileSync(join(root, "vendor/tinkerglass/boot.rc"), "service tinkerglass_boot\n");
+  writeFileSync(join(root, "vendor/tinkerglass/v0.5.0-abcd1234/index"), "version 0.5.0\n");
+  writeFileSync(join(root, "vendor/tinkerglass/v0.5.0-abcd1234/manifests/demo.json"), '{"id":"demo"}\n');
+  symlinkSync("v0.5.0-abcd1234", join(root, "vendor/tinkerglass/current"));
+
+  writeFileSync(join(root, "data/tinkerglass/log/tinkerglass.log"), "2026-12-21 I tgd[1] ok\n");
+  writeFileSync(join(root, "data/tinkerglass/state/armed"), "");
+  writeFileSync(join(root, "data/tinkerglass/state/attempts"), "0\n");
+  writeFileSync(join(root, "data/tinkerglass/state/last_boot"), "ok\n");
+  writeFileSync(join(root, "data/tinkerglass/config/network.conf"), "psk=super-secret-password\n");
+  writeFileSync(join(root, "data/tinkerglass/run/pcdisplay/bridge.log"), "bridge started\n");
+  writeFileSync(join(root, "data/helmi/log/helmid.log"), "helmid started\n");
+  writeFileSync(join(root, "data/tombstones/tombstone_00"), "tombstone data\n");
+
+  writeFileSync(join(root, "blackbox/info/boot_list.json"), '{"boot_list":[]}\n');
+  writeFileSync(join(root, "blackbox/system/lk_log_0.log"), "lk boot ok\n");
+  writeFileSync(join(root, "blackbox/system/kmsg.log"), "kernel ok\n");
+  writeFileSync(join(root, "blackbox/system/pstore/console-ramoops-0"), "ramoops data\n");
+  writeFileSync(join(root, "blackbox/system/crash_log/crash1.txt"), "crash detail\n");
+  writeFileSync(join(root, "blackbox/system/coredump/core.tar.gz"), "fake-gzip-bytes");
+  writeFileSync(join(root, "blackbox/camera/log/cam.log.1"), "cam ok\n");
+  writeFileSync(join(root, "blackbox/flight_latest"), "167");
+  writeFileSync(join(root, "blackbox/flight0166/sdrs/SDRUART-0166-01.log"), "old flight uart\n");
+  writeFileSync(join(root, "blackbox/flight0167/sdrs/SDRUART-0167-01.log"), "sdruart ok\n");
+  writeFileSync(join(root, "blackbox/flight0167/sdrs/S2Whole-0167-01.log"), "s2whole radio dump\n");
+  writeFileSync(join(root, "blackbox/flight_record/DJIFlightRecord_test.txt"), "flight record\n");
+
+  // > 4 MiB system.log to confirm streaming mode preserves it completely without truncation
+  const bigContent = ("X".repeat(1023) + "\n").repeat(4300) + "TAIL_MARKER\n";
+  writeFileSync(join(root, "blackbox/system/system.log"), bigContent);
+
+  writeFileSync(
+    join(root, "cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD"),
+    "/system/bin/setprop ctl.loadrc /vendor/tinkerglass/boot.rc; /system/bin/setprop dji.x 1; : upgrade_test",
+  );
+  return { bigLogBytes: bigContent.length };
+}
+
+test("collectRecovery default mode streams full /blackbox/system without truncation", async () => {
   const base = tmpDir("recovery-");
   try {
     const root = mkdtempSync(join(base, "g-"));
-    mkdirSync(join(root, "vendor/tinkerglass/v0.5.0-abcd1234/manifests"), { recursive: true });
-    mkdirSync(join(root, "vendor/lib64"), { recursive: true });
-    mkdirSync(join(root, "vendor/etc/init"), { recursive: true });
-    mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
-    mkdirSync(join(root, "data/tinkerglass/state"), { recursive: true });
-    mkdirSync(join(root, "data/tinkerglass/config"), { recursive: true });
-    mkdirSync(join(root, "data/tinkerglass/run/pcdisplay"), { recursive: true });
-    mkdirSync(join(root, "data/helmi/log"), { recursive: true });
-    mkdirSync(join(root, "data/tombstones"), { recursive: true });
-    mkdirSync(join(root, "blackbox/info"), { recursive: true });
-    mkdirSync(join(root, "blackbox/system/crash_log"), { recursive: true });
-    mkdirSync(join(root, "blackbox/system/pstore"), { recursive: true });
-    mkdirSync(join(root, "blackbox/camera/log"), { recursive: true });
-    mkdirSync(join(root, "blackbox/flight0167/sdrs"), { recursive: true });
-    mkdirSync(join(root, "blackbox/flight_record"), { recursive: true });
-    mkdirSync(join(root, "cache/upgrade_test"), { recursive: true });
-
-    writeFileSync(join(root, "vendor/default.prop"), "ro.vndk.version=28\n");
-    writeFileSync(join(root, "vendor/build.prop"), "ro.vendor.build.id=test\n");
-    writeFileSync(join(root, "vendor/lib64/gps.default.so"), "stock");
-    writeFileSync(join(root, "vendor/etc/init/persist_adb.rc"), "service persist_adb\n");
-    writeFileSync(join(root, "vendor/tinkerglass/boot.rc"), "service tinkerglass_boot\n");
-    writeFileSync(join(root, "vendor/tinkerglass/v0.5.0-abcd1234/index"), "version 0.5.0\n");
-    writeFileSync(join(root, "vendor/tinkerglass/v0.5.0-abcd1234/manifests/demo.json"), '{"id":"demo"}\n');
-    symlinkSync("v0.5.0-abcd1234", join(root, "vendor/tinkerglass/current"));
-
-    writeFileSync(join(root, "data/tinkerglass/log/tinkerglass.log"), "2026-12-21 I tgd[1] ok\n");
-    writeFileSync(join(root, "data/tinkerglass/state/armed"), "");
-    writeFileSync(join(root, "data/tinkerglass/state/attempts"), "0\n");
-    writeFileSync(join(root, "data/tinkerglass/state/last_boot"), "ok\n");
-    writeFileSync(join(root, "data/tinkerglass/config/network.conf"), "psk=super-secret-password\n");
-    writeFileSync(join(root, "data/tinkerglass/run/pcdisplay/bridge.log"), "bridge started\n");
-    writeFileSync(join(root, "data/helmi/log/helmid.log"), "helmid started\n");
-    writeFileSync(join(root, "data/tombstones/tombstone_00"), "tombstone data\n");
-
-    writeFileSync(join(root, "blackbox/info/boot_list.json"), '{"boot_list":[]}\n');
-    writeFileSync(join(root, "blackbox/system/lk_log_0.log"), "lk boot ok\n");
-    writeFileSync(join(root, "blackbox/system/kmsg.log"), "kernel ok\n");
-    writeFileSync(join(root, "blackbox/system/pstore/console-ramoops-0"), "ramoops data\n");
-    writeFileSync(join(root, "blackbox/system/crash_log/crash1.txt"), "crash detail\n");
-    writeFileSync(join(root, "blackbox/camera/log/cam.log.1"), "cam ok\n");
-    writeFileSync(join(root, "blackbox/flight_latest"), "167");
-    writeFileSync(join(root, "blackbox/flight0167/sdrs/SDRUART-0167-01.log"), "sdruart ok\n");
-    writeFileSync(join(root, "blackbox/flight0167/sdrs/S2Whole-0167-01.log"), "must not be pulled");
-    writeFileSync(join(root, "blackbox/flight_record/DJIFlightRecord_test.txt"), "must not be pulled");
-
-    // > 4 MiB system.log to verify tail truncation
-    const bigLine = "X".repeat(1023) + "\n";
-    writeFileSync(join(root, "blackbox/system/system.log"), bigLine.repeat(4300) + "TAIL_MARKER\n");
-
-    writeFileSync(
-      join(root, "cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD"),
-      "/system/bin/setprop ctl.loadrc /vendor/tinkerglass/boot.rc; /system/bin/setprop dji.x 1; : upgrade_test",
-    );
-
+    const { bigLogBytes } = populateRoot(root);
     const before = snapshotTree(root);
+
     const fake = new RecoveryFake(root);
     const res = await collectRecovery(fake, { client: "test 0.5.0", platform: "linux", host: ["started"] });
 
-    // Strictly read-only
     assert.deepEqual(snapshotTree(root), before, "recovery must not create or modify any file on the goggles");
     assert.match(res.filename, /^tinkerglass-recovery-\d{8}-\d{6}\.zip$/);
+    assert.ok(res.zip !== null);
+    assert.equal(res.archiveBytes, res.zip.length);
 
     const entries = unzipSync(res.zip);
     assert.ok(entries["summary.json"]);
@@ -127,7 +144,7 @@ test("collectRecovery builds a broad read-only ZIP with tail truncation and sele
     assert.ok(entries["listings/blackbox.txt"]);
     assert.ok(entries["listings/cache.txt"]);
     assert.ok(entries["tinkerglass/log/tinkerglass.log"]);
-    assert.ok(entries["tinkerglass/config/network.conf"], "config/*.conf is included in broad recovery");
+    assert.ok(entries["tinkerglass/config/network.conf"]);
     assert.ok(entries["tinkerglass/run/pcdisplay/bridge.log"]);
     assert.ok(entries["tinkerglass/current/manifests/demo.json"]);
     assert.ok(entries["other-mods/vendor-etc-init/persist_adb.rc"]);
@@ -138,8 +155,9 @@ test("collectRecovery builds a broad read-only ZIP with tail truncation and sele
     assert.ok(entries["blackbox/system/kmsg.log"]);
     assert.ok(entries["blackbox/system/pstore/console-ramoops-0"]);
     assert.ok(entries["blackbox/system/crash_log/crash1.txt"]);
+    assert.ok(entries["blackbox/system/coredump/core.tar.gz"]);
     assert.ok(entries["blackbox/system/system.log"]);
-    assert.ok(entries["blackbox/camera/cam.log.1"]);
+    assert.ok(entries["blackbox/camera/log/cam.log.1"]);
     assert.ok(entries["blackbox/flight-latest/sdrs/SDRUART-0167-01.log"]);
 
     // Full unfiltered getprop preserved
@@ -147,20 +165,20 @@ test("collectRecovery builds a broad read-only ZIP with tail truncation and sele
     assert.match(propsText, /ro\.product\.device/);
     assert.match(propsText, /TEST_SERIAL_123/);
 
-    // Heavy/private flight telemetry remains excluded
-    assert.ok(!Object.keys(entries).some((k) => k.includes("S2Whole")), "must not pull S2Whole logs");
-    assert.ok(!Object.keys(entries).some((k) => k.includes("DJIFlightRecord")), "must not pull flight_record");
-
-    // Truncation
-    const sysLog = strFromU8(entries["blackbox/system/system.log"]);
-    assert.match(sysLog, /^\[truncated: last \d+ of \d+ bytes\]\n/);
-    assert.match(sysLog, /TAIL_MARKER\n$/);
+    // Full >4 MiB system.log with zero truncation
+    assert.equal(entries["blackbox/system/system.log"].length, bigLogBytes);
+    assert.match(strFromU8(entries["blackbox/system/system.log"]), /TAIL_MARKER\n$/);
     const sysEntry = res.summary.collected.find((c) => c.archivePath === "blackbox/system/system.log");
-    assert.equal(sysEntry?.truncated, true);
+    assert.equal(sysEntry?.truncated, false);
 
-    // Summary contents
+    // Default mode still skips heavy flight dumps and flight_record
+    assert.ok(!Object.keys(entries).some((k) => k.includes("S2Whole")));
+    assert.ok(!Object.keys(entries).some((k) => k.includes("DJIFlightRecord")));
+    assert.ok(!Object.keys(entries).some((k) => k.includes("SDRUART-0166")));
+
     const summary = JSON.parse(strFromU8(entries["summary.json"])) as RecoverySummary;
     assert.equal(summary.recovery, 1);
+    assert.equal(summary.fullBlackbox, false);
     assert.equal(summary.device.platform, "zv902");
     assert.equal(summary.device.firmware, "01.00.1600");
     assert.equal(summary.tinkerglass.installed, true);
@@ -176,7 +194,46 @@ test("collectRecovery builds a broad read-only ZIP with tail truncation and sele
   }
 });
 
-test("collectRecovery enforces maxTotalBytes and records skipped entries", async () => {
+test("collectRecovery fullBlackbox streams entire /blackbox into sink without buffering zip", async () => {
+  const base = tmpDir("recovery-full-");
+  try {
+    const root = mkdtempSync(join(base, "g-"));
+    populateRoot(root);
+
+    const chunks: Uint8Array[] = [];
+    let closed = false;
+    const fake = new RecoveryFake(root);
+    const res = await collectRecovery(fake, {
+      client: "test 0.5.0",
+      fullBlackbox: true,
+      sink: {
+        write: (c) => { chunks.push(c); },
+        close: () => { closed = true; },
+      },
+    });
+
+    assert.equal(res.zip, null);
+    assert.equal(closed, true);
+    const totalLen = chunks.reduce((n, c) => n + c.length, 0);
+    assert.equal(res.archiveBytes, totalLen);
+    assert.ok(totalLen > 0);
+
+    const merged = new Uint8Array(totalLen);
+    let off = 0;
+    for (const c of chunks) { merged.set(c, off); off += c.length; }
+    const entries = unzipSync(merged);
+    assert.ok(entries["summary.json"]);
+    assert.ok(entries["blackbox/flight0167/sdrs/S2Whole-0167-01.log"]);
+    assert.ok(entries["blackbox/flight_record/DJIFlightRecord_test.txt"]);
+    assert.ok(entries["blackbox/flight0166/sdrs/SDRUART-0166-01.log"]);
+    const summary = JSON.parse(strFromU8(entries["summary.json"])) as RecoverySummary;
+    assert.equal(summary.fullBlackbox, true);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("collectRecovery enforces maxCompressedBytes when collecting in memory", async () => {
   const base = tmpDir("recovery-budget-");
   try {
     const root = mkdtempSync(join(base, "g-"));
@@ -185,12 +242,13 @@ test("collectRecovery enforces maxTotalBytes and records skipped entries", async
     writeFileSync(join(root, "blackbox/system/kmsg.log"), "B".repeat(2048));
 
     const fake = new RecoveryFake(root);
-    const res = await collectRecovery(fake, { client: "test 0.5.0", maxTotalBytes: 512 });
+    const res = await collectRecovery(fake, { client: "test 0.5.0", maxCompressedBytes: 128 });
 
     assert.ok(
       res.summary.skipped.some((s) => s.reason === "archive size budget reached"),
       "expected budget skip entries in summary.skipped",
     );
+    assert.ok(res.zip !== null);
     const entries = unzipSync(res.zip);
     assert.equal(entries["blackbox/system/lk_log_0.log"], undefined);
     assert.equal(entries["blackbox/system/kmsg.log"], undefined);

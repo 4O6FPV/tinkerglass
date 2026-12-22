@@ -54,6 +54,20 @@
         publicly — send it only privately to developers helping you.</span>
     </div>
 
+    <div class="stack tight">
+      <label class="check small">
+        <input type="checkbox" bind:checked={recovery.fullBlackbox} disabled={recovery.running} />
+        Include full <code>/blackbox</code> partition (all <code>flight*</code> and <code>flight_record</code> folders — several GB, takes several minutes)
+      </label>
+      {#if recovery.fullBlackbox}
+        {#if recovery.supportsFilePicker}
+          <p class="small muted">You'll choose where to save the ZIP first so it streams straight to disk without using browser RAM.</p>
+        {:else}
+          <p class="small muted">This browser cannot stream straight to disk (in-memory archive caps at 256 MiB compressed). For a full multi-GB <code>/blackbox</code> dump, use Chrome/Edge on desktop or <code>tg recovery --full-blackbox</code>.</p>
+        {/if}
+      {/if}
+    </div>
+
     <div class="row actions">
       {#if recovery.needClick}
         <button class="primary big" onclick={recovery.pickDevice} disabled={recovery.running}>
@@ -82,6 +96,9 @@
           {recovery.progress?.detail ?? "Scanning…"}
           {#if recovery.progress?.total}
             ({(recovery.progress.done ?? 0) + 1}/{recovery.progress.total})
+          {/if}
+          {#if recovery.progress?.collectedBytes}
+            · {fmtBytes(recovery.progress.collectedBytes)} read ({fmtBytes(recovery.progress.archiveBytes ?? 0)} zipped)
           {/if}
         {/if}
       </p>
@@ -142,12 +159,16 @@
       <div class="row between">
         <div class="stack tight">
           <strong>Recovery archive ready</strong>
-          <span class="small muted mono">{res.filename} · {summary.collected.length} file(s) · {fmtBytes(res.zip.length)}</span>
+          <span class="small muted mono">{recovery.savedFileName ?? res.filename} · {summary.collected.length} file(s) · {fmtBytes(res.archiveBytes)}</span>
         </div>
         <div class="row">
-          <button class="primary" onclick={() => recovery.download()}>
-            <Icon name="download" size={18} /> Download recovery archive
-          </button>
+          {#if recovery.savedFileName}
+            <span class="small muted">Saved to <code>{recovery.savedFileName}</code></span>
+          {:else if res.zip}
+            <button class="primary" onclick={() => recovery.download()}>
+              <Icon name="download" size={18} /> Download recovery archive
+            </button>
+          {/if}
           <button onclick={copy}>{copied ? "Copied" : "Copy summary JSON"}</button>
         </div>
       </div>

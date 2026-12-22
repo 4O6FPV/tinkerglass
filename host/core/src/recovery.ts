@@ -1,13 +1,14 @@
-// Read-only recovery collector: gathers broad system info, recursive directory listings,
-// tinkerglass logs/state/configs/metadata, other-mod & Android crash artifacts, and broad
-// /blackbox logs into a single ZIP archive. Never writes to the goggles or changes SELinux.
-// The archive may contain device identifiers (serial numbers, full getprop) and config files
-// (including Wi-Fi passwords) and is intended to be shared only privately with developers.
-import { strToU8, zipSync } from "fflate";
+// Read-only recovery collector: streams broad system info, recursive directory listings,
+// tinkerglass logs/state/configs/metadata, other-mod & Android crash artifacts, and /blackbox
+// (all of /blackbox/system/, /blackbox/camera/, /blackbox/info/, and latest flight diagnostics
+// by default; the entire /blackbox partition with `fullBlackbox: true`) into a ZIP via fflate.
+// Never writes to the goggles or changes SELinux. The archive may contain device identifiers
+// (serial numbers, full getprop) and config files (including Wi-Fi passwords) and is intended
+// to be shared only privately with developers.
+import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from "fflate";
 import {
   detectPlatform,
   device,
-  devPath,
   firmwareFromBuild,
   firmwareFromIncremental,
   firmwareInfo,
@@ -59,6 +60,7 @@ export interface RecoverySummary {
   created: string;
   client: string;
   platform?: string;
+  fullBlackbox: boolean;
   device: RecoveryDeviceInfo;
   tinkerglass: TinkerglassCheck;
   otherMods: OtherModsReport;
@@ -67,9 +69,17 @@ export interface RecoverySummary {
   host?: string[];
 }
 
+export interface RecoverySink {
+  write(chunk: Uint8Array): void | Promise<void>;
+  close?(): void | Promise<void>;
+}
+
 export interface RecoveryResult {
   summary: RecoverySummary;
-  zip: Uint8Array;
+  /** ZIP bytes when collected in memory; null when streamed directly to `opts.sink`. */
+  zip: Uint8Array | null;
+  /** Total compressed ZIP bytes produced. */
+  archiveBytes: number;
   filename: string;
 }
 
@@ -78,46 +88,52 @@ export interface RecoveryProgress {
   detail?: string;
   done?: number;
   total?: number;
+  /** Compressed ZIP bytes written so far. */
+  archiveBytes?: number;
+  /** Uncompressed source bytes pulled so far. */
+  collectedBytes?: number;
 }
 
 const KIB = 1024;
 const MIB = 1024 * 1024;
-const DEFAULT_MAX_TOTAL_BYTES = 48 * MIB;
+const DEFAULT_MAX_COMPRESSED_BYTES = 256 * MIB;
+const FALLBACK_CHUNK_BYTES = 256 * KIB;
+const CAT_FALLBACK_MAX_BYTES = 4 * MIB;
 const DMESG_MAX = 1 * MIB;
 const LOGCAT_MAX = 2 * MIB;
 
 const TG_PROC_RE = /\b(tgd|tg_tgd|tinkerglass_link|tinkerglass_hub|tg-usbd)\b/;
 const RUN_BINARY_EXT_RE = /\.(bgra|raw|yuv|bin)$/i;
+const COMPRESSED_EXT_RE = /\.(gz|tgz|zip|xz|zst|bz2|jpg|jpeg|png|mp4|h264|h265)$/i;
+const METADATA_CAPTURE_MAX = 128 * KIB;
 
-const SYSTEM_PULL_TARGETS: readonly { devicePath: string; archivePath: string; maxBytes: number }[] = [
-  { devicePath: "/vendor/default.prop", archivePath: "system/vendor-default.prop", maxBytes: 128 * KIB },
-  { devicePath: "/vendor/build.prop", archivePath: "system/vendor-build.prop", maxBytes: 128 * KIB },
-  { devicePath: "/system/build.prop", archivePath: "system/build.prop", maxBytes: 256 * KIB },
-  { devicePath: "/vendor/etc/fstab.e3t", archivePath: "system/fstab.e3t", maxBytes: 128 * KIB },
-  { devicePath: "/data/dji/amt/state", archivePath: "system/dji-amt-state", maxBytes: 64 * KIB },
-  { devicePath: "/data/dji/tg-adb.sh", archivePath: "system/tg-adb.sh", maxBytes: 64 * KIB },
-  { devicePath: "/data/dji/boot-adb.sh", archivePath: "system/boot-adb.sh", maxBytes: 64 * KIB },
+const SYSTEM_PULL_TARGETS: readonly { devicePath: string; archivePath: string }[] = [
+  { devicePath: "/vendor/default.prop", archivePath: "system/vendor-default.prop" },
+  { devicePath: "/vendor/build.prop", archivePath: "system/vendor-build.prop" },
+  { devicePath: "/system/build.prop", archivePath: "system/build.prop" },
+  { devicePath: "/vendor/etc/fstab.e3t", archivePath: "system/fstab.e3t" },
+  { devicePath: "/data/dji/amt/state", archivePath: "system/dji-amt-state" },
+  { devicePath: "/data/dji/tg-adb.sh", archivePath: "system/tg-adb.sh" },
+  { devicePath: "/data/dji/boot-adb.sh", archivePath: "system/boot-adb.sh" },
 ];
 
-const BLACKBOX_FIXED_TARGETS: readonly { devicePath: string; archivePath: string; maxBytes: number }[] = [
-  { devicePath: "/blackbox/flight_latest", archivePath: "blackbox/flight_latest", maxBytes: 64 * KIB },
-  { devicePath: "/blackbox/flight_oldest", archivePath: "blackbox/flight_oldest", maxBytes: 64 * KIB },
-  { devicePath: "/blackbox/last_drone_info", archivePath: "blackbox/last_drone_info", maxBytes: 128 * KIB },
-  { devicePath: "/blackbox/system/system.log", archivePath: "blackbox/system/system.log", maxBytes: 4 * MIB },
-  { devicePath: "/blackbox/system/system.log.1", archivePath: "blackbox/system/system.log.1", maxBytes: 2 * MIB },
-  { devicePath: "/blackbox/system/system.log.2", archivePath: "blackbox/system/system.log.2", maxBytes: 1 * MIB },
-  { devicePath: "/blackbox/system/upgrade.log", archivePath: "blackbox/system/upgrade.log", maxBytes: 1 * MIB },
-  { devicePath: "/blackbox/system/upgrade.log.1", archivePath: "blackbox/system/upgrade.log.1", maxBytes: 512 * KIB },
-  { devicePath: "/blackbox/system/df00.log", archivePath: "blackbox/system/df00.log", maxBytes: 512 * KIB },
-  { devicePath: "/blackbox/system/dfall00.log", archivePath: "blackbox/system/dfall00.log", maxBytes: 512 * KIB },
-  { devicePath: "/blackbox/system/clean.log", archivePath: "blackbox/system/clean.log", maxBytes: 128 * KIB },
-  { devicePath: "/blackbox/system/clear_log.txt", archivePath: "blackbox/system/clear_log.txt", maxBytes: 128 * KIB },
-  { devicePath: "/blackbox/system/clear_factory_log.txt", archivePath: "blackbox/system/clear_factory_log.txt", maxBytes: 128 * KIB },
-  { devicePath: "/blackbox/system/alps_adjust.log", archivePath: "blackbox/system/alps_adjust.log", maxBytes: 128 * KIB },
-  { devicePath: "/blackbox/system/time_record_history", archivePath: "blackbox/system/time_record_history", maxBytes: 128 * KIB },
-  { devicePath: "/blackbox/system/agent_pub_sub.json", archivePath: "blackbox/system/agent_pub_sub.json", maxBytes: 128 * KIB },
-  { devicePath: "/blackbox/system/hms/hms_hist.json", archivePath: "blackbox/system/hms/hms_hist.json", maxBytes: 256 * KIB },
-  { devicePath: "/blackbox/system/hms/hms_alarm_hist.json", archivePath: "blackbox/system/hms/hms_alarm_hist.json", maxBytes: 256 * KIB },
+const BLACKBOX_DEFAULT_FILES: readonly string[] = [
+  "/blackbox/flight_latest",
+  "/blackbox/flight_oldest",
+  "/blackbox/last_drone_info",
+];
+
+const BLACKBOX_DEFAULT_DIRS: readonly string[] = [
+  "/blackbox/info",
+  "/blackbox/tags",
+  "/blackbox/wlm_persistent",
+  "/blackbox/system",
+  "/blackbox/camera",
+  "/blackbox/codec",
+  "/blackbox/codec_debug_hub",
+  "/blackbox/flyctrl",
+  "/blackbox/upgrade",
+  "/blackbox/wl",
 ];
 
 const DATA_LISTING_DIRS: readonly string[] = [
@@ -151,6 +167,14 @@ const BLACKBOX_LISTING_DIRS: readonly string[] = [
   "/blackbox/camera/log",
 ];
 
+export function formatRecoveryFilename(now: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return (
+    `tinkerglass-recovery-${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}` +
+    `-${p(now.getUTCHours())}${p(now.getUTCMinutes())}${p(now.getUTCSeconds())}.zip`
+  );
+}
+
 function splitSections(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
   let cur: string | null = null;
@@ -171,14 +195,6 @@ function splitSections(raw: string): Record<string, string> {
 function nonEmpty(s: string | undefined): string | null {
   const t = (s ?? "").trim();
   return t.length > 0 ? t : null;
-}
-
-function formatArchiveName(now: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return (
-    `tinkerglass-recovery-${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}` +
-    `-${p(now.getUTCHours())}${p(now.getUTCMinutes())}${p(now.getUTCSeconds())}.zip`
-  );
 }
 
 function extractVersion(indexText: string | null, currentTarget: string | null): string | null {
@@ -215,20 +231,31 @@ function stripPrefix(path: string, prefix: string): string {
   return path.startsWith(prefix) ? path.slice(prefix.length) : path.replace(/^\/+/, "");
 }
 
-type PullOutcome =
-  | { kind: "ok"; data: Uint8Array; truncated: boolean; totalBytes?: number }
+function concatChunks(parts: Uint8Array[], total: number): Uint8Array {
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
+
+function makeZipEntry(archivePath: string, sizeHint: number | null): ZipPassThrough | ZipDeflate {
+  if (COMPRESSED_EXT_RE.test(archivePath)) {
+    return new ZipPassThrough(archivePath);
+  }
+  return new ZipDeflate(archivePath, { level: sizeHint !== null && sizeHint > 4 * MIB ? 3 : 6 });
+}
+
+type ProbeOutcome =
+  | { kind: "ok"; size: number | null }
   | { kind: "missing" }
   | { kind: "skipped"; reason: string }
   | { kind: "unreadable"; reason: string };
 
-async function pullCapped(
-  dev: Device,
-  devicePath: string,
-  maxBytes: number,
-  skipIfLargerThan?: number,
-): Promise<PullOutcome> {
-  const rel = relPath(devicePath);
-  const q = shq(rel);
+async function probeFile(dev: Device, devicePath: string, skipIfLargerThan?: number): Promise<ProbeOutcome> {
+  const q = shq(relPath(devicePath));
   const probe = await dev.sh(
     `R="\${TG_ROOT:-}"; p="\${R}/"${q}; ` +
       'if [ ! -e "$p" ]; then echo MISSING; ' +
@@ -245,55 +272,19 @@ async function pullCapped(
   }
   const parsed = Number.parseInt(status, 10);
   const size = Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-
   if (skipIfLargerThan !== undefined && size !== null && size > skipIfLargerThan) {
     return { kind: "skipped", reason: `binary/large file skipped (${size} bytes)` };
   }
-
-  if (size !== null && size > maxBytes) {
-    const r = await dev.sh(
-      `R="\${TG_ROOT:-}"; p="\${R}/"${q}; tail -c ${maxBytes} "$p" 2>/dev/null || tail -n 4000 "$p" 2>/dev/null`,
-    );
-    if (r.code !== 0) {
-      return { kind: "unreadable", reason: `tail failed (${r.code})` };
-    }
-    const tailBytes = strToU8(r.out);
-    const header = strToU8(`[truncated: last ${tailBytes.length} of ${size} bytes]\n`);
-    const out = new Uint8Array(header.length + tailBytes.length);
-    out.set(header, 0);
-    out.set(tailBytes, header.length);
-    return { kind: "ok", data: out, truncated: true, totalBytes: size };
-  }
-
-  let data: Uint8Array | null = null;
-  try {
-    data = await dev.pull(devicePath, maxBytes + 1);
-  } catch {
-    const r = await dev.sh(`R="\${TG_ROOT:-}"; cat "\${R}/"${q} 2>/dev/null`);
-    if (r.code !== 0) {
-      return { kind: "unreadable", reason: r.out.trim() || `read failed (${r.code})` };
-    }
-    data = strToU8(r.out);
-  }
-
-  if (data.length > maxBytes) {
-    const tail = data.subarray(data.length - maxBytes);
-    const header = strToU8(`[truncated: last ${tail.length} of ${data.length} bytes]\n`);
-    const out = new Uint8Array(header.length + tail.length);
-    out.set(header, 0);
-    out.set(tail, header.length);
-    return { kind: "ok", data: out, truncated: true, totalBytes: data.length };
-  }
-
-  return { kind: "ok", data, truncated: false, totalBytes: size ?? data.length };
+  return { kind: "ok", size };
 }
 
-/** Discover regular files via a shell snippet, rank newest-first with stat, and normalize to anchorPrefix. */
+/** Discover regular files via a shell snippet, rank newest-first with stat (or path), and normalize to anchorPrefix. */
 async function discoverFiles(
   dev: Device,
   script: string,
   anchorPrefix: string,
-  limit: number,
+  limit = Infinity,
+  sortBy: "mtime" | "path" = "mtime",
 ): Promise<string[]> {
   const res = await dev.sh(`R="\${TG_ROOT:-}"\n${script}`);
   const candidates = res.out
@@ -301,6 +292,20 @@ async function discoverFiles(
     .map((l) => l.trim())
     .filter(Boolean);
   if (candidates.length === 0) return [];
+
+  if (sortBy === "path") {
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    for (const rawPath of candidates) {
+      const idx = rawPath.indexOf(anchorPrefix);
+      if (idx < 0) continue;
+      const norm = rawPath.slice(idx);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      paths.push(norm);
+    }
+    return paths.sort().slice(0, limit);
+  }
 
   const statRes = await dev.sh(
     candidates.map((p) => `stat -c '%Y %n' ${shq(p)} 2>/dev/null || printf '0 %s\\n' ${shq(p)}`).join("\n"),
@@ -346,22 +351,59 @@ export async function collectRecovery(
     client: string;
     platform?: string;
     host?: string[];
-    maxTotalBytes?: number;
+    fullBlackbox?: boolean;
+    sink?: RecoverySink;
+    maxCompressedBytes?: number;
     onProgress?: (p: RecoveryProgress) => void;
   },
 ): Promise<RecoveryResult> {
   const now = new Date();
-  const maxTotalBytes = opts.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
-  const report = (p: RecoveryProgress) => opts.onProgress?.(p);
-  const files: Record<string, Uint8Array> = {};
+  const filename = formatRecoveryFilename(now);
+  const fullBlackbox = !!opts.fullBlackbox;
+  const maxCompressedBytes = opts.sink ? Infinity : (opts.maxCompressedBytes ?? DEFAULT_MAX_COMPRESSED_BYTES);
+  const report = (p: RecoveryProgress) =>
+    opts.onProgress?.({ ...p, archiveBytes: compressedBytes, collectedBytes: totalCollectedBytes });
+
+  const addedPaths = new Set<string>();
   const collected: CollectedFile[] = [];
   const skipped: { path: string; reason: string }[] = [];
-  let totalCollectedBytes = 0;
+  const capturedText = new Map<string, string>();
+  const dec = new TextDecoder();
 
-  const putText = (archivePath: string, devicePath: string, text: string) => {
-    if (files[archivePath]) return;
+  let totalCollectedBytes = 0;
+  let compressedBytes = 0;
+  const zipChunks: Uint8Array[] = [];
+  let writeChain: Promise<void> = Promise.resolve();
+  let zipError: unknown = null;
+
+  const zip = new Zip((err, chunk) => {
+    if (err) {
+      zipError ??= err;
+      return;
+    }
+    if (chunk.length === 0) return;
+    compressedBytes += chunk.length;
+    if (opts.sink) {
+      const copy = new Uint8Array(chunk);
+      writeChain = writeChain.then(() => opts.sink!.write(copy));
+    } else {
+      zipChunks.push(new Uint8Array(chunk));
+    }
+  });
+
+  const flush = async () => {
+    await writeChain;
+    if (zipError) throw zipError;
+  };
+
+  const putText = async (archivePath: string, devicePath: string, text: string) => {
+    if (addedPaths.has(archivePath)) return;
     const data = strToU8(text);
-    files[archivePath] = data;
+    const entry = makeZipEntry(archivePath, data.length);
+    zip.add(entry);
+    entry.push(data, true);
+    await flush();
+    addedPaths.add(archivePath);
     totalCollectedBytes += data.length;
     collected.push({ archivePath, devicePath, bytes: data.length, truncated: false, totalBytes: data.length });
   };
@@ -369,30 +411,106 @@ export async function collectRecovery(
   const addFile = async (
     devicePath: string,
     archivePath: string,
-    maxBytes: number,
-    skipIfLargerThan?: number,
-  ): Promise<Uint8Array | null> => {
-    if (files[archivePath]) return null;
-    if (totalCollectedBytes >= maxTotalBytes) {
+    o?: { skipIfLargerThan?: number; captureText?: boolean },
+  ): Promise<boolean> => {
+    if (addedPaths.has(archivePath)) return false;
+    if (!opts.sink && compressedBytes >= maxCompressedBytes) {
       skipped.push({ path: devicePath, reason: "archive size budget reached" });
-      return null;
+      return false;
     }
-    const outcome = await pullCapped(dev, devicePath, maxBytes, skipIfLargerThan);
-    if (outcome.kind === "missing") return null;
-    if (outcome.kind === "skipped" || outcome.kind === "unreadable") {
-      skipped.push({ path: devicePath, reason: outcome.reason });
-      return null;
+    const probe = await probeFile(dev, devicePath, o?.skipIfLargerThan);
+    if (probe.kind === "missing") return false;
+    if (probe.kind === "skipped" || probe.kind === "unreadable") {
+      skipped.push({ path: devicePath, reason: probe.reason });
+      return false;
     }
-    files[archivePath] = outcome.data;
-    totalCollectedBytes += outcome.data.length;
+
+    const entry = makeZipEntry(archivePath, probe.size);
+    let added = false;
+    let fileBytes = 0;
+    const captureParts: Uint8Array[] = [];
+    let captureLen = 0;
+    let captureOk = !!o?.captureText;
+
+    const pushChunk = async (chunk: Uint8Array) => {
+      if (chunk.length === 0) return;
+      if (!added) {
+        zip.add(entry);
+        added = true;
+      }
+      entry.push(chunk, false);
+      await flush();
+      fileBytes += chunk.length;
+      totalCollectedBytes += chunk.length;
+      if (captureOk) {
+        if (captureLen + chunk.length <= METADATA_CAPTURE_MAX) {
+          captureParts.push(new Uint8Array(chunk));
+          captureLen += chunk.length;
+        } else {
+          captureOk = false;
+        }
+      }
+    };
+
+    try {
+      let streamed = false;
+      if (dev.pullStream) {
+        try {
+          await dev.pullStream(devicePath, pushChunk);
+          streamed = true;
+        } catch (e) {
+          if (added) throw e;
+        }
+      }
+      if (!streamed) {
+        let data: Uint8Array | null = null;
+        try {
+          data = await dev.pull(devicePath);
+        } catch (e) {
+          if (probe.size !== null && probe.size > CAT_FALLBACK_MAX_BYTES) {
+            skipped.push({
+              path: devicePath,
+              reason: e instanceof Error ? e.message : String(e),
+            });
+            return false;
+          }
+          const r = await dev.sh(`R="\${TG_ROOT:-}"; cat "\${R}/"${shq(relPath(devicePath))} 2>/dev/null`);
+          if (r.code !== 0) {
+            skipped.push({ path: devicePath, reason: r.out.trim() || `read failed (${r.code})` });
+            return false;
+          }
+          data = strToU8(r.out);
+        }
+        for (let off = 0; off < data.length; off += FALLBACK_CHUNK_BYTES) {
+          await pushChunk(data.subarray(off, Math.min(data.length, off + FALLBACK_CHUNK_BYTES)));
+        }
+      }
+      if (!added) {
+        zip.add(entry);
+        added = true;
+      }
+      entry.push(new Uint8Array(0), true);
+      await flush();
+    } catch (e) {
+      if (added) {
+        entry.push(new Uint8Array(0), true);
+        await flush().catch(() => {});
+      }
+      throw e;
+    }
+
+    addedPaths.add(archivePath);
+    if (captureOk) {
+      capturedText.set(archivePath, dec.decode(concatChunks(captureParts, captureLen)));
+    }
     collected.push({
       archivePath,
       devicePath,
-      bytes: outcome.data.length,
-      truncated: outcome.truncated,
-      totalBytes: outcome.totalBytes,
+      bytes: fileBytes,
+      truncated: false,
+      totalBytes: probe.size ?? fileBytes,
     });
-    return outcome.data;
+    return true;
   };
 
   // 1. System info (broad & unfiltered)
@@ -490,7 +608,7 @@ export async function collectRecovery(
     uptime: nonEmpty(sys.UPTIME),
   };
 
-  if (nonEmpty(sys.GETPROP)) putText("system/props.txt", "getprop", (sys.GETPROP ?? "").trim() + "\n");
+  if (nonEmpty(sys.GETPROP)) await putText("system/props.txt", "getprop", (sys.GETPROP ?? "").trim() + "\n");
   else skipped.push({ path: "getprop", reason: "no readable properties" });
 
   const psText = sys.PS ?? "";
@@ -507,14 +625,14 @@ export async function collectRecovery(
     ["BOOTMODE", "system/bootmode.txt", device.paths.bootmode],
     ["DISPLAY", "system/display.txt", "/proc/display"],
   ] as const) {
-    if (nonEmpty(sys[key])) putText(archivePath, devicePath, (sys[key] ?? "").trim() + "\n");
+    if (nonEmpty(sys[key])) await putText(archivePath, devicePath, (sys[key] ?? "").trim() + "\n");
   }
-  if (nonEmpty(sys.DMESG)) putText("system/dmesg.txt", "dmesg", sys.DMESG ?? "");
+  if (nonEmpty(sys.DMESG)) await putText("system/dmesg.txt", "dmesg", sys.DMESG ?? "");
   else skipped.push({ path: "dmesg", reason: "empty or permission denied" });
-  if (nonEmpty(sys.LOGCAT)) putText("system/logcat.txt", "logcat", sys.LOGCAT ?? "");
+  if (nonEmpty(sys.LOGCAT)) await putText("system/logcat.txt", "logcat", sys.LOGCAT ?? "");
   else skipped.push({ path: "logcat", reason: "empty or permission denied" });
 
-  // 2. Check tinkerglass & other mods (so we have findings early even if later files hit budget)
+  // 2. Check tinkerglass & other mods early
   report({ step: "mods", detail: "Checking tinkerglass and other mods" });
   const otherMods = await detectOtherMods(dev);
 
@@ -567,17 +685,17 @@ export async function collectRecovery(
   const vendorLs = await dev.sh(
     'R="${TG_ROOT:-}"; if [ -e "${R}/vendor" ]; then find "${R}/vendor" -maxdepth 4 -ls 2>&1 || ls -laR "${R}/vendor" 2>&1; else echo "(absent)"; fi',
   );
-  putText("listings/vendor.txt", "/vendor", vendorLs.out);
+  await putText("listings/vendor.txt", "/vendor", vendorLs.out);
 
   const dataTgLs = await dev.sh(formatListingScript([device.paths.data_root, device.paths.legacy_data_root], true));
-  putText("listings/data-tinkerglass.txt", `${device.paths.data_root},${device.paths.legacy_data_root}`, dataTgLs.out);
+  await putText("listings/data-tinkerglass.txt", `${device.paths.data_root},${device.paths.legacy_data_root}`, dataTgLs.out);
 
   const dataLs = await dev.sh(formatListingScript(DATA_LISTING_DIRS));
-  putText("listings/data.txt", DATA_LISTING_DIRS.join(","), dataLs.out);
+  await putText("listings/data.txt", DATA_LISTING_DIRS.join(","), dataLs.out);
 
   const flightProbe = await dev.sh(
     'R="${TG_ROOT:-}"\n' +
-      `cat "\${R}/blackbox/flight_latest" 2>/dev/null || true\n` +
+      'cat "${R}/blackbox/flight_latest" 2>/dev/null || true\n' +
       'echo "@@FLIGHT_DIRS"\n' +
       'for d in "${R}"/blackbox/flight[0-9]*; do [ -d "$d" ] && echo "${d}"; done 2>/dev/null || true',
   );
@@ -587,43 +705,39 @@ export async function collectRecovery(
     ? [...BLACKBOX_LISTING_DIRS, `/blackbox/${latestFlightName}`]
     : [...BLACKBOX_LISTING_DIRS];
   const bbLs = await dev.sh(formatListingScript(bbDirs));
-  putText("listings/blackbox.txt", bbDirs.join(","), bbLs.out);
+  await putText("listings/blackbox.txt", bbDirs.join(","), bbLs.out);
 
   const cacheLs = await dev.sh(formatListingScript(["/cache"], true));
-  putText("listings/cache.txt", "/cache", cacheLs.out);
+  await putText("listings/cache.txt", "/cache", cacheLs.out);
 
   // 4. System config & /cache/upgrade_test files
   for (const t of SYSTEM_PULL_TARGETS) {
-    await addFile(t.devicePath, t.archivePath, t.maxBytes);
+    await addFile(t.devicePath, t.archivePath);
   }
   const cacheFiles = await discoverFiles(
     dev,
     `if [ -d "\${R}/${relPath(device.paths.cache_dir)}" ]; then find "\${R}/${relPath(device.paths.cache_dir)}" -maxdepth 3 -type f 2>/dev/null; fi`,
     `${device.paths.cache_dir}/`,
-    20,
+    40,
   );
   for (const p of cacheFiles) {
-    await addFile(p, `system/cache-upgrade-test/${stripPrefix(p, `${device.paths.cache_dir}/`)}`, 128 * KIB);
+    await addFile(p, `system/cache-upgrade-test/${stripPrefix(p, `${device.paths.cache_dir}/`)}`);
   }
 
   // 5. All tinkerglass files (logs, state, config, run, metadata, legacy)
   report({ step: "tinkerglass", detail: "Collecting tinkerglass logs, state, and configs" });
-  const dec = new TextDecoder();
-  const textOf = (b: Uint8Array | null) => (b ? dec.decode(b) : null);
-
   for (const group of [
-    { dir: device.paths.log, prefix: `${device.paths.log}/`, arch: "tinkerglass/log", limit: 10, maxBytes: 2 * MIB },
-    { dir: device.paths.state, prefix: `${device.paths.state}/`, arch: "tinkerglass/state", limit: 30, maxBytes: 256 * KIB },
-    { dir: device.paths.config, prefix: `${device.paths.config}/`, arch: "tinkerglass/config", limit: 30, maxBytes: 256 * KIB },
+    { dir: device.paths.log, prefix: `${device.paths.log}/`, arch: "tinkerglass/log", captureText: false },
+    { dir: device.paths.state, prefix: `${device.paths.state}/`, arch: "tinkerglass/state", captureText: true },
+    { dir: device.paths.config, prefix: `${device.paths.config}/`, arch: "tinkerglass/config", captureText: false },
   ] as const) {
     const found = await discoverFiles(
       dev,
       `if [ -d "\${R}/${relPath(group.dir)}" ]; then find "\${R}/${relPath(group.dir)}" -type f 2>/dev/null; fi`,
       group.prefix,
-      group.limit,
     );
     for (const p of found) {
-      await addFile(p, `${group.arch}/${stripPrefix(p, group.prefix)}`, group.maxBytes);
+      await addFile(p, `${group.arch}/${stripPrefix(p, group.prefix)}`, { captureText: group.captureText });
     }
   }
 
@@ -631,53 +745,47 @@ export async function collectRecovery(
     dev,
     `if [ -d "\${R}/${relPath(device.paths.run)}" ]; then find "\${R}/${relPath(device.paths.run)}" -type f 2>/dev/null; fi`,
     `${device.paths.run}/`,
-    30,
   );
   for (const p of runFiles) {
-    const skipLarge = RUN_BINARY_EXT_RE.test(p) ? 1 * MIB : undefined;
-    await addFile(p, `tinkerglass/run/${stripPrefix(p, `${device.paths.run}/`)}`, 1 * MIB, skipLarge);
+    await addFile(p, `tinkerglass/run/${stripPrefix(p, `${device.paths.run}/`)}`, {
+      skipIfLargerThan: RUN_BINARY_EXT_RE.test(p) ? 1 * MIB : undefined,
+    });
   }
 
   const legacyFiles = await discoverFiles(
     dev,
     `for d in log state config; do if [ -d "\${R}/${relPath(device.paths.legacy_data_root)}/$d" ]; then find "\${R}/${relPath(device.paths.legacy_data_root)}/$d" -type f 2>/dev/null; fi; done`,
     `${device.paths.legacy_data_root}/`,
-    20,
   );
   for (const p of legacyFiles) {
-    await addFile(p, `tinkerglass/legacy/${stripPrefix(p, `${device.paths.legacy_data_root}/`)}`, 512 * KIB);
+    await addFile(p, `tinkerglass/legacy/${stripPrefix(p, `${device.paths.legacy_data_root}/`)}`);
   }
 
-  const indexData =
-    (await addFile(`${device.paths.current}/${device.files.index}`, "tinkerglass/index", 128 * KIB)) ??
-    (await addFile(`${device.paths.data_root}/current/flat.index`, "tinkerglass/index", 128 * KIB));
+  await addFile(`${device.paths.current}/${device.files.index}`, "tinkerglass/index", { captureText: true });
+  await addFile(`${device.paths.data_root}/current/flat.index`, "tinkerglass/index", { captureText: true });
 
-  for (const [devBase, archBase] of [
-    [device.paths.current, "tinkerglass/current"],
-    [`${device.paths.data_root}/current`, "tinkerglass/current"],
-  ] as const) {
+  for (const devBase of [device.paths.current, `${device.paths.data_root}/current`]) {
     for (const meta of ["menu", "settings"]) {
-      await addFile(`${devBase}/${meta}`, `${archBase}/${meta}`, 128 * KIB);
+      await addFile(`${devBase}/${meta}`, `tinkerglass/current/${meta}`);
     }
     const manifests = await discoverFiles(
       dev,
       `if [ -d "\${R}/${relPath(devBase)}/manifests" ]; then find "\${R}/${relPath(devBase)}/manifests" -maxdepth 1 -type f -name '*.json' 2>/dev/null; fi`,
       `${devBase}/manifests/`,
-      30,
     );
     for (const p of manifests) {
-      await addFile(p, `${archBase}/manifests/${stripPrefix(p, `${devBase}/manifests/`)}`, 128 * KIB);
+      await addFile(p, `tinkerglass/current/manifests/${stripPrefix(p, `${devBase}/manifests/`)}`);
     }
   }
 
-  await addFile(device.paths.boot_rc, "tinkerglass/boot.rc", 64 * KIB);
-  if (!files["tinkerglass/boot.rc"]) {
-    await addFile("/vendor/tg_boot.rc", "tinkerglass/boot.rc", 64 * KIB);
+  await addFile(device.paths.boot_rc, "tinkerglass/boot.rc");
+  if (!addedPaths.has("tinkerglass/boot.rc")) {
+    await addFile("/vendor/tg_boot.rc", "tinkerglass/boot.rc");
   }
 
   const stateText = (name: string) => {
-    const b = files[`tinkerglass/state/${name}`];
-    return b ? dec.decode(b).trim() : null;
+    const t = capturedText.get(`tinkerglass/state/${name}`);
+    return t !== undefined ? t.trim() : null;
   };
   const runningProcesses = psText
     .split(/\r?\n/)
@@ -690,9 +798,9 @@ export async function collectRecovery(
     vendorPaths,
     dataPaths,
     currentTarget,
-    version: extractVersion(textOf(indexData), currentTarget),
-    armed: files["tinkerglass/state/armed"] !== undefined,
-    disabled: files["tinkerglass/state/disabled"] !== undefined,
+    version: extractVersion(capturedText.get("tinkerglass/index") ?? null, currentTarget),
+    armed: addedPaths.has("tinkerglass/state/armed"),
+    disabled: addedPaths.has("tinkerglass/state/disabled"),
     attempts: stateText("attempts"),
     lastBoot: stateText("last_boot"),
     lastCrash: stateText("last_crash"),
@@ -706,10 +814,9 @@ export async function collectRecovery(
     dev,
     'if [ -d "${R}/vendor/etc/init" ]; then find "${R}/vendor/etc/init" -maxdepth 2 -type f 2>/dev/null; fi',
     "/vendor/etc/init/",
-    20,
   );
   for (const p of initFiles) {
-    await addFile(p, `other-mods/vendor-etc-init/${stripPrefix(p, "/vendor/etc/init/")}`, 128 * KIB);
+    await addFile(p, `other-mods/vendor-etc-init/${stripPrefix(p, "/vendor/etc/init/")}`);
   }
 
   for (const [dir, archDir] of [
@@ -720,192 +827,106 @@ export async function collectRecovery(
       dev,
       `if [ -d "\${R}/${relPath(dir)}" ]; then find "\${R}/${relPath(dir)}" -maxdepth 1 -type f -name '*.json' 2>/dev/null; fi`,
       `${dir}/`,
-      20,
     );
     for (const p of jsonFiles) {
-      await addFile(p, `${archDir}/${stripPrefix(p, `${dir}/`)}`, 128 * KIB);
+      await addFile(p, `${archDir}/${stripPrefix(p, `${dir}/`)}`);
     }
   }
 
   for (const name of [".natartos_bootcount", ".natartos_status", ".natartos_disabled"]) {
-    await addFile(`/data/${name}`, `other-mods/data/${name}`, 64 * KIB);
+    await addFile(`/data/${name}`, `other-mods/data/${name}`);
   }
 
   const helmiFiles = await discoverFiles(
     dev,
     'for d in state log; do if [ -d "${R}/data/helmi/$d" ]; then find "${R}/data/helmi/$d" -type f 2>/dev/null; fi; done',
     "/data/helmi/",
-    10,
   );
   for (const p of helmiFiles) {
-    await addFile(p, `other-mods/helmi/${stripPrefix(p, "/data/helmi/")}`, 256 * KIB);
+    await addFile(p, `other-mods/helmi/${stripPrefix(p, "/data/helmi/")}`);
   }
 
   const androidTombstones = await discoverFiles(
     dev,
     'if [ -d "${R}/data/tombstones" ]; then find "${R}/data/tombstones" -maxdepth 2 -type f 2>/dev/null; fi',
     "/data/tombstones/",
-    10,
   );
   for (const p of androidTombstones) {
-    await addFile(p, `android/tombstones/${stripPrefix(p, "/data/tombstones/")}`, 512 * KIB);
+    await addFile(p, `android/tombstones/${stripPrefix(p, "/data/tombstones/")}`);
   }
 
   const androidAnr = await discoverFiles(
     dev,
     'if [ -d "${R}/data/anr" ]; then find "${R}/data/anr" -maxdepth 2 -type f 2>/dev/null; fi',
     "/data/anr/",
-    5,
   );
   for (const p of androidAnr) {
-    await addFile(p, `android/anr/${stripPrefix(p, "/data/anr/")}`, 512 * KIB);
+    await addFile(p, `android/anr/${stripPrefix(p, "/data/anr/")}`);
   }
 
-  // 7. Broad /blackbox collection (never flight_record/, S2Whole-*, or GFLY-*)
-  report({ step: "blackbox", detail: "Collecting /blackbox logs and crash history", done: 0, total: BLACKBOX_FIXED_TARGETS.length });
-  for (const dir of ["/blackbox/info", "/blackbox/tags", "/blackbox/wlm_persistent"]) {
-    const found = await discoverFiles(
+  // 7. /blackbox collection (streaming, no per-file truncation)
+  if (fullBlackbox) {
+    report({ step: "blackbox", detail: "Listing entire /blackbox partition" });
+    const allBb = await discoverFiles(
       dev,
-      `if [ -d "\${R}/${relPath(dir)}" ]; then find "\${R}/${relPath(dir)}" -maxdepth 2 -type f 2>/dev/null; fi`,
-      `${dir}/`,
-      20,
+      'if [ -d "${R}/blackbox" ]; then find "${R}/blackbox" -type f 2>/dev/null; fi',
+      "/blackbox/",
+      Infinity,
+      "path",
     );
-    for (const p of found) {
-      await addFile(p, `blackbox/${stripPrefix(p, "/blackbox/")}`, 256 * KIB);
+    for (let i = 0; i < allBb.length; i++) {
+      const p = allBb[i];
+      report({ step: "blackbox", detail: p, done: i, total: allBb.length });
+      await addFile(p, `blackbox/${stripPrefix(p, "/blackbox/")}`);
+    }
+  } else {
+    const dirList = BLACKBOX_DEFAULT_DIRS.map((d) => `"\${R}/${relPath(d)}"`).join(" ");
+    const defaultBb = await discoverFiles(
+      dev,
+      `for d in ${dirList}; do if [ -d "$d" ]; then find "$d" -type f 2>/dev/null; fi; done`,
+      "/blackbox/",
+      Infinity,
+      "path",
+    );
+    const flightDiag: string[] = [];
+    if (latestFlightName) {
+      const fDir = `\${R}/blackbox/${latestFlightName}`;
+      flightDiag.push(
+        ...(await discoverFiles(
+          dev,
+          `for sub in dji_dsp interconnect diag gls_gfsk; do if [ -d "${fDir}/$sub" ]; then find "${fDir}/$sub" -type f 2>/dev/null; fi; done\n` +
+            `for f in "${fDir}"/sdrs/SDRUART-*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true`,
+          `/blackbox/${latestFlightName}/`,
+          Infinity,
+          "path",
+        )),
+      );
+    }
+
+    const total = BLACKBOX_DEFAULT_FILES.length + defaultBb.length + flightDiag.length;
+    let done = 0;
+    for (const p of BLACKBOX_DEFAULT_FILES) {
+      report({ step: "blackbox", detail: p, done: done++, total });
+      await addFile(p, `blackbox/${stripPrefix(p, "/blackbox/")}`);
+    }
+    for (const p of defaultBb) {
+      report({ step: "blackbox", detail: p, done: done++, total });
+      await addFile(p, `blackbox/${stripPrefix(p, "/blackbox/")}`);
+    }
+    for (const p of flightDiag) {
+      report({ step: "blackbox", detail: p, done: done++, total });
+      await addFile(p, `blackbox/flight-latest/${stripPrefix(p, `/blackbox/${latestFlightName}/`)}`);
     }
   }
 
-  for (let i = 0; i < BLACKBOX_FIXED_TARGETS.length; i++) {
-    const t = BLACKBOX_FIXED_TARGETS[i];
-    report({ step: "blackbox", detail: t.devicePath, done: i, total: BLACKBOX_FIXED_TARGETS.length });
-    await addFile(t.devicePath, t.archivePath, t.maxBytes);
-  }
-
-  const globGroups: readonly { script: string; prefix: string; archPrefix: string; limit: number; maxBytes: number }[] = [
-    {
-      script: 'for f in "${R}"/blackbox/system/lk_log_*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true',
-      prefix: "/blackbox/system/",
-      archPrefix: "blackbox/system/",
-      limit: 10,
-      maxBytes: 64 * KIB,
-    },
-    {
-      script: 'for f in "${R}"/blackbox/system/kmsg.log*; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true',
-      prefix: "/blackbox/system/",
-      archPrefix: "blackbox/system/",
-      limit: 8,
-      maxBytes: 2 * MIB,
-    },
-    {
-      script: 'for f in "${R}"/blackbox/system/upgrade_report*; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true',
-      prefix: "/blackbox/system/",
-      archPrefix: "blackbox/system/",
-      limit: 10,
-      maxBytes: 128 * KIB,
-    },
-    {
-      script: 'for f in "${R}"/blackbox/system/teec.log*; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true',
-      prefix: "/blackbox/system/",
-      archPrefix: "blackbox/system/",
-      limit: 10,
-      maxBytes: 64 * KIB,
-    },
-    {
-      script: 'for f in "${R}"/blackbox/system/ew_wdg_anr_*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true',
-      prefix: "/blackbox/system/",
-      archPrefix: "blackbox/system/",
-      limit: 10,
-      maxBytes: 1 * MIB,
-    },
-    {
-      script: 'if [ -d "${R}/blackbox/system/pstore" ]; then find "${R}/blackbox/system/pstore" -maxdepth 2 -type f 2>/dev/null; fi',
-      prefix: "/blackbox/system/pstore/",
-      archPrefix: "blackbox/system/pstore/",
-      limit: 20,
-      maxBytes: 512 * KIB,
-    },
-    {
-      script: 'if [ -d "${R}/blackbox/system/tombstones" ]; then find "${R}/blackbox/system/tombstones" -maxdepth 2 -type f 2>/dev/null; fi',
-      prefix: "/blackbox/system/tombstones/",
-      archPrefix: "blackbox/system/tombstones/",
-      limit: 15,
-      maxBytes: 512 * KIB,
-    },
-    {
-      script: 'if [ -d "${R}/blackbox/system/crash_log" ]; then find "${R}/blackbox/system/crash_log" -maxdepth 2 -type f 2>/dev/null; fi',
-      prefix: "/blackbox/system/crash_log/",
-      archPrefix: "blackbox/system/crash_log/",
-      limit: 15,
-      maxBytes: 512 * KIB,
-    },
-    {
-      script: 'if [ -d "${R}/blackbox/system/dontpanic" ]; then find "${R}/blackbox/system/dontpanic" -maxdepth 2 -type f 2>/dev/null; fi',
-      prefix: "/blackbox/system/dontpanic/",
-      archPrefix: "blackbox/system/dontpanic/",
-      limit: 15,
-      maxBytes: 512 * KIB,
-    },
-    {
-      script: 'if [ -d "${R}/blackbox/system/info" ]; then find "${R}/blackbox/system/info" -maxdepth 2 -type f 2>/dev/null; fi',
-      prefix: "/blackbox/system/info/",
-      archPrefix: "blackbox/system/info/",
-      limit: 15,
-      maxBytes: 256 * KIB,
-    },
-    {
-      script: 'if [ -d "${R}/blackbox/system/event_track" ]; then find "${R}/blackbox/system/event_track" -maxdepth 2 -type f 2>/dev/null; fi',
-      prefix: "/blackbox/system/event_track/",
-      archPrefix: "blackbox/system/event_track/",
-      limit: 15,
-      maxBytes: 256 * KIB,
-    },
-    {
-      script: 'for f in "${R}"/blackbox/system/hms/hms_*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true',
-      prefix: "/blackbox/system/hms/",
-      archPrefix: "blackbox/system/hms/",
-      limit: 2,
-      maxBytes: 512 * KIB,
-    },
-    {
-      script: 'for f in "${R}"/blackbox/camera/log/cam.log*; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true',
-      prefix: "/blackbox/camera/log/",
-      archPrefix: "blackbox/camera/",
-      limit: 1,
-      maxBytes: 1 * MIB,
-    },
-  ];
-
-  for (const g of globGroups) {
-    const found = await discoverFiles(dev, g.script, g.prefix, g.limit);
-    for (const p of found) {
-      await addFile(p, `${g.archPrefix}${stripPrefix(p, g.prefix)}`, g.maxBytes);
-    }
-  }
-
-  // Latest flight folder only: diagnostic logs only (never S2Whole-*, GFLY-*, or flight_record/).
-  if (latestFlightName) {
-    const flightPrefix = `/blackbox/${latestFlightName}/`;
-    const flightGroups: readonly { pattern: string; limit: number; maxBytes: number }[] = [
-      { pattern: `for f in "\${R}"/blackbox/${latestFlightName}/dji_dsp/dsp-*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true`, limit: 2, maxBytes: 512 * KIB },
-      { pattern: `for f in "\${R}"/blackbox/${latestFlightName}/interconnect/INTER-*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true`, limit: 2, maxBytes: 256 * KIB },
-      { pattern: `for f in "\${R}"/blackbox/${latestFlightName}/sdrs/SDRUART-*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true`, limit: 2, maxBytes: 512 * KIB },
-      { pattern: `for f in "\${R}"/blackbox/${latestFlightName}/diag/diag-*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true`, limit: 2, maxBytes: 512 * KIB },
-    ];
-    for (const fg of flightGroups) {
-      const found = await discoverFiles(dev, fg.pattern, flightPrefix, fg.limit);
-      for (const p of found) {
-        await addFile(p, `blackbox/flight-latest/${stripPrefix(p, flightPrefix)}`, fg.maxBytes);
-      }
-    }
-  }
-
-  // 8. Build summary.json and pack ZIP
-  report({ step: "zip", detail: "Building recovery archive" });
+  // 8. Finalize summary.json and close streaming ZIP
+  report({ step: "zip", detail: "Finalizing recovery archive" });
   const summary: RecoverySummary = {
     recovery: 1,
     created: now.toISOString(),
     client: opts.client,
     platform: opts.platform,
+    fullBlackbox,
     device: deviceInfo,
     tinkerglass,
     otherMods,
@@ -913,8 +934,12 @@ export async function collectRecovery(
     skipped,
     host: opts.host,
   };
-  files["summary.json"] = strToU8(JSON.stringify(summary, null, 2) + "\n");
+  await putText("summary.json", "summary.json", JSON.stringify(summary, null, 2) + "\n");
 
-  const zip = zipSync(files, { level: 6 });
-  return { summary, zip, filename: formatArchiveName(now) };
+  zip.end();
+  await flush();
+  await opts.sink?.close?.();
+
+  const zipBytes = opts.sink ? null : concatChunks(zipChunks, compressedBytes);
+  return { summary, zip: zipBytes, archiveBytes: compressedBytes, filename };
 }

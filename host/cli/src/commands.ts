@@ -1,7 +1,7 @@
 // Device commands of `tg`. Each prints a short human answer, or with --json
 // one JSON object; exit code 0 means success.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { readBundle, requireBundleFor, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
@@ -26,7 +26,7 @@ import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { defaultSelection, fitsRamInstall } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { detectOtherMods } from "../../core/src/other-mods.ts";
-import { collectRecovery } from "../../core/src/recovery.ts";
+import { collectRecovery, formatRecoveryFilename, type RecoverySink } from "../../core/src/recovery.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
@@ -946,17 +946,42 @@ readingOptions(program.command("doctor").description("read-only check of this ma
 program.command("recovery").description("read-only recovery scan over plain ADB: collects broad system info, directory listings, tinkerglass logs/state/configs, crash dumps, and /blackbox logs, and checks for other mods or leftover shims")
   .addOption(serialOption())
   .option("--out <file>", "output archive path (default: tinkerglass-recovery-<timestamp>.zip)")
-  .action(act<{ serial?: string; out?: string }>(async (r) => {
+  .option("--full-blackbox", "include the entire /blackbox partition (all flight* and flight_record directories; several GB)")
+  .action(act<{ serial?: string; out?: string; fullBlackbox?: boolean }>(async (r) => {
     const dev = await connectDevice(r.opts.serial);
-    const res = await collectRecovery(dev, {
-      client: `tg ${packageVersion()}`,
-      platform: process.platform,
-      onProgress: (p) => { if (p.detail) progress(r)(p.detail); },
-    });
-    const outPath = r.opts.out ?? res.filename;
-    writeFileSync(outPath, res.zip);
+    const outPath = r.opts.out ?? formatRecoveryFilename();
+    const ws = createWriteStream(outPath);
+    const sink: RecoverySink = {
+      write: (chunk) => new Promise<void>((resolve, reject) => {
+        if (ws.write(chunk)) resolve();
+        else {
+          const onDrain = () => { ws.off("error", onErr); resolve(); };
+          const onErr = (e: Error) => { ws.off("drain", onDrain); reject(e); };
+          ws.once("drain", onDrain);
+          ws.once("error", onErr);
+        }
+      }),
+      close: () => new Promise<void>((resolve, reject) => {
+        ws.once("error", reject);
+        ws.end(() => resolve());
+      }),
+    };
+    let res;
+    try {
+      res = await collectRecovery(dev, {
+        client: `tg ${packageVersion()}`,
+        platform: process.platform,
+        fullBlackbox: !!r.opts.fullBlackbox,
+        sink,
+        onProgress: (p) => { if (p.detail && p.step !== "blackbox") progress(r)(p.detail); },
+      });
+    } catch (e) {
+      ws.destroy();
+      rmSync(outPath, { force: true });
+      throw e;
+    }
     const { device: d, tinkerglass: tg, otherMods: om, collected, skipped } = res.summary;
-    const kb = Math.round(res.zip.length / 1024);
+    const kb = Math.round(res.archiveBytes / 1024);
     const lines = [
       `device:      ${d.platform ?? "unknown"} fw ${d.firmware ?? "unknown"} (${d.selinux})`,
       `tinkerglass: ${tg.installed ? `${tg.layout}${tg.version ? ` ${tg.version}` : ""}` : "not installed"}; boot trigger: ${tg.bootTrigger}`,
@@ -966,7 +991,7 @@ program.command("recovery").description("read-only recovery scan over plain ADB:
     for (const f of om.warnings) lines.push(`  warning  [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
     lines.push(`archive:     ${outPath} (${collected.length} files, ${kb} KB${skipped.length ? `, ${skipped.length} skipped` : ""})`);
     lines.push("note:        archive may contain serial numbers, configs (including Wi-Fi passwords) and logs — share only privately with developers");
-    r.out(lines.join("\n"), { ok: true, file: outPath, bytes: res.zip.length, summary: res.summary });
+    r.out(lines.join("\n"), { ok: true, file: outPath, bytes: res.archiveBytes, summary: res.summary });
     return 0;
   }));
 

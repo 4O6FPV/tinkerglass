@@ -1,7 +1,7 @@
 // Device over the system `adb` binary (platform-tools). Works next to a
 // running adb server and `adb shell` in another terminal.
 import { execFile, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -140,6 +140,21 @@ export class AdbDevice implements Device {
       const r = await adb([...this.sel, "pull", path, f]);
       if (r.code !== 0) throw new Error(`adb pull ${path}: ${r.err.trim() || r.out.toString().trim()}`);
       return new Uint8Array(readFileSync(f));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  async pullStream(path: string, onChunk: (chunk: Uint8Array) => void | Promise<void>): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), "tg-pull-"));
+    try {
+      const f = join(dir, "f");
+      const r = await adb([...this.sel, "pull", path, f], { timeoutMs: 600_000 });
+      if (r.code !== 0) throw new Error(`adb pull ${path}: ${r.err.trim() || r.out.toString().trim()}`);
+      for await (const chunk of createReadStream(f, { highWaterMark: 256 * 1024 })) {
+        const buf = chunk as Buffer;
+        if (buf.length) await onChunk(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1,8 +1,15 @@
 // Reactive state for read-only Recovery mode (/app/recovery).
 // Reuses an active app connection if present, otherwise opens plain ADB directly
-// without pushing tinkerglass_link or touching SELinux.
+// without pushing tinkerglass_link or touching SELinux. Uses showSaveFilePicker
+// when available for full /blackbox dumps so multi-GB archives stream straight to disk.
 import { sleep, type Device } from "#core/device.ts";
-import { collectRecovery, type RecoveryProgress, type RecoveryResult } from "#core/recovery.ts";
+import {
+  collectRecovery,
+  formatRecoveryFilename,
+  type RecoveryProgress,
+  type RecoveryResult,
+  type RecoverySink,
+} from "#core/recovery.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { app } from "./app.svelte.ts";
@@ -10,6 +17,26 @@ import { VERSION } from "./site.ts";
 import { WebAdbDevice, grantedAdbDevice } from "./webadb.ts";
 
 export type RecoveryStage = "idle" | "usb" | "waiting" | "scanning" | "done";
+
+interface SaveWritable {
+  write(data: BufferSource): Promise<void>;
+  close(): Promise<void>;
+  abort(): Promise<void>;
+}
+interface SaveHandle {
+  readonly name: string;
+  createWritable(): Promise<SaveWritable>;
+}
+type SavePickerFn = (opts: {
+  suggestedName?: string;
+  types?: { description?: string; accept: Record<string, string[]> }[];
+}) => Promise<SaveHandle>;
+
+function getSavePicker(): SavePickerFn | null {
+  if (typeof window === "undefined") return null;
+  const fn = (window as unknown as { showSaveFilePicker?: SavePickerFn }).showSaveFilePicker;
+  return typeof fn === "function" ? fn.bind(window) : null;
+}
 
 const sanitizeLines = (lines: string[]) =>
   lines.map((l) => l.replace(/^connected \(USB .*\)$/, "connected (goggles)"));
@@ -23,7 +50,11 @@ class RecoveryState {
   error = $state<string | null>(null);
   claimError = $state<string | null>(null);
   result = $state<RecoveryResult | null>(null);
+  fullBlackbox = $state(false);
+  savedFileName = $state<string | null>(null);
+  readonly supportsFilePicker = getSavePicker() !== null;
   private platformHint: string | undefined;
+  private pendingHandle: SaveHandle | null = null;
 
   log = (line: string) => {
     this.lines = [...this.lines, line];
@@ -38,12 +69,26 @@ class RecoveryState {
     this.error = null;
     this.claimError = null;
     this.result = null;
+    this.savedFileName = null;
+    this.pendingHandle = null;
   }
 
   private async runWithDevice(dev: Device, owned: WebAdbDevice | null) {
+    let writable: SaveWritable | null = null;
+    const handle = this.pendingHandle;
     try {
       this.stage = "scanning";
+      let sink: RecoverySink | undefined;
+      if (handle) {
+        writable = await handle.createWritable();
+        const w = writable;
+        sink = {
+          write: (chunk) => w.write(chunk as BufferSource),
+          close: () => w.close(),
+        };
+      }
       this.log(`running read-only recovery scan (${dev.label.replace(/^USB .*$/, "goggles")})…`);
+      let lastDetail = "";
       const res = await collectRecovery(dev, {
         client: `web ${VERSION}`,
         platform:
@@ -51,18 +96,29 @@ class RecoveryState {
             ? reportEnvironment(navigator.userAgent, navigator.maxTouchPoints)
             : undefined,
         host: sanitizeLines(this.lines),
+        fullBlackbox: this.fullBlackbox,
+        sink,
         onProgress: (p) => {
           this.progress = p;
-          if (p.detail) this.log(p.detail);
+          if (p.detail && p.step !== "blackbox" && p.detail !== lastDetail) {
+            lastDetail = p.detail;
+            this.log(p.detail);
+          }
         },
       });
       this.result = res;
+      this.savedFileName = handle ? handle.name : null;
+      this.pendingHandle = null;
+      writable = null;
       this.stage = "done";
       this.log(
         `done: ${res.summary.collected.length} file(s), ` +
           `${res.summary.otherMods.blocking.length} blocking finding(s), ` +
           `${res.summary.otherMods.warnings.length} warning(s)`,
       );
+    } catch (e) {
+      if (writable) await writable.abort().catch(() => {});
+      throw e;
     } finally {
       this.progress = null;
       if (owned) await owned.close().catch(() => {});
@@ -76,8 +132,29 @@ class RecoveryState {
     this.claimError = null;
     this.needClick = false;
     this.result = null;
+    this.savedFileName = null;
+    this.pendingHandle = null;
     this.lines = [];
     try {
+      // Open the save picker immediately inside the user click gesture when streaming full /blackbox.
+      if (this.fullBlackbox) {
+        const picker = getSavePicker();
+        if (picker) {
+          try {
+            this.pendingHandle = await picker({
+              suggestedName: formatRecoveryFilename(),
+              types: [{ description: "ZIP archive", accept: { "application/zip": [".zip"] } }],
+            });
+          } catch (e) {
+            if (e instanceof Error && e.name === "AbortError") {
+              this.stage = "idle";
+              return;
+            }
+            throw e;
+          }
+        }
+      }
+
       // Reuse an existing connection without disrupting it.
       if (app.dev) {
         await this.runWithDevice(app.dev, null);
@@ -129,6 +206,7 @@ class RecoveryState {
       await this.runWithDevice(dev, dev);
     } catch (e) {
       this.stage = "idle";
+      this.pendingHandle = null;
       if (e instanceof UsbClaimError) {
         this.claimError = e.reason ?? "";
       } else {
@@ -151,6 +229,7 @@ class RecoveryState {
       await this.runWithDevice(dev, dev);
     } catch (e) {
       this.stage = "idle";
+      this.pendingHandle = null;
       if (e instanceof UsbClaimError) {
         this.claimError = e.reason ?? "";
       } else {
@@ -163,7 +242,7 @@ class RecoveryState {
   };
 
   download() {
-    if (!this.result) return;
+    if (!this.result?.zip) return;
     const blob = new Blob([this.result.zip as BlobPart], { type: "application/zip" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
