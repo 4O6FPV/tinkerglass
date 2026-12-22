@@ -1,6 +1,6 @@
 // The desktop app from the npm package (out/npm, host/release/pack-npm.mjs: the compiled CLI and the site with its device
 // bundles) and src/. `pnpm tg dev desktop` runs it after making that package.
-// Usage: node host/desktop/build.mjs [--npm=out/npm] [--dir]   (--dir: the app only, no installers)
+// Usage: node host/desktop/build.mjs [--npm=out/npm] [--dir | --app]   (--dir: unpacked, no installers; --app: only out/desktop/app)
 // Output: out/desktop/app (what goes in), out/desktop/dist (the installers, and the update files of a release)
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -20,7 +20,7 @@ for (const f of ["dist", "site", "LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"]) cp
 await build({
   entryPoints: { main: join(here, "src/main.ts"), preload: join(here, "src/preload.ts") },
   outdir: join(app, "dist"), outExtension: { ".js": ".cjs" },
-  bundle: true, platform: "node", format: "cjs", target: "node24", external: ["electron"], legalComments: "none", logLevel: "warning",
+  bundle: true, platform: "node", format: "cjs", target: "node24", external: ["electron", "koffi"], legalComments: "none", logLevel: "warning",
 });
 cpSync(join(here, "assets/trayTemplate@2x.png"), join(app, "dist/trayTemplate@2x.png"));
 const pkg = JSON.parse(readFileSync(join(npm, "package.json"), "utf8"));
@@ -44,8 +44,13 @@ if (process.platform === "win32") {
   cpSync(realpathSync(dirname(createRequire(join(koffi, "package.json")).resolve(`${native}/package.json`))), join(modules, native), { recursive: true });
 }
 
+if (process.argv.includes("--app")) process.exit(0);
+
+// no version in the installers' names: tinkerglass.org links to releases/latest/download/<name>. Written out here, as
+// electron-builder names the processor differently in every format (x64, amd64, x86_64)
+const name = `tinkerglass-${{ win32: "windows", darwin: "macos" }[process.platform] ?? process.platform}-${process.arch}`;
 const cli = join(here, "node_modules/electron-builder/cli.js");
-execFileSync(process.execPath, [cli, "--config", "electron-builder.yml", "--publish", "never", ...(process.argv.includes("--dir") ? ["--dir"] : []),
+execFileSync(process.execPath, [cli, "--config", "electron-builder.yml", "--publish", "never", `-c.artifactName=${name}.\${ext}`, ...(process.argv.includes("--dir") ? ["--dir"] : []),
   ...(process.platform === "win32" ? ["-c.compression=maximum"] : [])], { cwd: here, stdio: "inherit" });
 
 // LZMA, which electron-builder does not offer: about a third smaller than its zlib

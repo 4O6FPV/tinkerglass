@@ -14,9 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: linux, runner: ubuntu-latest, app: linux-unpacked, exe: tinkerglass, resources: resources }
-          - { system: windows, runner: windows-latest, app: win-unpacked, exe: tinkerglass.exe, resources: resources }
-          - { system: macos, runner: macos-latest, app: mac-arm64/tinkerglass.app/Contents, exe: MacOS/tinkerglass, resources: Resources }
+          - { system: linux-x64, runner: ubuntu-latest, app: linux-unpacked, exe: tinkerglass, resources: resources }
+          - { system: linux-arm64, runner: ubuntu-24.04-arm, app: linux-arm64-unpacked, exe: tinkerglass, resources: resources }
+          - { system: windows-x64, runner: windows-latest, app: win-unpacked, exe: tinkerglass.exe, resources: resources }
+          - { system: macos-arm64, runner: macos-latest, app: mac-arm64/tinkerglass.app/Contents, exe: MacOS/tinkerglass, resources: Resources }
+          - { system: macos-x64, runner: macos-15-intel, app: mac/tinkerglass.app/Contents, exe: MacOS/tinkerglass, resources: Resources }
     defaults:
       run:
         shell: bash
@@ -58,28 +60,28 @@ jobs:
       - name: The app in the dmg is validly signed
         if: runner.os == 'macOS'
         run: |
-          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/desktop/dist/tinkerglass-macos-arm64.dmg
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/desktop/dist/tinkerglass-${{ matrix.system }}.dmg
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/dmg/tinkerglass.app"
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
-          name: desktop-linux-appimage
+          name: desktop-${{ matrix.system }}-appimage
           path: |
             out/desktop/dist/*.AppImage
-            out/desktop/dist/latest-linux.yml
+            out/desktop/dist/latest-linux*.yml
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
-          name: desktop-linux-deb
+          name: desktop-${{ matrix.system }}-deb
           path: out/desktop/dist/*.deb
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
         with:
-          name: desktop-windows
+          name: desktop-${{ matrix.system }}
           path: |
             out/desktop/dist/tinkerglass-*.exe
             out/desktop/dist/*.blockmap
@@ -89,7 +91,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
-          name: desktop-macos
+          name: desktop-${{ matrix.system }}
           path: out/desktop/dist/*.dmg
           if-no-files-found: error
           retention-days: 14

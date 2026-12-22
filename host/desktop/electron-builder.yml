@@ -16,8 +16,6 @@ extraResources:
     to: app/node_modules
 # where the installed app looks for updates (src/updates.ts); the files are uploaded by release.yml
 publish: { provider: github, owner: tinkerglass-org, repo: tinkerglass }
-# no version in the names: tinkerglass.org links to releases/latest/download/<name>
-artifactName: tinkerglass-${os}-${arch}.${ext}
 linux:
   target: [AppImage, deb]
   executableName: tinkerglass
@@ -25,16 +23,11 @@ linux:
   icon: ../../out/desktop/app/site/icons/icon-512.png
   maintainer: tinkerglass contributors <https://github.com/tinkerglass-org/tinkerglass>
   category: Utility
-appImage:
-  artifactName: tinkerglass-linux-x64.AppImage
 deb:
-  artifactName: tinkerglass-linux-x64.deb
   fpm: ["--deb-compression-level=9"]
 win:
   target: [nsis]
   icon: ../../out/desktop/app/site/icons/icon-512.png
-nsis:
-  artifactName: tinkerglass-windows-x64.exe
 mac:
   target: [dmg]
   icon: assets/icon-mac.png
@@ -43,5 +36,4 @@ mac:
   # Developer ID and notarization the first start still needs System Settings → Privacy & Security → Open Anyway.
   identity: "-"
 dmg:
-  artifactName: tinkerglass-macos-arm64.dmg
   writeUpdateInfo: false
