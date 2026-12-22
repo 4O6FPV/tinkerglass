@@ -8,12 +8,16 @@
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
   const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   const connected = $derived(!!app.dev || (!!app.g && !app.g.link.lost));
+
+  const demo = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo=");
+  if (demo)
+    void import("#web/demo.ts").then((m) => m.recoveryDemo(new URLSearchParams(location.search).get("demo") ?? "blocked"));
 </script>
 
 <svelte:head><title>tinkerglass — recovery mode</title></svelte:head>
 
 <section class="wrap stack page">
-  {#if !webusb && !connected}
+  {#if !webusb && !connected && !demo}
     <div class="stack unsupported">
       <span class="ico bad"><Icon name="unlink" size={24} /></span>
       {#if ios}
