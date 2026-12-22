@@ -366,6 +366,18 @@ function resolveFlightDirName(rawLatest: string | null, flightListing: string): 
   return names.at(-1) ?? null;
 }
 
+/** The flight folder before `latest`: goggles restarted after a crash log into a new one. */
+function previousFlightDirName(latest: string | null, flightListing: string): string | null {
+  const num = (name: string) => Number(/^flight(\d+)$/i.exec(name)?.[1] ?? NaN);
+  if (!latest) return null;
+  return flightListing
+    .split(/\r?\n/)
+    .map((l) => l.trim().split("/").at(-1) ?? "")
+    .filter((n) => num(n) < num(latest))
+    .sort((a, b) => num(a) - num(b))
+    .at(-1) ?? null;
+}
+
 export async function collectDiagnostics(
   dev: Device,
   opts: {
@@ -753,16 +765,38 @@ export async function collectDiagnostics(
   );
   const [flightLatestRaw = "", flightDirsRaw = ""] = flightProbe.out.split("@@FLIGHT_DIRS");
   const latestFlightName = resolveFlightDirName(flightLatestRaw, flightDirsRaw);
-  const bbDirs = latestFlightName
-    ? [...BLACKBOX_LISTING_DIRS, `/blackbox/${latestFlightName}`]
-    : [...BLACKBOX_LISTING_DIRS];
+  const flights = [
+    { name: latestFlightName, arch: "flight-latest" },
+    { name: previousFlightDirName(latestFlightName, flightDirsRaw), arch: "flight-previous" },
+  ].filter((f): f is { name: string; arch: string } => f.name !== null);
+  const bbDirs = [...BLACKBOX_LISTING_DIRS, ...flights.map((f) => `/blackbox/${f.name}`)];
   const bbLs = await dev.sh(formatListingScript(bbDirs));
   await putText("listings/blackbox.txt", bbDirs.join(","), bbLs.out);
 
   const cacheLs = await dev.sh(formatListingScript(["/cache"], true));
   await putText("listings/cache.txt", "/cache", cacheLs.out);
 
-  // 4. System config & /cache/upgrade_test files
+  // The installed files' checksums, what DJI's app has loaded, and the USB gadget
+  const probes = splitSections((await dev.sh([
+    'R="${TG_ROOT:-}"',
+    mark("SHA256"),
+    `find "\${R}/${relPath(device.paths.vendor_root)}" "\${R}"/vendor/tg_* "\${R}/${relPath(device.paths.data_root)}/current/" -type f -exec sha256sum {} + 2>/dev/null || true`,
+    mark("MAPS"),
+    'for p in $(pidof dji_glasses); do echo "=== pid $p ==="; cat "${R}/proc/$p/maps" 2>&1; done',
+    mark("USB"),
+    'for f in "${R}"/config/usb_gadget/*/UDC "${R}"/config/usb_gadget/*/idVendor "${R}"/config/usb_gadget/*/idProduct ' +
+      '"${R}"/sys/class/udc/*/state "${R}"/sys/class/udc/*/current_speed; do [ -e "$f" ] && echo "${f#$R}: $(cat "$f" 2>&1)"; done',
+    'find "${R}"/config/usb_gadget -maxdepth 5 -type l -exec ls -l {} + 2>/dev/null || true',
+  ].join("\n"))).out);
+  for (const [key, archivePath, devicePath] of [
+    ["SHA256", "tinkerglass/sha256.txt", "installed tinkerglass files"],
+    ["MAPS", "system/dji_glasses-maps.txt", "/proc/<dji_glasses>/maps"],
+    ["USB", "system/usb.txt", "/config/usb_gadget"],
+  ] as const) {
+    if (nonEmpty(probes[key])) await putText(archivePath, devicePath, (probes[key] ?? "").trim() + "\n");
+  }
+
+  // 4. System config, /cache/upgrade_test and past updates' logs
   for (const t of SYSTEM_PULL_TARGETS) {
     await addFile(t.devicePath, t.archivePath);
   }
@@ -775,6 +809,15 @@ export async function collectDiagnostics(
   for (const p of cacheFiles) {
     await addFile(p, `system/cache-upgrade-test/${stripPrefix(p, `${device.paths.cache_dir}/`)}`);
   }
+
+  for (const name of ["upgrade_info", "upgrade_info_temp"]) await addFile(`/cache/${name}`, `system/cache-${name}`);
+  const updateLogs = await discoverFiles(
+    dev,
+    'if [ -d "${R}/cache/recovery" ]; then find "${R}/cache/recovery" -maxdepth 1 -type f 2>/dev/null; fi',
+    "/cache/recovery/",
+    40,
+  );
+  for (const p of updateLogs) await addFile(p, `system/cache-recovery/${stripPrefix(p, "/cache/recovery/")}`);
 
   // 5. All tinkerglass files (logs, state, config, run, metadata, legacy)
   report({ step: "tinkerglass", detail: "Collecting tinkerglass logs, state, and configs" });
@@ -941,19 +984,19 @@ export async function collectDiagnostics(
       Infinity,
       "path",
     );
-    const flightDiag: string[] = [];
-    if (latestFlightName) {
-      const fDir = `\${R}/blackbox/${latestFlightName}`;
-      flightDiag.push(
-        ...(await discoverFiles(
-          dev,
-          `for sub in dji_dsp interconnect diag gls_gfsk; do if [ -d "${fDir}/$sub" ]; then find "${fDir}/$sub" -type f 2>/dev/null; fi; done\n` +
-            `for f in "${fDir}"/sdrs/SDRUART-*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true`,
-          `/blackbox/${latestFlightName}/`,
-          Infinity,
-          "path",
-        )),
+    const flightDiag: { path: string; archivePath: string }[] = [];
+    for (const f of flights) {
+      const fDir = `\${R}/blackbox/${f.name}`;
+      const anchor = `/blackbox/${f.name}/`;
+      const found = await discoverFiles(
+        dev,
+        `for sub in dji_dsp interconnect diag gls_gfsk; do if [ -d "${fDir}/$sub" ]; then find "${fDir}/$sub" -type f 2>/dev/null; fi; done\n` +
+          `for f in "${fDir}"/sdrs/SDRUART-*.log; do [ -f "$f" ] && echo "$f"; done 2>/dev/null || true`,
+        anchor,
+        Infinity,
+        "path",
       );
+      flightDiag.push(...found.map((path) => ({ path, archivePath: `blackbox/${f.arch}/${stripPrefix(path, anchor)}` })));
     }
 
     const total = BLACKBOX_DEFAULT_FILES.length + defaultBb.length + flightDiag.length;
@@ -967,9 +1010,9 @@ export async function collectDiagnostics(
       await addFile(p, `blackbox/${stripPrefix(p, "/blackbox/")}`);
     };
     for (const p of defaultBb) if (!BULK_DUMP_RE.test(p)) await addDefault(p);
-    for (const p of flightDiag) {
-      report({ step: "blackbox", detail: p, done: done++, total });
-      await addFile(p, `blackbox/flight-latest/${stripPrefix(p, `/blackbox/${latestFlightName}/`)}`);
+    for (const f of flightDiag) {
+      report({ step: "blackbox", detail: f.path, done: done++, total });
+      await addFile(f.path, f.archivePath);
     }
     for (const p of defaultBb) if (BULK_DUMP_RE.test(p)) await addDefault(p);
   }

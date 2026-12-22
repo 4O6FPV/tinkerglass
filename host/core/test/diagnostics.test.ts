@@ -40,7 +40,7 @@ class DiagnosticsFake extends FakeGoggles {
           .replace("getprop 2>/dev/null || true", `printf '%s\\n' ${escaped}`),
       );
     }
-    const r = spawnSync("sh", ["-c", this.map(cmd)], {
+    const r = spawnSync("sh", ["-c", this.map(cmd.replace("$(pidof dji_glasses)", "4242"))], {
       env: this.shellEnv(),
       encoding: "utf8",
       timeout: 30000,
@@ -112,6 +112,18 @@ function populateRoot(root: string): { bigLogBytes: number } {
   writeFileSync(join(root, "blackbox/flight0167/sdrs/S2Whole-0167-01.log"), "s2whole radio dump\n");
   writeFileSync(join(root, "blackbox/flight_record/DJIFlightRecord_test.txt"), "flight record\n");
 
+  mkdirSync(join(root, "blackbox/flight0099/diag"), { recursive: true });
+  writeFileSync(join(root, "blackbox/flight0099/diag/old.log"), "two flights back\n");
+  mkdirSync(join(root, "blackbox/flight0166/diag"), { recursive: true });
+  writeFileSync(join(root, "blackbox/flight0166/diag/diag.log"), "before the restart\n");
+  mkdirSync(join(root, "proc/4242"), { recursive: true });
+  writeFileSync(join(root, "proc/4242/maps"), "7f00-7f01 r-xp 0 0 0 /vendor/tinkerglass/current/lib/loader.so\n");
+  mkdirSync(join(root, "config/usb_gadget/g1"), { recursive: true });
+  writeFileSync(join(root, "config/usb_gadget/g1/UDC"), "f9100000.usb\n");
+  mkdirSync(join(root, "cache/recovery"), { recursive: true });
+  writeFileSync(join(root, "cache/recovery/last_log"), "update ok\n");
+  writeFileSync(join(root, "cache/upgrade_info"), "info\n");
+
   // > 4 MiB system.log to confirm streaming mode preserves it completely without truncation
   const bigContent = ("X".repeat(1023) + "\n").repeat(4300) + "TAIL_MARKER\n";
   writeFileSync(join(root, "blackbox/system/system.log"), bigContent);
@@ -179,7 +191,16 @@ test("collectDiagnostics default mode streams full /blackbox/system without trun
     // Default mode still skips heavy flight dumps and flight_record
     assert.ok(!Object.keys(entries).some((k) => k.includes("S2Whole")));
     assert.ok(!Object.keys(entries).some((k) => k.includes("DJIFlightRecord")));
-    assert.ok(!Object.keys(entries).some((k) => k.includes("SDRUART-0166")));
+    assert.ok(!Object.keys(entries).some((k) => k.endsWith("old.log")), "only the latest and the previous flight");
+
+    // The flight before a restart, the installed files' checksums, DJI's app and the USB state
+    assert.equal(strFromU8(entries["blackbox/flight-previous/diag/diag.log"]), "before the restart\n");
+    assert.ok(entries["blackbox/flight-previous/sdrs/SDRUART-0166-01.log"]);
+    assert.match(strFromU8(entries["tinkerglass/sha256.txt"]), /^[0-9a-f]{64} .*v0\.5\.0-abcd1234\/index$/m);
+    assert.match(strFromU8(entries["system/dji_glasses-maps.txt"]), /loader\.so/);
+    assert.match(strFromU8(entries["system/usb.txt"]), /\/config\/usb_gadget\/g1\/UDC: f9100000\.usb/);
+    assert.equal(strFromU8(entries["system/cache-recovery/last_log"]), "update ok\n");
+    assert.ok(entries["system/cache-upgrade_info"]);
 
     const summary = JSON.parse(strFromU8(entries["summary.json"])) as DiagnosticsSummary;
     assert.equal(summary.diagnostics, 1);
