@@ -38,10 +38,11 @@ if (!prebuild) throw new Error(`usb has no binary for ${target}`);
 for (const f of ["package.json", "LICENSE", "dist", join("prebuilds", prebuild)]) if (existsSync(join(usb, f))) cpSync(join(usb, f), join(modules, "usb", f), { recursive: true });
 cpSync(realpathSync(dirname(createRequire(join(usb, "package.json")).resolve("node-gyp-build/package.json"))), join(modules, "node-gyp-build"), { recursive: true });
 if (process.platform === "win32") {
-  const koffi = realpathSync(dirname(from.resolve("koffi/package.json"))), native = `@koromix/koffi-${target}`;
+  // neither package exports its package.json; pnpm puts a package's dependencies beside it
+  const koffi = realpathSync(dirname(from.resolve("koffi"))), native = `@koromix/koffi-${target}`;
   // its JavaScript without the C sources beside it
   cpSync(koffi, join(modules, "koffi"), { recursive: true, filter: (f) => !/[\\/](vendor|doc)$/.test(f) && (statSync(f).isDirectory() || /\.(c?js|json|txt)$/.test(f)) });
-  cpSync(realpathSync(dirname(createRequire(join(koffi, "package.json")).resolve(`${native}/package.json`))), join(modules, native), { recursive: true });
+  cpSync(realpathSync(join(koffi, "..", native)), join(modules, native), { recursive: true });
 }
 
 if (process.argv.includes("--app")) process.exit(0);
