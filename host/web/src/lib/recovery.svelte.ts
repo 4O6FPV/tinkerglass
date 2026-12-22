@@ -211,7 +211,7 @@ class RecoveryState {
       await this.runWithDevice(dev, dev);
     } catch (e) {
       this.stage = "idle";
-      this.pendingHandle = null;
+      if (!this.needClick) this.pendingHandle = null;
       if (e instanceof UsbClaimError) {
         this.claimError = e.reason ?? "";
       } else {
@@ -234,7 +234,7 @@ class RecoveryState {
       await this.runWithDevice(dev, dev);
     } catch (e) {
       this.stage = "idle";
-      this.pendingHandle = null;
+      if (!this.needClick) this.pendingHandle = null;
       if (e instanceof UsbClaimError) {
         this.claimError = e.reason ?? "";
       } else {

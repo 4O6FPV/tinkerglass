@@ -189,3 +189,63 @@ test("detectOtherMods and assertNoOtherMods work against a real filesystem root"
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("detectOtherMods rejects failed or incomplete probes", async () => {
+  const base = {
+    label: "stub",
+    push: async () => {},
+    pull: async () => new Uint8Array(),
+  };
+  await assert.rejects(
+    () => detectOtherMods({ ...base, sh: async () => ({ out: "@@VENDOR_ROOT\n", code: 1 }) }),
+    /could not inspect goggles/,
+  );
+  await assert.rejects(
+    () => detectOtherMods({ ...base, sh: async () => ({ out: "@@VENDOR_ROOT\nbuild.prop\n", code: 0 }) }),
+    /could not inspect goggles/,
+  );
+});
+
+test("detectOtherMods inspects oversized gps.default.so prefix via pullStream and flags unreadable pull", async () => {
+  const okProbe = {
+    out: [
+      "@@VENDOR_ROOT",
+      "@@VENDOR_LIB64",
+      "gps.default.so",
+      "@@VENDOR_LIB",
+      "@@VENDOR_ETC_INIT",
+      "@@VENDOR_DEFAULT_PROP",
+      "@@PROP_BOOT_JSON",
+      "@@PROP_INIT_RC",
+      "@@KNOWN_PATHS",
+      "@@GPS_STATUS",
+      "FILE",
+      "@@CACHE_CMD",
+      "@@PROCS",
+      "@@END",
+    ].join("\n"),
+    code: 0,
+  };
+  const big = new Uint8Array(300 * 1024);
+  big.set(new TextEncoder().encode("ELF\0LD_PRELOAD=/data/x.so\0"), 0);
+  const streamed = await detectOtherMods({
+    label: "stream",
+    sh: async () => okProbe,
+    push: async () => {},
+    pull: async () => { throw new Error("exceeds limit"); },
+    pullStream: async (_path, onChunk) => {
+      await onChunk(big.subarray(0, 128 * 1024));
+      await onChunk(big.subarray(128 * 1024));
+    },
+  });
+  assert.ok(streamed.blocking.some((f) => f.path === "/vendor/lib64/gps.default.so" && f.detail.includes("LD_PRELOAD")));
+
+  const unreadable = await detectOtherMods({
+    label: "no-stream",
+    sh: async () => okProbe,
+    push: async () => {},
+    pull: async () => { throw new Error("file exceeds size limit"); },
+  });
+  assert.deepEqual(unreadable.blocking, []);
+  assert.deepEqual(unreadable.unreadable, ["/vendor/lib64/gps.default.so"]);
+});

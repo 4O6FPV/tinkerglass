@@ -233,25 +233,62 @@ test("collectRecovery fullBlackbox streams entire /blackbox into sink without bu
   }
 });
 
-test("collectRecovery enforces maxCompressedBytes when collecting in memory", async () => {
+test("collectRecovery enforces maxCompressedBytes strictly and probes boot flags independently", async () => {
   const base = tmpDir("recovery-budget-");
   try {
     const root = mkdtempSync(join(base, "g-"));
     mkdirSync(join(root, "blackbox/system"), { recursive: true });
-    writeFileSync(join(root, "blackbox/system/lk_log_0.log"), "A".repeat(2048));
-    writeFileSync(join(root, "blackbox/system/kmsg.log"), "B".repeat(2048));
+    mkdirSync(join(root, "data/tinkerglass/state"), { recursive: true });
+    writeFileSync(join(root, "data/tinkerglass/state/armed"), "");
+    writeFileSync(join(root, "blackbox/system/huge.gz"), new Uint8Array(64 * 1024).fill(0xab));
 
     const fake = new RecoveryFake(root);
-    const res = await collectRecovery(fake, { client: "test 0.5.0", maxCompressedBytes: 128 });
-
-    assert.ok(
-      res.summary.skipped.some((s) => s.reason === "archive size budget reached"),
-      "expected budget skip entries in summary.skipped",
+    // Hard cap exceeded by archive output itself throws cleanly
+    await assert.rejects(
+      () => collectRecovery(fake, { client: "test 0.5.0", maxCompressedBytes: 128 }),
+      /exceeded 128 byte compressed limit/,
     );
+
+    // Budget large enough for metadata/summary, too small for huge.gz -> skips cleanly and keeps armed=true
+    const res = await collectRecovery(fake, { client: "test 0.5.0", maxCompressedBytes: 32 * 1024 });
     assert.ok(res.zip !== null);
-    const entries = unzipSync(res.zip);
-    assert.equal(entries["blackbox/system/lk_log_0.log"], undefined);
-    assert.equal(entries["blackbox/system/kmsg.log"], undefined);
+    assert.ok(res.archiveBytes <= 32 * 1024);
+    assert.equal(res.summary.tinkerglass.armed, true);
+    assert.ok(
+      res.summary.skipped.some((s) => s.path === "/blackbox/system/huge.gz" && s.reason === "archive size budget reached"),
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("collectRecovery batches stat commands below the control-link limit", async () => {
+  const base = tmpDir("recovery-batch-");
+  try {
+    const root = mkdtempSync(join(base, "g-"));
+    mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
+    for (let i = 0; i < 110; i++) {
+      writeFileSync(join(root, `data/tinkerglass/log/log-${String(i).padStart(3, "0")}.txt`), `line ${i}\n`);
+    }
+
+    const statCmds: string[] = [];
+    class BatchSpyFake extends RecoveryFake {
+      override async sh(cmd: string) {
+        if (cmd.startsWith("stat -c '%Y %n'")) statCmds.push(cmd);
+        return super.sh(cmd);
+      }
+    }
+
+    const fake = new BatchSpyFake(root);
+    const res = await collectRecovery(fake, { client: "test 0.5.0" });
+    assert.ok(statCmds.length >= 2, `expected multiple stat batches, got ${statCmds.length}`);
+    for (const cmd of statCmds) {
+      assert.ok(new TextEncoder().encode(cmd).length < 8191, "stat batch exceeded control-link limit");
+    }
+    assert.equal(
+      res.summary.collected.filter((c) => c.archivePath.startsWith("tinkerglass/log/log-")).length,
+      110,
+    );
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

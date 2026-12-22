@@ -925,12 +925,15 @@ readingOptions(program.command("doctor").description("read-only check of this ma
         }
         if (t) add("stock UI service", t.stock_ui === "running" || t.session.running, `init.svc.dji_glasses=${t.stock_ui || "?"}${t.session.running ? " (session running)" : ""}`);
         await detectOtherMods(g.device()).then((m) => {
+          const unread = m.unreadable.length ? `; unreadable: ${m.unreadable.join(", ")}` : "";
           if (m.blocking.length > 0) {
             const detail = m.blocking.map((f) => `${f.mod}:${f.path}`).join(", ");
-            add("other mods", false, `blocking: ${detail}`);
+            add("other mods", false, `blocking: ${detail}${unread}`);
           } else if (m.warnings.length > 0) {
             const detail = m.warnings.map((f) => `${f.mod}:${f.path}`).join(", ");
-            add("other mods", true, `none blocking; warnings: ${detail}`);
+            add("other mods", true, `none blocking; warnings: ${detail}${unread}`);
+          } else if (m.unreadable.length > 0) {
+            add("other mods", true, `none found (unreadable: ${m.unreadable.join(", ")})`);
           } else {
             add("other mods", true, "none found");
           }
@@ -951,19 +954,28 @@ program.command("recovery").description("read-only recovery scan over plain ADB:
     const dev = await connectDevice(r.opts.serial);
     const outPath = r.opts.out ?? formatRecoveryFilename();
     const ws = createWriteStream(outPath);
+    let streamErr: Error | null = null;
+    ws.on("error", (e) => { streamErr ??= e; });
     const sink: RecoverySink = {
       write: (chunk) => new Promise<void>((resolve, reject) => {
-        if (ws.write(chunk)) resolve();
-        else {
-          const onDrain = () => { ws.off("error", onErr); resolve(); };
-          const onErr = (e: Error) => { ws.off("drain", onDrain); reject(e); };
-          ws.once("drain", onDrain);
-          ws.once("error", onErr);
+        if (streamErr) { reject(streamErr); return; }
+        if (ws.write(chunk)) {
+          if (streamErr) reject(streamErr);
+          else resolve();
+          return;
         }
+        const onDrain = () => { ws.off("error", onErr); if (streamErr) reject(streamErr); else resolve(); };
+        const onErr = (e: Error) => { ws.off("drain", onDrain); reject(streamErr ?? e); };
+        ws.once("drain", onDrain);
+        ws.once("error", onErr);
       }),
       close: () => new Promise<void>((resolve, reject) => {
-        ws.once("error", reject);
-        ws.end(() => resolve());
+        if (streamErr) { reject(streamErr); return; }
+        const onFinish = () => { ws.off("error", onErr); if (streamErr) reject(streamErr); else resolve(); };
+        const onErr = (e: Error) => { ws.off("finish", onFinish); reject(streamErr ?? e); };
+        ws.once("finish", onFinish);
+        ws.once("error", onErr);
+        ws.end();
       }),
     };
     let res;
@@ -976,7 +988,11 @@ program.command("recovery").description("read-only recovery scan over plain ADB:
         onProgress: (p) => { if (p.detail && p.step !== "blackbox") progress(r)(p.detail); },
       });
     } catch (e) {
-      ws.destroy();
+      await new Promise<void>((resolve) => {
+        if (ws.closed) { resolve(); return; }
+        ws.once("close", () => resolve());
+        ws.destroy();
+      });
       rmSync(outPath, { force: true });
       throw e;
     }

@@ -33,6 +33,7 @@ export interface OtherModsProbeInput {
   knownPaths: string[];
   gpsStatus: string[];
   gpsBytes?: Uint8Array | null;
+  gpsUnreadable?: boolean;
   cacheCmd: string;
   cacheCmdUnreadable?: boolean;
   procs: string[];
@@ -113,20 +114,23 @@ export const OTHER_MODS_PROBE_SH = [
   'echo "@@VENDOR_ETC_INIT"',
   'ls -1A "${R}/vendor/etc/init" 2>/dev/null || true',
   'echo "@@VENDOR_DEFAULT_PROP"',
-  'cat "${R}/vendor/default.prop" 2>/dev/null || true',
+  'cat "${R}/vendor/default.prop" 2>/dev/null || true; echo',
   'echo "@@PROP_BOOT_JSON"',
-  'getprop ro.boot.json 2>/dev/null || true',
+  'getprop ro.boot.json 2>/dev/null || true; echo',
   'echo "@@PROP_INIT_RC"',
-  'getprop ro.boot.init_rc 2>/dev/null || true',
+  'getprop ro.boot.init_rc 2>/dev/null || true; echo',
   'echo "@@KNOWN_PATHS"',
   KNOWN_PATHS_SH,
   'echo "@@GPS_STATUS"',
   `[ -L "\${R}/${GPS_SHIM_PATH.slice(1)}" ] && echo SYMLINK; [ -f "\${R}/${GPS_SHIM_PATH.slice(1)}" ] && echo FILE`,
   'echo "@@CACHE_CMD"',
-  `if [ -r "\${R}/${CACHE_CMD_PATH.slice(1)}" ]; then cat "\${R}/${CACHE_CMD_PATH.slice(1)}" 2>/dev/null; elif [ -e "\${R}/${CACHE_CMD_PATH.slice(1)}" ]; then echo __UNREADABLE__; fi`,
+  `if [ -r "\${R}/${CACHE_CMD_PATH.slice(1)}" ]; then cat "\${R}/${CACHE_CMD_PATH.slice(1)}" 2>/dev/null; echo; elif [ -e "\${R}/${CACHE_CMD_PATH.slice(1)}" ]; then echo __UNREADABLE__; fi`,
   'echo "@@PROCS"',
   'ps -A 2>/dev/null || ps 2>/dev/null || true',
+  'echo "@@END"',
 ].join("\n");
+
+const REQUIRED_SECTIONS = ["VENDOR_ROOT", "KNOWN_PATHS", "GPS_STATUS", "CACHE_CMD", "PROCS", "END"] as const;
 
 function cleanLines(text: string): string[] {
   return text
@@ -271,6 +275,8 @@ export function analyzeOtherModsProbe(input: OtherModsProbeInput): OtherModsRepo
   // 6. gps.default.so shim check (symlink or suspicious ASCII markers).
   if (input.gpsStatus.includes("SYMLINK")) {
     add({ mod: "other mod", severity: "blocking", kind: "shim", path: GPS_SHIM_PATH, detail: "gps.default.so is a symlink instead of the stock library" });
+  } else if (input.gpsUnreadable) {
+    unreadable.push(GPS_SHIM_PATH);
   } else if (input.gpsBytes && input.gpsBytes.length > 0) {
     const marker = scanAsciiMarkers(input.gpsBytes);
     if (marker) {
@@ -319,13 +325,45 @@ export function analyzeOtherModsProbe(input: OtherModsProbeInput): OtherModsRepo
   };
 }
 
+async function readGpsPrefix(dev: Device): Promise<{ bytes: Uint8Array | null; unreadable: boolean }> {
+  if (dev.pullStream) {
+    try {
+      const parts: Uint8Array[] = [];
+      let total = 0;
+      await dev.pullStream(GPS_SHIM_PATH, (chunk) => {
+        if (total >= GPS_SHIM_MAX_BYTES || chunk.length === 0) return;
+        const take = Math.min(chunk.length, GPS_SHIM_MAX_BYTES - total);
+        parts.push(new Uint8Array(chunk.subarray(0, take)));
+        total += take;
+      });
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) { out.set(p, off); off += p.length; }
+      return { bytes: out, unreadable: false };
+    } catch {
+      return { bytes: null, unreadable: true };
+    }
+  }
+  try {
+    return { bytes: await dev.pull(GPS_SHIM_PATH, GPS_SHIM_MAX_BYTES), unreadable: false };
+  } catch {
+    return { bytes: null, unreadable: true };
+  }
+}
+
 export async function detectOtherMods(dev: Device): Promise<OtherModsReport> {
   const res = await dev.sh(OTHER_MODS_PROBE_SH);
   const s = splitSections(res.out);
+  if (res.code !== 0 || REQUIRED_SECTIONS.some((k) => !(k in s))) {
+    throw new Error(`could not inspect goggles for other mods (exit ${res.code})`);
+  }
   const gpsStatus = cleanLines(s.GPS_STATUS ?? "");
   let gpsBytes: Uint8Array | null = null;
+  let gpsUnreadable = false;
   if (gpsStatus.includes("FILE") && !gpsStatus.includes("SYMLINK")) {
-    gpsBytes = await dev.pull(GPS_SHIM_PATH, GPS_SHIM_MAX_BYTES).catch(() => null);
+    const gps = await readGpsPrefix(dev);
+    gpsBytes = gps.bytes;
+    gpsUnreadable = gps.unreadable;
   }
   const cacheRaw = s.CACHE_CMD ?? "";
   const cacheCmdUnreadable = cacheRaw.trim() === "__UNREADABLE__";
@@ -340,6 +378,7 @@ export async function detectOtherMods(dev: Device): Promise<OtherModsReport> {
     knownPaths: cleanLines(s.KNOWN_PATHS ?? ""),
     gpsStatus,
     gpsBytes,
+    gpsUnreadable,
     cacheCmd: cacheCmdUnreadable ? "" : cacheRaw,
     cacheCmdUnreadable,
     procs: (s.PROCS ?? "").split(/\r?\n/).filter((l) => l.trim().length > 0),

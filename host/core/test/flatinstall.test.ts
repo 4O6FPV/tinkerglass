@@ -99,6 +99,13 @@ function fakeDevice(opts: { starts?: (version: string) => boolean } = {}) {
       if ((m = /^sync && mv -f '([^']+)' '([^']+)' && sync$/.exec(cmd))) { change(() => { files.set(m![2], files.get(m![1])!); files.delete(m![1]); }); return ok(); }
       if ((m = /^chmod (\d+) '([^']+)'$/.exec(cmd))) { files.get(m[2])!.mode = m[1].padStart(4, "0"); return ok(); }
       if ((m = /^umask 022; echo "\$\(getprop .*\)" > '([^']+)'$/.exec(cmd))) { change(() => put(m![1], "build-1\n")); return ok(); }
+      if (cmd.includes("@@VENDOR_ROOT")) {
+        return ok([
+          "@@VENDOR_ROOT", "@@VENDOR_LIB64", "@@VENDOR_LIB", "@@VENDOR_ETC_INIT",
+          "@@VENDOR_DEFAULT_PROP", "@@PROP_BOOT_JSON", "@@PROP_INIT_RC",
+          "@@KNOWN_PATHS", "@@GPS_STATUS", "@@CACHE_CMD", "@@PROCS", "@@END",
+        ].join("\n"));
+      }
       return ok();
     },
     async push(path, data) { change(() => put(path, data)); },
@@ -377,6 +384,7 @@ test("an install is refused before opening dji_services when another mod or shim
           "@@GPS_STATUS",
           "@@CACHE_CMD",
           "@@PROCS",
+          "@@END",
         ].join("\n"),
         code: 0,
       };

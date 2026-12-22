@@ -99,8 +99,9 @@ export interface RecoveryProgress {
 const KIB = 1024;
 const MIB = 1024 * 1024;
 const DEFAULT_MAX_COMPRESSED_BYTES = 256 * MIB;
+const ZIP32_MAX_BYTES = 0xffffffff;
+const STAT_CMD_MAX_BYTES = 4096;
 const FALLBACK_CHUNK_BYTES = 256 * KIB;
-const CAT_FALLBACK_MAX_BYTES = 4 * MIB;
 const DMESG_MAX = 1 * MIB;
 const LOGCAT_MAX = 2 * MIB;
 
@@ -309,12 +310,31 @@ async function discoverFiles(
     return paths.sort().slice(0, limit);
   }
 
-  const statRes = await dev.sh(
-    candidates.map((p) => `stat -c '%Y %n' ${shq(p)} 2>/dev/null || printf '0 %s\\n' ${shq(p)}`).join("\n"),
-  );
+  const utf8 = new TextEncoder();
+  const batches: string[][] = [];
+  let cur: string[] = [];
+  let curBytes = 0;
+  for (const p of candidates) {
+    const line = `stat -c '%Y %n' ${shq(p)} 2>/dev/null || printf '0 %s\\n' ${shq(p)}`;
+    const lineBytes = utf8.encode(line).length + 1;
+    if (cur.length > 0 && curBytes + lineBytes > STAT_CMD_MAX_BYTES) {
+      batches.push(cur);
+      cur = [];
+      curBytes = 0;
+    }
+    cur.push(line);
+    curBytes += lineBytes;
+  }
+  if (cur.length > 0) batches.push(cur);
+
+  const statLines: string[] = [];
+  for (const batch of batches) {
+    const statRes = await dev.sh(batch.join("\n"));
+    statLines.push(...statRes.out.split(/\r?\n/));
+  }
   const seen = new Set<string>();
   const ranked: { mtime: number; path: string }[] = [];
-  for (const line of statRes.out.split(/\r?\n/)) {
+  for (const line of statLines) {
     const sp = line.indexOf(" ");
     if (sp <= 0) continue;
     const rawPath = line.slice(sp + 1).trim();
@@ -364,6 +384,7 @@ export async function collectRecovery(
   const filename = formatRecoveryFilename(now);
   const fullBlackbox = !!opts.fullBlackbox;
   const maxCompressedBytes = opts.sink ? Infinity : (opts.maxCompressedBytes ?? DEFAULT_MAX_COMPRESSED_BYTES);
+  const hardLimit = opts.sink ? ZIP32_MAX_BYTES : Math.min(ZIP32_MAX_BYTES, maxCompressedBytes);
   const report = (p: RecoveryProgress) =>
     opts.onProgress?.({ ...p, archiveBytes: compressedBytes, collectedBytes: totalCollectedBytes });
 
@@ -385,6 +406,14 @@ export async function collectRecovery(
       return;
     }
     if (chunk.length === 0) return;
+    if (compressedBytes + chunk.length > hardLimit) {
+      zipError ??= new Error(
+        opts.sink
+          ? "recovery archive exceeds the 4 GiB ZIP32 limit"
+          : `in-memory recovery archive exceeded ${maxCompressedBytes} byte compressed limit`,
+      );
+      return;
+    }
     compressedBytes += chunk.length;
     if (opts.sink) {
       const copy = new Uint8Array(chunk);
@@ -427,6 +456,15 @@ export async function collectRecovery(
       skipped.push({ path: devicePath, reason: probe.reason });
       return false;
     }
+    if (
+      !opts.sink &&
+      COMPRESSED_EXT_RE.test(archivePath) &&
+      probe.size !== null &&
+      compressedBytes + probe.size > maxCompressedBytes
+    ) {
+      skipped.push({ path: devicePath, reason: "archive size budget reached" });
+      return false;
+    }
 
     const entry = makeZipEntry(archivePath, probe.size);
     let added = false;
@@ -437,6 +475,9 @@ export async function collectRecovery(
 
     const pushChunk = async (chunk: Uint8Array) => {
       if (chunk.length === 0) return;
+      if (fileBytes + chunk.length > ZIP32_MAX_BYTES) {
+        throw new Error(`${devicePath} exceeds the 4 GiB ZIP32 entry limit`);
+      }
       if (!added) {
         zip.add(entry);
         added = true;
@@ -466,23 +507,15 @@ export async function collectRecovery(
         }
       }
       if (!streamed) {
-        let data: Uint8Array | null = null;
+        let data: Uint8Array;
         try {
           data = await dev.pull(devicePath);
         } catch (e) {
-          if (probe.size !== null && probe.size > CAT_FALLBACK_MAX_BYTES) {
-            skipped.push({
-              path: devicePath,
-              reason: e instanceof Error ? e.message : String(e),
-            });
-            return false;
-          }
-          const r = await dev.sh(`R="\${TG_ROOT:-}"; cat "\${R}/"${shq(relPath(devicePath))} 2>/dev/null`);
-          if (r.code !== 0) {
-            skipped.push({ path: devicePath, reason: r.out.trim() || `read failed (${r.code})` });
-            return false;
-          }
-          data = strToU8(r.out);
+          skipped.push({
+            path: devicePath,
+            reason: e instanceof Error ? e.message : String(e),
+          });
+          return false;
         }
         for (let off = 0; off < data.length; off += FALLBACK_CHUNK_BYTES) {
           await pushChunk(data.subarray(off, Math.min(data.length, off + FALLBACK_CHUNK_BYTES)));
@@ -568,7 +601,7 @@ export async function collectRecovery(
     `cat "\${R}/${relPath(device.paths.bootmode)}" 2>/dev/null || true`,
     'echo "@@DISPLAY"',
     'for f in /proc/display/status /proc/display/plane /proc/display/regcfg; do ' +
-      'if [ -r "${R}$f" ]; then printf "=== %s ===\\n" "${f}"; cat "${R}$f" 2>/dev/null; fi; done',
+      'if [ -r "${R}$f" ]; then printf "=== %s ===\\n" "${f}"; cat "${R}$f" 2>/dev/null; echo; fi; done',
     'echo "@@DMESG"',
     `dmesg 2>/dev/null | tail -c ${DMESG_MAX} || true`,
     'echo "@@LOGCAT"',
@@ -654,7 +687,16 @@ export async function collectRecovery(
     `readlink "\${R}/${relPath(device.paths.current)}" 2>/dev/null || true`,
     'echo "@@CACHE_STATUS"',
     `p="\${R}/${relPath(device.paths.cache_dir)}/${device.files.cache_block}"; ` +
-      'if [ ! -e "$p" ]; then echo NONE; elif [ ! -r "$p" ]; then echo UNREADABLE; else cat "$p" 2>/dev/null; fi',
+      'if [ ! -e "$p" ]; then echo NONE; elif [ ! -r "$p" ]; then echo UNREADABLE; else cat "$p" 2>/dev/null; echo; fi',
+    'echo "@@STATE_FLAGS"',
+    `[ -e "\${R}/${relPath(device.paths.state)}/armed" ] && echo ARMED || true`,
+    `[ -e "\${R}/${relPath(device.paths.state)}/disabled" ] && echo DISABLED || true`,
+    'echo "@@STATE_ATTEMPTS"',
+    `cat "\${R}/${relPath(device.paths.state)}/attempts" 2>/dev/null || true; echo`,
+    'echo "@@STATE_LAST_BOOT"',
+    `cat "\${R}/${relPath(device.paths.state)}/last_boot" 2>/dev/null || true; echo`,
+    'echo "@@STATE_LAST_CRASH"',
+    `cat "\${R}/${relPath(device.paths.state)}/last_crash" 2>/dev/null || true; echo`,
   ].join("\n"));
 
   const tgSec = splitSections(tgRes.out);
@@ -662,6 +704,7 @@ export async function collectRecovery(
   const dataPaths = (tgSec.DATA_TG ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const currentTarget = nonEmpty(tgSec.CURRENT_LINK);
   const cacheStatusRaw = (tgSec.CACHE_STATUS ?? "").trim();
+  const stateFlags = new Set((tgSec.STATE_FLAGS ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
 
   let bootTrigger: TinkerglassCheck["bootTrigger"] = "none";
   if (cacheStatusRaw === "UNREADABLE") bootTrigger = "unreadable";
@@ -802,11 +845,11 @@ export async function collectRecovery(
     dataPaths,
     currentTarget,
     version: extractVersion(capturedText.get("tinkerglass/index") ?? null, currentTarget),
-    armed: addedPaths.has("tinkerglass/state/armed"),
-    disabled: addedPaths.has("tinkerglass/state/disabled"),
-    attempts: stateText("attempts"),
-    lastBoot: stateText("last_boot"),
-    lastCrash: stateText("last_crash"),
+    armed: stateFlags.has("ARMED") || addedPaths.has("tinkerglass/state/armed"),
+    disabled: stateFlags.has("DISABLED") || addedPaths.has("tinkerglass/state/disabled"),
+    attempts: nonEmpty(tgSec.STATE_ATTEMPTS) ?? stateText("attempts"),
+    lastBoot: nonEmpty(tgSec.STATE_LAST_BOOT) ?? stateText("last_boot"),
+    lastCrash: nonEmpty(tgSec.STATE_LAST_CRASH) ?? stateText("last_crash"),
     bootTrigger,
     runningProcesses,
   };

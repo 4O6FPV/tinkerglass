@@ -53,7 +53,7 @@
 
     <div class="stack tight">
       <label class="check small">
-        <input type="checkbox" bind:checked={recovery.fullBlackbox} disabled={recovery.running} />
+        <input type="checkbox" bind:checked={recovery.fullBlackbox} disabled={recovery.running || recovery.needClick} />
         Include full <code>/blackbox</code> partition (all <code>flight*</code> and <code>flight_record</code> folders — several GB, takes several minutes)
       </label>
       {#if recovery.fullBlackbox}
