@@ -137,6 +137,12 @@ test("enableAdb dispatches N3 blackbox 19/31 frame when handshake reports zv300"
   assert.equal(hex(enablePkts[1]), hex(blackboxCommandFrame(ADB_COMMAND, seq, firmware.platforms.zv300.blackbox)));
 });
 
+test("enableAdb stops before any traffic when confirmEnable declines", async () => {
+  const { usb, dev, sent } = fakeUsbSession('<dji><device id="wm170" formal="01.00.1600"/></dji>');
+  await assert.rejects(enableAdb(usb, { log: () => {}, pick: async () => dev, confirmEnable: async () => false, confirmFirmware: async () => true }), /stopped before enabling ADB/);
+  assert.equal(sent.length, 0);
+});
+
 test("enableAdb keeps the G3 WMS 07/64 path unchanged for non-N3 handshakes", async () => {
   const { usb, dev, sent } = fakeUsbSession('<dji><device id="wm170" formal="01.00.1600"/></dji>');
   const r = await enableAdb(usb, {

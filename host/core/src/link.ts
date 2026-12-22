@@ -6,7 +6,7 @@
 // the browser). A client holds one connection and opens all its streams on it (`openStream`); the
 // second interface is for a second client.
 //
-// The messages, their types and the enums are ts-proto's code (./gen, `./tg dev proto`), exported
+// The messages, their types and the enums are ts-proto's code (./gen, `tg dev proto`), exported
 // from here; the host tests run them against core.link's nanopb code (device/core/link/test).
 import { device as contract } from "./contract.ts";
 import {
@@ -893,7 +893,7 @@ async function retried<T>(fn: () => Promise<T>): Promise<T> {
 /** The busy message when no link interface is free: who usually holds them. */
 export const LINKS_BUSY = "Both link interfaces of the goggles are in use; stop one of these programs, then try again:\n" +
   "- another tab or window with this app\n" +
-  "- eyepiece-pc, or a tinkerglass command in a terminal (tg screencast, tg shell)\n" +
+  "- eyepiece-pc, or a tinkerglass command in a terminal (tg screencast, tg dev shell)\n" +
   "- none of these: replug the goggles";
 
 /** The busy message when the first link interface, the only one the web app takes, is held. */

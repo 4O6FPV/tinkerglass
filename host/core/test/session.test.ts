@@ -72,9 +72,9 @@ test("boot start note: one text for tg and the app, numbers from the contract", 
   assert.match(n.untilOn.items[0], new RegExp(`run ${device.limits.health_check_s} s without`));
   assert.match(n.untilOn.items[0], /^two starts/);
   assert.match(n.untilOn.title, /here$/);
-  const text = bootStartText("with ./tg boot on");
+  const text = bootStartText("with tg boot on");
   for (const s of [...n.oneBoot.items, n.untilOn.items[1], n.untilOn.items[2]]) assert.ok(text.includes(s), s);
-  assert.match(text, /with \.\/tg boot on/);
+  assert.match(text, /with tg boot on/);
 });
 
 test("boot start state: off, on, paused (ladder, firmware update, wiped hook), unavailable", () => {

@@ -393,7 +393,7 @@ const RULES: CompatRule[] = [
     check(ctx) {
       return scanSources(ctx, BOOT_TRIGGER).map((hit) =>
         issue("n3.boot-trigger", "error", `${device.paths.cache_dir} is the stock boot trigger; a mod must not touch it`, {
-          file: hit.source.path, line: hit.line, hint: "boot start is managed by tinkerglass (./tg boot on|off)",
+          file: hit.source.path, line: hit.line, hint: "boot start is managed by tinkerglass (tg boot on|off)",
         }));
     },
   },
@@ -492,7 +492,7 @@ const RULES: CompatRule[] = [
       const have = artifactMap(ctx);
       return expectedArtifacts(ctx.manifest).filter((e) => !have.has(e.path))
         .map((e) => issue("artifact.missing", "error", `missing ${e.path} (declared in build.${e.kind === "preload" ? "preload" : `bins`})`, {
-          file: e.path, hint: "rebuild the mod release (./tg dev build)",
+          file: e.path, hint: "rebuild the mod release (tg dev build)",
         }));
     },
   },
@@ -515,7 +515,7 @@ const RULES: CompatRule[] = [
         }
         if (info.machine !== EM_AARCH64)
           out.push(issue("artifact.elf", "error", `not an AArch64 ELF (e_machine ${info.machine}); the goggles run arm64`, {
-            file: a.path, hint: "compile with the Android NDK aarch64 toolchain (./tg dev build)",
+            file: a.path, hint: "compile with the Android NDK aarch64 toolchain (tg dev build)",
           }));
         if (info.type !== ET_DYN)
           out.push(issue("artifact.elf", "error", `not a shared object or PIE executable (e_type ${info.type})`, {
@@ -630,7 +630,7 @@ const RULES: CompatRule[] = [
       const modSdk = `${ma}.${mi}.${pa}`;
       if (valid(modSdk) === modSdk && major(modSdk) === major(ctx.profile.sdk) && lte(modSdk, ctx.profile.sdk)) return [];
       return [issue("artifact.preload-sdk", "error", `built against mod SDK ${modSdk}, incompatible with the app SDK ${ctx.profile.sdk} (same major, no newer)`, {
-        file: a.path, hint: "rebuild with the current SDK (./tg dev build)",
+        file: a.path, hint: "rebuild with the current SDK (tg dev build)",
       })];
     },
   },

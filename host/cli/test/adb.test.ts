@@ -9,8 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { device } from "../../core/src/contract.ts";
 import { readyLine, socketPipe } from "../src/adb.ts";
-import "../src/commands.ts";
-import { commands } from "../src/registry.ts";
+import { main } from "../src/cli.ts";
 
 test("tg adb --serial opens only the matching DJI USB device, never a fallback", async () => {
   const fake = `export class WebUSB {
@@ -25,10 +24,15 @@ test("tg adb --serial opens only the matching DJI USB device, never a fallback",
       : next(specifier, context);
   } });
   try {
-    const adb = async (serial: string) => commands.adb.run({ cmd: "adb", pos: [], json: false,
-      flags: new Map([["serial", serial]]) }, () => {});
-    await assert.rejects(adb("chosen"), { message: "opened chosen" });
-    await assert.rejects(adb("missing"), /no DJI USB device matches/);
+    const adb = async (serial: string) => {
+      const said: string[] = [];
+      const code = await main(["adb", `--serial=${serial}`], (text) => { said.push(text); });
+      return { code, said: said.at(-1) ?? "" };
+    };
+    assert.deepEqual(await adb("chosen"), { code: 1, said: "error: opened chosen" });
+    const missing = await adb("missing");
+    assert.equal(missing.code, 1);
+    assert.match(missing.said, /no DJI USB device matches/);
   } finally {
     hook.deregister();
   }

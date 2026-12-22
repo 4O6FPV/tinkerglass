@@ -12,6 +12,7 @@ import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateMa
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
+import { INSTALLED, packageVersion, requireCheckout } from "./registry.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -201,6 +202,7 @@ export function selectBuildMods(
  * release or another build. TG_VERSION_SUFFIX: unset → `dev-<commit>` (plain without git),
  * `none` → no suffix (release and site workflows), else that suffix (CI: `pr-<n>-<commit>`). */
 export function buildVersion(root: string): string {
+  if (INSTALLED) return packageVersion();   // the package is its bundle's version
   const base = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
   const env = process.env.TG_VERSION_SUFFIX?.trim();
   if (env === "none") return base;
@@ -209,6 +211,23 @@ export function buildVersion(root: string): string {
   if (!suffix) return base;
   if (!/^[a-z0-9][a-z0-9.-]{0,39}$/.test(suffix)) throw new Error(`TG_VERSION_SUFFIX ${JSON.stringify(suffix)}: only a-z, 0-9, "." and "-", at most 40`);
   return `${base}-${suffix}`;
+}
+
+/** The loader finds a mod by dlsym: a library built with -fvisibility=hidden whose entry point or TG_MOD
+ *  symbols are not exported loads, logs "not a tinkerglass module" on the goggles and never runs. */
+export function checkPreloadExports(path: string, dynSyms: string): void {
+  const exported = new Map<string, string>();
+  for (const row of dynSyms.split("\n")) {
+    const [, , , type, bind, visibility, section, name] = row.trim().split(/\s+/);
+    // a version script shows a symbol as name@@VERSION, which a plain dlsym finds; name@VERSION it does not
+    if (name && /^\d+$/.test(section) && bind !== "LOCAL" && visibility !== "HIDDEN") exported.set(name.replace(/@@[^@]*$/, ""), type);
+  }
+  const init = `define it with __attribute__((visibility("default")))`, mod = `declare the mod with TG_MOD("<id>")`;
+  const wanted: [string, string, string][] = [["tg_mod_init", "FUNC", init], ["tg_mod_id", "OBJECT", mod],
+    ["tg_mod_sdk_major", "OBJECT", mod], ["tg_mod_sdk_minor", "OBJECT", mod], ["tg_mod_sdk_patch", "OBJECT", mod]];
+  for (const [name, type, fix] of wanted) {
+    if (exported.get(name) !== type) throw new Error(`${path} does not export ${name}: ${fix}`);
+  }
 }
 
 /** tgd's sources: the flat layout's build (TG_FLAT in the contract header) has no installer of its
@@ -248,6 +267,7 @@ type BuildOpts = {
  *  whole. The tree's generated headers are those of the Goggles 3; a build for other goggles leaves
  *  them alone (`contractHeaders`). */
 export async function build(root: string, opts: BuildOpts = {}): Promise<BuildResult> {
+  requireCheckout("building the mods (without --bundle=<zip>)");
   const before = process.env.TG_PLATFORM;
   const target = (id: string | undefined) => { if (id === undefined) delete process.env.TG_PLATFORM; else process.env.TG_PLATFORM = id; };
   if (opts.platform) target(opts.platform);
@@ -309,7 +329,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   // Generated contract headers and platform protobuf code must be current.
   const contract = contractHeaders(root, out, mods, log);
   const proto = protoStatus(root);
-  if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
+  if (!proto.current) throw new Error(`${proto.problem}: run tg dev proto`);
   for (const mod of mods) checkModProtos(mod.dir, mod.manifest.build?.protos);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
@@ -335,22 +355,25 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   const jobs: Promise<string>[] = [];
   const lines: (string | Promise<string>)[] = [];
   const say = (s: string) => lines.push(s);
-  const compile = (kind: "exe" | "lib", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
+  const compile = (kind: "exe" | "lib" | "preload", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
+    const shared = kind !== "exe";
     const dst = join(stage, relOut);
     mkdirSync(dirname(dst), { recursive: true });
-    const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(kind === "lib" ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
-    const extra = kind === "lib" ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
+    const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(shared ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
+    const extra = shared ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
     files.set(relOut, { local: dst, mode: kind === "exe" ? "0755" : "0644", label: kind === "exe" ? "exec" : "lib" });
     jobs.push((async () => {
       const objects = await allSettledOrThrow(srcs.map((s) => cache.object(s, flags)));
       await cache.run(async () => {
         await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, "-x", "none", ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
-        await exec(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
+        await exec(tc.strip, [shared ? "--strip-unneeded" : "--strip-all", dst]);
       });
       const dyn = execFileSync(tc.readelf, ["-d", dst]).toString();
       for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
         if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${relOut} needs ${m[1]}, which is not allowed`);
       if (/TEXTREL/.test(dyn)) throw new Error(`${relOut} has text relocations`);
+      if (kind === "preload")
+        checkPreloadExports(relOut, execFileSync(tc.readelf, ["--dyn-syms", "--wide", dst], { encoding: "utf8" }));
       return `  ${relOut} (${statSync(dst).size} bytes)`;
     })());
     jobs[jobs.length - 1].catch(() => {});   // reported after allSettled below
@@ -411,7 +434,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     const rootRel = modRoot(m.id);
     if (m.build?.preload) {
       const [sources, unit] = withLibs(m.build.preload, expand(dir, m.build.preload.src), dir);
-      compile("lib", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
+      compile("preload", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
     }
 
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
@@ -420,7 +443,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
       run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
-        "-std=gnu11", "-Wall", "-Wextra", "-Werror", ...(img.cflags ?? []), "-c", "-o", obj, join(dir, img.src)]);
+        "-std=gnu11", "-Wall", "-Wextra", "-Werror", ...contract.mod(dir), ...(img.cflags ?? []), "-c", "-o", obj, join(dir, img.src)]);
       run(tc.lld, ["-T", join(dir, img.ld), ...(img.ldflags ?? []), "-o", elf, obj]);       // undefined symbols are errors
       run(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
       const size = statSync(join(stage, rel)).size;

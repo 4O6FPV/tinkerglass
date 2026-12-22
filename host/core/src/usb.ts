@@ -20,6 +20,8 @@ export interface EnableOpts {
   log: (s: string) => void;
   /** Pick the device (default: requestDevice with DJI's vendor id). */
   pick?: () => Promise<USBDevice>;
+  /** Called before anything is sent to goggles that still need ADB enabled; return false to stop. */
+  confirmEnable?: () => Promise<boolean>;
   /** Called after the handshake; return false to stop before enabling. */
   confirmFirmware: (fw: FirmwareInfo) => Promise<boolean>;
   allowScan?: boolean;
@@ -180,6 +182,11 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     try { await d.close(); } catch { /* ignore */ }
     log("ADB is already enabled");
     return { alreadyEnabled: true, firmware: firmwareInfo(null), deviceName: d.productName };
+  }
+
+  if (opts.confirmEnable && !(await opts.confirmEnable())) {
+    try { await d.close(); } catch { /* ignore */ }
+    throw new Error("stopped before enabling ADB");
   }
 
   const probe = enablePlan(0, []);

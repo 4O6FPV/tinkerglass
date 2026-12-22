@@ -81,7 +81,7 @@ const modId = (dir: string) => (JSON.parse(readFileSync(join(dir, "mod.json"), "
 test("every tracked mod's committed contract header is current", () => {
   for (const f of globSync("mods/*/contract.json", { cwd: root })) {
     const dir = join(root, dirname(f));
-    for (const g of genMod(dir, modId(dir), true)) assert.equal(g.changed, false, `${basename(dir)}: run ./tg dev build --experimental and commit ${g.path}`);
+    for (const g of genMod(dir, modId(dir), true)) assert.equal(g.changed, false, `${basename(dir)}: run tg dev build --experimental and commit ${g.path}`);
   }
 });
 

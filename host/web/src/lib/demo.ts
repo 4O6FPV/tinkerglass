@@ -1,5 +1,5 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
-// Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
+// Loaded only by the dev server (`tg web`, `?demo=<name>` on /app/); builds strip it.
 import { firmwareInfo } from "#core/contract.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import type { TgdStatus } from "#core/tgd.ts";
@@ -77,6 +77,7 @@ export async function demo(name: string) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
     case "needclick": app.needClick = true; break;
     case "install": connect(); app.status = null; app.screen = "install"; break;
+    case "riskdialog": app.riskQuestion = { answer: () => {} }; break;
     case "fwdialog": connect(); app.status = null; app.screen = "install"; app.fwQuestion = { fw: firmwareInfo("01.00.1500"), when: "install", answer: () => {} }; break;
     case "upload": {
       connect(); app.screen = "working"; app.busy = "Installing"; app.op = { kind: "install", title: "Installing tinkerglass" };

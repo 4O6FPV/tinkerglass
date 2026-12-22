@@ -7,7 +7,7 @@ import type { TgdStatus } from "./tgd.ts";
 
 const count = (n: number) => ["no", "one", "two", "three", "four"][n] ?? String(n);
 
-/** The rules, in plain words. `again` names how to switch it on again ("here", "./tg boot on"). */
+/** The rules, in plain words. `again` names how to switch it on again ("here", "tg boot on"). */
 export function bootStartNote(again = "here") {
   return {
     what: "The mods start by themselves at every normal power-on, about 20 s in, after the stock menu.",

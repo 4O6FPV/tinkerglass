@@ -1,4 +1,4 @@
-import { lte, major, valid } from "semver";
+import { lte, major, prerelease, valid } from "semver";
 import { strFromU8, strToU8, Unzip, UnzipInflate, UnzipPassThrough, zipSync } from "fflate";
 import { sha256Hex, type FileEntry } from "../bundle.ts";
 import { device, KNOWN_PLATFORMS } from "../contract.ts";
@@ -22,6 +22,15 @@ export function platformManifests(manifest: Manifest, only?: string): { platform
     if (!KNOWN_PLATFORMS.includes(platform)) throw new Error(`${manifest.id} lists platform ${platform}, which this tinkerglass cannot build for; known: ${KNOWN_PLATFORMS.join(", ")}`);
     return { platform, manifest: { ...manifest, platforms: { [platform]: platforms[platform] } } };
   });
+}
+
+/** A release's mod archives: `tinkerglass-mod.zip`, or `tinkerglass-mod-<variant>.zip` for several variants. */
+export const isModArchiveName = (name: string) => name === MOD_RELEASE_ASSET || /^tinkerglass-mod-.+\.zip$/.test(name);
+
+/** A release tag the marketplace accepts: a stable SemVer version such as `v1.2.3` or `1.2.3`, at most 64 characters. */
+export function isStableTag(tag: string): boolean {
+  const version = tag.replace(/^v/, "");
+  return tag.length <= 64 && /^v?\d/.test(tag) && !!valid(version) && !prerelease(version);
 }
 
 export interface PanelFile {

@@ -120,7 +120,7 @@ export class Conn {
       const st = await this.status();
       if (!st) throw new Error("the stop could not be confirmed: the goggles report no installed version");
       if (!st.session.running) return;
-      if (Date.now() >= end) throw new Error("the session did not stop (see ./tg logs, or the Logs tab)");
+      if (Date.now() >= end) throw new Error("the session did not stop (see tg logs, or the Logs tab)");
       await sleep(STOP_POLL_MS);
     }
   }
