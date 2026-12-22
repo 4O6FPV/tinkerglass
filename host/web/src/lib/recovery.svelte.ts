@@ -88,6 +88,10 @@ class RecoveryState {
         };
       }
       this.log(`running read-only recovery scan (${dev.label.replace(/^USB .*$/, "goggles")})…`);
+      const recoveryLines = sanitizeLines(this.lines);
+      const host = app.hostLog.length
+        ? [...app.hostLog, "--- recovery ---", ...recoveryLines]
+        : recoveryLines;
       let lastDetail = "";
       const res = await collectRecovery(dev, {
         client: `web ${VERSION}`,
@@ -95,7 +99,8 @@ class RecoveryState {
           typeof navigator !== "undefined"
             ? reportEnvironment(navigator.userAgent, navigator.maxTouchPoints)
             : undefined,
-        host: sanitizeLines(this.lines),
+        host,
+        appStatus: app.status,
         fullBlackbox: this.fullBlackbox,
         sink,
         onProgress: (p) => {

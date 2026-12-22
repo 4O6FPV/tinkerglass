@@ -39,19 +39,16 @@
 
     <div class="note info" role="status">
       <Icon name="info" />
-      <strong>Read-only: nothing on the goggles is changed.</strong>
-      <span>Connects over plain ADB to collect broad diagnostics — system properties, directory listings,
-        tinkerglass logs/state/configs, crash dumps, and <code>/blackbox</code> logs — and checks for other mods or
-        leftover shims. Works even if normal connect fails or SELinux stays enforcing.</span>
+      <strong>Read-only — nothing on the goggles is changed.</strong>
+      <span>Collects system info, directory listings, tinkerglass files, crash dumps, and <code>/blackbox</code> logs
+        over plain ADB, and checks for other mods or shims. Works even if normal connect fails or SELinux stays enforcing.</span>
     </div>
 
     <div class="note warn" role="alert">
       <Icon name="alert" />
-      <strong>Private diagnostics — share only with trusted developers</strong>
-      <span>To avoid needing a second dump later, this archive saves broad device data. It may include device
-        identifiers (such as serial numbers and full system properties), tinkerglass configuration files (which can
-        include Wi-Fi passwords), directory listings, and system, crash, camera, and radio logs. Do not post it
-        publicly — send it only privately to developers helping you.</span>
+      <strong>Private diagnostics — share only with trusted developers.</strong>
+      <span>Saves broad device data so a second dump isn't needed: serial numbers, full system properties, mod configs
+        (including Wi-Fi passwords), and system/camera/radio logs. Do not post publicly.</span>
     </div>
 
     <div class="stack tight">
@@ -87,7 +84,7 @@
     </div>
 
     {#if recovery.running}
-      <p class="small muted" aria-live="polite">
+      <p class="small muted progress-line" aria-live="polite">
         {#if recovery.stage === "usb"}
           Enabling ADB over USB…
         {:else if recovery.stage === "waiting"}
@@ -258,20 +255,27 @@
 </div>
 
 <style>
-  .recovery { max-width: 820px; margin-inline: auto; width: 100%; }
+  .recovery { max-width: 820px; margin-inline: auto; width: 100%; min-width: 0; }
+  .recovery > *, .main > *, .details-card > *, .details-card details, .note > *, .grid-2 > * { min-width: 0; }
   .main { padding: 26px; gap: 16px; }
   .head { display: flex; gap: 16px; align-items: center; }
   .badge { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .tight { gap: 4px; }
   .actions { gap: 14px; align-items: center; flex-wrap: wrap; }
+  .progress-line { overflow-wrap: anywhere; }
   .findings { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+  .findings li { overflow-wrap: anywhere; min-width: 0; }
+  .note.ok { background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+  .note.ok > :global(svg) { color: var(--ok); }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px; }
+  .card p { overflow-wrap: anywhere; }
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
   .kv dt { color: var(--muted); }
   .kv dd { margin: 0; overflow-wrap: anywhere; }
   .details-card { display: grid; gap: 8px; }
   .file-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
-  .file-list li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .file-list li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; overflow-wrap: anywhere; min-width: 0; }
+  .file-list li > span:first-child { overflow-wrap: anywhere; min-width: 0; }
   @media (max-width: 600px) {
     .main { padding: 18px; }
     .actions .big { width: 100%; }

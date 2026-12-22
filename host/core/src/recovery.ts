@@ -15,6 +15,7 @@ import {
 } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
 import { detectOtherMods, type OtherModsReport } from "./other-mods.ts";
+import type { TgdStatus } from "./tgd.ts";
 
 export interface TinkerglassCheck {
   installed: boolean;
@@ -67,6 +68,7 @@ export interface RecoverySummary {
   collected: CollectedFile[];
   skipped: { path: string; reason: string }[];
   host?: string[];
+  appStatus?: TgdStatus | null;
 }
 
 export interface RecoverySink {
@@ -351,6 +353,7 @@ export async function collectRecovery(
     client: string;
     platform?: string;
     host?: string[];
+    appStatus?: TgdStatus | null;
     fullBlackbox?: boolean;
     sink?: RecoverySink;
     maxCompressedBytes?: number;
@@ -933,6 +936,7 @@ export async function collectRecovery(
     collected,
     skipped,
     host: opts.host,
+    ...(opts.appStatus !== undefined ? { appStatus: opts.appStatus } : {}),
   };
   await putText("summary.json", "summary.json", JSON.stringify(summary, null, 2) + "\n");
 
