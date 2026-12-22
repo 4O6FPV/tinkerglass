@@ -1,22 +1,22 @@
-// Reactive state for read-only Recovery mode (/app/recovery).
+// Reactive state for read-only diagnostics (/app/diagnostics).
 // Reuses an active app connection if present, otherwise opens plain ADB directly
 // without pushing tinkerglass_link or touching SELinux. Uses showSaveFilePicker
 // when available for full /blackbox dumps so multi-GB archives stream straight to disk.
 import { sleep, type Device } from "#core/device.ts";
 import {
-  collectRecovery,
-  formatRecoveryFilename,
-  type RecoveryProgress,
-  type RecoveryResult,
-  type RecoverySink,
-} from "#core/recovery.ts";
+  collectDiagnostics,
+  formatDiagnosticsFilename,
+  type DiagnosticsProgress,
+  type DiagnosticsResult,
+  type DiagnosticsSink,
+} from "#core/diagnostics.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { app } from "./app.svelte.ts";
 import { VERSION } from "./site.ts";
 import { WebAdbDevice, grantedAdbDevice } from "./webadb.ts";
 
-export type RecoveryStage = "idle" | "usb" | "waiting" | "scanning" | "done";
+export type DiagnosticsStage = "idle" | "usb" | "waiting" | "scanning" | "done";
 
 interface SaveWritable {
   write(data: BufferSource): Promise<void>;
@@ -41,15 +41,15 @@ function getSavePicker(): SavePickerFn | null {
 const sanitizeLines = (lines: string[]) =>
   lines.map((l) => l.replace(/^connected \(USB .*\)$/, "connected (goggles)"));
 
-class RecoveryState {
+class DiagnosticsState {
   running = $state(false);
   needClick = $state(false);
-  stage = $state<RecoveryStage>("idle");
-  progress = $state<RecoveryProgress | null>(null);
+  stage = $state<DiagnosticsStage>("idle");
+  progress = $state<DiagnosticsProgress | null>(null);
   lines = $state<string[]>([]);
   error = $state<string | null>(null);
   claimError = $state<string | null>(null);
-  result = $state<RecoveryResult | null>(null);
+  result = $state<DiagnosticsResult | null>(null);
   fullBlackbox = $state(false);
   savedFileName = $state<string | null>(null);
   readonly supportsFilePicker = getSavePicker() !== null;
@@ -78,7 +78,7 @@ class RecoveryState {
     const handle = this.pendingHandle;
     try {
       this.stage = "scanning";
-      let sink: RecoverySink | undefined;
+      let sink: DiagnosticsSink | undefined;
       if (handle) {
         writable = await handle.createWritable();
         const w = writable;
@@ -87,13 +87,13 @@ class RecoveryState {
           close: () => w.close(),
         };
       }
-      this.log(`running read-only recovery scan (${dev.label.replace(/^USB .*$/, "goggles")})…`);
-      const recoveryLines = sanitizeLines(this.lines);
+      this.log(`running read-only diagnostics scan (${dev.label.replace(/^USB .*$/, "goggles")})…`);
+      const diagnosticsLines = sanitizeLines(this.lines);
       const host = app.hostLog.length
-        ? [...app.hostLog, "--- recovery ---", ...recoveryLines]
-        : recoveryLines;
+        ? [...app.hostLog, "--- diagnostics ---", ...diagnosticsLines]
+        : diagnosticsLines;
       let lastDetail = "";
-      const res = await collectRecovery(dev, {
+      const res = await collectDiagnostics(dev, {
         client: `web ${VERSION}`,
         platform:
           typeof navigator !== "undefined"
@@ -147,7 +147,7 @@ class RecoveryState {
         if (picker) {
           try {
             this.pendingHandle = await picker({
-              suggestedName: formatRecoveryFilename(),
+              suggestedName: formatDiagnosticsFilename(),
               types: [{ description: "ZIP archive", accept: { "application/zip": [".zip"] } }],
             });
           } catch (e) {
@@ -269,4 +269,4 @@ class RecoveryState {
   }
 }
 
-export const recovery = new RecoveryState();
+export const diagnostics = new DiagnosticsState();

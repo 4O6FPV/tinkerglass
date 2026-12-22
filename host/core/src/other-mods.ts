@@ -1,5 +1,5 @@
 // Read-only detection of other modding frameworks and leftover shims on the goggles.
-// Shared by install refusal (versioned and flat backends), `tg doctor`, and recovery mode.
+// Shared by install refusal (versioned and flat backends), `tg doctor`, and diagnostics.
 // Works over any Device (plain ADB or LinkDevice) under enforcing or permissive SELinux.
 import { device } from "./contract.ts";
 import type { Device } from "./device.ts";

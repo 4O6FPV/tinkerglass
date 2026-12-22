@@ -55,7 +55,7 @@
   <pre class="log">{shown.join("\n") || "(empty)"}</pre>
   <div class="row">
     <ReportButtons />
-    <a class="small" href={resolve("/app/recovery")}>Recovery &amp; diagnostics</a>
+    <a class="small" href={resolve("/app/diagnostics")}>Diagnostics</a>
     <span class="small muted">The report has the status, the goggles' logs and this computer's log in full (all components and levels, not just what is shown here); it contains no serial numbers.</span>
   </div>
 </div>

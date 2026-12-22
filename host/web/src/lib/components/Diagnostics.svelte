@@ -1,16 +1,16 @@
 <script lang="ts">
-  // Read-only recovery mode: collect logs, directory listings, system info, and check for
+  // read-only diagnostics: collect logs, directory listings, system info, and check for
   // tinkerglass and other mods or leftover shims over plain ADB.
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
-  import { recovery } from "#web/recovery.svelte.ts";
+  import { diagnostics } from "#web/diagnostics.svelte.ts";
   import Icon from "./Icon.svelte";
   import Message from "./Message.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
   let copied = $state(false);
   const connected = $derived(!!app.dev || (!!app.g && !app.g.link.lost));
-  const res = $derived(recovery.result);
+  const res = $derived(diagnostics.result);
   const summary = $derived(res?.summary ?? null);
 
   function fmtBytes(n: number): string {
@@ -20,20 +20,20 @@
   }
 
   async function copy() {
-    if (await recovery.copySummary()) {
+    if (await diagnostics.copySummary()) {
       copied = true;
       setTimeout(() => (copied = false), 2000);
     }
   }
 </script>
 
-<div class="recovery stack">
+<div class="diagnostics stack">
   <div class="card main">
     <div class="head">
       <span class="badge"><Icon name="shield" size={28} /></span>
       <div class="stack tight">
         <span class="eyebrow">Diagnostics</span>
-        <h2>Recovery mode</h2>
+        <h2>Diagnostics</h2>
       </div>
     </div>
 
@@ -53,63 +53,63 @@
 
     <div class="stack tight">
       <label class="check small">
-        <input type="checkbox" bind:checked={recovery.fullBlackbox} disabled={recovery.running || recovery.needClick} />
+        <input type="checkbox" bind:checked={diagnostics.fullBlackbox} disabled={diagnostics.running || diagnostics.needClick} />
         Include full <code>/blackbox</code> partition (all <code>flight*</code> and <code>flight_record</code> folders — several GB, takes several minutes)
       </label>
-      {#if recovery.fullBlackbox}
-        {#if recovery.supportsFilePicker}
+      {#if diagnostics.fullBlackbox}
+        {#if diagnostics.supportsFilePicker}
           <p class="small muted">You'll choose where to save the ZIP first so it streams straight to disk without using browser RAM.</p>
         {:else}
-          <p class="small muted">This browser cannot stream straight to disk (in-memory archive caps at 256 MiB compressed). For a full multi-GB <code>/blackbox</code> dump, use Chrome/Edge on desktop or <code>tg recovery --full-blackbox</code>.</p>
+          <p class="small muted">This browser cannot stream straight to disk (in-memory archive caps at 256 MiB compressed). For a full multi-GB <code>/blackbox</code> dump, use Chrome/Edge on desktop or <code>tg diagnostics --full-blackbox</code>.</p>
         {/if}
       {/if}
     </div>
 
     <div class="row actions">
-      {#if recovery.needClick}
-        <button class="primary big" onclick={recovery.pickDevice} disabled={recovery.running}>
+      {#if diagnostics.needClick}
+        <button class="primary big" onclick={diagnostics.pickDevice} disabled={diagnostics.running}>
           <Icon name="plug" /> Choose the goggles
         </button>
       {:else}
-        <button class="primary big" onclick={recovery.run} disabled={recovery.running}>
-          <Icon name={recovery.running ? "refresh" : "download"} />
-          {recovery.running
+        <button class="primary big" onclick={diagnostics.run} disabled={diagnostics.running}>
+          <Icon name={diagnostics.running ? "refresh" : "download"} />
+          {diagnostics.running
             ? "Scanning…"
             : connected
-              ? "Run recovery scan"
-              : "Connect & run recovery scan"}
+              ? "Run diagnostics scan"
+              : "Connect & run diagnostics scan"}
         </button>
       {/if}
       <a class="small" href={resolve("/app")}>Back to app</a>
     </div>
 
-    {#if recovery.running}
+    {#if diagnostics.running}
       <p class="small muted progress-line" aria-live="polite">
-        {#if recovery.stage === "usb"}
+        {#if diagnostics.stage === "usb"}
           Enabling ADB over USB…
-        {:else if recovery.stage === "waiting"}
+        {:else if diagnostics.stage === "waiting"}
           Waiting for the goggles to reconnect in ADB mode…
         {:else}
-          {recovery.progress?.detail ?? "Scanning…"}
-          {#if recovery.progress?.total}
-            ({(recovery.progress.done ?? 0) + 1}/{recovery.progress.total})
+          {diagnostics.progress?.detail ?? "Scanning…"}
+          {#if diagnostics.progress?.total}
+            ({(diagnostics.progress.done ?? 0) + 1}/{diagnostics.progress.total})
           {/if}
-          {#if recovery.progress?.collectedBytes}
-            · {fmtBytes(recovery.progress.collectedBytes)} read ({fmtBytes(recovery.progress.archiveBytes ?? 0)} zipped)
+          {#if diagnostics.progress?.collectedBytes}
+            · {fmtBytes(diagnostics.progress.collectedBytes)} read ({fmtBytes(diagnostics.progress.archiveBytes ?? 0)} zipped)
           {/if}
         {/if}
       </p>
     {/if}
 
-    {#if recovery.claimError !== null && !recovery.running}
-      <UsbClaimNote reason={recovery.claimError} ondismiss={() => (recovery.claimError = null)} />
+    {#if diagnostics.claimError !== null && !diagnostics.running}
+      <UsbClaimNote reason={diagnostics.claimError} ondismiss={() => (diagnostics.claimError = null)} />
     {/if}
 
-    {#if recovery.error}
+    {#if diagnostics.error}
       <div class="note bad" role="alert">
         <Icon name="alert" />
-        <strong>Recovery scan failed</strong>
-        <Message text={recovery.error} />
+        <strong>Diagnostics scan failed</strong>
+        <Message text={diagnostics.error} />
       </div>
     {/if}
   </div>
@@ -155,15 +155,15 @@
     <div class="card">
       <div class="row between">
         <div class="stack tight">
-          <strong>Recovery archive ready</strong>
-          <span class="small muted mono">{recovery.savedFileName ?? res.filename} · {summary.collected.length} file(s) · {fmtBytes(res.archiveBytes)}</span>
+          <strong>Diagnostics archive ready</strong>
+          <span class="small muted mono">{diagnostics.savedFileName ?? res.filename} · {summary.collected.length} file(s) · {fmtBytes(res.archiveBytes)}</span>
         </div>
         <div class="row">
-          {#if recovery.savedFileName}
-            <span class="small muted">Saved to <code>{recovery.savedFileName}</code></span>
+          {#if diagnostics.savedFileName}
+            <span class="small muted">Saved to <code>{diagnostics.savedFileName}</code></span>
           {:else if res.zip}
-            <button class="primary" onclick={() => recovery.download()}>
-              <Icon name="download" size={18} /> Download recovery archive
+            <button class="primary" onclick={() => diagnostics.download()}>
+              <Icon name="download" size={18} /> Download diagnostics archive
             </button>
           {/if}
           <button onclick={copy}>{copied ? "Copied" : "Copy summary JSON"}</button>
@@ -240,23 +240,23 @@
         <pre class="log">{JSON.stringify(summary, null, 2)}</pre>
       </details>
 
-      {#if recovery.lines.length}
+      {#if diagnostics.lines.length}
         <details>
           <summary>Scan log</summary>
-          <pre class="log">{recovery.lines.join("\n")}</pre>
+          <pre class="log">{diagnostics.lines.join("\n")}</pre>
         </details>
       {/if}
     </div>
-  {:else if recovery.lines.length && (recovery.needClick || recovery.error)}
+  {:else if diagnostics.lines.length && (diagnostics.needClick || diagnostics.error)}
     <div class="card">
-      <details open><summary>Scan log</summary><pre class="log">{recovery.lines.join("\n")}</pre></details>
+      <details open><summary>Scan log</summary><pre class="log">{diagnostics.lines.join("\n")}</pre></details>
     </div>
   {/if}
 </div>
 
 <style>
-  .recovery { max-width: 820px; margin-inline: auto; width: 100%; min-width: 0; }
-  .recovery > *, .main > *, .details-card > *, .details-card details, .note > *, .grid-2 > * { min-width: 0; }
+  .diagnostics { max-width: 820px; margin-inline: auto; width: 100%; min-width: 0; }
+  .diagnostics > *, .main > *, .details-card > *, .details-card details, .note > *, .grid-2 > * { min-width: 0; }
   .main { padding: 26px; gap: 16px; }
   .head { display: flex; gap: 16px; align-items: center; }
   .badge { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); flex: none; }

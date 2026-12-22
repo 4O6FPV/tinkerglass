@@ -1,4 +1,4 @@
-// Read-only recovery collector: streams broad system info, recursive directory listings,
+// Read-only diagnostics collector: streams broad system info, recursive directory listings,
 // tinkerglass logs/state/configs/metadata, other-mod & Android crash artifacts, and /blackbox
 // (all of /blackbox/system/, /blackbox/camera/, /blackbox/info/, and latest flight diagnostics
 // by default; the entire /blackbox partition with `fullBlackbox: true`) into a ZIP via fflate.
@@ -41,7 +41,7 @@ export interface CollectedFile {
   totalBytes?: number;
 }
 
-export interface RecoveryDeviceInfo {
+export interface DiagnosticsDeviceInfo {
   platform: string | null;
   firmware: string | null;
   firmwareStatus: string | null;
@@ -56,13 +56,13 @@ export interface RecoveryDeviceInfo {
   uptime: string | null;
 }
 
-export interface RecoverySummary {
-  recovery: 1;
+export interface DiagnosticsSummary {
+  diagnostics: 1;
   created: string;
   client: string;
   platform?: string;
   fullBlackbox: boolean;
-  device: RecoveryDeviceInfo;
+  device: DiagnosticsDeviceInfo;
   tinkerglass: TinkerglassCheck;
   otherMods: OtherModsReport;
   collected: CollectedFile[];
@@ -71,13 +71,13 @@ export interface RecoverySummary {
   appStatus?: TgdStatus | null;
 }
 
-export interface RecoverySink {
+export interface DiagnosticsSink {
   write(chunk: Uint8Array): void | Promise<void>;
   close?(): void | Promise<void>;
 }
 
-export interface RecoveryResult {
-  summary: RecoverySummary;
+export interface DiagnosticsResult {
+  summary: DiagnosticsSummary;
   /** ZIP bytes when collected in memory; null when streamed directly to `opts.sink`. */
   zip: Uint8Array | null;
   /** Total compressed ZIP bytes produced. */
@@ -85,7 +85,7 @@ export interface RecoveryResult {
   filename: string;
 }
 
-export interface RecoveryProgress {
+export interface DiagnosticsProgress {
   step: string;
   detail?: string;
   done?: number;
@@ -170,10 +170,10 @@ const BLACKBOX_LISTING_DIRS: readonly string[] = [
   "/blackbox/camera/log",
 ];
 
-export function formatRecoveryFilename(now: Date = new Date()): string {
+export function formatDiagnosticsFilename(now: Date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return (
-    `tinkerglass-recovery-${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}` +
+    `tinkerglass-diagnostics-${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}` +
     `-${p(now.getUTCHours())}${p(now.getUTCMinutes())}${p(now.getUTCSeconds())}.zip`
   );
 }
@@ -367,7 +367,7 @@ function resolveFlightDirName(rawLatest: string | null, flightListing: string): 
   return names.at(-1) ?? null;
 }
 
-export async function collectRecovery(
+export async function collectDiagnostics(
   dev: Device,
   opts: {
     client: string;
@@ -375,17 +375,17 @@ export async function collectRecovery(
     host?: string[];
     appStatus?: TgdStatus | null;
     fullBlackbox?: boolean;
-    sink?: RecoverySink;
+    sink?: DiagnosticsSink;
     maxCompressedBytes?: number;
-    onProgress?: (p: RecoveryProgress) => void;
+    onProgress?: (p: DiagnosticsProgress) => void;
   },
-): Promise<RecoveryResult> {
+): Promise<DiagnosticsResult> {
   const now = new Date();
-  const filename = formatRecoveryFilename(now);
+  const filename = formatDiagnosticsFilename(now);
   const fullBlackbox = !!opts.fullBlackbox;
   const maxCompressedBytes = opts.sink ? Infinity : (opts.maxCompressedBytes ?? DEFAULT_MAX_COMPRESSED_BYTES);
   const hardLimit = opts.sink ? ZIP32_MAX_BYTES : Math.min(ZIP32_MAX_BYTES, maxCompressedBytes);
-  const report = (p: RecoveryProgress) =>
+  const report = (p: DiagnosticsProgress) =>
     opts.onProgress?.({ ...p, archiveBytes: compressedBytes, collectedBytes: totalCollectedBytes });
 
   const addedPaths = new Set<string>();
@@ -409,8 +409,8 @@ export async function collectRecovery(
     if (compressedBytes + chunk.length > hardLimit) {
       zipError ??= new Error(
         opts.sink
-          ? "recovery archive exceeds the 4 GiB ZIP32 limit"
-          : `in-memory recovery archive exceeded ${maxCompressedBytes} byte compressed limit`,
+          ? "diagnostics archive exceeds the 4 GiB ZIP32 limit"
+          : `in-memory diagnostics archive exceeded ${maxCompressedBytes} byte compressed limit`,
       );
       return;
     }
@@ -629,7 +629,7 @@ export async function collectRecovery(
         ? "Enforcing"
         : getenforce || "unknown";
 
-  const deviceInfo: RecoveryDeviceInfo = {
+  const deviceInfo: DiagnosticsDeviceInfo = {
     platform: detectedPlatform,
     firmware: fw?.version ?? null,
     firmwareStatus: fw?.status ?? null,
@@ -966,9 +966,9 @@ export async function collectRecovery(
   }
 
   // 8. Finalize summary.json and close streaming ZIP
-  report({ step: "zip", detail: "Finalizing recovery archive" });
-  const summary: RecoverySummary = {
-    recovery: 1,
+  report({ step: "zip", detail: "Finalizing diagnostics archive" });
+  const summary: DiagnosticsSummary = {
+    diagnostics: 1,
     created: now.toISOString(),
     client: opts.client,
     platform: opts.platform,

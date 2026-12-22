@@ -92,7 +92,7 @@ sudo udevadm control --reload</pre>
           installed. Nothing on the goggles changes until you {tap} Install. A restart of the goggles turns the access off again.</p>
       </details>
       <p class="small muted">Having trouble connecting, or want to collect logs and check for other mods?
-        <a href={resolve("/app/recovery")}>Open recovery mode</a></p>
+        <a href={resolve("/app/diagnostics")}>Open diagnostics</a></p>
     </div>
   {/if}
 

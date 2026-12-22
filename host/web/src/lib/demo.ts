@@ -3,14 +3,14 @@
 import { firmwareInfo } from "#core/contract.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import { formatOtherModsError, type ModFinding } from "#core/other-mods.ts";
-import { formatRecoveryFilename, type RecoverySummary } from "#core/recovery.ts";
+import { formatDiagnosticsFilename, type DiagnosticsSummary } from "#core/diagnostics.ts";
 import type { TgdStatus } from "#core/tgd.ts";
 import { strToU8, zipSync } from "fflate";
 import { app } from "./app.svelte.ts";
 import { LinkGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
-import { recovery } from "./recovery.svelte.ts";
+import { diagnostics } from "./diagnostics.svelte.ts";
 import type { WebAdbDevice } from "./webadb.ts";
 import { seam } from "#mods/screencast/web/cast.ts";
 import { accessUnits, replayStream } from "#mods/screencast/web/replay.ts";
@@ -190,11 +190,11 @@ const DEMO_WARNINGS: ModFinding[] = [
   { mod: "natartos", severity: "warning", kind: "file", path: "/data/local/tmp/open_log.txt", detail: "leftover natartos log file in /data/local/tmp" },
 ];
 
-export function recoveryDemo(mode: string) {
+export function diagnosticsDemo(mode: string) {
   const blocking = mode === "blocked" ? DEMO_BLOCKING : [];
   const warnings = mode === "blocked" || mode === "warning" ? DEMO_WARNINGS : [];
-  const summary: RecoverySummary = {
-    recovery: 1,
+  const summary: DiagnosticsSummary = {
+    diagnostics: 1,
     created: new Date().toISOString(),
     client: "web demo",
     platform: "Chromium on Linux",
@@ -245,11 +245,11 @@ export function recoveryDemo(mode: string) {
     host: ["connected (goggles)", "Collecting system properties and runtime info", "Checking tinkerglass and other mods"],
   };
   const zip = zipSync({ "summary.json": strToU8(JSON.stringify(summary, null, 2) + "\n") }, { level: 6 });
-  recovery.reset();
-  recovery.result = { summary, zip, archiveBytes: zip.length, filename: formatRecoveryFilename() };
-  recovery.stage = "done";
-  recovery.lines = [
-    "running read-only recovery scan (goggles)…",
+  diagnostics.reset();
+  diagnostics.result = { summary, zip, archiveBytes: zip.length, filename: formatDiagnosticsFilename() };
+  diagnostics.stage = "done";
+  diagnostics.lines = [
+    "running read-only diagnostics scan (goggles)…",
     "Collecting system properties and runtime info",
     "Checking tinkerglass and other mods",
     `done: ${summary.collected.length} file(s), ${blocking.length} blocking finding(s), ${warnings.length} warning(s)`,

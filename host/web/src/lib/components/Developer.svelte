@@ -93,7 +93,7 @@
   </div>
   <p class="small muted">Installs go to <code>/vendor/tinkerglass</code> (a try: a RAM overlay over it), settings and data to
     <code>/data/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches goggles that booted stock).
-    <a href={resolve("/app/recovery")}>Recovery &amp; diagnostics</a></p>
+    <a href={resolve("/app/diagnostics")}>Diagnostics</a></p>
 
   <label class="check small">
     <input type="checkbox" id="dev-scan" checked={scan} onchange={(e) => setScan(e.currentTarget.checked)} />

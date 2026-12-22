@@ -26,7 +26,7 @@ import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { defaultSelection, fitsRamInstall } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { detectOtherMods } from "../../core/src/other-mods.ts";
-import { collectRecovery, formatRecoveryFilename, type RecoverySink } from "../../core/src/recovery.ts";
+import { collectDiagnostics, formatDiagnosticsFilename, type DiagnosticsSink } from "../../core/src/diagnostics.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
@@ -946,17 +946,17 @@ readingOptions(program.command("doctor").description("read-only check of this ma
     return 0;
   })));
 
-program.command("recovery").description("read-only recovery scan over plain ADB: collects broad system info, directory listings, tinkerglass logs/state/configs, crash dumps, and /blackbox logs, and checks for other mods or leftover shims")
+program.command("diagnostics").description("read-only scan over plain ADB: collects broad system info, directory listings, tinkerglass logs/state/configs, crash dumps, and /blackbox logs, and checks for other mods or leftover shims")
   .addOption(serialOption())
-  .option("--out <file>", "output archive path (default: tinkerglass-recovery-<timestamp>.zip)")
+  .option("--out <file>", "output archive path (default: tinkerglass-diagnostics-<timestamp>.zip)")
   .option("--full-blackbox", "include the entire /blackbox partition (all flight* and flight_record directories; several GB)")
   .action(act<{ serial?: string; out?: string; fullBlackbox?: boolean }>(async (r) => {
     const dev = await connectDevice(r.opts.serial);
-    const outPath = r.opts.out ?? formatRecoveryFilename();
+    const outPath = r.opts.out ?? formatDiagnosticsFilename();
     const ws = createWriteStream(outPath);
     let streamErr: Error | null = null;
     ws.on("error", (e) => { streamErr ??= e; });
-    const sink: RecoverySink = {
+    const sink: DiagnosticsSink = {
       write: (chunk) => new Promise<void>((resolve, reject) => {
         if (streamErr) { reject(streamErr); return; }
         if (ws.write(chunk)) {
@@ -980,7 +980,7 @@ program.command("recovery").description("read-only recovery scan over plain ADB:
     };
     let res;
     try {
-      res = await collectRecovery(dev, {
+      res = await collectDiagnostics(dev, {
         client: `tg ${packageVersion()}`,
         platform: process.platform,
         fullBlackbox: !!r.opts.fullBlackbox,

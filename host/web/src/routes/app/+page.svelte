@@ -59,7 +59,7 @@
       <Icon name="alert" />
       <strong>Something went wrong</strong>
       <Message text={app.error} />
-      <div class="row"><button class="link" onclick={() => (app.error = null)}>Dismiss</button> <ReportButtons /> <a class="small" href={resolve("/app/recovery")}>Recovery mode</a></div>
+      <div class="row"><button class="link" onclick={() => (app.error = null)}>Dismiss</button> <ReportButtons /> <a class="small" href={resolve("/app/diagnostics")}>Diagnostics</a></div>
     </div>
   {/if}
 

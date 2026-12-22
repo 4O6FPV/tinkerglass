@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 import { strFromU8, unzipSync } from "fflate";
 import { tmpDir } from "../../leftovers.ts";
-import { collectRecovery, type RecoverySummary } from "../src/recovery.ts";
+import { collectDiagnostics, type DiagnosticsSummary } from "../src/diagnostics.ts";
 import { FakeGoggles } from "./fake.ts";
 
 function snapshotTree(dir: string, base = dir): Record<string, string> {
@@ -20,7 +20,7 @@ function snapshotTree(dir: string, base = dir): Record<string, string> {
   return out;
 }
 
-class RecoveryFake extends FakeGoggles {
+class DiagnosticsFake extends FakeGoggles {
   override async sh(cmd: string) {
     if (cmd.includes("@@GETPROP")) {
       const fakeGetprop = [
@@ -118,18 +118,18 @@ function populateRoot(root: string): { bigLogBytes: number } {
   return { bigLogBytes: bigContent.length };
 }
 
-test("collectRecovery default mode streams full /blackbox/system without truncation", async () => {
-  const base = tmpDir("recovery-");
+test("collectDiagnostics default mode streams full /blackbox/system without truncation", async () => {
+  const base = tmpDir("diagnostics-");
   try {
     const root = mkdtempSync(join(base, "g-"));
     const { bigLogBytes } = populateRoot(root);
     const before = snapshotTree(root);
 
-    const fake = new RecoveryFake(root);
-    const res = await collectRecovery(fake, { client: "test 0.5.0", platform: "linux", host: ["started"] });
+    const fake = new DiagnosticsFake(root);
+    const res = await collectDiagnostics(fake, { client: "test 0.5.0", platform: "linux", host: ["started"] });
 
-    assert.deepEqual(snapshotTree(root), before, "recovery must not create or modify any file on the goggles");
-    assert.match(res.filename, /^tinkerglass-recovery-\d{8}-\d{6}\.zip$/);
+    assert.deepEqual(snapshotTree(root), before, "diagnostics must not create or modify any file on the goggles");
+    assert.match(res.filename, /^tinkerglass-diagnostics-\d{8}-\d{6}\.zip$/);
     assert.ok(res.zip !== null);
     assert.equal(res.archiveBytes, res.zip.length);
 
@@ -176,8 +176,8 @@ test("collectRecovery default mode streams full /blackbox/system without truncat
     assert.ok(!Object.keys(entries).some((k) => k.includes("DJIFlightRecord")));
     assert.ok(!Object.keys(entries).some((k) => k.includes("SDRUART-0166")));
 
-    const summary = JSON.parse(strFromU8(entries["summary.json"])) as RecoverySummary;
-    assert.equal(summary.recovery, 1);
+    const summary = JSON.parse(strFromU8(entries["summary.json"])) as DiagnosticsSummary;
+    assert.equal(summary.diagnostics, 1);
     assert.equal(summary.fullBlackbox, false);
     assert.equal(summary.device.platform, "zv902");
     assert.equal(summary.device.firmware, "01.00.1600");
@@ -194,16 +194,16 @@ test("collectRecovery default mode streams full /blackbox/system without truncat
   }
 });
 
-test("collectRecovery fullBlackbox streams entire /blackbox into sink without buffering zip", async () => {
-  const base = tmpDir("recovery-full-");
+test("collectDiagnostics fullBlackbox streams entire /blackbox into sink without buffering zip", async () => {
+  const base = tmpDir("diagnostics-full-");
   try {
     const root = mkdtempSync(join(base, "g-"));
     populateRoot(root);
 
     const chunks: Uint8Array[] = [];
     let closed = false;
-    const fake = new RecoveryFake(root);
-    const res = await collectRecovery(fake, {
+    const fake = new DiagnosticsFake(root);
+    const res = await collectDiagnostics(fake, {
       client: "test 0.5.0",
       fullBlackbox: true,
       sink: {
@@ -226,15 +226,15 @@ test("collectRecovery fullBlackbox streams entire /blackbox into sink without bu
     assert.ok(entries["blackbox/flight0167/sdrs/S2Whole-0167-01.log"]);
     assert.ok(entries["blackbox/flight_record/DJIFlightRecord_test.txt"]);
     assert.ok(entries["blackbox/flight0166/sdrs/SDRUART-0166-01.log"]);
-    const summary = JSON.parse(strFromU8(entries["summary.json"])) as RecoverySummary;
+    const summary = JSON.parse(strFromU8(entries["summary.json"])) as DiagnosticsSummary;
     assert.equal(summary.fullBlackbox, true);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
 });
 
-test("collectRecovery enforces maxCompressedBytes strictly and probes boot flags independently", async () => {
-  const base = tmpDir("recovery-budget-");
+test("collectDiagnostics enforces maxCompressedBytes strictly and probes boot flags independently", async () => {
+  const base = tmpDir("diagnostics-budget-");
   try {
     const root = mkdtempSync(join(base, "g-"));
     mkdirSync(join(root, "blackbox/system"), { recursive: true });
@@ -242,15 +242,15 @@ test("collectRecovery enforces maxCompressedBytes strictly and probes boot flags
     writeFileSync(join(root, "data/tinkerglass/state/armed"), "");
     writeFileSync(join(root, "blackbox/system/huge.gz"), new Uint8Array(64 * 1024).fill(0xab));
 
-    const fake = new RecoveryFake(root);
+    const fake = new DiagnosticsFake(root);
     // Hard cap exceeded by archive output itself throws cleanly
     await assert.rejects(
-      () => collectRecovery(fake, { client: "test 0.5.0", maxCompressedBytes: 128 }),
+      () => collectDiagnostics(fake, { client: "test 0.5.0", maxCompressedBytes: 128 }),
       /exceeded 128 byte compressed limit/,
     );
 
     // Budget large enough for metadata/summary, too small for huge.gz -> skips cleanly and keeps armed=true
-    const res = await collectRecovery(fake, { client: "test 0.5.0", maxCompressedBytes: 32 * 1024 });
+    const res = await collectDiagnostics(fake, { client: "test 0.5.0", maxCompressedBytes: 32 * 1024 });
     assert.ok(res.zip !== null);
     assert.ok(res.archiveBytes <= 32 * 1024);
     assert.equal(res.summary.tinkerglass.armed, true);
@@ -262,8 +262,8 @@ test("collectRecovery enforces maxCompressedBytes strictly and probes boot flags
   }
 });
 
-test("collectRecovery batches stat commands below the control-link limit", async () => {
-  const base = tmpDir("recovery-batch-");
+test("collectDiagnostics batches stat commands below the control-link limit", async () => {
+  const base = tmpDir("diagnostics-batch-");
   try {
     const root = mkdtempSync(join(base, "g-"));
     mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
@@ -272,7 +272,7 @@ test("collectRecovery batches stat commands below the control-link limit", async
     }
 
     const statCmds: string[] = [];
-    class BatchSpyFake extends RecoveryFake {
+    class BatchSpyFake extends DiagnosticsFake {
       override async sh(cmd: string) {
         if (cmd.startsWith("stat -c '%Y %n'")) statCmds.push(cmd);
         return super.sh(cmd);
@@ -280,7 +280,7 @@ test("collectRecovery batches stat commands below the control-link limit", async
     }
 
     const fake = new BatchSpyFake(root);
-    const res = await collectRecovery(fake, { client: "test 0.5.0" });
+    const res = await collectDiagnostics(fake, { client: "test 0.5.0" });
     assert.ok(statCmds.length >= 2, `expected multiple stat batches, got ${statCmds.length}`);
     for (const cmd of statCmds) {
       assert.ok(new TextEncoder().encode(cmd).length < 8191, "stat batch exceeded control-link limit");

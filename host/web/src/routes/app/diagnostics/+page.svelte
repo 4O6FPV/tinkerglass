@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "#web/app.svelte.ts";
   import Icon from "#web/components/Icon.svelte";
-  import Recovery from "#web/components/Recovery.svelte";
+  import Diagnostics from "#web/components/Diagnostics.svelte";
   import RiskDialog from "#web/components/RiskDialog.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -11,10 +11,10 @@
 
   const demo = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo=");
   if (demo)
-    void import("#web/demo.ts").then((m) => m.recoveryDemo(new URLSearchParams(location.search).get("demo") ?? "blocked"));
+    void import("#web/demo.ts").then((m) => m.diagnosticsDemo(new URLSearchParams(location.search).get("demo") ?? "blocked"));
 </script>
 
-<svelte:head><title>tinkerglass — recovery mode</title></svelte:head>
+<svelte:head><title>tinkerglass — diagnostics</title></svelte:head>
 
 <section class="wrap stack page">
   {#if !webusb && !connected && !demo}
@@ -28,13 +28,13 @@
         <p class="lead">Browsers allow USB access only on secure pages (https, or localhost).</p>
       {:else}
         <h1>This browser can't talk to USB devices</h1>
-        <p class="lead">Recovery mode needs WebUSB (Chrome, Edge, Brave, or Opera). You can run the same read-only recovery scan from the command line:</p>
+        <p class="lead">Diagnostics needs WebUSB (Chrome, Edge, Brave, or Opera). You can run the same read-only diagnostics scan from the command line:</p>
       {/if}
       <pre class="cmd">tg adb
-tg recovery</pre>
+tg diagnostics</pre>
     </div>
   {:else}
-    <Recovery />
+    <Diagnostics />
   {/if}
 </section>
 
