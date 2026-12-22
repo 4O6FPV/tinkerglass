@@ -119,7 +119,7 @@
       <div class="note bad" role="alert">
         <Icon name="alert" />
         <strong>Other mods or leftover shims detected ({summary.otherMods.blocking.length})</strong>
-        <span>Remove these before installing tinkerglass. Installing is refused while any of these are present.</span>
+        <span>Remove these using the uninstaller of the tool you originally used before installing tinkerglass. Installing is refused while any of these are present.</span>
         <ul class="findings small">
           {#each summary.otherMods.blocking as f (`${f.mod}:${f.path}:${f.kind}`)}
             <li>

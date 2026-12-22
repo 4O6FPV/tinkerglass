@@ -51,7 +51,7 @@ export function formatOtherModsError(findings: ModFinding[]): string {
   const lines = findings.map((f) => `- [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
   return (
     "Refusing to install: another mod or leftover shim was detected on the goggles. " +
-    "Remove it completely before installing tinkerglass:\n" +
+    "Remove it completely using the uninstaller of the tool you originally used before installing tinkerglass:\n" +
     lines.join("\n")
   );
 }
