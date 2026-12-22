@@ -8,9 +8,10 @@ Newest first.
 
 ### Desktop app
 
-- tinkerglass as an app for Windows, macOS (Apple silicon) and Linux: the web app in a window of its own that connects by
+- tinkerglass as an app for Windows, macOS and Linux: the web app in a window of its own that connects by
   itself, a tray icon with the goggles' state, updates, and the `tg` command without Node.js
-  ([docs/desktop.md](docs/desktop.md)). The installers are part of every release.
+  ([docs/desktop.md](docs/desktop.md)). The installers are part of every release. `pnpm tg desktop` starts it from a checkout.
+- Windows: `tg adb` and the desktop app work with the USB driver that DJI Assistant 2 installs, without replacing it.
 
 ### Changed
 

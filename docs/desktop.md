@@ -1,7 +1,7 @@
 # The desktop app
 
 `host/desktop` packs the web app, the device bundles and the `tg` CLI into one Electron app for Windows (x64), macOS
-(Apple silicon) and Linux (x64). It adds no features for the goggles: the page in its window is the web app of the same
+(Apple silicon and Intel) and Linux (x64 and arm64). It adds no features for the goggles: the page in its window is the web app of the same
 version and talks to them itself, over WebUSB.
 
 ## How it works
@@ -16,6 +16,12 @@ version and talks to them itself, over WebUSB.
   command, updates, and what the menu asks for. `<html data-desktop>` hides the header and footer (`app.css`).
 - Closing the window disconnects the goggles and leaves the tray icon; its menu shows the goggles' state only while the
   window is open. While an operation runs, closing asks first.
+
+## Windows: DJI Assistant's USB driver
+
+DJI Assistant 2 binds the goggles' DUML interface, over which ADB is turned on, to libusb-win32 (`libusb0.sys`). A page's
+WebUSB opens only WinUSB, so there the main process makes the driver's calls (`host/cli/src/libusb0.ts`, which `tg adb` uses
+too) and the page gets them as `tgDesktop.usb0`; `host/core/src/usb0.ts` makes a WebUSB device of them for `enableAdb`.
 
 ## The `tg` command
 
@@ -36,10 +42,13 @@ Windows shows a SmartScreen warning (More info → Run anyway).
 ## Building
 
 ```sh
-pnpm --dir host/desktop install    # Electron and electron-builder, once
-pnpm tg dev desktop                # the site with its device bundles, then the installers in out/desktop/dist
+pnpm tg desktop                    # build the app from this checkout and start it, as `pnpm tg web` does for the web app
+pnpm tg dev desktop                # the installers, in out/desktop/dist
 pnpm tg dev desktop --dir          # only the unpacked app: faster
 ```
+
+The first run installs Electron and electron-builder (`host/desktop` has its own dependencies). An app that already runs is
+shown instead of a second one: quit it first (tray → Quit).
 
 `--bundle=<zips>` takes built core-only device bundles instead of the NDK, `--no-site` the site already in `host/web/build`.
 An app is built only for the system and processor it is built on.
