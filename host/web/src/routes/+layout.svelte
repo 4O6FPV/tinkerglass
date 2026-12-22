@@ -1,6 +1,7 @@
 <script lang="ts">
   import "../app.css";
   import { onMount } from "svelte";
+  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
@@ -8,21 +9,34 @@
   import Icon from "#web/components/Icon.svelte";
   import UpdateNotice from "#web/components/UpdateNotice.svelte";
   import { connection } from "#web/connection.svelte.ts";
+  import { desktopBridge } from "#web/desktop.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { noticeId } from "#web/notices.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
   import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
   import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
   import { theme } from "#web/theme.svelte.ts";
+  import { trayLines } from "#web/tray.ts";
   import { updates } from "#web/update.svelte.ts";
   import firmware from "../../../../contract/firmware.json";
   let { children } = $props();
 
+  // the desktop app's window: its menu says where to go, its tray shows the goggles' state
+  const desktop = desktopBridge();
+  const DESKTOP_PAGES = { app: "/app", mods: "/mods", about: "/about", settings: "/app/settings" } as const;
+  $effect(() => { desktop?.setStatus({ lines: app.g ? trayLines(app.status) : [], busy: app.busy }); });
   onMount(() => {
     const stopTheme = theme.start();
     updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
     updates.busy = () => !!app.busy;
     void updates.start();
+    if (desktop) {
+      document.documentElement.dataset.desktop = "";
+      desktop.onNavigate(({ go, theme: mode }) => {
+        if (go) void goto(resolve(DESKTOP_PAGES[go]));
+        if (mode) theme.set(mode);
+      });
+    }
     return stopTheme;
   });
   // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed: the
@@ -147,7 +161,7 @@
         </ul>
       </div>
     </div>
-    <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
+    <!-- toolya's attribution must stay in the footer and on the About page, which the desktop app shows instead (its AGPL section 7(b) term, see NOTICE) -->
     <p class="fine muted">
       <span>
         tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on

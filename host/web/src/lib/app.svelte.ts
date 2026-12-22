@@ -41,6 +41,7 @@ import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts"
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
+import { desktopBridge } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
@@ -660,6 +661,8 @@ class App {
       else {
         const r = await enableAdb(navigator.usb, {
           log: this.log,
+          // the desktop app grants DJI's devices, and its own connecting has no click, which requestDevice needs
+          ...(desktopBridge() ? { pick: async () => (await navigator.usb.getDevices())[0] ?? navigator.usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] }) } : {}),
           allowScan: this.devMode && stored("tg.scan", false),
           confirmEnable: () => this.acceptRisks(),
           confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
@@ -699,6 +702,12 @@ class App {
       throw e;
     }
   });
+
+  /** Connect without a click (the desktop app): when goggles are plugged in, nothing runs and the user did not disconnect. */
+  async autoConnect(): Promise<void> {
+    if (this.g || this.busy || this.disconnected || this.lost || this.screen !== "start") return;
+    if ((await navigator.usb.getDevices()).length && !this.busy) await this.connect();
+  }
 
   /** Second click after enabling (some systems need a fresh permission). */
   pickDevice = () => this.guard("Connecting", async () => {

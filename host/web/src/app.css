@@ -131,6 +131,9 @@ code { overflow-wrap: anywhere; }
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
+/* the desktop app (host/desktop): its menu replaces the header and footer, and the page fills the window */
+html[data-desktop] .wrap { max-width: none; padding: 16px; }
+html[data-desktop] header.top, html[data-desktop] footer { display: none; }
 .stack { display: grid; gap: 16px; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .between { justify-content: space-between; }
