@@ -1,7 +1,7 @@
 # The desktop app
 
 `host/desktop` packs the web app, the device bundles and the `tg` CLI into one Electron app for Windows (x64), macOS
-(Apple silicon and Intel) and Linux (x64 and arm64). It adds no features for the goggles: the page in its window is the web app of the same
+(Apple silicon) and Linux (x64). It adds no features for the goggles: the page in its window is the web app of the same
 version and talks to them itself, over WebUSB.
 
 ## How it works

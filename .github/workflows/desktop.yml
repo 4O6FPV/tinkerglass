@@ -1,6 +1,6 @@
-# The desktop app's installers (host/desktop), one artifact each, from the npm package of the calling run (artifact
+# The desktop app's installers (host/desktop), each an artifact of its own, from the npm package of the calling run (artifact
 # "npm-package": the CLI and the site with its device bundles, so nothing is compiled again). Called by ci.yml and release.yml.
-# Beside an installer are the files its updater reads (latest*.yml, *.blockmap).
+# The files the updater reads (latest*.yml, *.blockmap) are the artifacts desktop-update-*.
 name: Desktop
 on:
   workflow_call:
@@ -15,10 +15,8 @@ jobs:
       matrix:
         include:
           - { system: linux-x64, runner: ubuntu-latest, app: linux-unpacked, exe: tinkerglass, resources: resources }
-          - { system: linux-arm64, runner: ubuntu-24.04-arm, app: linux-arm64-unpacked, exe: tinkerglass, resources: resources }
           - { system: windows-x64, runner: windows-latest, app: win-unpacked, exe: tinkerglass.exe, resources: resources }
           - { system: macos-arm64, runner: macos-latest, app: mac-arm64/tinkerglass.app/Contents, exe: MacOS/tinkerglass, resources: Resources }
-          - { system: macos-x64, runner: macos-15-intel, app: mac/tinkerglass.app/Contents, exe: MacOS/tinkerglass, resources: Resources }
     defaults:
       run:
         shell: bash
@@ -65,36 +63,26 @@ jobs:
         run: |
           hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/desktop/dist/tinkerglass-${{ matrix.system }}.dmg
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/dmg/tinkerglass.app"
+      # each installer as the file it is, not in a zip: the file's name is the artifact's
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
-        with:
-          name: desktop-${{ matrix.system }}-appimage
-          path: |
-            out/desktop/dist/*.AppImage
-            out/desktop/dist/latest-linux*.yml
-          if-no-files-found: error
-          retention-days: 14
+        with: { path: "out/desktop/dist/*.AppImage", archive: false, if-no-files-found: error, retention-days: 14 }
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
-        with:
-          name: desktop-${{ matrix.system }}-deb
-          path: out/desktop/dist/*.deb
-          if-no-files-found: error
-          retention-days: 14
+        with: { path: "out/desktop/dist/*.deb", archive: false, if-no-files-found: error, retention-days: 14 }
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
-        with:
-          name: desktop-${{ matrix.system }}
-          path: |
-            out/desktop/dist/tinkerglass-*.exe
-            out/desktop/dist/*.blockmap
-            out/desktop/dist/latest.yml
-          if-no-files-found: error
-          retention-days: 14
+        with: { path: "out/desktop/dist/tinkerglass-*.exe", archive: false, if-no-files-found: error, retention-days: 14 }
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
+        with: { path: "out/desktop/dist/*.dmg", archive: false, if-no-files-found: error, retention-days: 14 }
+      # what the installed app's updater reads from a release
+      - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
         with:
-          name: desktop-${{ matrix.system }}
-          path: out/desktop/dist/*.dmg
+          name: desktop-update-${{ matrix.system }}
+          path: |
+            out/desktop/dist/latest*.yml
+            out/desktop/dist/*.blockmap
           if-no-files-found: error
           retention-days: 14

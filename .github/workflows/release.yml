@@ -90,7 +90,7 @@ jobs:
           path: out
       - uses: actions/download-artifact@v8
         with:
-          pattern: desktop-*
+          pattern: "{tinkerglass-*,desktop-update-*}"
           path: out/desktop
           merge-multiple: true
       # Build provenance: links each release file to this commit and workflow run; anyone can check
