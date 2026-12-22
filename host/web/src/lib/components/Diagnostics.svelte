@@ -62,12 +62,10 @@
         <input type="checkbox" bind:checked={diagnostics.fullBlackbox} disabled={diagnostics.running || diagnostics.needClick} />
         Include full <code>/blackbox</code> partition (all <code>flight*</code> and <code>flight_record</code> folders — several GB, takes several minutes)
       </label>
-      {#if diagnostics.fullBlackbox}
-        {#if diagnostics.supportsFilePicker}
-          <p class="small muted">You'll choose where to save the ZIP first so it streams straight to disk without using browser RAM.</p>
-        {:else}
-          <p class="small muted">This browser cannot stream straight to disk (in-memory archive caps at 256 MiB compressed). For a full multi-GB <code>/blackbox</code> dump, use Chrome/Edge on desktop or <code>tg diagnostics --full-blackbox</code>.</p>
-        {/if}
+      {#if diagnostics.supportsFilePicker}
+        <p class="small muted">You choose where to save the ZIP first, then the scan writes straight to it.</p>
+      {:else}
+        <p class="small muted">This browser can't save straight to a file, so the ZIP is limited to 256 MiB and the largest files may be cut short. For everything, use Chrome or Edge on a computer, or <code>tg diagnostics</code>.</p>
       {/if}
     </div>
 

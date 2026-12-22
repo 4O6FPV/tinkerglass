@@ -1,7 +1,7 @@
 // Reactive state for read-only diagnostics (/app/diagnostics).
 // Reuses an active app connection if present, otherwise opens plain ADB directly
-// without pushing tinkerglass_link or touching SELinux. Uses showSaveFilePicker
-// when available for full /blackbox dumps so multi-GB archives stream straight to disk.
+// without pushing tinkerglass_link or touching SELinux. Streams the archive
+// to a file with showSaveFilePicker; browsers without it (Brave, Android) keep it in memory.
 import { sleep, type Device } from "#core/device.ts";
 import {
   collectDiagnostics,
@@ -147,22 +147,20 @@ class DiagnosticsState {
     this.pendingHandle = null;
     this.lines = [];
     try {
-      // Open the save picker immediately inside the user click gesture when streaming full /blackbox.
-      if (this.fullBlackbox) {
-        const picker = getSavePicker();
-        if (picker) {
-          try {
-            this.pendingHandle = await picker({
-              suggestedName: formatDiagnosticsFilename(),
-              types: [{ description: "ZIP archive", accept: { "application/zip": [".zip"] } }],
-            });
-          } catch (e) {
-            if (e instanceof Error && e.name === "AbortError") {
-              this.stage = "idle";
-              return;
-            }
-            throw e;
+      // The archive goes straight to a file where the browser can; the picker needs the click, so it comes first.
+      const picker = getSavePicker();
+      if (picker) {
+        try {
+          this.pendingHandle = await picker({
+            suggestedName: formatDiagnosticsFilename(),
+            types: [{ description: "ZIP archive", accept: { "application/zip": [".zip"] } }],
+          });
+        } catch (e) {
+          if (e instanceof Error && e.name === "AbortError") {
+            this.stage = "idle";
+            return;
           }
+          throw e;
         }
       }
 
