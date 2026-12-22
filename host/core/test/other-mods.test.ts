@@ -95,12 +95,12 @@ test("detects helmi-mod files, process, and foreign boot trigger", () => {
   const r = analyzeOtherModsProbe(
     cleanProbe({
       vendorRoot: [...cleanProbe().vendorRoot, "helmi_hook.so"],
-      knownPaths: ["/data/helmi"],
+      knownPaths: ["/data/helmi", "/data/helmi/current"],
       cacheCmd: "sh /data/helmi/boot.sh; : upgrade_test",
       procs: ["root 300 1 /data/helmi/bin/helmid"],
     }),
   );
-  assert.ok(r.blocking.some((f) => f.mod === "helmi-mod" && f.path === "/data/helmi"));
+  assert.ok(r.blocking.some((f) => f.mod === "helmi-mod" && f.path === "/data/helmi/current"));
   assert.ok(r.blocking.some((f) => f.mod === "helmi-mod" && f.path === "/vendor/helmi_hook.so"));
   assert.ok(r.blocking.some((f) => f.mod === "helmi-mod" && f.kind === "trigger"));
   assert.ok(r.blocking.some((f) => f.mod === "helmi-mod" && f.kind === "process"));
@@ -157,6 +157,13 @@ test("boot-adb.sh and old /data/local/tmp files are warnings only", () => {
   assert.equal(r.warnings.length, 3);
 });
 
+test("what other tools' own uninstallers leave behind does not block an install", () => {
+  // helmi-mod keeps its settings, natartos its pictures: blocking on them could never be cleared
+  const r = analyzeOtherModsProbe(cleanProbe({ knownPaths: ["/data/helmi", "/vendor/custom/extern_bitmap"] }));
+  assert.deepEqual(r.blocking, []);
+  assert.deepEqual(r.warnings.map((f) => f.path).sort(), ["/data/helmi", "/vendor/custom/extern_bitmap"]);
+});
+
 test("unreadable /cache trigger is reported as unreadable without false positives", () => {
   const r = analyzeOtherModsProbe(cleanProbe({ cacheCmdUnreadable: true }));
   assert.deepEqual(r.blocking, []);
@@ -174,7 +181,7 @@ test("detectOtherMods and assertNoOtherMods work against a real filesystem root"
 
     await assertNoOtherMods(fake);
 
-    mkdirSync(join(root, "data/helmi"), { recursive: true });
+    mkdirSync(join(root, "data/helmi/releases"), { recursive: true });
     await assert.rejects(
       () => assertNoOtherMods(fake),
       (e: unknown) => e instanceof OtherModInstalledError && /helmi-mod/.test(e.message) && /\/data\/helmi/.test(e.message),

@@ -75,14 +75,19 @@ interface KnownPathRule {
 
 const KNOWN_PATH_RULES: readonly KnownPathRule[] = [
   { path: "/vendor/natartos", mod: "natartos", severity: "blocking", kind: "dir", detail: "natartos directory on /vendor" },
-  { path: "/vendor/custom/extern_bitmap", mod: "natartos", severity: "blocking", kind: "dir", detail: "natartos custom bitmap directory" },
+  // its uninstallers leave this one behind; without natartos nothing reads it
+  { path: "/vendor/custom/extern_bitmap", mod: "natartos", severity: "warning", kind: "dir", detail: "pictures left by natartos (unused without it)" },
   { path: "/vendor/etc/init/persist_adb.rc", mod: "natartos", severity: "blocking", kind: "file", detail: "natartos persistent ADB init script" },
   { path: "/data/natartos", mod: "natartos", severity: "blocking", kind: "dir", detail: "natartos directory on /data" },
   { path: "/data/.natartos_bootcount", mod: "natartos", severity: "blocking", kind: "file", detail: "natartos boot counter file" },
   { path: "/data/.natartos_status", mod: "natartos", severity: "blocking", kind: "file", detail: "natartos status file" },
   { path: "/data/.natartos_disabled", mod: "natartos", severity: "blocking", kind: "file", detail: "natartos disabled flag file" },
 
-  { path: "/data/helmi", mod: "helmi-mod", severity: "blocking", kind: "dir", detail: "helmi-mod runtime directory on /data" },
+  { path: "/data/helmi/helmi-boot.sh", mod: "helmi-mod", severity: "blocking", kind: "file", detail: "helmi-mod boot script" },
+  { path: "/data/helmi/current", mod: "helmi-mod", severity: "blocking", kind: "dir", detail: "installed helmi-mod release" },
+  { path: "/data/helmi/releases", mod: "helmi-mod", severity: "blocking", kind: "dir", detail: "installed helmi-mod releases" },
+  // its uninstaller keeps this directory with settings and assets unless told to purge
+  { path: "/data/helmi", mod: "helmi-mod", severity: "warning", kind: "dir", detail: "helmi-mod directory on /data (settings stay after its uninstall)" },
   { path: "/vendor/helmi", mod: "helmi-mod", severity: "blocking", kind: "dir", detail: "helmi-mod directory on /vendor" },
 
   { path: "/vendor/thirdparty", mod: "wtfosG3 / ThirdParty", severity: "blocking", kind: "dir", detail: "ThirdParty directory on /vendor" },
@@ -139,7 +144,8 @@ function cleanLines(text: string): string[] {
     .filter((l) => l && !/permission denied|no such file or directory/i.test(l));
 }
 
-function splitSections(raw: string): Record<string, string> {
+/** The probe scripts' output, by its `@@NAME` lines. */
+export function splitSections(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
   let cur: string | null = null;
   let buf: string[] = [];

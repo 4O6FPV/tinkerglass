@@ -17,7 +17,7 @@ import { sleep } from "./device.ts";
 import type { LinkGoggles } from "./goggles.ts";
 import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, type UsbState } from "./link.ts";
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
-import { makePlan, fitsRamInstall, type Plan, type Selection } from "./plan.ts";
+import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
 import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 

@@ -380,7 +380,7 @@ test("an install is refused before opening dji_services when another mod or shim
           "@@PROP_BOOT_JSON",
           "@@PROP_INIT_RC",
           "@@KNOWN_PATHS",
-          "/data/helmi",
+          "/data/helmi/current",
           "@@GPS_STATUS",
           "@@CACHE_CMD",
           "@@PROCS",
@@ -395,7 +395,7 @@ test("an install is refused before opening dji_services when another mod or shim
     () => install(g, "0.1.0", []),
     (e: unknown) =>
       e instanceof OtherModInstalledError &&
-      e.findings.some((x) => x.mod === "helmi-mod" && x.path === "/data/helmi") &&
+      e.findings.some((x) => x.mod === "helmi-mod" && x.path === "/data/helmi/current") &&
       e.findings.some((x) => x.path === "/vendor/custom.so" && x.kind === "shim"),
   );
   assert.equal(g.channel.opened, 0, "service channel must not be opened");
