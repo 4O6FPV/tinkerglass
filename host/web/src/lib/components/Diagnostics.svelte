@@ -1,5 +1,5 @@
 <script lang="ts">
-  // read-only diagnostics: collect logs, directory listings, system info, and check for
+  // Read-only scan: collect logs, directory listings, system info, and check for
   // tinkerglass and other mods or leftover shims over plain ADB.
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
@@ -9,6 +9,7 @@
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
   let copied = $state(false);
+  let confirmRemove = $state(false);
   const connected = $derived(!!app.dev || (!!app.g && !app.g.link.lost));
   const res = $derived(diagnostics.result);
   const summary = $derived(res?.summary ?? null);
@@ -17,6 +18,11 @@
     if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
     if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
     return `${n} B`;
+  }
+
+  async function remove(purge: boolean) {
+    confirmRemove = false;
+    await diagnostics.removeTinkerglass(purge);
   }
 
   async function copy() {
@@ -32,14 +38,14 @@
     <div class="head">
       <span class="badge"><Icon name="shield" size={28} /></span>
       <div class="stack tight">
-        <span class="eyebrow">Diagnostics</span>
+        <span class="eyebrow">Troubleshooting</span>
         <h2>Diagnostics</h2>
       </div>
     </div>
 
     <div class="note info" role="status">
       <Icon name="info" />
-      <strong>Read-only — nothing on the goggles is changed.</strong>
+      <strong>The scan is read-only — nothing on the goggles is changed.</strong>
       <span>Collects system info, directory listings, tinkerglass files, crash dumps, and <code>/blackbox</code> logs
         over plain ADB, and checks for other mods or shims. Works even if normal connect fails or SELinux stays enforcing.</span>
     </div>
@@ -67,17 +73,17 @@
 
     <div class="row actions">
       {#if diagnostics.needClick}
-        <button class="primary big" onclick={diagnostics.pickDevice} disabled={diagnostics.running}>
+        <button class="primary big" onclick={diagnostics.pickDevice} disabled={diagnostics.running || !!app.busy}>
           <Icon name="plug" /> Choose the goggles
         </button>
       {:else}
-        <button class="primary big" onclick={diagnostics.run} disabled={diagnostics.running}>
+        <button class="primary big" onclick={diagnostics.run} disabled={diagnostics.running || !!app.busy}>
           <Icon name={diagnostics.running ? "refresh" : "download"} />
           {diagnostics.running
             ? "Scanning…"
             : connected
-              ? "Run diagnostics scan"
-              : "Connect & run diagnostics scan"}
+              ? "Run scan"
+              : "Connect & run scan"}
         </button>
       {/if}
       <a class="small" href={resolve("/app")}>Back to app</a>
@@ -108,7 +114,7 @@
     {#if diagnostics.error}
       <div class="note bad" role="alert">
         <Icon name="alert" />
-        <strong>Diagnostics scan failed</strong>
+        <strong>The scan failed</strong>
         <Message text={diagnostics.error} />
       </div>
     {/if}
@@ -206,6 +212,31 @@
       </div>
     </div>
 
+    {#if summary.tinkerglass.vendorPaths.length}
+      <div class="card danger-zone">
+        <h3>Remove tinkerglass</h3>
+        {#if app.busy}
+          <p class="small" role="status"><strong>{app.busy}…</strong> Do not unplug the goggles or switch them off until this ends.</p>
+        {:else if diagnostics.removed}
+          <p class="small" role="status">The uninstall finished. The results on this page are from before it: run the scan again to see whether anything is left.</p>
+        {:else}
+          <p class="muted small">Uninstalls tinkerglass, also one that no longer starts. Only its own files go; other mods need their own uninstaller.
+            Save the archive first: the uninstall deletes tinkerglass' state and crash records.</p>
+          {#if !confirmRemove}
+            <div><button class="danger" onclick={() => (confirmRemove = true)} disabled={diagnostics.running}><Icon name="trash" size={18} /> Uninstall…</button></div>
+          {:else}
+            <div class="row">
+              <button class="danger" onclick={() => remove(false)} disabled={diagnostics.running}>Uninstall, keep settings</button>
+              <button class="danger" onclick={() => remove(true)} disabled={diagnostics.running}>Uninstall and remove settings</button>
+              <button class="ghost" onclick={() => (confirmRemove = false)}>Cancel</button>
+            </div>
+          {/if}
+        {/if}
+        {#if diagnostics.removeFailed && app.claimError !== null}<UsbClaimNote />{/if}
+        {#if diagnostics.removeFailed && app.error}<div class="note bad" role="alert"><Icon name="alert" /><strong>Uninstall failed</strong><Message text={app.error} /></div>{/if}
+      </div>
+    {/if}
+
     <div class="card details-card">
       <details>
         <summary>Collected files ({summary.collected.length})</summary>
@@ -228,7 +259,7 @@
             {#each summary.otherMods.unreadable as p (p)}
               <li><span>{p}</span><span class="muted">unreadable</span></li>
             {/each}
-            {#each summary.skipped as s (s.path)}
+            {#each summary.skipped as s, i (i)}
               <li><span>{s.path}</span><span class="muted">{s.reason}</span></li>
             {/each}
           </ul>
@@ -267,6 +298,7 @@
   .findings li { overflow-wrap: anywhere; min-width: 0; }
   .note.ok { background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
   .note.ok > :global(svg) { color: var(--ok); }
+  .danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px; }
   .card p { overflow-wrap: anywhere; }
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }

@@ -1005,6 +1005,7 @@ program.command("diagnostics").description("read-only scan over plain ADB: colle
     ];
     for (const f of om.blocking) lines.push(`  BLOCKING [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
     for (const f of om.warnings) lines.push(`  warning  [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
+    if (tg.vendorPaths.length) lines.push("remove:      tg uninstall [--purge] removes tinkerglass (keep the archive: its state and crash records go too)");
     lines.push(`archive:     ${outPath} (${collected.length} files, ${kb} KB${skipped.length ? `, ${skipped.length} skipped` : ""})`);
     lines.push("note:        archive may contain serial numbers, configs (including Wi-Fi passwords) and logs — share only privately with developers");
     r.out(lines.join("\n"), { ok: true, file: outPath, bytes: res.archiveBytes, summary: res.summary });

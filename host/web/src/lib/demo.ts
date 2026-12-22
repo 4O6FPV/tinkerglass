@@ -192,6 +192,7 @@ const DEMO_WARNINGS: ModFinding[] = [
 
 export function diagnosticsDemo(mode: string) {
   const blocking = mode === "blocked" ? DEMO_BLOCKING : [];
+  const installed = mode === "installed";
   const warnings = mode === "blocked" || mode === "warning" ? DEMO_WARNINGS : [];
   const summary: DiagnosticsSummary = {
     diagnostics: 1,
@@ -214,10 +215,10 @@ export function diagnosticsDemo(mode: string) {
       uptime: "up 0:04, load average: 1.42, 1.18, 0.72",
     },
     tinkerglass: {
-      installed: false,
-      layout: "none",
-      vendorPaths: [],
-      dataPaths: [],
+      installed,
+      layout: installed ? "versioned" : "none",
+      vendorPaths: installed ? ["/vendor/tinkerglass", "/vendor/tinkerglass/current"] : [],
+      dataPaths: installed ? ["/data/tinkerglass"] : [],
       currentTarget: null,
       version: null,
       armed: false,
@@ -249,7 +250,7 @@ export function diagnosticsDemo(mode: string) {
   diagnostics.result = { summary, zip, archiveBytes: zip.length, filename: formatDiagnosticsFilename() };
   diagnostics.stage = "done";
   diagnostics.lines = [
-    "running read-only diagnostics scan (goggles)…",
+    "running read-only scan (goggles)…",
     "Collecting system properties and runtime info",
     "Checking tinkerglass and other mods",
     `done: ${summary.collected.length} file(s), ${blocking.length} blocking finding(s), ${warnings.length} warning(s)`,

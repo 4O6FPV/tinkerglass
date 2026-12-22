@@ -52,6 +52,10 @@ class DiagnosticsState {
   result = $state<DiagnosticsResult | null>(null);
   fullBlackbox = $state(false);
   savedFileName = $state<string | null>(null);
+  /** tinkerglass was uninstalled from here after the scan: its results show the state before */
+  removed = $state(false);
+  /** the uninstall from here failed: why is in app.error or app.claimError */
+  removeFailed = $state(false);
   readonly supportsFilePicker = getSavePicker() !== null;
   private platformHint: string | undefined;
   private pendingHandle: SaveHandle | null = null;
@@ -70,6 +74,7 @@ class DiagnosticsState {
     this.claimError = null;
     this.result = null;
     this.savedFileName = null;
+    this.removed = this.removeFailed = false;
     this.pendingHandle = null;
   }
 
@@ -87,7 +92,7 @@ class DiagnosticsState {
           close: () => w.close(),
         };
       }
-      this.log(`running read-only diagnostics scan (${dev.label.replace(/^USB .*$/, "goggles")})…`);
+      this.log(`running read-only scan (${dev.label.replace(/^USB .*$/, "goggles")})…`);
       const diagnosticsLines = sanitizeLines(this.lines);
       const host = app.hostLog.length
         ? [...app.hostLog, "--- diagnostics ---", ...diagnosticsLines]
@@ -131,13 +136,14 @@ class DiagnosticsState {
   }
 
   run = async () => {
-    if (this.running) return;
+    if (this.running || app.busy) return;
     this.running = true;
     this.error = null;
     this.claimError = null;
     this.needClick = false;
     this.result = null;
     this.savedFileName = null;
+    this.removed = this.removeFailed = false;
     this.pendingHandle = null;
     this.lines = [];
     try {
@@ -244,6 +250,23 @@ class DiagnosticsState {
     } finally {
       this.running = false;
     }
+  };
+
+  /** The app's own uninstall (the scan itself stays read-only and leaves no connection open). */
+  removeTinkerglass = async (purge: boolean) => {
+    if (this.running || app.busy) return;
+    this.removed = this.removeFailed = false;
+    if (!app.dev && !(app.g && !app.g.link.lost)) {
+      await app.connect();
+      if (!app.dev && !app.g) {
+        if (app.claimError === null) app.error ??= "The goggles did not connect. Connect them in the app, then try again.";
+        this.removeFailed = true;
+        return;
+      }
+    }
+    await app.remove(purge);
+    this.removeFailed = app.error !== null || app.claimError !== null;
+    this.removed = !this.removeFailed;
   };
 
   download() {

@@ -2,6 +2,7 @@
   import { app } from "#web/app.svelte.ts";
   import Icon from "#web/components/Icon.svelte";
   import Diagnostics from "#web/components/Diagnostics.svelte";
+  import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import RiskDialog from "#web/components/RiskDialog.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -28,7 +29,7 @@
         <p class="lead">Browsers allow USB access only on secure pages (https, or localhost).</p>
       {:else}
         <h1>This browser can't talk to USB devices</h1>
-        <p class="lead">Diagnostics needs WebUSB (Chrome, Edge, Brave, or Opera). You can run the same read-only diagnostics scan from the command line:</p>
+        <p class="lead">Diagnostics needs WebUSB (Chrome, Edge, Brave, or Opera). You can run the same read-only scan from the command line:</p>
       {/if}
       <pre class="cmd">tg adb
 tg diagnostics</pre>
@@ -39,6 +40,7 @@ tg diagnostics</pre>
 </section>
 
 {#if app.riskQuestion}<RiskDialog />{/if}
+{#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
   .page { padding-block: 28px 40px; }
