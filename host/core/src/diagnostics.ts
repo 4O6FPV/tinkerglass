@@ -14,7 +14,7 @@ import {
   firmwareInfo,
 } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
-import { detectOtherMods, type OtherModsReport } from "./other-mods.ts";
+import { detectOtherMods, splitSections, type OtherModsReport } from "./other-mods.ts";
 import type { TgdStatus } from "./tgd.ts";
 
 export interface TinkerglassCheck {
@@ -100,6 +100,11 @@ const KIB = 1024;
 const MIB = 1024 * 1024;
 const DEFAULT_MAX_COMPRESSED_BYTES = 256 * MIB;
 const ZIP32_MAX_BYTES = 0xffffffff;
+/** Kept free below the size limit for summary.json, the ZIP's directory and what deflate still holds. */
+const ARCHIVE_RESERVE_BYTES = 4 * MIB;
+/** ZIP32 counts entries in 16 bits; a few are left for our own texts. */
+const ZIP32_MAX_ENTRIES = 0xffff - 100;
+const BUDGET_REACHED = "archive size budget reached";
 const STAT_CMD_MAX_BYTES = 4096;
 const FALLBACK_CHUNK_BYTES = 256 * KIB;
 const DMESG_MAX = 1 * MIB;
@@ -108,6 +113,8 @@ const LOGCAT_MAX = 2 * MIB;
 const TG_PROC_RE = /\b(tgd|tg_tgd|tinkerglass_link|tinkerglass_hub|tg-usbd)\b/;
 const RUN_BINARY_EXT_RE = /\.(bgra|raw|yuv|bin)$/i;
 const COMPRESSED_EXT_RE = /\.(gz|tgz|zip|xz|zst|bz2|jpg|jpeg|png|mp4|h264|h265)$/i;
+/** Kernel and process memory dumps: by far the largest files, so the last to use the size budget. */
+const BULK_DUMP_RE = /\/(vmcore[^/]*|coredump|sys_perf)(\/|$)/;
 const METADATA_CAPTURE_MAX = 128 * KIB;
 
 const SYSTEM_PULL_TARGETS: readonly { devicePath: string; archivePath: string }[] = [
@@ -178,22 +185,8 @@ export function formatDiagnosticsFilename(now: Date = new Date()): string {
   );
 }
 
-function splitSections(raw: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  let cur: string | null = null;
-  let buf: string[] = [];
-  for (const line of raw.split(/\r?\n/)) {
-    if (line.startsWith("@@")) {
-      if (cur !== null) out[cur] = buf.join("\n");
-      cur = line.slice(2).trim();
-      buf = [];
-    } else if (cur !== null) {
-      buf.push(line);
-    }
-  }
-  if (cur !== null) out[cur] = buf.join("\n");
-  return out;
-}
+/** A section's line on its own, also after a file without a last newline (/sys/fs/selinux/enforce). */
+const mark = (name: string) => `printf '\\n@@${name}\\n'`;
 
 function nonEmpty(s: string | undefined): string | null {
   const t = (s ?? "").trim();
@@ -312,11 +305,16 @@ async function discoverFiles(
 
   const utf8 = new TextEncoder();
   const batches: string[][] = [];
+  const statLines: string[] = [];
   let cur: string[] = [];
   let curBytes = 0;
   for (const p of candidates) {
     const line = `stat -c '%Y %n' ${shq(p)} 2>/dev/null || printf '0 %s\\n' ${shq(p)}`;
     const lineBytes = utf8.encode(line).length + 1;
+    if (lineBytes > STAT_CMD_MAX_BYTES) {   // one path alone may pass the control link's limit: rank it last
+      statLines.push(`0 ${p}`);
+      continue;
+    }
     if (cur.length > 0 && curBytes + lineBytes > STAT_CMD_MAX_BYTES) {
       batches.push(cur);
       cur = [];
@@ -327,7 +325,6 @@ async function discoverFiles(
   }
   if (cur.length > 0) batches.push(cur);
 
-  const statLines: string[] = [];
   for (const batch of batches) {
     const statRes = await dev.sh(batch.join("\n"));
     statLines.push(...statRes.out.split(/\r?\n/));
@@ -385,6 +382,7 @@ export async function collectDiagnostics(
   const fullBlackbox = !!opts.fullBlackbox;
   const maxCompressedBytes = opts.sink ? Infinity : (opts.maxCompressedBytes ?? DEFAULT_MAX_COMPRESSED_BYTES);
   const hardLimit = opts.sink ? ZIP32_MAX_BYTES : Math.min(ZIP32_MAX_BYTES, maxCompressedBytes);
+  const budget = hardLimit - Math.min(ARCHIVE_RESERVE_BYTES, Math.floor(hardLimit / 4));
   const report = (p: DiagnosticsProgress) =>
     opts.onProgress?.({ ...p, archiveBytes: compressedBytes, collectedBytes: totalCollectedBytes });
 
@@ -424,7 +422,7 @@ export async function collectDiagnostics(
   });
 
   const flush = async () => {
-    await writeChain;
+    await writeChain.catch((e: unknown) => { zipError ??= e; });
     if (zipError) throw zipError;
   };
 
@@ -446,8 +444,8 @@ export async function collectDiagnostics(
     o?: { skipIfLargerThan?: number; captureText?: boolean },
   ): Promise<boolean> => {
     if (addedPaths.has(archivePath)) return false;
-    if (!opts.sink && compressedBytes >= maxCompressedBytes) {
-      skipped.push({ path: devicePath, reason: "archive size budget reached" });
+    if (compressedBytes >= budget || addedPaths.size >= ZIP32_MAX_ENTRIES) {
+      skipped.push({ path: devicePath, reason: BUDGET_REACHED });
       return false;
     }
     const probe = await probeFile(dev, devicePath, o?.skipIfLargerThan);
@@ -457,12 +455,11 @@ export async function collectDiagnostics(
       return false;
     }
     if (
-      !opts.sink &&
       COMPRESSED_EXT_RE.test(archivePath) &&
       probe.size !== null &&
-      compressedBytes + probe.size > maxCompressedBytes
+      compressedBytes + probe.size > budget
     ) {
-      skipped.push({ path: devicePath, reason: "archive size budget reached" });
+      skipped.push({ path: devicePath, reason: BUDGET_REACHED });
       return false;
     }
 
@@ -475,9 +472,7 @@ export async function collectDiagnostics(
 
     const pushChunk = async (chunk: Uint8Array) => {
       if (chunk.length === 0) return;
-      if (fileBytes + chunk.length > ZIP32_MAX_BYTES) {
-        throw new Error(`${devicePath} exceeds the 4 GiB ZIP32 entry limit`);
-      }
+      if (fileBytes + chunk.length > ZIP32_MAX_BYTES) throw new Error(BUDGET_REACHED);
       if (!added) {
         zip.add(entry);
         added = true;
@@ -494,8 +489,10 @@ export async function collectDiagnostics(
           captureOk = false;
         }
       }
+      if (compressedBytes >= budget) throw new Error(BUDGET_REACHED);
     };
 
+    let truncated = false;
     try {
       let streamed = false;
       if (dev.pullStream) {
@@ -528,11 +525,12 @@ export async function collectDiagnostics(
       entry.push(new Uint8Array(0), true);
       await flush();
     } catch (e) {
-      if (added) {
-        entry.push(new Uint8Array(0), true);
-        await flush().catch(() => {});
-      }
-      throw e;
+      if (zipError || !added) throw e;
+      // one file cut short (the budget, a read error) keeps what it has and costs no other file
+      truncated = true;
+      skipped.push({ path: devicePath, reason: `cut short: ${e instanceof Error ? e.message : String(e)}` });
+      entry.push(new Uint8Array(0), true);
+      await flush();
     }
 
     addedPaths.add(archivePath);
@@ -543,7 +541,7 @@ export async function collectDiagnostics(
       archivePath,
       devicePath,
       bytes: fileBytes,
-      truncated: false,
+      truncated,
       totalBytes: probe.size ?? fileBytes,
     });
     return true;
@@ -553,58 +551,58 @@ export async function collectDiagnostics(
   report({ step: "system", detail: "Collecting system properties and runtime info" });
   const sysRes = await dev.sh([
     'R="${TG_ROOT:-}"',
-    'echo "@@PROD_DEVICE"',
+    mark("PROD_DEVICE"),
     'getprop ro.product.device 2>/dev/null || true',
-    'echo "@@PROD_NAME"',
+    mark("PROD_NAME"),
     'getprop ro.product.name 2>/dev/null || true',
-    'echo "@@BUILD_VER"',
+    mark("BUILD_VER"),
     'getprop ro.dji.build.version 2>/dev/null || true',
-    'echo "@@INCREMENTAL"',
+    mark("INCREMENTAL"),
     'getprop ro.build.version.incremental 2>/dev/null || true',
-    'echo "@@FINGERPRINT"',
+    mark("FINGERPRINT"),
     'getprop ro.build.fingerprint 2>/dev/null || true',
-    'echo "@@SLOT"',
+    mark("SLOT"),
     'getprop ro.boot.slot_suffix 2>/dev/null || true',
-    'echo "@@BOOT_JSON"',
+    mark("BOOT_JSON"),
     'getprop ro.boot.json 2>/dev/null || true',
-    'echo "@@BOOT_INIT_RC"',
+    mark("BOOT_INIT_RC"),
     'getprop ro.boot.init_rc 2>/dev/null || true',
-    'echo "@@UNAME"',
+    mark("UNAME"),
     'uname -a 2>/dev/null || true',
-    'echo "@@UPTIME"',
+    mark("UPTIME"),
     'uptime 2>/dev/null || true',
-    'echo "@@GETENFORCE"',
+    mark("GETENFORCE"),
     'getenforce 2>/dev/null || true',
-    'echo "@@SELINUX_BYTE"',
+    mark("SELINUX_BYTE"),
     'cat "${R}/sys/fs/selinux/enforce" 2>/dev/null || true',
-    'echo "@@GETPROP"',
+    mark("GETPROP"),
     'getprop 2>/dev/null || true',
-    'echo "@@MOUNTS"',
+    mark("MOUNTS"),
     'cat "${R}/proc/mounts" 2>/dev/null || mount 2>/dev/null || true',
-    'echo "@@DF"',
+    mark("DF"),
     'df -h 2>/dev/null || df 2>/dev/null || true',
-    'echo "@@PS"',
+    mark("PS"),
     'ps -A 2>/dev/null || ps 2>/dev/null || true',
-    'echo "@@CMDLINE"',
+    mark("CMDLINE"),
     'cat "${R}/proc/cmdline" 2>/dev/null || true',
-    'echo "@@MEMINFO"',
+    mark("MEMINFO"),
     'cat "${R}/proc/meminfo" 2>/dev/null || true',
-    'echo "@@PROC_VERSION"',
+    mark("PROC_VERSION"),
     'cat "${R}/proc/version" 2>/dev/null || true',
-    'echo "@@LOADAVG"',
+    mark("LOADAVG"),
     'cat "${R}/proc/loadavg" 2>/dev/null || true',
-    'echo "@@PARTITIONS"',
+    mark("PARTITIONS"),
     'cat "${R}/proc/partitions" 2>/dev/null || true',
-    'echo "@@MODULES"',
+    mark("MODULES"),
     'cat "${R}/proc/modules" 2>/dev/null || true',
-    'echo "@@BOOTMODE"',
+    mark("BOOTMODE"),
     `cat "\${R}/${relPath(device.paths.bootmode)}" 2>/dev/null || true`,
-    'echo "@@DISPLAY"',
+    mark("DISPLAY"),
     'for f in /proc/display/status /proc/display/plane /proc/display/regcfg; do ' +
       'if [ -r "${R}$f" ]; then printf "=== %s ===\\n" "${f}"; cat "${R}$f" 2>/dev/null; echo; fi; done',
-    'echo "@@DMESG"',
+    mark("DMESG"),
     `dmesg 2>/dev/null | tail -c ${DMESG_MAX} || true`,
-    'echo "@@LOGCAT"',
+    mark("LOGCAT"),
     `logcat -d 2>/dev/null | tail -c ${LOGCAT_MAX} || true`,
   ].join("\n"));
 
@@ -674,28 +672,28 @@ export async function collectDiagnostics(
 
   const tgRes = await dev.sh([
     'R="${TG_ROOT:-}"',
-    'echo "@@VENDOR_TG"',
+    mark("VENDOR_TG"),
     `[ -e "\${R}/${relPath(device.paths.vendor_root)}" ] && printf '/%s\\n' '${relPath(device.paths.vendor_root)}'`,
     `[ -e "\${R}/${relPath(device.paths.current)}" ] && printf '/%s\\n' '${relPath(device.paths.current)}'`,
     `[ -e "\${R}/${relPath(device.paths.boot_rc)}" ] && printf '/%s\\n' '${relPath(device.paths.boot_rc)}'`,
     'for f in "${R}"/vendor/tg_*; do [ -e "$f" ] && echo "${f#$R}"; done 2>/dev/null || true',
-    'echo "@@DATA_TG"',
+    mark("DATA_TG"),
     `[ -e "\${R}/${relPath(device.paths.data_root)}" ] && printf '/%s\\n' '${relPath(device.paths.data_root)}'`,
     `[ -e "\${R}/${relPath(device.paths.data_root)}/current/flat.index" ] && printf '/%s\\n' '${relPath(device.paths.data_root)}/current/flat.index'`,
     `[ -e "\${R}/${relPath(device.paths.legacy_data_root)}" ] && printf '/%s\\n' '${relPath(device.paths.legacy_data_root)}'`,
-    'echo "@@CURRENT_LINK"',
+    mark("CURRENT_LINK"),
     `readlink "\${R}/${relPath(device.paths.current)}" 2>/dev/null || true`,
-    'echo "@@CACHE_STATUS"',
+    mark("CACHE_STATUS"),
     `p="\${R}/${relPath(device.paths.cache_dir)}/${device.files.cache_block}"; ` +
       'if [ ! -e "$p" ]; then echo NONE; elif [ ! -r "$p" ]; then echo UNREADABLE; else cat "$p" 2>/dev/null; echo; fi',
-    'echo "@@STATE_FLAGS"',
+    mark("STATE_FLAGS"),
     `[ -e "\${R}/${relPath(device.paths.state)}/armed" ] && echo ARMED || true`,
     `[ -e "\${R}/${relPath(device.paths.state)}/disabled" ] && echo DISABLED || true`,
-    'echo "@@STATE_ATTEMPTS"',
+    mark("STATE_ATTEMPTS"),
     `cat "\${R}/${relPath(device.paths.state)}/attempts" 2>/dev/null || true; echo`,
-    'echo "@@STATE_LAST_BOOT"',
+    mark("STATE_LAST_BOOT"),
     `cat "\${R}/${relPath(device.paths.state)}/last_boot" 2>/dev/null || true; echo`,
-    'echo "@@STATE_LAST_CRASH"',
+    mark("STATE_LAST_CRASH"),
     `cat "\${R}/${relPath(device.paths.state)}/last_crash" 2>/dev/null || true; echo`,
   ].join("\n"));
 
@@ -910,7 +908,7 @@ export async function collectDiagnostics(
     await addFile(p, `android/anr/${stripPrefix(p, "/data/anr/")}`);
   }
 
-  // 7. /blackbox collection (streaming, no per-file truncation)
+  // 7. /blackbox collection
   if (fullBlackbox) {
     report({ step: "blackbox", detail: "Listing entire /blackbox partition" });
     const allBb = await discoverFiles(
@@ -955,14 +953,16 @@ export async function collectDiagnostics(
       report({ step: "blackbox", detail: p, done: done++, total });
       await addFile(p, `blackbox/${stripPrefix(p, "/blackbox/")}`);
     }
-    for (const p of defaultBb) {
+    const addDefault = async (p: string) => {
       report({ step: "blackbox", detail: p, done: done++, total });
       await addFile(p, `blackbox/${stripPrefix(p, "/blackbox/")}`);
-    }
+    };
+    for (const p of defaultBb) if (!BULK_DUMP_RE.test(p)) await addDefault(p);
     for (const p of flightDiag) {
       report({ step: "blackbox", detail: p, done: done++, total });
       await addFile(p, `blackbox/flight-latest/${stripPrefix(p, `/blackbox/${latestFlightName}/`)}`);
     }
+    for (const p of defaultBb) if (BULK_DUMP_RE.test(p)) await addDefault(p);
   }
 
   // 8. Finalize summary.json and close streaming ZIP

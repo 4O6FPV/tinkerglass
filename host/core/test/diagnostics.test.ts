@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createReadStream, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
@@ -65,6 +66,7 @@ function populateRoot(root: string): { bigLogBytes: number } {
   mkdirSync(join(root, "data/tinkerglass/config"), { recursive: true });
   mkdirSync(join(root, "data/tinkerglass/run/pcdisplay"), { recursive: true });
   mkdirSync(join(root, "data/helmi/log"), { recursive: true });
+  mkdirSync(join(root, "data/helmi/current"), { recursive: true });
   mkdirSync(join(root, "data/tombstones"), { recursive: true });
   mkdirSync(join(root, "blackbox/info"), { recursive: true });
   mkdirSync(join(root, "blackbox/system/crash_log"), { recursive: true });
@@ -75,6 +77,9 @@ function populateRoot(root: string): { bigLogBytes: number } {
   mkdirSync(join(root, "blackbox/flight0167/sdrs"), { recursive: true });
   mkdirSync(join(root, "blackbox/flight_record"), { recursive: true });
   mkdirSync(join(root, "cache/upgrade_test"), { recursive: true });
+
+  mkdirSync(join(root, "sys/fs/selinux"), { recursive: true });
+  writeFileSync(join(root, "sys/fs/selinux/enforce"), "0");   // as the kernel gives it: no newline
 
   writeFileSync(join(root, "vendor/default.prop"), "ro.vndk.version=28\n");
   writeFileSync(join(root, "vendor/build.prop"), "ro.vendor.build.id=test\n");
@@ -179,6 +184,7 @@ test("collectDiagnostics default mode streams full /blackbox/system without trun
     const summary = JSON.parse(strFromU8(entries["summary.json"])) as DiagnosticsSummary;
     assert.equal(summary.diagnostics, 1);
     assert.equal(summary.fullBlackbox, false);
+    assert.equal(summary.device.selinux, "Permissive");
     assert.equal(summary.device.platform, "zv902");
     assert.equal(summary.device.firmware, "01.00.1600");
     assert.equal(summary.tinkerglass.installed, true);
@@ -186,7 +192,7 @@ test("collectDiagnostics default mode streams full /blackbox/system without trun
     assert.equal(summary.tinkerglass.version, "0.5.0");
     assert.equal(summary.tinkerglass.armed, true);
     assert.equal(summary.tinkerglass.bootTrigger, "tinkerglass");
-    assert.ok(summary.otherMods.blocking.some((f) => f.mod === "helmi-mod" && f.path === "/data/helmi"));
+    assert.ok(summary.otherMods.blocking.some((f) => f.mod === "helmi-mod" && f.path === "/data/helmi/current"));
 
     assert.equal(readFileSync(join(root, "data/tinkerglass/config/network.conf"), "utf8"), "psk=super-secret-password\n");
   } finally {
@@ -289,6 +295,83 @@ test("collectDiagnostics batches stat commands below the control-link limit", as
       res.summary.collected.filter((c) => c.archivePath.startsWith("tinkerglass/log/log-")).length,
       110,
     );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a log that fills the size budget is cut short, and the archive stays complete", async () => {
+  const base = tmpDir("diagnostics-cut-");
+  try {
+    const root = mkdtempSync(join(base, "g-"));
+    mkdirSync(join(root, "blackbox/system"), { recursive: true });
+    writeFileSync(join(root, "blackbox/system/a.log"), randomBytes(4 * 1024 * 1024));   // does not compress
+    writeFileSync(join(root, "blackbox/system/b.log"), "after\n");
+
+    const max = 2 * 1024 * 1024;
+    const res = await collectDiagnostics(new DiagnosticsFake(root), { client: "test 0.5.0", maxCompressedBytes: max });
+    assert.ok(res.zip && res.archiveBytes <= max);
+    const entries = unzipSync(res.zip);
+    const cut = res.summary.collected.find((c) => c.archivePath === "blackbox/system/a.log");
+    assert.equal(cut?.truncated, true);
+    assert.equal(cut.totalBytes, 4 * 1024 * 1024);
+    assert.equal(entries["blackbox/system/a.log"].length, cut.bytes);
+    assert.ok(entries["summary.json"]);
+    assert.ok(res.summary.skipped.some((s) => s.path === "/blackbox/system/b.log" && s.reason === "archive size budget reached"));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a read error in one file keeps the others; a failing sink ends the collection", async () => {
+  const base = tmpDir("diagnostics-err-");
+  try {
+    const root = mkdtempSync(join(base, "g-"));
+    mkdirSync(join(root, "blackbox/system"), { recursive: true });
+    writeFileSync(join(root, "blackbox/system/a.log"), "first part, lost rest\n");
+    writeFileSync(join(root, "blackbox/system/b.log"), "whole\n");
+    class FlakyFake extends DiagnosticsFake {
+      override async pullStream(path: string, onChunk: (chunk: Uint8Array) => void | Promise<void>) {
+        await super.pullStream(path, onChunk);
+        if (path.endsWith("/a.log")) throw new Error("I/O error");
+      }
+    }
+    const res = await collectDiagnostics(new FlakyFake(root), { client: "test 0.5.0" });
+    const entries = unzipSync(res.zip!);
+    assert.match(strFromU8(entries["blackbox/system/a.log"]), /^first part/);
+    assert.equal(strFromU8(entries["blackbox/system/b.log"]), "whole\n");
+    assert.equal(res.summary.collected.find((c) => c.archivePath === "blackbox/system/a.log")?.truncated, true);
+    assert.ok(res.summary.skipped.some((s) => s.path === "/blackbox/system/a.log" && /I\/O error/.test(s.reason)));
+
+    let writes = 0;
+    await assert.rejects(
+      () => collectDiagnostics(new DiagnosticsFake(root), {
+        client: "test 0.5.0",
+        sink: { write: async () => { if (++writes > 3) throw new Error("disk full"); } },
+      }),
+      /disk full/,
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a path too long for one stat command does not fail the scan", async () => {
+  const base = tmpDir("diagnostics-long-");
+  try {
+    const root = mkdtempSync(join(base, "g-"));
+    const long = Array.from({ length: 5 }, () => "'".repeat(220)).join("/");
+    mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
+    writeFileSync(join(root, "data/tinkerglass/log/ok.log"), "ok\n");
+    class LongFake extends DiagnosticsFake {
+      override async sh(cmd: string) {
+        if (Buffer.byteLength(cmd) > 8191) throw new Error("over the control link's limit");
+        const r = await super.sh(cmd);
+        return cmd.includes("find") && cmd.includes("data/tinkerglass/log") ? { ...r, out: `${r.out}/data/tinkerglass/log/${long}\n` } : r;
+      }
+    }
+    const res = await collectDiagnostics(new LongFake(root), { client: "test 0.5.0" });
+    assert.ok(res.summary.collected.some((c) => c.archivePath === "tinkerglass/log/ok.log"));
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
