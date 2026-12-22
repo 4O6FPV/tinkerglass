@@ -7,6 +7,8 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { device } from "../../core/src/contract.ts";
 import type { DesktopBridge, NavigateRequest, PageStatus } from "../../core/src/desktop.ts";
+import type { Usb0Ops } from "../../core/src/usb0.ts";
+import { windowsUsb0 } from "../../cli/src/libusb0.ts";
 import { DISCORD_URL, REPO_URL, SITE_URL } from "../../web/src/lib/links.ts";
 import { cliState, installCli, removeCli, type CliEnv } from "./cli-command.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
@@ -176,7 +178,7 @@ function permissions(): void {
 }
 
 function answerPage(): void {
-  const answers: { [K in Exclude<keyof DesktopBridge, "setStatus" | "onNavigate" | "onUpdate">]: DesktopBridge[K] } = {
+  const answers: { [K in Exclude<keyof DesktopBridge, "usb0" | "setStatus" | "onNavigate" | "onUpdate">]: DesktopBridge[K] } = {
     getSettings: async () => loadSettings(settingsFile()),
     setSettings: async (patch) => {
       const next = { ...loadSettings(settingsFile()), ...patch };
@@ -191,6 +193,13 @@ function answerPage(): void {
     installUpdate: async () => { if (mayClose()) await installUpdate(() => { status = { lines: [], busy: null }; quitting = true; }); },
   };
   for (const [name, answer] of Object.entries(answers)) ipcMain.handle(name, (_, arg) => (answer as (arg: unknown) => unknown)(arg));
+  const usb0 = windowsUsb0();
+  usb0.catch(() => {});   // told by the calls
+  ipcMain.handle("usb0", async (_, method: keyof Usb0Ops, ...args: unknown[]) => {
+    const ops = await usb0;
+    if (!ops) throw new Error("no libusb0 on this system");
+    return (ops[method] as (...args: unknown[]) => unknown)(...args);
+  });
   ipcMain.on("status", (_, next: PageStatus) => setStatus(next));
 }
 

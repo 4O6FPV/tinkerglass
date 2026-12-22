@@ -34,14 +34,14 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
-import { blackboxLinkOn, enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, type UnknownDevice } from "#core/usb.ts";
+import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
-import { desktopBridge } from "./desktop.ts";
+import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
@@ -239,7 +239,8 @@ class App {
     if (!this.fw?.blackbox) throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
     const usb = this.dev?.usb ?? this.usb;
     if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
-    const h = await blackboxLinkOn(usb, this.log);
+    const duml = await dumlUsb();
+    const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log });
     return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
   };
 
@@ -659,10 +660,11 @@ class App {
       let dev: WebAdbDevice | null = null;
       if (await grantedAdbDevice()) dev = await this.connectAdb(null);
       else {
-        const r = await enableAdb(navigator.usb, {
+        const usb = await dumlUsb();
+        const r = await enableAdb(usb, {
           log: this.log,
           // the desktop app grants DJI's devices, and its own connecting has no click, which requestDevice needs
-          ...(desktopBridge() ? { pick: async () => (await navigator.usb.getDevices())[0] ?? navigator.usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] }) } : {}),
+          ...(desktopBridge() ? { pick: async () => (await usb.getDevices())[0] ?? usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] }) } : {}),
           allowScan: this.devMode && stored("tg.scan", false),
           confirmEnable: () => this.acceptRisks(),
           confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),

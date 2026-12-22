@@ -52,15 +52,10 @@ checkout) works the same; build, the device commands and `tg web` work. `pnpm te
 compiles C for the host: those need a C compiler, most of them also Linux. `tg dev test` runs
 them in the container (Docker Desktop or Podman); nothing else (no WSL setup, no local gcc) is needed.
 
-The browser and `tg adb` (through the `usb` package, which is libusb) can only open the DUML
-interface (interface 4) when Windows has bound it to **WinUSB**. DJI Assistant installs
-libusb-win32 (`libusb0`) for interfaces 3–7 instead; libusb cannot open that, and the goggles then
-look absent. `tg doctor` shows the driver (`usb driver`), `tg adb` names it. To switch: open
-[Zadig](https://zadig.akeo.ie), Options → List All Devices, pick **BULK Interface (Interface 4)**
-(USB ID `2CA3 0020 04`; all five DJI bulk interfaces have that name, only the number differs),
-choose WinUSB, Replace Driver, replug. Only that interface changes; to undo, Device Manager → the
-interface → Driver → Roll Back (or uninstall it and replug). DJI Assistant may want its own
-driver back on that interface.
+DJI Assistant 2 installs libusb-win32 (`libusb0`) for the goggles' interfaces 3–7. `tg` and the desktop app
+([desktop.md](desktop.md)) talk to that driver themselves (`host/cli/src/libusb0.ts`) to turn ADB on over DUML (interface 4); a
+browser cannot, so on Windows use one of them. `tg doctor` shows the driver (`usb driver`). Without DJI Assistant the interface
+has no driver: install it. An interface bound to WinUSB works everywhere, the browser included.
 
 After the ADB enable the goggles come back as `acm,adb`, and Windows 10/11 binds the ADB
 interface (`ff/42/01`) to its own `winusb.inf` by class: no second driver step. WinUSB lets one

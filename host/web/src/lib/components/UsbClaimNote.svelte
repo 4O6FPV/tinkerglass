@@ -2,6 +2,7 @@
   // Why the browser could not claim the goggles' USB interface, and what to do about it.
   import { app } from "#web/app.svelte.ts";
   import Icon from "./Icon.svelte";
+  import WindowsDriver from "./WindowsDriver.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const mobile = /iPhone|iPad|iPod|Android/.test(ua);
@@ -18,8 +19,7 @@
   {#if detail}<span class="small muted">{detail}</span>{/if}
   <ul class="claim-list small">
     {#if !mobile}
-      <li><strong>Windows:</strong> Interface 4 needs the <b>WinUSB</b> driver. Open <a href="https://zadig.akeo.ie" target="_blank" rel="noopener">Zadig</a>,
-        <b>Options → List All Devices</b>, select <b>BULK Interface (Interface 4)</b> (<code>2CA3 0020 04</code>), choose <b>WinUSB</b>, click <b>Replace Driver</b>, then replug.
+      <li><strong>Windows:</strong> <WindowsDriver />
         Also close DJI Assistant, any running <code>adb</code> (<code>adb kill-server</code>), or another tab using the goggles.</li>
       <li><strong>Linux:</strong> Run these two commands, then replug the goggles:
         <pre class="cmd">echo 'SUBSYSTEM=="usb", ATTR&#123;idVendor&#125;=="2ca3", MODE="0660", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/51-dji-goggles.rules

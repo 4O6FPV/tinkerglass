@@ -1,6 +1,8 @@
 // What the desktop app (host/desktop) and the web app in its window say to each other: the types only, free of any
 // Electron import. The app's preload puts a DesktopBridge at `window.tgDesktop`; in a browser there is none.
 
+import type { Usb0Ops } from "./usb0.ts";
+
 export interface DesktopSettings {
   /** open the window when the app starts, not only the tray icon */
   openOnStart: boolean;
@@ -58,6 +60,8 @@ export interface DesktopBridge {
   updateState(): Promise<UpdateState>;
   checkUpdate(): Promise<UpdateState>;
   installUpdate(): Promise<void>;
+  /** the USB driver of DJI Assistant, which the page's WebUSB cannot use; only on Windows */
+  usb0?: Usb0Ops;
   setStatus(status: PageStatus): void;
   onNavigate(listener: (request: NavigateRequest) => void): void;
   onUpdate(listener: (state: UpdateState) => void): () => void;
