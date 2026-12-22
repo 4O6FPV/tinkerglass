@@ -88,14 +88,34 @@ export function run(cmd: string, args: string[]): void {
   }
 }
 
-function expand(base: string, globs: string[]): string[] {
+/** The files that match `globs` in `base`, and in `made` (files laid out like `base`, but kept apart from it). */
+function expand(base: string, globs: string[], made?: string): string[] {
   const out: string[] = [];
   for (const g of globs) {
-    const hits = globSync(g, { cwd: base }).map((p) => join(base, p)).sort();
+    const hits = [base, ...(made ? [made] : [])].flatMap((dir) => globSync(g, { cwd: dir }).map((p) => join(dir, p)).sort());
     if (!hits.length) throw new Error(`no files match ${g} in ${relative(process.cwd(), base)}`);
     out.push(...hits);
   }
   return out;
+}
+
+/** Lay out `from`, the files another CI job made for the mod's assets/, as `to`/assets/. They are data from
+ *  outside the checkout: plain files only, and none replaces a committed one. */
+export function stageGeneratedAssets(modDir: string, from: string, to: string): string[] {
+  const entries = readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1);
+  if (!entries.length) throw new Error(`no generated assets in ${from}`);
+  if (entries.length > device.limits.max_files) throw new Error("generated assets exceed release limits");
+  mkdirSync(join(to, "assets"), { recursive: true });
+  let total = 0;
+  for (const entry of entries) {
+    const { name } = entry;
+    if (!entry.isFile()) throw new Error(`generated asset ${name} is not a plain file`);
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error(`bad generated asset name ${JSON.stringify(name)}`);
+    if (existsSync(join(modDir, "assets", name))) throw new Error(`generated asset ${name} is already in the mod's assets/`);
+    if ((total += statSync(join(from, name)).size) > device.limits.ram_bytes) throw new Error("generated assets exceed release limits");
+    copyFileSync(join(from, name), join(to, "assets", name));
+  }
+  return entries.map(({ name }) => name);
 }
 
 export function readModImages(dir: string, manifest: Manifest): Map<string, Uint8Array> {
@@ -257,6 +277,8 @@ type BuildOpts = {
   experimental?: boolean;
   noCache?: boolean;
   externalMod?: string;
+  /** files made for externalMod's assets/ outside its checkout */
+  generatedAssets?: string;
   coreOnly?: boolean;
   includeLocalReleases?: boolean;
   log?: (s: string) => void;
@@ -451,7 +473,15 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
       say(`  ${rel} (${size} bytes)`);
     }
-    for (const a of m.assets ? expand(dir, m.assets) : []) {
+    const made = opts.generatedAssets && !isCore(m.id) ? join(work, "generated") : undefined;
+    const generated = made ? stageGeneratedAssets(dir, resolve(opts.generatedAssets!), made) : [];
+    const assets = m.assets ? expand(dir, m.assets, made) : [];
+    for (const name of generated) {
+      const file = join(made!, "assets", name);
+      if (!assets.includes(file)) throw new Error(`generated asset ${name} matches no entry of assets in ${m.id}'s mod.json`);
+      say(`  generated assets/${name} sha256:${await sha256Hex(new Uint8Array(readFileSync(file)))}`);
+    }
+    for (const a of assets) {
       const rel = `${rootRel}/assets/${basename(a)}`;
       if (files.has(rel)) throw new Error(`duplicate asset ${rel}`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
@@ -542,8 +572,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 }
 
 /** Build the standalone archives of an external checkout, one for each goggles model it supports (or for `only`),
- *  with its optional prebuilt panel. */
-export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string): Promise<{ zips: string[]; warnings: string[] }> {
+ *  with its optional prebuilt panel and the files made for its assets/ outside the checkout. */
+export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string, generatedAssets?: string): Promise<{ zips: string[]; warnings: string[] }> {
   const modDir = resolve(dir);
   const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
@@ -574,7 +604,7 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
   const archives: { path: string; archive: Uint8Array }[] = [];
   const warnings = new Set<string>();
   for (const target of targets) {
-    const r = await build(root, { externalMod: modDir, platform: target.platform, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
+    const r = await build(root, { externalMod: modDir, generatedAssets, platform: target.platform, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
     for (const warning of r.warnings) warnings.add(warning);
     const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
     const built = bundle.meta.mods.find((m) => m.manifest.id === manifest.id);
