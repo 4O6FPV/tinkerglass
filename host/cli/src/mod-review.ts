@@ -53,6 +53,7 @@ const TITLES: Record<string, string> = {
   valid: "Archive contents",
   provenance: "Build provenance",
   "build-workflow": "Build workflow",
+  generated: "Files not in git",
 };
 
 const API = "https://api.github.com";
@@ -108,7 +109,33 @@ export async function reviewModRelease(
     }
   } catch (error) { set("topic", "fail", message(error)); }
 
-  const later = ["assets", "size", "valid", "provenance", "build-workflow"];
+  /** A mod's own CI can hand assets to the shared workflow: name those that are not files of the commit. */
+  const checkGenerated = async () => {
+    const missing = new Map<string, string>();
+    try {
+      for (const { release, provenance } of archives) {
+        const manifest = release!.meta.manifest;
+        const root = `mods/${manifest.id}/assets/`;
+        const assets = [...release!.files].filter(([file]) =>
+          file.startsWith(root) && !Object.hasOwn(manifest.build?.images ?? {}, file.slice(root.length)));
+        if (!assets.length) continue;
+        if (!provenance?.commit) throw new Error("the attestation names no commit");
+        const tree = await json(`${API}/repos/${path}/git/trees/${encodeURIComponent(provenance.commit)}?recursive=1`);
+        if (!record(tree.body) || !Array.isArray(tree.body.tree) || tree.body.truncated !== false)
+          throw new Error(tree.status === 200 ? "GitHub sent no complete file list" : `GitHub answered HTTP ${tree.status}`);
+        const blobs = new Set(tree.body.tree.flatMap((entry) => record(entry) && entry.type === "blob" ? [entry.sha] : []));
+        for (const [file, data] of assets) {
+          const blob = createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
+          if (!blobs.has(blob)) missing.set(`${file.slice(root.length)} sha256:${createHash("sha256").update(data).digest("hex")}`, file);
+        }
+      }
+    } catch (error) { set("generated", "warn", `could not compare the assets with the commit: ${message(error)}`); return; }
+    set("generated", missing.size ? "warn" : "pass", missing.size
+      ? `made by the repository's own CI, review how: ${[...missing.keys()].join(", ")}`
+      : "every asset is a file of the commit");
+  };
+
+  const later = ["assets", "size", "valid", "provenance", "build-workflow", "generated"];
   let assets: Asset[] = [];
   try {
     const found = await json(`${API}/repos/${path}/releases/tags/${encodeURIComponent(tag)}`);
@@ -167,7 +194,7 @@ export async function reviewModRelease(
     else set("size", "pass", `largest ${mib(largest)} of ${mib(MAX_BYTES)}`);
     assets = assets.filter((a) => a.size <= MAX_BYTES);
   }
-  if (results.get("size")?.status === "fail") skip(["valid", "provenance", "build-workflow"], "an archive is too large to download");
+  if (results.get("size")?.status === "fail") skip(["valid", "provenance", "build-workflow", "generated"], "an archive is too large to download");
 
   const archives: Archive[] = [];
   if (assets.length && !results.has("valid")) {
@@ -228,12 +255,13 @@ export async function reviewModRelease(
     }
     if (failures.length) {
       set("provenance", "fail", failures.join("; "));
-      skip(["build-workflow"], "no verified provenance");
+      skip(["build-workflow", "generated"], "no verified provenance");
     } else {
       set("provenance", "pass", `${archives.length === 1 ? "archive" : "every archive"} built by GitHub Actions in ${source.owner}/${source.repo} at ${tag}`);
       set("build-workflow", foreign.length ? "warn" : "pass", foreign.length
         ? `${foreign.join(", ")} not built by the shared ${TRUST_POLICY.org}/tinkerglass mod-release.yml: review the repository's own .github/workflows too`
         : "built by the shared mod-release.yml");
+      await checkGenerated();
     }
   }
   skip(Object.keys(TITLES), "an earlier check failed");
