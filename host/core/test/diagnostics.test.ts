@@ -376,3 +376,45 @@ test("a path too long for one stat command does not fail the scan", async () => 
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("many long file names leave room for the ZIP's directory", async () => {
+  const base = tmpDir("diagnostics-names-");
+  try {
+    const root = mkdtempSync(join(base, "g-"));
+    const dir = join(root, "blackbox/system");
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 300; i++) writeFileSync(join(dir, `${String(i).padStart(3, "0")}-${"n".repeat(190)}`), "x");
+    writeFileSync(join(dir, "z.log"), randomBytes(512 * 1024));   // fills what is left of the budget
+    class SmallChunks extends DiagnosticsFake {
+      override async pullStream(path: string, onChunk: (chunk: Uint8Array) => void | Promise<void>) {
+        await super.pullStream(path, async (c) => {
+          for (let o = 0; o < c.length; o += 8192) await onChunk(c.subarray(o, o + 8192));
+        });
+      }
+    }
+    const max = 256 * 1024;
+    const res = await collectDiagnostics(new SmallChunks(root), { client: "test 0.5.0", maxCompressedBytes: max });
+    assert.ok(res.zip && res.archiveBytes <= max);
+    assert.ok(unzipSync(res.zip)["summary.json"]);
+    assert.equal(res.summary.collected.find((c) => c.archivePath === "blackbox/system/z.log")?.truncated, true);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a full blackbox collects memory dumps after the logs", async () => {
+  const base = tmpDir("diagnostics-full-order-");
+  try {
+    const root = mkdtempSync(join(base, "g-"));
+    mkdirSync(join(root, "blackbox/system/coredump"), { recursive: true });
+    writeFileSync(join(root, "blackbox/system/coredump/core.bin"), randomBytes(4 * 1024 * 1024));
+    writeFileSync(join(root, "blackbox/system/system.log"), "kept\n");
+    const res = await collectDiagnostics(new DiagnosticsFake(root), {
+      client: "test 0.5.0", fullBlackbox: true, maxCompressedBytes: 2 * 1024 * 1024,
+    });
+    assert.equal(strFromU8(unzipSync(res.zip!)["blackbox/system/system.log"]), "kept\n");
+    assert.equal(res.summary.collected.find((c) => c.archivePath === "blackbox/system/coredump/core.bin")?.truncated, true);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});

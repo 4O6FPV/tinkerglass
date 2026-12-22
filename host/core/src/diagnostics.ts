@@ -100,10 +100,12 @@ const KIB = 1024;
 const MIB = 1024 * 1024;
 const DEFAULT_MAX_COMPRESSED_BYTES = 256 * MIB;
 const ZIP32_MAX_BYTES = 0xffffffff;
-/** Kept free below the size limit for summary.json, the ZIP's directory and what deflate still holds. */
+/** Kept free below the size limit for summary.json and what deflate still holds. */
 const ARCHIVE_RESERVE_BYTES = 4 * MIB;
 /** ZIP32 counts entries in 16 bits; a few are left for our own texts. */
 const ZIP32_MAX_ENTRIES = 0xffff - 100;
+/** A ZIP directory record without its file name. */
+const ZIP_DIR_RECORD_BYTES = 46;
 const BUDGET_REACHED = "archive size budget reached";
 const STAT_CMD_MAX_BYTES = 4096;
 const FALLBACK_CHUNK_BYTES = 256 * KIB;
@@ -382,7 +384,7 @@ export async function collectDiagnostics(
   const fullBlackbox = !!opts.fullBlackbox;
   const maxCompressedBytes = opts.sink ? Infinity : (opts.maxCompressedBytes ?? DEFAULT_MAX_COMPRESSED_BYTES);
   const hardLimit = opts.sink ? ZIP32_MAX_BYTES : Math.min(ZIP32_MAX_BYTES, maxCompressedBytes);
-  const budget = hardLimit - Math.min(ARCHIVE_RESERVE_BYTES, Math.floor(hardLimit / 4));
+  let budget = hardLimit - Math.min(ARCHIVE_RESERVE_BYTES, Math.floor(hardLimit / 4));
   const report = (p: DiagnosticsProgress) =>
     opts.onProgress?.({ ...p, archiveBytes: compressedBytes, collectedBytes: totalCollectedBytes });
 
@@ -426,11 +428,17 @@ export async function collectDiagnostics(
     if (zipError) throw zipError;
   };
 
+  /** Starts an entry; its record in the ZIP's directory, written at the end, comes off the budget. */
+  const addEntry = (entry: ReturnType<typeof makeZipEntry>) => {
+    zip.add(entry);
+    budget -= ZIP_DIR_RECORD_BYTES + strToU8(entry.filename).length;
+  };
+
   const putText = async (archivePath: string, devicePath: string, text: string) => {
     if (addedPaths.has(archivePath)) return;
     const data = strToU8(text);
     const entry = makeZipEntry(archivePath, data.length);
-    zip.add(entry);
+    addEntry(entry);
     entry.push(data, true);
     await flush();
     addedPaths.add(archivePath);
@@ -474,7 +482,7 @@ export async function collectDiagnostics(
       if (chunk.length === 0) return;
       if (fileBytes + chunk.length > ZIP32_MAX_BYTES) throw new Error(BUDGET_REACHED);
       if (!added) {
-        zip.add(entry);
+        addEntry(entry);
         added = true;
       }
       entry.push(chunk, false);
@@ -519,7 +527,7 @@ export async function collectDiagnostics(
         }
       }
       if (!added) {
-        zip.add(entry);
+        addEntry(entry);
         added = true;
       }
       entry.push(new Uint8Array(0), true);
@@ -918,9 +926,10 @@ export async function collectDiagnostics(
       Infinity,
       "path",
     );
-    for (let i = 0; i < allBb.length; i++) {
-      const p = allBb[i];
-      report({ step: "blackbox", detail: p, done: i, total: allBb.length });
+    const ordered = [...allBb.filter((p) => !BULK_DUMP_RE.test(p)), ...allBb.filter((p) => BULK_DUMP_RE.test(p))];
+    for (let i = 0; i < ordered.length; i++) {
+      const p = ordered[i];
+      report({ step: "blackbox", detail: p, done: i, total: ordered.length });
       await addFile(p, `blackbox/${stripPrefix(p, "/blackbox/")}`);
     }
   } else {
