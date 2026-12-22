@@ -262,4 +262,25 @@ test("assets that are not files of the commit are a warning that names them", as
   const unknown = await run({ bytes }, entry);
   assert.equal(status(unknown).generated, "warn");
   assert.match(detail(unknown, "generated"), /could not compare/);
+
+  // two archives: what is wrong with one hides nothing about the other
+  const pair = async (second: Uint8Array, trees: (n: number) => unknown) => {
+    const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+    const listed = release(entry);
+    listed.assets.push({ ...listed.assets[0], id: 43, name: "tinkerglass-mod-b.zip", size: second.length, digest: `sha256:${sha(second)}` });
+    const w = world({ bytes, release: listed });
+    let n = 0;
+    const get: ReviewDeps["get"] = async (url, ...rest) => {
+      const reply = (body: Uint8Array) => ({ status: 200, headers: new Headers(), url: "", body });
+      if (url.endsWith("/releases/assets/43")) return reply(second);
+      if (url.includes("/git/trees/")) return reply(strToU8(JSON.stringify(trees(n++))));
+      return w.deps.get(url, ...rest);
+    };
+    return (await reviewModRelease(source, "v1.0.0", { ...w.deps, get })).review;
+  };
+  const later = await pair(bytes, (n) => ({ tree: [], truncated: n > 0 }));
+  assert.match(detail(later, "generated"), /a\.dpf sha256:.*tinkerglass-mod-b\.zip: could not compare .*no complete file list/);
+  const invalid = await pair(zipSync({ "release.json": strToU8("{}") }), () => ({ tree: [{ sha: blob, type: "blob" }], truncated: false }));
+  assert.equal(status(invalid).valid, "fail");
+  assert.equal(status(invalid).generated, "pass");
 });
