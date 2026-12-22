@@ -37,6 +37,9 @@ jobs:
           name: npm-package
           path: out/npm
       - run: node host/desktop/build.mjs
+        env:
+          # the macOS app is signed ad hoc, without a secret; electron-builder signs nothing in a pull request otherwise
+          CSC_FOR_PULL_REQUEST: "true"
       - run: ls -l out/desktop/dist
       # as the `tg` command that the app installs runs it
       - name: The CLI in the app runs, with its native modules
