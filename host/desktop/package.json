@@ -1,0 +1,13 @@
+{
+  "name": "tinkerglass-desktop",
+  "private": true,
+  "type": "module",
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-updater": "6.8.11",
+    "typescript": "^6.0.3"
+  }
+}

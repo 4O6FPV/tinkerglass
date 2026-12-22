@@ -1,0 +1,228 @@
+// The desktop app: the web app in a window of its own, a tray icon, and the `tg` CLI inside. The window's page talks to the
+// goggles itself (WebUSB); they are connected only while it is open. Bundled to CommonJS by ../build.mjs.
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
+import { device } from "../../core/src/contract.ts";
+import type { DesktopBridge, NavigateRequest, PageStatus } from "../../core/src/desktop.ts";
+import { DISCORD_URL, REPO_URL, SITE_URL } from "../../web/src/lib/links.ts";
+import { cliState, installCli, removeCli, type CliEnv } from "./cli-command.ts";
+import { loadSettings, saveSettings } from "./settings.ts";
+import { siteFile } from "./site.ts";
+import { checkUpdate, installUpdate, startUpdates, updateState } from "./updates.ts";
+
+const ROOT = resolve(__dirname, "..");   // package.json, dist/, site/
+const SITE = join(ROOT, "site");
+const mac = process.platform === "darwin";
+// a scheme of its own instead of a local server: one origin for good (the page's settings), and no port to be taken
+const ORIGIN = "app://tinkerglass";
+type Page = NonNullable<NavigateRequest["go"]>;
+const PATHS: Record<Page, string> = { app: "/app/", mods: "/mods/", about: "/about/", settings: "/app/settings/" };
+
+protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+app.setAppUserModelId("org.tinkerglass.desktop");
+
+let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let status: PageStatus = { lines: [], busy: null };
+let quitting = false;
+
+const settingsFile = () => join(app.getPath("userData"), "settings.json");
+const cliEnv = (): CliEnv => ({
+  platform: process.platform as CliEnv["platform"], home: homedir(), localAppData: process.env.LOCALAPPDATA,
+  exe: process.execPath, tgJs: join(ROOT, "dist/tg.js"), appImage: process.env.APPIMAGE, shell: process.env.SHELL,
+});
+
+/** Closing the window drops the connection: ask while an operation (an install, say) runs. */
+function mayClose(): boolean {
+  if (!status.busy || !win) return true;
+  return dialog.showMessageBoxSync(win, {
+    type: "warning", buttons: ["Keep open", "Close anyway"], defaultId: 0, cancelId: 0,
+    message: `“${status.busy}” is still running.`, detail: "Closing the window disconnects the goggles in the middle of it.",
+  }) === 1;
+}
+
+function openWindow(page: Page = "app"): void {
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    return;
+  }
+  const w = win = new BrowserWindow({
+    width: 1280, height: 820, minWidth: 380, minHeight: 480, title: "tinkerglass",
+    ...(mac ? {} : { icon: join(SITE, "icons/icon-512.png"), autoHideMenuBar: false }),
+    webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  w.webContents.on("will-navigate", (e) => {
+    if (e.url.startsWith(`${ORIGIN}/`)) return;
+    e.preventDefault();
+    if (/^https?:/.test(e.url)) void shell.openExternal(e.url);
+  });
+  w.on("close", (e) => { if (!mayClose()) { e.preventDefault(); quitting = false; } });
+  w.on("closed", () => { win = null; setStatus({ lines: [], busy: null }); });
+  void w.loadURL(ORIGIN + PATHS[page]);
+}
+
+/** Take the page there without a reload, which would drop the connection. */
+function goTo(go: Page): void {
+  if (!win) { openWindow(go); return; }
+  openWindow();
+  win.webContents.send("navigate", { go } satisfies NavigateRequest);
+}
+
+function setStatus(next: PageStatus): void {
+  status = next;
+  const lines = !win ? ["Open tinkerglass to connect the goggles"] : status.lines.length ? status.lines : ["No goggles connected"];
+  tray?.setContextMenu(Menu.buildFromTemplate([
+    ...lines.map((label) => ({ label, enabled: false })),
+    { type: "separator" },
+    { label: "Open tinkerglass", click: () => openWindow() },
+    { label: "Settings…", click: () => goTo("settings") },
+    { type: "separator" },
+    { label: "Quit", click: () => app.quit() },
+  ]));
+}
+
+function applicationMenu(): Menu {
+  const page = (label: string, go: Page, key?: string): MenuItemConstructorOptions => ({ label, click: () => goTo(go), ...(key ? { accelerator: `CmdOrCtrl+${key}` } : {}) });
+  const link = (label: string, url: string): MenuItemConstructorOptions => ({ label, click: () => void shell.openExternal(url) });
+  const theme = (label: string, mode: NonNullable<NavigateRequest["theme"]>): MenuItemConstructorOptions =>
+    ({ label, click: () => win?.webContents.send("navigate", { theme: mode } satisfies NavigateRequest) });
+  const line: MenuItemConstructorOptions = { type: "separator" };
+  return Menu.buildFromTemplate([
+    { label: "tinkerglass", submenu: [
+      page("About tinkerglass", "about"),
+      { label: "Check for Updates…", click: () => void lookForUpdate(true) },
+      line,
+      page("Settings…", "settings", ","),
+      line,
+      ...(mac ? [{ role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, line] as MenuItemConstructorOptions[] : []),
+      { role: "quit", label: "Quit" },
+    ] },
+    { role: "editMenu" },
+    { label: "Go", submenu: [
+      page("App", "app", "1"), page("Mods", "mods", "2"), page("About", "about", "3"),
+      line,
+      { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => { if (win && mayClose()) win.webContents.reload(); } },
+    ] },
+    { label: "View", submenu: [
+      { label: "Theme", submenu: [theme("System", "system"), theme("Light", "light"), theme("Dark", "dark")] },
+      { role: "togglefullscreen" },
+      line,
+      { role: "toggleDevTools", label: "Developer Tools" },
+    ] },
+    { role: "windowMenu" },
+    { role: "help", submenu: [
+      link("Release Notes", `${REPO_URL}/releases`),
+      link("GitHub", REPO_URL),
+      link("Project Website", SITE_URL),
+      link("Documentation", `${REPO_URL}/tree/main/docs`),
+      link("Report a Problem", `${REPO_URL}/issues`),
+      link("Discord", DISCORD_URL),
+    ] },
+  ]);
+}
+
+let told = "";
+/** Look for an update and tell about a new one, once per version; a check asked for opens the settings, which show its result. */
+async function lookForUpdate(asked: boolean): Promise<void> {
+  if (asked) goTo("settings");
+  const s = await checkUpdate(!asked);
+  if (asked || s.phase !== "available" || !s.latest || s.latest === told) return;
+  told = s.latest;
+  const n = new Notification({ title: `tinkerglass ${s.latest} is available`, body: "Click to install it from the settings." });
+  n.on("click", () => goTo("settings"));
+  n.show();
+}
+
+function serveSite(): void {
+  protocol.handle("app", (request) => {
+    const url = new URL(request.url);
+    const file = url.host === "tinkerglass" ? siteFile(SITE, url.pathname) : null;
+    return file ? net.fetch(pathToFileURL(file).href) : new Response("not found", { status: 404 });
+  });
+}
+
+/** The page may use DJI's USB devices and what else it asks for; a mod's panel (a sandboxed frame, another origin) nothing. */
+function permissions(): void {
+  const s = session.defaultSession;
+  const own = (origin: string) => origin.replace(/\/$/, "") === ORIGIN;
+  s.setPermissionCheckHandler((_, __, origin) => own(origin));
+  s.setPermissionRequestHandler((_, __, done, details) => done(details.isMainFrame && details.requestingUrl.startsWith(`${ORIGIN}/`)));
+  s.setDevicePermissionHandler((d) => d.deviceType === "usb" && own(d.origin) && d.device.vendorId === device.usb.vid);
+  s.on("select-usb-device", (event, { deviceList }, choose) => {
+    event.preventDefault();
+    choose(deviceList.find((d) => d.vendorId === device.usb.vid)?.deviceId);
+  });
+  // Electron has no picker of its own; macOS and Wayland bring theirs, elsewhere this asks which screen
+  s.setDisplayMediaRequestHandler((_, done) => {
+    void (async () => {
+      const screens = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
+      const portal = process.platform === "linux" && !!process.env.WAYLAND_DISPLAY;
+      if (portal && screens[0]) return done({ video: screens[0] });
+      const { response } = await dialog.showMessageBox({
+        type: "question", message: "Share a screen with tinkerglass?", buttons: [...screens.map((x) => x.name), "Cancel"], cancelId: screens.length, defaultId: 0,
+      });
+      done(screens[response] ? { video: screens[response] } : {});
+    })().catch(() => done({}));
+  }, { useSystemPicker: true });
+}
+
+function answerPage(): void {
+  const answers: { [K in Exclude<keyof DesktopBridge, "setStatus" | "onNavigate" | "onUpdate">]: DesktopBridge[K] } = {
+    getSettings: async () => loadSettings(settingsFile()),
+    setSettings: async (patch) => {
+      const next = { ...loadSettings(settingsFile()), ...patch };
+      saveSettings(settingsFile(), next);
+      return next;
+    },
+    cliState: () => cliState(cliEnv()),
+    installCli: () => installCli(cliEnv()),
+    removeCli: () => removeCli(cliEnv()),
+    updateState: async () => updateState(),
+    checkUpdate: () => checkUpdate(),
+    installUpdate: async () => { if (mayClose()) await installUpdate(() => { status = { lines: [], busy: null }; quitting = true; }); },
+  };
+  for (const [name, answer] of Object.entries(answers)) ipcMain.handle(name, (_, arg) => (answer as (arg: unknown) => unknown)(arg));
+  ipcMain.on("status", (_, next: PageStatus) => setStatus(next));
+}
+
+function createTray(): void {
+  const image = mac ? nativeImage.createFromPath(join(__dirname, "trayTemplate@2x.png")).resize({ width: 22, height: 22 })
+    : nativeImage.createFromPath(join(SITE, "icons/icon-192.png")).resize({ width: 24, height: 24 });
+  if (mac) image.setTemplateImage(true);
+  tray = new Tray(image);
+  tray.setToolTip("tinkerglass");
+  if (!mac) tray.on("click", () => openWindow());   // on macOS a click opens the menu
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => openWindow());
+  app.on("activate", () => openWindow());
+  app.on("window-all-closed", () => { if (quitting) app.quit(); });   // stays in the tray
+  app.on("before-quit", () => { quitting = true; });
+  void app.whenReady().then(() => {
+    if (!existsSync(join(SITE, "index.html"))) throw new Error(`no site in ${SITE}`);
+    serveSite();
+    permissions();
+    answerPage();
+    Menu.setApplicationMenu(applicationMenu());
+    createTray();
+    setStatus(status);
+    startUpdates((s) => win?.webContents.send("update", s));
+    if (loadSettings(settingsFile()).openOnStart) openWindow();
+    void lookForUpdate(false);
+    setInterval(() => void lookForUpdate(false), 6 * 3600_000);
+  }).catch((e: unknown) => {
+    dialog.showErrorBox("tinkerglass could not start", e instanceof Error ? e.message : String(e));
+    app.exit(1);
+  });
+}
