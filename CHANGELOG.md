@@ -84,6 +84,8 @@ Newest first.
 
 ### Changed
 
+- The support report lists each log of the goggles as one string per line, and the app's own log has the
+  time of every line. The report format is now 2.
 - `tg config` checks each value against the installed version's settings schema and refuses the
   whole change for an unknown key or a value the schema does not allow; before, the goggles stored
   the default, or the nearest value in range, in its place (still so when the goggles' settings file

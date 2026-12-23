@@ -38,7 +38,7 @@ import { reportEnvironment } from "#core/report-environment.ts";
 import { blackboxLinkOn, enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
-import { keptLog, keepLog } from "./keptlog.ts";
+import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
@@ -136,9 +136,9 @@ class App {
   lost = $state(false);
   /** pending firmware question: the flow waits for the user's answer */
   fwQuestion = $state<{ fw: FirmwareInfo; when: "connect" | "install"; answer: (ok: boolean) => void } | null>(null);
-  /** pending question about a device the handshake did not identify */
   /** the /app page is open: the only page that shows the device question (Connect is only there) */
   appOpen = false;
+  /** pending question about a device the handshake did not identify */
   deviceQuestion = $state<{ id: UnknownDevice; device: USBDevice; answer: (ok: boolean) => void } | null>(null);
   /** the user said yes to this untested firmware (asked once per connection) */
   fwAccepted = $state(false);
@@ -162,12 +162,12 @@ class App {
   }
 
   /** the page's own log, kept across a reload of the page (sessionStorage, bounded) */
-  log = (s: string) => { this.lines = [...this.lines.slice(-400), s]; keepLog(this.lines); };
+  log = (s: string) => { this.lines = [...this.lines.slice(1 - LINES), stamped(s)]; keepLog(this.lines); };
 
   /** What the browser did (USB, ADB, check steps) for the report. The report must stay free of
    *  serial numbers, so the device label of the "connected" line is masked; the Logs tab shows
    *  `lines` (the label included). */
-  get hostLog(): string[] { return this.lines.map((l) => l.replace(/^connected \(USB .*\)$/, "connected (goggles)")); }
+  get hostLog(): string[] { return this.lines.map(maskDeviceLabel); }
 
   get healthy() { return isHealthy(this.status); }
   /** running for display: healthy, or the early report says so */
@@ -1333,7 +1333,7 @@ class App {
     };
     const g = this.g && !this.g.link.lost ? this.g : null;
     if (g) return JSON.stringify(await collectReport(g, base), null, 2);
-    return JSON.stringify({ report: 1, created: new Date().toISOString(), ...base, selinux: "unknown", logs: {} }, null, 2);
+    return JSON.stringify({ report: 2, created: new Date().toISOString(), ...base, selinux: "unknown", logs: {} }, null, 2);
   };
 
   /** Run a step on ADB and return to the USB control link afterwards (used by tests). */
