@@ -154,6 +154,42 @@ jobs:
     uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@<platform-commit-sha>
 ```
 
+#### Generated assets
+
+Commit generated assets when they are small and rarely change. Otherwise make them in a job of the mod's own CI, with
+any tool, and hand them to both shared workflows by artifact name:
+
+```yaml
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit-sha>
+        with:
+          persist-credentials: false
+      - run: node make-assets.ts   # writes assets/*.bin, which git ignores
+      - uses: actions/upload-artifact@<commit-sha>
+        with:
+          name: assets
+          path: assets/*.bin
+          if-no-files-found: error
+  build:
+    needs: assets
+    if: github.ref_type != 'tag'
+    uses: tinkerglass-org/tinkerglass/.github/workflows/mod-build.yaml@<platform-commit-sha>
+    with:
+      assets-artifact: assets
+```
+
+The `release` job takes the same `needs` and `with`. The mod's code thus never runs in the job that signs and publishes.
+The artifact holds plain files only, without folders; each must match an entry of `assets` in `mod.json` and may not
+replace a committed file. An entry that matches nothing fails the build. The attestation proves which workflow packed the
+files, not how they were made: `tg mod review` lists every asset that is not a file of the commit.
+Before a local `tg dev build`, run the same script; for `tg dev pack`, files kept outside the checkout go in with
+`--assets=<directory>`.
+
+#### Verifying a release
+
 Public repositories support attestations; private/internal
 repositories require GitHub Enterprise Cloud. Verify a downloaded archive against its mod
 repository and the reusable builder:
