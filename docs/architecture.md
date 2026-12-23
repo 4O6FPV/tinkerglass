@@ -774,7 +774,7 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
 settings app `core.settings` (More → tinkerglass, on the N3 tinkerglass in the main menu, the only entry tinkerglass adds there, or LEFT
 on the home screen: core.display's console key). It is a
-console with a rail of four categories: Home (status: cards, a row per mod that
+console with a rail of five categories: Home (status: cards, a row per mod that
 declares one, devices and viewers, recent errors; OK on a card or row flips the mod's switch or starts
 its app: [mods.md](mods.md#home)), Mods (one row per mod;
 its page holds everything of it: first its menu entries by their `kind`, a switch or what starts its
@@ -782,9 +782,19 @@ app, then its status card if its `page` block asks for one, its settings, and re
 Logs (tinkerglass.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
-shows it in full) and System (reboot, stop until reboot, off permanently: buttons that ask first).
-It opens on the rail at the last category. Up/Down stop at the ends. Right or OK enters a category
-that has a row to select (Home without errors or a mod that has a menu entry has none); Left or Back returns to the rail; Back
+shows it in full), System (reboot, stop until reboot, off permanently: buttons that ask first) and
+Info (read-only, on one screen: version, uptime, CPU load (the share of time all cores were busy, neither
+idle nor waiting for I/O, between two refreshes, with the load average) and RAM (`MemAvailable`); the CPU's
+temperature, the median of the SoC monitor's channels (`paths.soc_monitor`, `temp0`…, millidegrees; DJI
+starts the monitor and keeps it running, the console only reads it and shows nothing while its `start`
+reads 0); the radio's and the battery's temperature and the fan's speed from DJI's log
+(`tgc_dji_report`, up to 1 MiB back: a report comes every 1 to 6 s, the log can grow by 30 KB/s); the free
+space of the data and vendor partitions. Usage bars turn amber at 80 % and red at 95 %; the partitions' also
+mark the Info tab, so only they are read while another category shows. One `TG_ITEM_METER` tile per reading,
+each a function and a line in `settings.c`'s `INFO` table). It opens on the rail at the last category.
+Up/Down stop at the ends. Right or OK enters a category that has a row to select (Home without
+errors or a mod that has a menu entry has none), or Info while rows are hidden below; there Up/Down scroll a row at a time (the
+toolkit's `scroll` mode: `sel` is how many rows are above); Left or Back returns to the rail; Back
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
 adjust a field or flip the switch, and Back returns to the list.
 The rail's LIVE footer shows the mods that declare a `footer`. The host writes the

@@ -18,10 +18,11 @@ const { after, before, test } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const TMP = tmpDir("settings-");
 const BIN = join(TMP, "tinkerglass_settings");
+const VERSION = "0.5.0-pr-12-abc1234";
 
 before(() => {
   const common = [
-    "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
+    "-DTG_HOST", `-DTG_BUILD_VERSION="${VERSION}"`, "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
   ];
   for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
@@ -533,7 +534,7 @@ const runDir = (r: string, id: string) => {
 const status = (r: string, id: string, ...lines: string[]) => writeFileSync(join(runDir(r, id), "status"), lines.join("\n") + "\n");
 
 // what each frame said (TG_UI_TEXT, device/lib/ui/draw.c)
-const K = { SUBMENU: 0, TOGGLE: 1, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14 } as const;
+const K = { SUBMENU: 0, TOGGLE: 1, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14, METER: 15 } as const;
 interface Item { kind: number; label: string; value: string; detail: string; tag: string; dot: string; icon: number; level: number; sel: boolean; keys: string }
 interface Screen { title: string; note: string; content: boolean; live: { label: string; value: string; dot: string }[]; items: Item[] }
 function screens(r: string, keys: string, remember = false): Screen[] {
@@ -931,7 +932,7 @@ test("a reload that cannot be requested at closing withdraws the apps handed on 
 test("keys: the rail and the content wrap at their ends; Right or OK enters, Left or Back leaves, Back on the rail closes", () => {
   const r = withMenu();
   assert.deepEqual(screens(r, "UP,DOWN,DOWN,DOWN,DOWN,DOWN,BACK").map((s) => s.title),
-    ["Home", "System", "Home", "Mods", "Logs", "System", "Home"], "wraps at both ends of the rail");
+    ["Home", "Info", "Home", "Mods", "Logs", "System", "Info"], "wraps at both ends of the rail");
   assert.equal(last(r, `${MODS_LIST},LEFT,DOWN,BACK`).title, "Logs", "Left returns to the rail");
   assert.equal(last(r, `${MODS_LIST},BACK,DOWN,BACK`).title, "Logs", "Back in the content returns to the rail");
   const s = last(r, `${MODS_LIST},UP`);
@@ -1368,7 +1369,7 @@ test("a refresh draws only when the screen changes: an info line on Home is not 
 test("the last category and its row come back on the next open", () => {
   const r = withMenu();
   run(r, `${RAIL},DOWN,DOWN,BACK,BACK`);
-  assert.match(readFileSync(remember(r), "utf8"), /^1 1 /, "Mods, on the rail, in this layout");
+  assert.match(readFileSync(remember(r), "utf8"), /^1 2 /, "Mods, on the rail, in this layout");
   const again = screens(r, "OK", true);
   assert.deepEqual([again[0].title, again[0].content], ["Mods", false]);
   assert.equal(again[1].items.find((i) => i.sel)?.label, "Stream");
@@ -1378,6 +1379,153 @@ test("the last category and its row come back on the next open", () => {
   assert.equal(far[1].items.find((i) => i.sel)?.label, "Stream", "an out-of-range cursor clamps to the last row");
   writeFileSync(remember(r), "2 0 0 0 1 0 0\n");
   assert.equal(screens(r, "", true)[0].title, "Home", "the layout with Apps and Settings is not restored: its tabs moved");
+  writeFileSync(remember(r), "4 2 0 0 0 0 0\n");
+  assert.equal(screens(r, "", true)[0].title, "Info", "Info, the fifth tab, comes back");
+});
+
+const INFO = "DOWN,DOWN,DOWN,DOWN";   // Home -> Info, on the rail
+const uptime = (r: string, s: number) => {
+  mkdirSync(join(r, "proc"), { recursive: true });
+  writeFileSync(join(r, "proc/uptime"), `${s}.42 100.00\n`);
+};
+
+test("Info: a row per reading under its section, read-only; Home no longer shows them", () => {
+  const r = withMenu();
+  uptime(r, 3725);
+  const s = last(r, INFO);
+  assert.deepEqual([s.title, s.content], ["Info", false]);
+  assert.deepEqual(s.items.map((i) => [i.kind, i.label]), [
+    [K.HEADER, "TINKERGLASS"], [K.METER, "Version"], [K.HEADER, "GOGGLES"], [K.METER, "Uptime"], [K.METER, "CPU"],
+    [K.METER, "RAM"], [K.HEADER, "TEMPERATURE"], [K.METER, "CPU"], [K.METER, "Battery"],
+    [K.HEADER, "STORAGE"], [K.METER, "Data"], [K.METER, "Vendor"],
+  ]);
+  const row = (label: string) => s.items.find((i) => i.label === label)!;
+  assert.deepEqual([row("Version").value, row("Version").detail], ["v0.5.0", `Pull request #12  ·  abc1234  ·  SDK ${device.sdk}`]);
+  assert.deepEqual([row("Uptime").value, row("Uptime").detail], ["1h 2m", "Since the goggles started"]);
+  for (const disk of [row("Data"), row("Vendor")]) {
+    assert.match(disk.value, /^\d+(\.\d)? [KMGT]?B free$/);
+    assert.match(disk.detail, /^\d+% used  ·  \S+ [KMGT]?B of \S+ [KMGT]?B$/);
+  }
+  assert.ok(!s.items.some((i) => i.sel), "no row is selected");
+});
+
+test("Info scrolls when its rows do not fit: OK enters, Up and Down move the first row shown, Left leaves", () => {
+  const r = withMenu();
+  const first = (s: Screen) => s.items.findIndex((i) => i.sel);
+  const s = screens(r, `${INFO},OK,DOWN,DOWN,UP,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,LEFT`);
+  const inside = s.slice(5, -1);
+  assert.ok(inside.every((x) => x.content && x.title === "Info"), "OK entered: the content has the keys");
+  assert.deepEqual(inside.slice(0, 4).map(first), [0, 1, 2, 1], "Down and Up move one row");
+  const end = first(inside.at(-1)!);
+  assert.ok(end > 2 && end < inside[0].items.length - 1, "Down stops once the last row shows");
+  assert.equal(first(inside.at(-2)!), end);
+  assert.deepEqual([s.at(-1)!.content, first(s.at(-1)!)], [false, -1], "Left returns to the rail");
+  assert.ok(!s.at(-1)!.items.some((i) => i.sel), "nothing highlighted");
+});
+
+const OMC = "sys/devices/platform/soc/f8100000.apb/f8046000.omc";
+function soc(r: string, start: number, temps: number[]) {
+  const d = join(r, OMC);
+  rmSync(d, { recursive: true, force: true });
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "start"), `${start}\n`);
+  temps.forEach((t, i) => writeFileSync(join(d, `temp${i}`), `${t}\n`));
+}
+
+test("Info: the CPU temperature is the median of the SoC monitor's channels, only while DJI runs it", () => {
+  const r = withMenu();
+  const cpu = () => last(r, INFO).items.filter((i) => i.label === "CPU").at(-1)!;
+  soc(r, 12, [53000, 51333, 51333, 51333, 50250]);
+  assert.deepEqual([cpu().value, cpu().detail], ["51 °C", "Median of 5 sensors  ·  50–53 °C"]);
+  soc(r, 12, [40000, 60000]);
+  assert.deepEqual([cpu().value, cpu().detail], ["50 °C", "Median of 2 sensors  ·  40–60 °C"], "an even count: the mean of the middle two");
+  soc(r, 0, [53000, 51333]);
+  assert.equal(cpu().value, "Unknown", "a stopped monitor's values are old: not shown (and never started by us)");
+  assert.equal(readFileSync(join(r, OMC, "start"), "utf8"), "0\n", "start is left alone");
+  rmSync(join(r, "sys"), { recursive: true });
+  assert.equal(cpu().value, "Unknown");
+});
+
+test("Info: the battery temperature and charge come from the pack's last report in DJI's log", () => {
+  const r = withMenu();
+  const battery = () => last(r, INFO).items.find((i) => i.label === "Battery")!;
+  assert.equal(battery().value, "Unknown", "no log");
+  mkdirSync(join(r, "blackbox/system"), { recursive: true });
+  writeFileSync(join(r, "blackbox/system/system.log"),
+    "12-17 19:41:49.947  1197  1197 I DUSS7F  : 1,10,real_soc:100,bat_on_charge:0,temperature:250,len:43\n" +
+    "12-17 19:41:51.947  1197  1197 I DUSS7F  : 1,10,real_soc:84,bat_on_charge:1,current:71,temperature:255,len:43\n");
+  assert.deepEqual([battery().value, battery().detail], ["26 °C", "84% charged  ·  charging"], "the last report, rounded");
+  appendFileSync(join(r, "blackbox/system/system.log"), "x I DUSS7F  : 1,10,real_soc:83,bat_on_charge:0,temperature:-15\n");
+  assert.deepEqual([battery().value, battery().detail], ["-2 °C", "83% charged"]);
+  appendFileSync(join(r, "blackbox/system/system.log"), "x I DUSS7F  : 1,10,real_soc:82,bat_on_charge:0,len:43\n" +
+    "x I DUSS7F  : cur_vol:8290,temperature:300,capacity:82\n");
+  assert.deepEqual([battery().value, battery().detail], ["Unknown", "82% charged"],
+    "a report without a temperature: none, not 0 °C and not the next line's");
+  appendFileSync(join(r, "blackbox/system/system.log"), "x I DUSS7F  : 1,10,real_soc:81,bat_on_charge:0,temperature:310,len:43\n" +
+    "x I DUSS7F  : 1,10,real_soc:80,bat_on_charge:0");
+  assert.deepEqual([battery().value, battery().detail], ["31 °C", "81% charged"], "a line still being written waits for its end");
+});
+
+test("Info: uptime in minutes, hours and days; a missing reading says so", () => {
+  const r = withMenu();
+  const shown = () => last(r, INFO).items.find((i) => i.label === "Uptime")!.value;
+  uptime(r, 30);
+  assert.equal(shown(), "Under a minute");
+  uptime(r, 59 * 60 + 59);
+  assert.equal(shown(), "59m");
+  uptime(r, 2 * 86400 + 5 * 60);
+  assert.equal(shown(), "2d 0h 5m");
+  rmSync(join(r, "proc"), { recursive: true });
+  assert.equal(shown(), "Unknown");
+});
+
+test("Info: RAM is what programs can still get (MemAvailable), with a bar of the rest", () => {
+  const r = withMenu();
+  mkdirSync(join(r, "proc"), { recursive: true });
+  writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\nMemFree:           58072 kB\nMemAvailable:     118812 kB\n");
+  const ram = () => last(r, INFO).items.find((i) => i.label === "RAM")!;
+  assert.deepEqual([ram().value, ram().detail, ram().dot], ["116 MB available", "74% used  ·  334 MB of 450 MB", "00000000"]);
+  writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\nMemAvailable:      18812 kB\n");
+  assert.equal(ram().dot, DOT.RED, "nearly full: the bar turns red");
+  writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\n");
+  assert.deepEqual([ram().value, ram().detail], ["Unknown", ""]);
+});
+
+test("Info: CPU is the busy share between two refreshes; until the second it is being measured", async () => {
+  const r = withMenu();
+  mkdirSync(join(r, "proc"), { recursive: true });
+  const cores = "cpu0 1 0 1 1 0 0 0 0 0 0\ncpu1 1 0 1 1 0 0 0 0 0 0\ncpu2 1 0 1 1 0 0 0 0 0 0\ncpu3 1 0 1 1 0 0 0 0 0 0\n";
+  const stat = (user: number, system: number, idle: number, iowait: number) =>
+    writeFileSync(join(r, "proc/stat"), `cpu  ${user} 0 ${system} ${idle} ${iowait} 0 0 0 0 0\n${cores}intr 1 2 3\n`);
+  writeFileSync(join(r, "proc/loadavg"), "1.23 0.51 2.07 3/1184 9478\n");
+  stat(100, 100, 700, 100);
+  const text = join(mkdtempSync(join(TMP, "text-")), "screens.txt");
+  const p = spawn(join(TMP, "render"), [], {
+    env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
+  });
+  const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  async function step(cmd: string) {
+    p.stdin.write(`${cmd}\n`);
+    await lines.next();
+    const frame = readFileSync(text, "utf8").split("screen\t").at(-1)!.split("\n");
+    const cpu = frame.find((l) => l.startsWith("item\t") && l.split("\t")[2] === "CPU")?.split("\t");   // the load, not the temperature
+    return cpu ? [cpu[3], cpu[4]] : null;
+  }
+  try {
+    for (let i = 0; i < 3; i++) await step("down");
+    assert.deepEqual(await step("down"), ["Measuring…", "4 cores  ·  load 1.2, 0.5, 2.1"], "one sample is no share yet");
+    stat(400, 200, 1200, 200);   // 400 of 1000 ticks busy: idle and I/O wait are not
+    assert.deepEqual(await step("poll"), ["40% busy", "4 cores  ·  load 1.2, 0.5, 2.1"]);
+    assert.deepEqual(await step("poll"), ["40% busy", "4 cores  ·  load 1.2, 0.5, 2.1"], "no time passed: the last share stays");
+    stat(400, 200, 2200, 200);
+    assert.deepEqual(await step("poll"), ["0% busy", "4 cores  ·  load 1.2, 0.5, 2.1"]);
+    rmSync(join(r, "proc/stat"));
+    assert.deepEqual(await step("poll"), ["Unknown", ""]);
+  } finally {
+    const exited = new Promise((done) => p.once("exit", done));
+    p.stdin.end();
+    if (p.exitCode === null && p.signalCode === null) await exited;
+  }
 });
 
 test("only pages with staged fields have an Apply bar", () => {

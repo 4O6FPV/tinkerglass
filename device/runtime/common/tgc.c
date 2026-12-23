@@ -292,6 +292,47 @@ int tgc_session_running(void) {
     return running;
 }
 
+/* "DUSS7F  : 1,10,real_soc:97,bat_on_charge:1,...,temperature:250,...". Nothing else exposes it:
+ * there is no /sys/class/power_supply and no battery service. The log's tail is enough, and both
+ * the session and the ADB shell may read it. */
+#define BATTERY_TAIL 65536
+
+int tgc_battery(int *soc, int *charging, int *temp_c10) {
+    char path[TGC_PATH_MAX];
+    FILE *f = fopen(tgc_path(path, sizeof path, TG_PATH_BLACKBOX_LOG), "re");
+    if (!f) return 0;
+    char *buf = NULL;
+    int found = 0;
+    if (fseek(f, 0, SEEK_END) == 0) {
+        long n = ftell(f), take = n > BATTERY_TAIL ? BATTERY_TAIL : n;
+        buf = take > 0 ? malloc((size_t)take + 1) : NULL;
+        if (buf && fseek(f, n - take, SEEK_SET) == 0) {
+            size_t got = fread(buf, 1, (size_t)take, f);
+            buf[got] = 0;
+            /* the last complete report (a line still being written has no newline yet), its fields only */
+            char *last = NULL, *end = NULL;
+            for (char *q = strstr(buf, "real_soc:"); q; q = strstr(q + 1, "real_soc:")) {
+                char *nl = strchr(q, '\n');
+                if (nl) { last = q; end = nl; }
+            }
+            int v = 0, ch = 0, t = 0;
+            if (last && sscanf(last, "real_soc:%d", &v) == 1) {
+                *end = 0;
+                *soc = v;
+                char *c = strstr(last, "bat_on_charge:");
+                *charging = c && sscanf(c, "bat_on_charge:%d", &ch) == 1 && ch != 0;
+                char *tt = strstr(last, "temperature:");
+                int has_t = tt && sscanf(tt, "temperature:%d", &t) == 1;
+                *temp_c10 = has_t ? t : 0;
+                found = has_t ? 2 : 1;
+            }
+        }
+    }
+    free(buf);
+    fclose(f);
+    return found;
+}
+
 int tgc_power_request(int off) {
     char p[TGC_PATH_MAX];
     if (!tgc_session_running()) { errno = ESRCH; return -1; }

@@ -120,6 +120,16 @@ Newest first.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
 
+### SDK 1.7.0
+
+- `TG_ITEM_METER` in [tg_ui.h](device/lib/ui/tg_ui.h): a read-only reading tile (icon, label, value,
+  detail) with an optional usage bar (`pos` within `min..max`, filled in `dot`); two in a row stand side by side. Icons
+  `TG_ICON_INFO`, `TG_ICON_CLOCK`, `TG_ICON_STORAGE`, `TG_ICON_TAG`, `TG_ICON_CPU` and
+  `TG_ICON_MEMORY`, `TG_ICON_THERMOMETER`, `TG_ICON_BATTERY` and `TG_ICON_FAN`.
+- `tg_ui_screen.scroll` and `tg_ui_pane_more`: read-only content that scrolls instead of selecting
+  (`sel` is how many rows are above, no row is highlighted, the hint says UP DOWN scroll; the rail offers
+  OK while rows are hidden), and how many rows the last pane hid below.
+
 ### SDK 1.6.0
 
 - `tg_sym` and `tg_sym_next` in [tg_sym.h](device/sdk/tg_sym.h): symbol lookup that also finds
@@ -182,6 +192,21 @@ Newest first.
   any installed mod: a client shows settings, help, secrets and conditions, and any later field, from
   it. The install writes each mod's to `manifests/<id>.json`; a `mod.json` may be at most
   12 KiB as compact JSON (`limits.mod_manifest_max`).
+
+### tgd
+
+- The battery is found in DJI's log also when other lines fill its last 64 KiB, and a report still
+  being written is skipped.
+
+### core.settings 1.8.0
+
+- A fifth category, Info, at the foot of the rail, on one screen: the version (release, development or
+  pull request build; the SDK in the header), uptime, CPU load (busy share between refreshes, load
+  average) and free RAM; the temperatures of the CPU (the median of the SoC monitor's channels, with
+  their range), the radio and the battery (with its charge), and the fan's speed; the free space of the
+  data and vendor partitions. Home's header no longer shows version, uptime and storage. Only the
+  partitions are read while another category shows.
+- The remembered category and rows use layout 2 (five tabs); layout 1 is still read.
 
 ### core.settings 1.6.0
 
