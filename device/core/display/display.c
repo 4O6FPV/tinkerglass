@@ -397,7 +397,8 @@ static volatile uint32_t g_pop_have;         /* the frame the bitmap holds (0: n
 static void *g_pop_view, *g_pop_raw, *g_pop_group, *g_pop_parent;
 static popmap *g_pop_pm;                     /* the popup the view shows */
 static XRect g_pop_at;                       /* where the group is now (root coordinates) */
-static long g_slide_t0 = -1;                 /* monotonic ms the slide-in started; -1: none */
+static enum { SLIDE_NONE, SLIDE_HELD, SLIDE_MOVING } g_slide;   /* held: off screen until the app has drawn */
+static long g_slide_at, g_slide_t;           /* monotonic ms of its last round (held: of its start); its time so far */
 static void *g_pop_spare;                    /* a bitmap a failed popup left, for the next of its size */
 static XPoint g_pop_spare_sz;
 
@@ -458,7 +459,7 @@ static void popup_remove(void *arg) {
             E.remove(g_pop_parent, g_pop_group);
             E.invalidate(g_pop_parent, g_pop_at);
         }
-        g_slide_t0 = -1;
+        g_slide = SLIDE_NONE;
         /* the group, the view, its ResourcesBitmap and the bitmap are the UI's garbage now */
         g_pop_group = g_pop_view = g_pop_raw = NULL;
         g_pop_pm = NULL;
@@ -513,11 +514,13 @@ static void popup_apply(void *arg) {
             goto failed;
         }
         res_wrap(res, raw);
-        /* off the right edge first; slide_step brings it to hd->x */
+        /* off the right edge first; slide_step brings it to hd->x once the next frame is in: tg_ui's
+         * first one is an empty card, and copying the drawn one while the card moves holds up the slide */
         XRect r = { TG_SCREEN_W, hd->y, TG_SCREEN_W + hd->w, hd->y + hd->h }, local = { 0, 0, hd->w, hd->h };
         E.set_bounds(group, r);
         g_pop_at = r;
-        g_slide_t0 = mono_ms();
+        g_slide = SLIDE_HELD;
+        g_slide_at = mono_ms();
         E.set_bounds(view, local);
         E.set_bitmap(view, res);
         E.add(group, view, 0);
@@ -533,6 +536,7 @@ static void popup_apply(void *arg) {
     } else {
         a = tg_popup_area(hd, seq, __atomic_load_n(&g_pop_have, __ATOMIC_RELAXED));
         if (popup_copy(g_pop_raw, hd, a) < 0) goto out;
+        if (g_slide == SLIDE_HELD) { g_slide = SLIDE_MOVING; g_slide_at = mono_ms(); g_slide_t = 0; }
     }
     /* torn (the app wrote meanwhile): the next frame is copied whole */
     __atomic_store_n(&g_pop_have, tg_popup_end(hd, seq) ? seq : 0, __ATOMIC_RELAXED);
@@ -550,10 +554,16 @@ out:
 /* UI thread, every round: move a sliding popup; 1 while it moves. Frames copied meanwhile are
  * invalidated in the group's own coordinates, so they stay right wherever the group is. */
 static int slide_step(void) {
-    if (g_slide_t0 < 0 || !g_pop_group || !g_pop_pm) return 0;
+    if (g_slide == SLIDE_NONE || !g_pop_group || !g_pop_pm) return 0;
+    long now = mono_ms();
+    if (g_slide == SLIDE_HELD) {
+        if (now - g_slide_at < SLIDE_HOLD_MS) return 0;
+        g_slide = SLIDE_MOVING; g_slide_at = now; g_slide_t = 0;
+    }
     const tg_popup_hdr *hd = g_pop_pm->map;
-    long t = mono_ms() - g_slide_t0;
-    int x = slide_x(TG_SCREEN_W, hd->x, t, TG_LIMIT_POPUP_SLIDE_MS);
+    g_slide_t = slide_time(g_slide_t, now - g_slide_at);
+    g_slide_at = now;
+    int x = slide_x(TG_SCREEN_W, hd->x, g_slide_t, TG_LIMIT_POPUP_SLIDE_MS);
     if (x != g_pop_at.x1) {
         XRect was = g_pop_at, r = { x, hd->y, x + hd->w, hd->y + hd->h };
         E.set_bounds(g_pop_group, r);
@@ -563,7 +573,7 @@ static int slide_step(void) {
         if (gone.x1 < gone.x2) E.invalidate(g_pop_parent, gone);
         E.invalidate(g_pop_group, (XRect){ 0, 0, hd->w, hd->h });
     }
-    if (x == hd->x) g_slide_t0 = -1;
+    if (x == hd->x) g_slide = SLIDE_NONE;
     return 1;
 }
 

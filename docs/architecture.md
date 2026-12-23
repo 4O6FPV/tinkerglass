@@ -224,8 +224,10 @@ Result:
   started with `TG_LAUNCHED_BY=menu` like a tap). A second press while the console starts starts
   a second instance that cannot take the popup lock and exits. With core.display's `console_key`
   setting off (it is on by default), LEFT reaches the UI untouched. Every new popup slides in
-  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread; frames copied
-  meanwhile are invalidated in the popup's own coordinates.
+  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread, once the app's
+  first drawn frame is in (`tg_ui` opens with an empty card; `slide.h` caps the wait). A slow round
+  of the UI makes the slide longer, not its steps bigger. Frames copied meanwhile are invalidated in
+  the popup's own coordinates.
   It also draws the status pills (`badge.h`): a card left of DJI's bottom readouts, as tall as
   their icons (`contract/device.json` `status_badge`), with the pills the mods declare
   (`home.pills` in mod.json, [mods.md](mods.md#home)) in Home order. Each pill is a `pill=` line
