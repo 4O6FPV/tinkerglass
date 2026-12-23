@@ -31,6 +31,27 @@ typedef struct { int x0, y0, x1, y1; } tg_popup_rect;
 
 static inline uint32_t *tg_popup_pixels(tg_popup_hdr *h) { return (uint32_t *)(h + 1); }
 
+/* Writer: an opaque row, which needs no premultiplying: compared in blocks and copied as it is.
+ * Returns 0 when the row has a translucent pixel; else 1, with the changed columns in lo..hi
+ * (lo -1: none). */
+static inline int tg_popup_row_opaque(uint32_t *d, const uint32_t *s, int w, int first, int *lo, int *hi) {
+    enum { BLOCK = 64 };
+    uint32_t all = 0xffffffffu;
+    for (int x = 0; x < w; x++) all &= s[x];
+    if (all >> 24 != 255) return 0;
+    int a = 0, b = w;
+    if (!first) {
+        while (a + BLOCK <= b && !memcmp(d + a, s + a, BLOCK * 4)) a += BLOCK;
+        while (a < b && d[a] == s[a]) a++;
+        while (b - BLOCK >= a && !memcmp(d + b - BLOCK, s + b - BLOCK, BLOCK * 4)) b -= BLOCK;
+        while (b > a && d[b - 1] == s[b - 1]) b--;
+    }
+    *lo = a < b ? a : -1;
+    *hi = b - 1;
+    if (a < b) memcpy(d + a, s + a, (size_t)(b - a) * 4);
+    return 1;
+}
+
 /* Writer: publish the card from `card`, its first pixel, `stride` pixels per line; straight alpha
  * is premultiplied here, `premultiplied` pixels are taken as they are. Only pixels that differ
  * from the previous frame are written; a frame without changes is not published. Returns 1
@@ -46,7 +67,8 @@ static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int
         const uint32_t *s = card + (size_t)y * stride;
         uint32_t *d = o + (size_t)y * h->w;
         int lo = -1, hi = -1;
-        for (int x = 0; x < h->w; x++) {
+        int opaque = tg_popup_row_opaque(d, s, h->w, first, &lo, &hi);
+        for (int x = 0; !opaque && x < h->w; x++) {
             uint32_t p = s[x], a = p >> 24;
             if (a != 255 && !premultiplied) {
                 uint32_t r = (((p >> 16) & 255) * a + 127) / 255, g = (((p >> 8) & 255) * a + 127) / 255,
