@@ -270,17 +270,41 @@ test("assets that are not files of the commit are a warning that names them", as
     listed.assets.push({ ...listed.assets[0], id: 43, name: "tinkerglass-mod-b.zip", size: second.length, digest: `sha256:${sha(second)}` });
     const w = world({ bytes, release: listed });
     let n = 0;
+    const commits: string[] = [];
+    const assess: ReviewDeps["assess"] = async (bundle, from, tag, digest) => {
+      const r = await w.deps.assess!(bundle, from, tag, digest);
+      return { ...r, verdict: { ...r.verdict, identity: { ...r.verdict.identity, repositoryDigest: digest === sha(second) ? "commit-b" : "commit-a" } } };
+    };
     const get: ReviewDeps["get"] = async (url, ...rest) => {
       const reply = (body: Uint8Array) => ({ status: 200, headers: new Headers(), url: "", body });
       if (url.endsWith("/releases/assets/43")) return reply(second);
-      if (url.includes("/git/trees/")) return reply(strToU8(JSON.stringify(trees(n++))));
+      const commit = /\/git\/trees\/([^?]+)/.exec(url)?.[1];
+      if (commit) commits.push(commit);
+      if (commit) return reply(strToU8(JSON.stringify(trees(n++))));
       return w.deps.get(url, ...rest);
     };
-    return (await reviewModRelease(source, "v1.0.0", { ...w.deps, get })).review;
+    const { review } = await reviewModRelease(source, "v1.0.0", { ...w.deps, assess, get });
+    return { review, commits };
   };
-  const later = await pair(bytes, (n) => ({ tree: [], truncated: n > 0 }));
+  const other = writeModRelease({ ...meta, manifest: { ...meta.manifest, summary: "b", assets: ["assets/*.dpf"] } as ModReleaseMeta["manifest"], files },
+    new Map([[path, file], ["mods/alpha/assets/a.dpf", asset]]));
+  const both = await pair(other, () => ({ tree: [], truncated: false }));
+  assert.deepEqual(both.commits, ["commit-a", "commit-b"], "each archive is compared with its own commit");
+  assert.match(detail(both.review, "generated"), /a\.dpf sha256:[0-9a-f]{64} \(tinkerglass-mod\.zip, tinkerglass-mod-b\.zip\)$/);
+  const { review: later } = await pair(other, (n) => ({ tree: [], truncated: n > 0 }));
   assert.match(detail(later, "generated"), /a\.dpf sha256:.*tinkerglass-mod-b\.zip: could not compare .*no complete file list/);
-  const invalid = await pair(zipSync({ "release.json": strToU8("{}") }), () => ({ tree: [{ sha: blob, type: "blob" }], truncated: false }));
+  const { review: invalid } = await pair(zipSync({ "release.json": strToU8("{}") }), () => ({ tree: [{ sha: blob, type: "blob" }], truncated: false }));
   assert.equal(status(invalid).valid, "fail");
   assert.equal(status(invalid).generated, "pass");
+});
+
+test("a radio image counts as built from the commit only in the shared workflow", async () => {
+  const image = strToU8("image"), name = "mods/alpha/assets/radio.bin";
+  const manifest = { ...meta.manifest, build: { ...meta.manifest.build, images: { "radio.bin": { src: "r.c", ld: "r.ld", max: 64 } } } } as ModReleaseMeta["manifest"];
+  const bytes = writeModRelease({ ...meta, manifest, files: [...meta.files,
+    { path: name, size: image.length, sha256: await sha256Hex(image), mode: "0644", label: "file" }] }, new Map([[path, file], [name, image]]));
+  const entry = { size: bytes.length, digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}` };
+  assert.equal(status(await run({ bytes, tree: [] }, entry)).generated, "pass");
+  const foreign = await run({ bytes, tree: [], signer: "https://github.com/owner/tinkerglass-mod-alpha/.github/workflows/own.yml@refs/tags/v1.0.0" }, entry);
+  assert.match(detail(foreign, "generated"), /radio\.bin/);
 });

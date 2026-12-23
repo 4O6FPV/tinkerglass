@@ -111,14 +111,15 @@ export async function reviewModRelease(
 
   /** A mod's own CI can hand assets to the shared workflow: name those that are not files of the commit. */
   const checkGenerated = async () => {
-    const missing = new Set<string>();
+    const missing = new Map<string, string[]>();      // asset and hash → the archives that hold it
     const failures: string[] = [];
     for (const { name, release, provenance } of archives) {
       if (!release) continue;      // the contents check failed on it already
       const { manifest } = release.meta;
       const root = `mods/${manifest.id}/assets/`;
-      const assets = [...release.files].filter(([file]) =>
-        file.startsWith(root) && !Object.hasOwn(manifest.build?.images ?? {}, file.slice(root.length)));
+      // the shared workflow compiles build.images itself; another one could put anything there
+      const images = provenance?.signer?.startsWith(SHARED_WORKFLOW) ? manifest.build?.images ?? {} : {};
+      const assets = [...release.files].filter(([file]) => file.startsWith(root) && !Object.hasOwn(images, file.slice(root.length)));
       if (!assets.length) continue;
       try {
         if (!provenance?.commit) throw new Error("the attestation names no commit");
@@ -128,11 +129,13 @@ export async function reviewModRelease(
         const blobs = new Set(tree.body.tree.flatMap((entry) => record(entry) && entry.type === "blob" ? [entry.sha] : []));
         for (const [file, data] of assets) {
           const blob = createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
-          if (!blobs.has(blob)) missing.add(`${file.slice(root.length)} sha256:${createHash("sha256").update(data).digest("hex")}`);
+          if (blobs.has(blob)) continue;
+          const asset = `${file.slice(root.length)} sha256:${createHash("sha256").update(data).digest("hex")}`;
+          missing.set(asset, [...missing.get(asset) ?? [], name]);
         }
       } catch (error) { failures.push(`${name}: could not compare the assets with the commit: ${message(error)}`); }
     }
-    const found = missing.size ? [`made by the repository's own CI, review how: ${[...missing].join(", ")}`] : [];
+    const found = missing.size ? [`not files of the commit, review how they were made: ${[...missing].map(([asset, names]) => `${asset} (${names.join(", ")})`).join(", ")}`] : [];
     set("generated", missing.size || failures.length ? "warn" : "pass",
       [...found, ...failures].join("; ") || "every asset is a file of the commit");
   };
