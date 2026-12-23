@@ -126,7 +126,8 @@ Newest first.
   app draws, so it comes up with its content instead of an empty card. `tg_ui_open_popup` is unchanged.
 - Fixed in `tg_ui`, for a mod once it is built with this SDK: a popup could come up full screen after a
   second, or not at all, when core.display checked its lock file while the app was taking it. Popups also
-  draw with less CPU and are gone as soon as they are closed.
+  draw with less CPU, are gone as soon as they are closed, and give all buttons back at once: a press
+  right after closing reaches DJI's UI and the mods.
 
 ### SDK 1.7.0
 

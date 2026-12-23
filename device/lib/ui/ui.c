@@ -634,8 +634,16 @@ static int keys_open(tg_ui *ui) {
     return 0;
 }
 
+static void *key_close(void *fd) { close(*(int *)fd); return NULL; }
+
+/* A grabbed device's keys go to everyone again as soon as its close starts, but the close takes the kernel
+ * ~0.2 s: both at once, or a press just after the popup went is lost while the other one closes. */
 static void keys_close(tg_ui *ui) {
-    for (int i = 0; i < 2; i++) if (ui->key_fd[i] >= 0) { close(ui->key_fd[i]); ui->key_fd[i] = -1; }
+    pthread_t t;
+    int aside = ui->key_fd[0] >= 0 && pthread_create(&t, NULL, key_close, &ui->key_fd[0]) == 0;
+    for (int i = aside; i < 2; i++) if (ui->key_fd[i] >= 0) close(ui->key_fd[i]);
+    if (aside) pthread_join(t, NULL);
+    ui->key_fd[0] = ui->key_fd[1] = -1;
 }
 
 static int key_next(tg_ui *ui, int timeout_ms) {
@@ -852,7 +860,7 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
     if (screen_open(ui) < 0) goto fail;
     /* our first frame goes under the GUI before the GUI hides: no flash of the video plane */
     first_frame(ui, draw, ctx);
-    if (lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
+    if (!ui->pushed || lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
     ui_log(ui, 'I', "in front");
     ui->st_live = 1;
     ui_state_flush(ui);
