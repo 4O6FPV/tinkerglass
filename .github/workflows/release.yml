@@ -109,6 +109,8 @@ jobs:
             out/desktop/*
           fail_on_unmatched_files: true
           generate_release_notes: true
+          # not "latest", which the app's updates and the download links serve
+          prerelease: ${{ contains(github.ref_name, '-') }}
       # trusted publishing needs npm 11.5.1 or newer; a prerelease version needs a tag other than latest
       - name: Publish to npm
         run: |

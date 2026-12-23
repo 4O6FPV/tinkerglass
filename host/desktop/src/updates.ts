@@ -2,6 +2,7 @@
 // .deb and the Windows app. macOS lets only a signed app replace itself, so there the download page opens instead.
 import { app, net, shell } from "electron";
 import { autoUpdater } from "electron-updater";
+import { gt } from "semver";
 import type { UpdateState } from "../../core/src/desktop.ts";
 import { REPO_URL } from "../../web/src/lib/links.ts";
 
@@ -25,6 +26,7 @@ export function startUpdates(onChange: (s: UpdateState) => void): void {
   changed = onChange;
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.allowPrerelease = false;   // its default in a release candidate, which then never sees the final release
   autoUpdater.on("download-progress", (p) => { if (state.phase === "downloading") set({ progress: Math.round(p.percent) }); });
   autoUpdater.on("error", () => {});   // the calls below reject with it as well
 }
@@ -37,7 +39,7 @@ async function latest(): Promise<string | null> {
   const r = await net.fetch(`${REPO_URL.replace("//github.com/", "//api.github.com/repos/")}/releases/latest`);
   if (!r.ok) throw new Error(`GitHub answered ${r.status}`);
   const tag = ((await r.json()) as { tag_name: string }).tag_name.replace(/^v/, "");
-  return tag.localeCompare(version, "en", { numeric: true }) > 0 ? tag : null;
+  return gt(tag, version) ? tag : null;
 }
 
 /** `quiet` (the periodic check): a failure, such as no network, changes nothing. */
