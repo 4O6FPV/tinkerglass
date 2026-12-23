@@ -6,6 +6,11 @@ Newest first.
 
 ## Unreleased
 
+### Console
+
+- Home's cards and rows can be selected: OK flips the mod's switch or starts its app, as the first
+  row of its page does. Mods declare nothing new; one without a menu entry stays read-only.
+
 ### Tooling
 
 - `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK

@@ -554,6 +554,7 @@ const of = (s: Screen, kind: number) => s.items.filter((i) => i.kind === kind);
 const DOT = { GREY: "ff6b7b7e", GREEN: "ff3ec46d", AMBER: "ffffb020", RED: "ffe5484d", BLUE: "ff3b8cf6" };
 const MODS_LIST = "DOWN,OK";   // the Mods list, by name: Background, PC Display, Stream (radar has no page)
 const STREAM = `${MODS_LIST},DOWN,DOWN`;   // its row
+const ERRORS = "RIGHT,DOWN,DOWN";   // Home's first error, past the Stream card and the PC Display row
 
 test("home lines come from mod.json home: cards, footer, pills, logs", () => {
   assert.equal(settingsText(bundle(radar)),
@@ -568,16 +569,53 @@ test("home lines come from mod.json home: cards, footer, pills, logs", () => {
   assert.throws(bad({ idle: "a\tb" }), /\/home\/idle/);
 });
 
-test("Home shows only what the mods declare, read-only: cards, status rows in order, the LIVE footer", () => {
+test("Home shows only what the mods declare: cards, status rows in order, the LIVE footer", () => {
   const r = withMenu();
   const s = last(r, "BACK");
   assert.deepEqual(of(s, K.HERO).map((i) => [i.label, i.value, i.detail]), [["Stream", "Off", "Switch it on"]]);
   assert.deepEqual(of(s, K.LIVE).map((i) => [i.label, i.value, i.dot]), [["PC Display", "Idle  ·  connect over USB", DOT.GREY]],
     "Stream is a card, not a row too; Background declares no home: no row");
   assert.deepEqual(s.live.map((l) => [l.label, l.value, l.dot]), [["Stream", "Off", DOT.GREY]]);
-  assert.ok(s.items.every((i) => !i.sel), "nothing on Home takes the keys");
-  run(r, "RIGHT,OK,RIGHT,LEFT,BACK,BACK");
-  assert.equal(launched(r), "", "no key on Home starts anything");
+  assert.ok(s.items.every((i) => !i.sel), "the rail has the keys");
+  run(r, "RIGHT,DOWN,UP,RIGHT,LEFT");
+  assert.equal(launched(r), "", "moving about Home starts nothing");
+});
+
+test("OK on a Home card or row does what the mod's page starts: its switch, or its app", () => {
+  const r = withMenu();
+  const s = last(r, "RIGHT,OK");
+  assert.equal(launched(r), "stream.0\n");
+  assert.equal(s.title, "Home", "a switch keeps the console open");
+  const [card] = of(s, K.HERO);
+  assert.deepEqual([card.sel, card.value, card.detail, card.dot], [true, "Off", "Starting…", DOT.AMBER]);
+  const again = withMenu();
+  run(again, "RIGHT,OK,OK");
+  assert.equal(launched(again), "stream.0\n", "a second press while it starts is not a second request");
+  const on = withMenu();
+  writeFileSync(join(runDir(on, "stream"), "bridge.pid"), `${process.pid}\n`);
+  assert.equal(of(last(on, "RIGHT,OK"), K.HERO)[0].detail, "Stopping…");
+  assert.equal(launched(on), "stream.0\n");
+  const app = withMenu();
+  assert.equal(last(app, "RIGHT,DOWN,OK,DOWN").title, "Home", "an app closes the console: the last key is never read");
+  assert.equal(launched(app), "pcdisplay.0\n");
+  const both = validateManifest({ ...streamMod, menu: [{ label: "Tune", run: "stream_bridge", priority: 1 }, ...streamMod.menu!] });
+  const b = withMenu(both);
+  run(b, "RIGHT,OK");
+  assert.equal(launched(b), "stream.1\n", "the switch goes before an app listed first");
+});
+
+test("Home's cards lie in a row: Left and Right walk it, Up and Down leave it; a mod without an entry is skipped", () => {
+  const second = validateManifest({ ...streamMod, id: "second", name: "Second", home: { ...streamMod.home!, order: 21 },
+    menu: [{ label: "Second", run: "stream_bridge", kind: "toggle", state: "second/pid" }] });
+  const r = withMenu(streamMod, second, pcMod);
+  const sel = (keys: string) => last(r, keys).items.find((i) => i.sel)?.label;
+  assert.deepEqual(["RIGHT", "RIGHT,RIGHT", "RIGHT,RIGHT,RIGHT", "RIGHT,RIGHT,LEFT"].map(sel), ["Stream", "Second", "Second", "Stream"]);
+  assert.equal(last(r, "RIGHT,LEFT").content, false, "Left on the first card returns to the rail");
+  assert.deepEqual(["RIGHT,DOWN", "RIGHT,RIGHT,DOWN", "RIGHT,UP", "RIGHT,RIGHT,DOWN,UP", "RIGHT,DOWN,DOWN"].map(sel),
+    ["PC Display", "PC Display", "PC Display", "Stream", "Stream"]);
+  const only = withMenu(radar, streamMod);
+  assert.equal(last(only, "RIGHT").items.find((i) => i.sel)?.label, "Stream", "radar has nothing to start");
+  assert.equal(last(only, "RIGHT,DOWN").items.find((i) => i.sel)?.label, "Stream", "alone it keeps the focus");
 });
 
 test("a live status fills the card, the row, the footer and the devices; a dead writer is idle again", () => {
@@ -907,7 +945,8 @@ test("wrap-around works in System, Home errors, mod pages (skipping non-selectab
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"),
     "2026-12-06T05:30:02.000Z E menu[9] first error\n2026-12-06T05:30:05.000Z E settings[9] second error\n");
   assert.equal(last(r, "RIGHT,UP").items.find((i) => i.sel)?.label, "menu  ·  first error");
-  assert.equal(last(r, "RIGHT,DOWN,DOWN").items.find((i) => i.sel)?.label, "settings  ·  second error");
+  assert.equal(last(r, "RIGHT,UP,DOWN").items.find((i) => i.sel)?.label, "Stream", "past the last error: the card");
+  assert.equal(last(r, ERRORS).items.find((i) => i.sel)?.label, "settings  ·  second error");
   // Stream page has [TOGGLE Stream, HERO Status, SLIDER Bitrate]: wraps skipping HERO
   assert.equal(last(r, `${STREAM},OK,UP`).items.find((i) => i.sel)?.label, "Bitrate");
   assert.equal(last(r, `${STREAM},OK,UP,DOWN`).items.find((i) => i.sel)?.label, "Stream");
@@ -928,8 +967,8 @@ test("wrap-around works in System, Home errors, mod pages (skipping non-selectab
   assert.equal(last(r1, `${RAIL},DOWN`).items.find((i) => i.sel)?.label, "Tones");
 });
 
-test("a category with nothing to select is not entered: Home without errors, an empty Mods", () => {
-  const r = withMenu();
+test("a category with nothing to select is not entered: Home without entries or errors, an empty Mods", () => {
+  const r = withMenu(radar, background);
   assert.deepEqual(screens(r, "OK,RIGHT,DOWN").map((s) => [s.title, s.content]),
     [["Home", false], ["Home", false], ["Home", false], ["Mods", false]], "OK and Right do nothing on Home");
   const none = withMenu(radar);
@@ -1212,12 +1251,12 @@ test("recent errors: the two newest across sources; OK opens Logs at that error"
   const home = last(r, "BACK");
   assert.deepEqual(of(home, K.ALERT).map((i) => [i.label, i.value]),
     [["settings  ·  newest error", "05:30:05"], ["stream  ·  middle error", "05:30:04"]]);
-  const jump = last(r, "RIGHT,OK");
+  const jump = last(r, `${ERRORS},OK`);
   assert.equal(jump.title, "Logs");
   assert.equal(of(jump, K.FILTER)[1].label, "Warnings + errors", "the jump keeps the level");
   assert.deepEqual(of(jump, K.LOG).map((i) => i.label), ["settings: newest error", "menu: first error"]);
   assert.equal(jump.items.find((i) => i.sel)?.label, "settings: newest error");
-  const second = last(r, "RIGHT,DOWN,OK");
+  const second = last(r, `${ERRORS},DOWN,OK`);
   assert.equal(of(second, K.FILTER)[0].label, "Bridge", "the mod's error opens its source");
   assert.equal(second.items.find((i) => i.sel)?.label, "stream: middle error");
 });
@@ -1230,7 +1269,7 @@ test("a mod log's undated error keeps a Home row next to dated ones", () => {
   const home = last(r, "BACK");
   assert.deepEqual(of(home, K.ALERT).map((i) => [i.label, i.value]),
     [["settings  ·  newest error", "05:30:05"], ["cannot reach the receiver", "Radar"]], "its source instead of a time");
-  const jump = last(r, "RIGHT,DOWN,OK");
+  const jump = last(r, `${ERRORS},DOWN,OK`);
   assert.equal(jump.items.find((i) => i.sel)?.label, "cannot reach the receiver");
   rmSync(join(r, "data/tinkerglass/log/tinkerglass.log"));
   writeFileSync(join(runDir(r, "stream"), "bridge.log"), "1700000000 bridge failed\n");
@@ -1245,11 +1284,11 @@ test("OK on a Home error opens Logs at it, even behind more than a screen of new
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), "2026-12-06T06:00:00.000Z E menu[9] target\n" + later.join(""));
   const home = last(r, "BACK");
   assert.equal(of(home, K.ALERT)[0].label, "menu  ·  target");
-  const jump = last(r, "RIGHT,OK");
+  const jump = last(r, `${ERRORS},OK`);
   const logs = of(jump, K.LOG);
   assert.equal(logs.length, 64, "still one screenful of lines");
   assert.equal(jump.items.find((i) => i.sel)?.label, "menu: target");
-  const browse = last(r, "RIGHT,OK,LEFT,UP,DOWN,RIGHT");
+  const browse = last(r, `${ERRORS},OK,LEFT,UP,DOWN,RIGHT`);
   assert.equal(of(browse, K.LOG)[0].label, "menu: later 69", "back from the rail: the newest lines again");
 });
 
@@ -1349,7 +1388,7 @@ test("a crowded tail keeps the latest errors, across midnight and source boundar
     "2026-12-07T00:00:00.100Z E bridge[2] first today\n2026-12-07T00:00:00.900Z E bridge[2] second today\n");
   const home = last(r, "OK");
   assert.deepEqual(of(home, K.ALERT).map((i) => i.label), ["bridge  ·  second today", "bridge  ·  first today"]);
-  const logs = last(r, "OK,DOWN,OK");
+  const logs = last(r, `${ERRORS},DOWN,OK`);
   assert.equal(logs.items.find((i) => i.sel)?.label, "bridge: first today", "the second error opens its own row, not just its source");
 });
 

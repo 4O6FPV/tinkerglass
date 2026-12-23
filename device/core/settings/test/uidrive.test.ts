@@ -5,7 +5,7 @@ import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSyn
 import { join } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { device } from "../../../../host/core/src/contract.ts";
-import { checkUi, deviceTransport, parseUiState, predicateArgs, pressScript, runUiCommand, runUiScript, tokenize, UiDriver, UiError, type UiTransport } from "../../../../host/core/src/ui.ts";
+import { checkUi, deviceTransport, parseUiState, planMove, predicateArgs, pressScript, runUiCommand, runUiScript, tokenize, UiDriver, UiError, type UiTransport } from "../../../../host/core/src/ui.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { buildConsole, Rig, withRig as withRigIn } from "./rig.ts";
 
@@ -263,6 +263,16 @@ test("a key count past the expected one after our key is a key we did not press:
 test("predicate arguments: one term each, or one argument with quoted values inside", () => {
   assert.deepEqual(predicateArgs(["sel=Reboot goggles", "nomodal"]), ["sel=Reboot goggles", "nomodal"]);
   assert.deepEqual(predicateArgs(['path="Mods/Button sounds" row:Volume=30']), ["path=Mods/Button sounds", "row:Volume=30"]);
+});
+
+test("Home's cards are a row of their own: entered at the first, then Left and Right", () => {
+  const kinds = [["hero", "s"], ["hero", "s"], ["header", ""], ["live", "s"], ["alert", "s"]];
+  const at = (sel: number) => parseUiState(`tgui\t1\npid\t5\nopen\t1\nview\tpane\nfocus\tcontent\nsel\t${sel}\n` +
+    kinds.map(([kind, flags], i) => `item\t${i}\t${kind}\t${flags}\trow${i}\t\t\t\n`).join(""))!;
+  assert.deepEqual(planMove(at(0), 1), ["RIGHT"]);
+  assert.deepEqual(planMove(at(1), 0), ["LEFT"]);
+  assert.deepEqual(planMove(at(1), 4), ["DOWN", "DOWN"]);
+  assert.deepEqual(planMove(at(4), 1), ["UP", "UP"], "to the first card; select() goes on from there");
 });
 
 test("the state parser: a missing or foreign file is no state; a closed app has no path", () => {

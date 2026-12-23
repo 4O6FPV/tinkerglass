@@ -668,9 +668,10 @@ version in `requires`.
 
 The tinkerglass console (core.settings) opens from More → tinkerglass (Goggles N3: tinkerglass in the main menu) or with the joystick pushed
 left on the home screen (with nothing of DJI's open; core.display's `console_key` setting turns
-that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
-and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches
-belong on the mods' pages. The rail has a LIVE footer and Logs has a source pill per log.
+that off), on the category rail: Home on first use, the last category thereafter. Home shows status cards, rows from mods that declare `home`, devices
+and viewers when present, and recent errors. OK on a card or row does what the mod's page would: it
+flips the first `toggle` among the mod's `menu` entries, else starts the first entry that is not hidden. A mod
+without one has a read-only card. Nothing extra is declared for it. OK on an error opens its line in Logs. The rail has a LIVE footer and Logs has a source pill per log.
 core.display draws pills by DJI's own readouts. None of it knows a mod by name: a mod
 gets each part by declaring it in `home` and writing a status file. The limits (`cards`, `mods`,
 `devices`, `errors`, `footer`, `logs`, `sources`, `pills`, `peers`) and the glyph names are in
