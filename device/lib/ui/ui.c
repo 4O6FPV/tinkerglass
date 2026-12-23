@@ -893,8 +893,8 @@ void tg_ui_close(tg_ui *ui) {
     if (!ui) return;
     st_write(ui, 0);
     if (ui->sound_fd >= 0) close(ui->sound_fd);
+    popup_close(ui);             /* before the buttons: the kernel takes long to give those back */
     keys_close(ui);
-    popup_close(ui);
     lease_give(ui);              /* the GUI comes back on top first */
     screen_close(ui);
     ui_log(ui, 'I', "closed");
