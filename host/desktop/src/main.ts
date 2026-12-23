@@ -37,6 +37,14 @@ const cliEnv = (): CliEnv => ({
   exe: process.execPath, tgJs: join(ROOT, "dist/tg.js"), appImage: process.env.APPIMAGE, shell: process.env.SHELL,
 });
 
+const usb0 = windowsUsb0();
+usb0.catch(() => {});   // told by the calls
+
+/** The window's page is gone: nothing it had open stays. */
+function pageGone(): void {
+  void usb0.then((ops) => ops?.closeAll(), () => {});
+}
+
 /** Closing the window drops the connection: ask only while that would break off an install. */
 function mayClose(): boolean {
   if (!status.busy || !win) return true;
@@ -68,7 +76,9 @@ function openWindow(page: Page = "app"): void {
     if (/^https?:/.test(e.url)) void shell.openExternal(e.url);
   });
   w.on("close", (e) => { if (!mayClose()) { e.preventDefault(); quitting = false; } });
-  w.on("closed", () => { win = null; setStatus({ lines: [], busy: null }); });
+  w.webContents.on("did-navigate", pageGone);   // a new page (Reload) knows nothing of the last one's
+  w.webContents.on("render-process-gone", pageGone);
+  w.on("closed", () => { win = null; pageGone(); setStatus({ lines: [], busy: null }); });
   void w.loadURL(ORIGIN + PATHS[page]);
 }
 
@@ -219,8 +229,6 @@ function answerPage(): void {
     }),
   };
   for (const [name, answer] of Object.entries(answers)) ipcMain.handle(name, (_, arg) => (answer as (arg: unknown) => unknown)(arg));
-  const usb0 = windowsUsb0();
-  usb0.catch(() => {});   // told by the calls
   ipcMain.handle("usb0", async (_, method: keyof Usb0Ops, ...args: unknown[]) => {
     const ops = await usb0;
     if (!ops) throw new Error("no libusb0 on this system");

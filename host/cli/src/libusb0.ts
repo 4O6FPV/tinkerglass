@@ -69,7 +69,7 @@ async function describe(path: string, h: Handle, vendorId: number): Promise<Usb0
 }
 
 /** The driver calls of host/core/src/usb0.ts on what `openPath` opens (null: no such device). */
-export function usb0Ops(openPath: (path: string) => Handle | null): Usb0Ops {
+export function usb0Ops(openPath: (path: string) => Handle | null): Usb0Ops & { closeAll(): void } {
   const handles = new Map<string, Handle>();
   const at = (path: string) => {
     const h = handles.get(path);
@@ -100,13 +100,17 @@ export function usb0Ops(openPath: (path: string) => Handle | null): Usb0Ops {
       handles.delete(path);
       h?.close();   // which also releases its interfaces
     },
+    closeAll() {
+      for (const h of handles.values()) h.close();
+      handles.clear();
+    },
     async control(path, op, value) { await at(path).ioctl(IOCTL[op], request(value), null); },
     write: async (path, endpoint, data) => at(path).ioctl(IOCTL.write, request(endpoint), data),
     async read(path, endpoint, length) {
-      const data = Buffer.alloc(length);
+      const data = Buffer.alloc(length), h = at(path);
       for (;;) {
         const start = Date.now();
-        try { return new Uint8Array(data.subarray(0, await at(path).ioctl(IOCTL.read, request(endpoint), data))); }
+        try { return new Uint8Array(data.subarray(0, await h.ioctl(IOCTL.read, request(endpoint), data))); }
         // the driver ends a read after the timeout; a WebUSB read waits until there is something
         catch (e) { if (Date.now() - start < TIMEOUT_MS - 200) throw e; }
       }
@@ -115,7 +119,7 @@ export function usb0Ops(openPath: (path: string) => Handle | null): Usb0Ops {
 }
 
 /** The driver calls on this computer; null anywhere but on Windows. */
-export async function windowsUsb0(): Promise<Usb0Ops | null> {
+export async function windowsUsb0(): Promise<ReturnType<typeof usb0Ops> | null> {
   if (process.platform !== "win32") return null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const koffi: any = (await import("koffi")).default;

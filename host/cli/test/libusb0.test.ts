@@ -18,7 +18,7 @@ function descriptors(iface: number, vid = 0x2ca3): Record<string, Buffer> {
 }
 
 function driver(present: Record<string, Record<string, Buffer>>) {
-  const calls: [number, number, string?][] = [];
+  const calls: [number, number, string?][] = [], closed: string[] = [];
   const ops = usb0Ops((path): Handle | null => {
     const d = present[path.slice(-4)];
     return d ? {
@@ -33,10 +33,10 @@ function driver(present: Record<string, Record<string, Buffer>>) {
         if (code === IOCTL.read) { data!.set(Buffer.from("reply")); return 5; }
         return data?.length ?? 0;
       },
-      close() {},
+      close() { closed.push(path.slice(-4)); },
     } : null;
   });
-  return { ops, calls };
+  return { ops, calls, closed };
 }
 
 test("libusb0 request codes and layout are libusb-win32's", () => {
@@ -73,6 +73,16 @@ test("a device that is gone is told as a disconnect", async () => {
   });
   delete present["0001"];
   assert.equal(await gone, d);
+});
+
+test("closing everything ends what a page left open, and the device can be opened again", async () => {
+  const { ops, closed } = driver({ "0001": descriptors(4) }), path = "\\\\.\\libusb0-0001";
+  await ops.open(path);
+  ops.closeAll();
+  assert.deepEqual(closed, ["0001"]);
+  await assert.rejects(ops.read(path, 0x85, 8), /closed/);
+  await ops.open(path);
+  assert.equal(Buffer.from(await ops.read(path, 0x85, 8)).toString(), "reply");
 });
 
 test("DJI Assistant's driver is known under both of its service names", () => {
