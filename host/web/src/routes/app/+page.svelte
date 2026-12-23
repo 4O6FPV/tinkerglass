@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { afterNavigate } from "$app/navigation";
   import { app } from "#web/app.svelte.ts";
   import UsbClaimNote from "#web/components/UsbClaimNote.svelte";
   import Connect from "#web/components/Connect.svelte";
+  import DeviceDialog from "#web/components/DeviceDialog.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import RiskDialog from "#web/components/RiskDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
@@ -15,6 +17,11 @@
   import ReportButtons from "#web/components/ReportButtons.svelte";
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import { WRITE_UNKNOWN } from "#web/app.svelte.ts";
+
+  onMount(() => {
+    app.appOpen = true;
+    return () => { app.appOpen = false; };
+  });
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
@@ -110,6 +117,7 @@ tg install    # installs the published release with its default mods</pre>
 </section>
 
 {#if app.riskQuestion}<RiskDialog />{/if}
+{#if app.deviceQuestion}<DeviceDialog />{/if}
 {#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>

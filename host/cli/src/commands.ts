@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { readBundle, requireBundleFor, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
-import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
+import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { fromLink, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { connectAdb, serverOf, type Server } from "../../core/src/adblink.ts";
@@ -1010,7 +1010,8 @@ program.command("adb").description("enable root ADB over USB (DUML)")
   .addOption(serialOption())
   .option("--scan", "also try unknown cmd_ids (risky)")
   .option("--yes", "go on with unsupported firmware")
-  .action(act<{ serial?: string; scan?: boolean; yes?: boolean }>(async (r) => {
+  .option("--accept-unknown-device", "go on although the device is not recognized as supported goggles")
+  .action(act<{ serial?: string; scan?: boolean; yes?: boolean; acceptUnknownDevice?: boolean }>(async (r) => {
     const { opts, out } = r;
     const ser = opts.serial;
     let usbMod: UsbModule;
@@ -1019,7 +1020,7 @@ program.command("adb").description("enable root ADB over USB (DUML)")
     } catch {
       throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)");
     }
-    const { enableAdb } = await import("../../core/src/usb.ts");
+    const { enableAdb, UnknownDeviceError } = await import("../../core/src/usb.ts");
     const usb = new usbMod.WebUSB({ allowAllDevices: true });
     const d = pickGoggles(await usb.getDevices(), ser);
     if (!d) throw new Error(unopenedReason(usbMod));
@@ -1032,6 +1033,10 @@ program.command("adb").description("enable root ADB over USB (DUML)")
         out(`firmware ${fw.version ?? "unknown"} is not supported${fw.latest ? ` (latest supported: ${fw.latest})` : ` on ${fw.platform}`}`);
         return !!opts.yes;
       },
+      confirmUnknownDevice: async () => !!opts.acceptUnknownDevice,
+    }).catch((e: unknown) => {
+      if (e instanceof UnknownDeviceError) throw new Error(`${e.message}. Check which device is connected; --accept-unknown-device goes on as if it were ${platformName(e.id.assumedPlatform)}`);
+      throw e;
     });
     // wait until the goggles are back in ADB mode
     let up = false, last: Error | null = null;

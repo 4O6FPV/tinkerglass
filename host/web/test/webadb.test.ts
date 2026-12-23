@@ -2,8 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AdbDaemonTransport } from "@yume-chan/adb";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
+import { NoDeviceChosenError } from "#core/usb.ts";
 import { grantedAdbDevice, HANDSHAKE_MS, WebAdbDevice } from "../src/lib/webadb.ts";
 import { pushFile } from "#core/device.ts";
+
+test("closing the device list in the second step counts as no choice", async (t) => {
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: { async getDevices() { return []; }, async requestDevice() { return undefined; } } });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+  await assert.rejects(WebAdbDevice.connect(true), NoDeviceChosenError);
+  await assert.rejects(WebAdbDevice.connect(false), /no goggles in ADB mode/);
+});
 
 test("an in-place WebADB reconnect cannot swap the goggles behind revealed settings", async (t) => {
   const opened: string[] = [];

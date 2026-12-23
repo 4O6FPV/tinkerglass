@@ -75,9 +75,22 @@ export async function demo(name: string) {
   const base = name.replace(/-untested$/, "");
   switch (base) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
+    case "nonechosen": app.noneChosen = true; break;
     case "needclick": app.needClick = true; break;
     case "install": connect(); app.status = null; app.screen = "install"; break;
     case "riskdialog": app.riskQuestion = { answer: () => {} }; break;
+    case "devicedialog": {
+      // a class instance, as a real USBDevice is: $state would proxy a plain object, and the
+      // disconnect's device would no longer be the one asked about
+      const device = new (class FakeUSBDevice {})() as unknown as USBDevice;
+      app.screen = "connecting"; app.stage = "usb"; app.busy = "Connecting";
+      app.deviceQuestion = { id: { raw: "xx000", assumedPlatform: "zv902" }, device, answer: () => { app.deviceQuestion = null; } };
+      // U unplugs it: WebUSB's disconnect event for this device, through the app's own listener
+      addEventListener("keydown", (e) => {
+        if (e.key.toLowerCase() === "u") navigator.usb?.dispatchEvent(Object.assign(new Event("disconnect"), { device }));
+      });
+      break;
+    }
     case "fwdialog": connect(); app.status = null; app.screen = "install"; app.fwQuestion = { fw: firmwareInfo("01.00.1500"), when: "install", answer: () => {} }; break;
     case "upload": {
       connect(); app.screen = "working"; app.busy = "Installing"; app.op = { kind: "install", title: "Installing tinkerglass" };
