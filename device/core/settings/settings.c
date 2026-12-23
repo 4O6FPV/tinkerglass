@@ -555,6 +555,45 @@ static const char *home_value(const home_t *h) {
     return *detail ? strf("%s  ·  %s", value, detail) : value;
 }
 
+/* A switch's state, while a press waits for it too: the list row and the switch on the page agree */
+static int app_shows_on(const app_t *a) { return a->want >= 0 ? a->want : a->on; }
+
+/* What a press on it waits for, else NULL */
+static const char *app_progress(const app_t *a) {
+    return a->want < 0 ? NULL : a->after ? "After applying" : a->want ? "Starting…" : "Stopping…";
+}
+
+/* What OK on a mod's Home card or row starts: its page's first switch, else its first entry (-1: none) */
+static int home_app(const home_t *h) {
+    for (int i = 0; i < g_nmods; i++) {
+        const modset_t *m = &g_mods[i];
+        if (strcmp(m->id, h->id)) continue;
+        for (int k = 0; k < m->napp; k++) if (g_apps[m->app[k]].kind == APP_TOGGLE) return m->app[k];
+        return m->napp ? m->app[0] : -1;
+    }
+    return -1;
+}
+
+static int g_home_app[MAX_ROWS];   /* a Home row's entry, for its keys; set for selectable cards and rows only */
+
+static void home_add(frame_t *f, const home_t *h, tg_ui_item it) {
+    int i = home_app(h);
+    if (i >= 0) {
+        const app_t *a = &g_apps[i];
+        const char *progress = app_progress(a);
+        it.keys = a->kind == APP_TOGGLE ? "OK  switch" : a->kind == APP_ACTION ? "OK  run" : "OK  open";
+        /* the card has another entry's name; a label with the hint line's separator would draw a second key */
+        if (strcmp(a->label, h->label) && !strstr(a->label, "   ·   ")) it.keys = strf("%s %s", it.keys, a->label);
+        if (progress) {
+            it.dot = TG_UI_DOT_AMBER;
+            if (it.kind == TG_ITEM_HERO) it.detail = progress;
+            else it.value = progress;
+        }
+        if (f->n < MAX_ROWS) g_home_app[f->n] = i;
+    }
+    add(f, it);
+}
+
 /* A mod's reading shows once: as one of the cards on top, else as a STATUS row */
 static void build_home(frame_t *f) {
     int cards = 0, carded[MAX_MODS] = { 0 };
@@ -563,7 +602,7 @@ static void build_home(frame_t *f) {
         if (!h->card) continue;
         cards++;
         carded[i] = 1;
-        add(f, (tg_ui_item){ .label = h->label, .kind = TG_ITEM_HERO, .icon = home_icon(h),
+        home_add(f, h, (tg_ui_item){ .label = h->label, .kind = TG_ITEM_HERO, .icon = home_icon(h),
                                        .value = h->live ? h->st.value : h->idle,
                                        .detail = h->live ? h->st.detail : h->hint,
                                        .dot = TONE_DOT[h->live ? h->st.tone : TG_TONE_GREY],
@@ -577,7 +616,7 @@ static void build_home(frame_t *f) {
         const home_t *h = &g_home[i];
         if (carded[i]) continue;
         shown++;
-        add(f, (tg_ui_item){ .label = h->label, .kind = TG_ITEM_LIVE, .icon = home_icon(h),
+        home_add(f, h, (tg_ui_item){ .label = h->label, .kind = TG_ITEM_LIVE, .icon = home_icon(h),
                                        .level = h->live ? h->st.level : 0, .value = home_value(h),
                                        .dot = h->live ? TONE_DOT[h->st.tone] : TG_UI_DOT_GREY });
     }
@@ -618,9 +657,6 @@ static void build_home(frame_t *f) {
                              .value = *l->stamp ? strf("%.8s", l->stamp + 11) : g_sources[l->src].label });
     }
 }
-
-/* A switch's state, while a press waits for it too: the list row and the switch on the page agree */
-static int app_shows_on(const app_t *a) { return a->want >= 0 ? a->want : a->on; }
 
 /* The list: a row per mod that has a page. Its switch, if it has one, says on or off; entering is the only
  * way to change anything. */
@@ -663,7 +699,7 @@ static void build_page(frame_t *f, modset_t *m) {
         const char *sub = *a->subtitle ? a->subtitle : NULL;
         if (a->kind == APP_TOGGLE)
             page_add(f, (tg_ui_item){ .label = a->label, .kind = TG_ITEM_TOGGLE, .value = app_shows_on(a) ? "1" : "0",
-                                      .detail = a->want < 0 ? sub : a->after ? "After applying" : a->want ? "Starting…" : "Stopping…",
+                                      .detail = a->want < 0 ? sub : app_progress(a),
                                       .dot = a->want >= 0 ? TG_UI_DOT_AMBER : 0 }, ROW_APP, m->app[k]);
         else
             page_add(f, (tg_ui_item){ .label = a->label, .detail = sub,
@@ -1159,6 +1195,25 @@ static int pills_key(console_t *c, const frame_t *f, int key) {
     return 1;
 }
 
+/* The cards lie in a row at the top of Home: Left and Right walk it (Left on the first returns to the rail),
+ * Up and Down leave it, and coming back selects the first. */
+static int home_key(console_t *c, const frame_t *f, int key) {
+    int *sel = &c->sel[TAB_HOME], dir = key == TG_UI_LEFT || key == TG_UI_UP ? -1 : 1;
+    if (*sel < 0 || *sel >= f->n) return 0;
+    int card = f->it[*sel].kind == TG_ITEM_HERO;
+    if (card && (key == TG_UI_LEFT || key == TG_UI_RIGHT)) {
+        for (int i = *sel + dir; i >= 0 && i < f->n && f->it[i].kind == TG_ITEM_HERO; i += dir)
+            if (f->it[i].keys) { *sel = i; return 1; }
+        return key == TG_UI_RIGHT;
+    }
+    if (key != TG_UI_UP && key != TG_UI_DOWN) return 0;
+    int to = tg_ui_move(f->it, f->n, *sel, dir);
+    while (card && to != *sel && f->it[to].kind == TG_ITEM_HERO) to = tg_ui_move(f->it, f->n, to, dir);
+    if (!card && f->it[to].kind == TG_ITEM_HERO) to = tg_ui_move(f->it, f->n, 0, 0);
+    *sel = to;
+    return 1;
+}
+
 static int system_key(tg_ui *ui, console_t *c, int i) {
     if (actions[i].action == ACT_NONE) return 0;
     int action = actions[i].action;
@@ -1197,6 +1252,10 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         anchor_selection(c, f);
         return 0;
     }
+    if (c->tab == TAB_HOME && c->page < 0 && home_key(c, f, key)) {
+        anchor_selection(c, f);
+        return 0;
+    }
     if (key == TG_UI_UP || key == TG_UI_DOWN) {
         int was = *sel;
         *sel = tg_ui_move(f->it, f->n, *sel, key == TG_UI_UP ? -1 : 1);
@@ -1219,6 +1278,7 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     if (key != TG_UI_OK) return 0;
     switch (c->tab) {
     case TAB_HOME: {
+        if (*sel < f->first_line) return app_key(c, &g_apps[g_home_app[*sel]], key);
         const log_line *l = &g_errors[*sel - f->first_line];
         c->tab = TAB_LOGS;
         g_src = l->src; g_filter[0] = 0; g_view_dirty = 1;   /* the level stays: every level shows errors */

@@ -18,7 +18,6 @@ export interface FlatInstallConfig {
   vendor_prefix: string;
   loader: string;
   boot_so: string;
-  boot_script: string;
   boot_rc: string;
   stage_dir: string;
   data_current: string;
@@ -28,12 +27,11 @@ interface PlatformFirmware {
   name?: string;
   latest: string | null;
   install?: string;
-  session?: string;
   install_flat?: FlatInstallConfig;
   selinux_state?: string[];
   adb_cmd_id: number | null;
   scan_cmd_ids?: number[];
-  n3_adb?: {
+  blackbox?: {
     sender: number;
     target: number;
     cmd_set: number;
@@ -50,7 +48,7 @@ interface PlatformFirmware {
 }
 
 /** A platform's dji_blackbox ADB command (Goggles N3: no WMS ADB command). */
-export type N3Adb = NonNullable<PlatformFirmware["n3_adb"]>;
+export type BlackboxConfig = NonNullable<PlatformFirmware["blackbox"]>;
 
 const platforms = firmware.platforms as Record<string, PlatformFirmware>;
 
@@ -94,13 +92,11 @@ export interface FirmwareInfo {
   adbCmdId: number | null;
   scanCmdIds: number[];
   /** dji_blackbox ADB command config when the platform has one (zv300), else null */
-  n3Adb: N3Adb | null;
+  blackbox: BlackboxConfig | null;
   selinuxState: string[];
   selinuxEnforceOffset: number;
-  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902); "vendor_flat" = enforcing N3 flat /vendor files + boot launcher */
+  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902); "vendor_flat" = flat /vendor files on enforcing goggles (zv300) */
   installLayout: "versioned" | "vendor_flat";
-  /** "tgd" = tgd start/stop (zv902); "vendor_hook" = boot-time /vendor launcher (zv300) */
-  sessionBackend: "tgd" | "vendor_hook";
   flat: FlatInstallConfig | null;
   /** whether init on this firmware reads our .rc (boot start possible) */
   bootStart: boolean;
@@ -117,11 +113,10 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     latest: p?.latest ?? null,
     adbCmdId: p?.adb_cmd_id ?? null,
     scanCmdIds: p?.scan_cmd_ids ?? [],
-    n3Adb: p?.n3_adb ?? null,
+    blackbox: p?.blackbox ?? null,
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
     installLayout: p?.install === "vendor_flat" ? "vendor_flat" : "versioned",
-    sessionBackend: p?.session === "vendor_hook" ? "vendor_hook" : "tgd",
     flat: p?.install_flat ?? null,
     bootStart: e?.boot_start === true,
     bootStartNote: e ? e.boot_start_note : "untested firmware",
@@ -133,10 +128,12 @@ export const devPath = (dir: keyof typeof device.paths, name?: string) =>
   name ? `${device.paths[dir]}/${name}` : device.paths[dir];
 
 /** The running firmware's identity as a shell word in double quotes, as tgd_build_id has it. An install
- *  keeps it in state/build; the N3's launcher starts nothing at power-on on another one. */
+ *  keeps it in state/build; tgd starts nothing at power-on on another one. */
 export const BUILD_ID_SH = device.init.build_properties.map((p) => `$(getprop ${p})`).join("|");
 
-export const TGD = `${device.paths.current}/${device.files.tgd}`;
+/** The flat layout whose directory this is (a status' `dir`), null for a versioned install's. */
+export const flatLayoutAt = (dir: string | undefined): FlatInstallConfig | null =>
+  Object.values(platforms).find((p) => p.install_flat?.data_current === dir)?.install_flat ?? null;
 
 /** The command for an interactive root shell (web terminal, `tg dev shell` without a command).
  * DJI's /system/etc/mkshrc, which every interactive mksh runs, loops on `check_secure_debug` on
@@ -170,6 +167,6 @@ export function firmwareFromIncremental(incremental: string, platform: string = 
 }
 
 /** The dji_blackbox ADB command config of a platform, or null when it has none. */
-export function n3AdbConfig(platform: string): N3Adb | null {
-  return platforms[platform]?.n3_adb ?? null;
+export function blackboxConfig(platform: string): BlackboxConfig | null {
+  return platforms[platform]?.blackbox ?? null;
 }

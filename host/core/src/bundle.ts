@@ -1,6 +1,6 @@
 // Bundle: one zip with bundle.json and files/<install path>. The official
 // release, PR builds and local builds all use it. Works in Node and browsers.
-import { device, platformName } from "./contract.ts";
+import { device, KNOWN_PLATFORMS, platformName } from "./contract.ts";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { valid } from "semver";
 import { validateManifest, type Manifest } from "./mod/manifest.ts";
@@ -63,6 +63,7 @@ export async function readBundle(zip: Uint8Array, source: Source): Promise<Bundl
   if (!metaBytes) throw new Error("bundle.json missing — not a tinkerglass bundle");
   const meta = JSON.parse(strFromU8(metaBytes)) as BundleMeta;
   if (meta.schema !== BUNDLE_SCHEMA || meta.name !== "tinkerglass") throw new Error("unsupported bundle format: use the installer and bundle from the same release");
+  if (meta.platform !== undefined && !KNOWN_PLATFORMS.includes(meta.platform)) throw new Error("this bundle is for goggles this tinkerglass does not know");
   if (typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk) throw new Error("invalid mod SDK version");
   for (const m of meta.mods) validateManifest(m.manifest, `bundle mod ${m.manifest?.id}`);
 

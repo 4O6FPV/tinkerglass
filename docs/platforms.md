@@ -7,7 +7,7 @@ what this build supports. The O4 column describes [proposed support](https://git
 
 | Feature | Goggles 3 (`zv902`) | Goggles N3 (`zv300`) | O4 Air Unit (`za530`, proposed) |
 |---|---|---|---|
-| Firmware | `01.00.1600` supported | `01.00.0900` experimental, marked untested in the contract | `01.00.0400` proposed, absent from this build |
+| Firmware | `01.00.1600` supported | `01.00.0900` supported | `01.00.0400` proposed, absent from this build |
 | Mod interface | Goggles menu and web app | Goggles menu and web app | Headless services, no goggles menu |
 | Wi-Fi and Bluetooth | Both present | Neither available to mods on the tested unit | Unverified |
 | Display | 1920 × 1080 per eye, up to 100 Hz | Single 1920 × 1080 LCD, up to 60 Hz | No local display |

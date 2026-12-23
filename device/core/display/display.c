@@ -521,6 +521,10 @@ static void popup_apply(void *arg) {
         E.set_bounds(view, local);
         E.set_bitmap(view, res);
         E.add(group, view, 0);
+        /* as the overlay's: an enabled group takes the focus when no view has it (no aircraft type yet), and
+         * on close hands it to GlobalDialogLayer, which swallows every button (2026-12-20). The popup's
+         * keys come through our filter, not the UI's focus. */
+        E.set_enabled(group, 0);
         E.add(root, group, 0);
         g_pop_parent = root;
         g_pop_group = group; g_pop_view = view; g_pop_raw = raw; g_pop_pm = pm;

@@ -106,7 +106,7 @@ enum tg_ui_item_kind {
     TG_ITEM_HEADER,
     TG_ITEM_PICKER,
     TG_ITEM_HERO,         /* a compact live card: consecutive heroes share the row */
-    TG_ITEM_LIVE,         /* one line of a status list: icon, label, reading; not selectable */
+    TG_ITEM_LIVE,         /* one line of a status list: icon, label, reading */
     TG_ITEM_ROW,          /* a slim reading: icon, label, value, tag; not selectable */
     TG_ITEM_ALERT,        /* a slim selectable line: level chip, text, time, an open chevron */
     TG_ITEM_NOTE,         /* a slim non-selectable line of text */
@@ -124,6 +124,7 @@ typedef struct {
     uint32_t dot;
     int danger;
     const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
+    const char *keys;     /* hero and live only: the key hint ("OK  switch"), which makes it selectable; NULL: read-only */
 } tg_ui_item;
 
 #define TG_UI_DOT_GREY  0xff6b7b7eu
@@ -177,9 +178,11 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s);
 /* A list under the selected row of the last tg_ui_pane; returns the chosen index, -1 on Back, -2 on exit. */
 int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current);
 /* A modal with all of `text`, wrapped, under `title`; Up and Down scroll, OK or Back closes it. `level` colours the
- * title like a log row (0 plain, 1 warning, 2 error). 0 when closed, -1 on exit. */
+ * title like a log row (0 plain, 1 warning, 2 error). '\n' breaks a line, an empty one a paragraph. 1 when OK closed
+ * it, 0 when Back or Left did, -1 on exit. */
 int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level);
-/* A modal over the last screen: 1 for `ok`, 0 for `alt` (or Back), -1 on exit. */
+/* A modal over the last screen: 1 for `ok`, 0 for `alt` (or Back), -1 on exit. `text` is at most three lines,
+ * wrapped; '\n' breaks a line too, but the height is fixed, so keep it to a paragraph. */
 int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger);
 
 #endif

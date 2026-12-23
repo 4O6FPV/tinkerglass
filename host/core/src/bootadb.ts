@@ -1,16 +1,18 @@
-// Provisioning of /data/dji/boot-adb.sh on a fresh Goggles N3 (fw 01.00.0900) over the
+// Provisioning of /data/dji/tg-adb.sh on a fresh Goggles N3 (fw 01.00.0900) over the
 // dji_blackbox service channel, before the one allowed ADB command runs it. The channel
 // executes each command twice (DUML retransmit) and only reports system()'s exit code, so
 // every command is idempotent: lines go through a grep-guard into a temporary file, which is
-// moved into place only when complete. A hand-made boot-adb.sh (e.g. analog-n3's v2) is never
-// touched. Pure command planning over a ServiceRunner (unit-testable).
+// moved into place only when complete. The file has our own name: N3 ROOT and OpenDJI keep a
+// /data/dji/boot-adb.sh that exits 0 without switching USB when it is switched off, ran in this
+// boot already or the goggles have been on for long. It is neither run nor touched.
+// Pure command planning over a ServiceRunner (unit-testable).
 // Script per the OpenDJI/analog-n3 findings (TamairNV/analog-n3, findings/root-and-security):
 // free port 5037, root seclabel, then the USB composition through a `none` phase — a direct
 // switch to the adb composition does not rebind the gadget (verified on real hardware).
 import type { ServiceRunner } from "./vendorpush.ts";
 
-export const BOOT_ADB_FILE = "/data/dji/boot-adb.sh";
-export const BOOT_ADB_TMP = `${BOOT_ADB_FILE}.tg`;
+export const BOOT_ADB_FILE = "/data/dji/tg-adb.sh";
+export const BOOT_ADB_TMP = `${BOOT_ADB_FILE}.tmp`;
 
 export const BOOT_ADB_SCRIPT = [
   "#!/system/bin/sh",
@@ -47,7 +49,7 @@ export type ServiceQuery = (cmd: string) => Promise<number | null>;
 
 const statusText = (st: number | null) => st === null ? "no reply" : `status 0x${st.toString(16)}`;
 
-/** Make sure /data/dji/boot-adb.sh exists before the allowed ADB command runs it; returns
+/** Make sure /data/dji/tg-adb.sh exists before the allowed ADB command runs it; returns
  *  whether it had to be written. Only an explicit "no such file" starts the writing. */
 export async function provisionBootAdb(
   run: ServiceRunner, query: ServiceQuery, log: (s: string) => void = () => {},

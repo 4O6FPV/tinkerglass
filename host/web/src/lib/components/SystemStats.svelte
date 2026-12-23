@@ -3,7 +3,7 @@
   // df), by the overview.
   import { formatKb, sdCard, storagePurpose, type SystemInfo } from "#core/sysinfo.ts";
 
-  let { info }: { info: SystemInfo | null } = $props();
+  let { info, indexedBytes, ram }: { info: SystemInfo | null; indexedBytes?: number; ram: boolean } = $props();
 
   const rows = $derived.by(() => {
     if (!info) return [];
@@ -20,9 +20,15 @@
   });
 </script>
 
-{#if rows.length}
+{#if rows.length || indexedBytes !== undefined}
   <div class="card sys">
     <h3>Memory and storage</h3>
+    {#if indexedBytes !== undefined}
+      {@const kb = Math.ceil(indexedBytes / 1024)}
+      <div class="small">Active tinkerglass files{ram ? " in RAM" : ""} · <strong>{kb < 1024 ? kb + " KB" : formatKb(kb)}</strong>
+        <div class="muted">Indexed files only. Excludes settings, logs, older versions and filesystem overhead.</div>
+      </div>
+    {/if}
     <div class="rows small">
       {#each rows as r (r.label)}
         {@const pct = Math.min(100, Math.round((r.used / r.total) * 100))}

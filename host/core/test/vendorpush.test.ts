@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
-import { flatVendorPath, pushVendorFiles, removeVendorFiles, serviceCommandBytes, serviceCommandFits, serviceInstallCommand, stagePaths, vendorIsRo, vendorIsRw } from "../src/vendorpush.ts";
+import { flatVendorPath, pushVendorFiles, removeVendorFiles, serviceCommandBytes, serviceCommandFits, serviceInstallCommand, uniqueStagePaths, vendorIsRo, vendorIsRw } from "../src/vendorpush.ts";
 import { blackboxCommandPayload, blackboxServiceFrame, blackboxServicePayload } from "../src/duml.ts";
 import { firmware as firmwareContract } from "../src/contract.ts";
 
@@ -64,8 +64,9 @@ test("flat /vendor path rules and mount checks", () => {
   assert.throws(() => flatVendorPath("/vendor/sub/x.so"), /flat files directly/);
   assert.throws(() => flatVendorPath("/vendor/.hidden"), /flat files directly/);
   assert.throws(() => flatVendorPath("/system/x.so"), /not a \/vendor file/);
-  assert.deepEqual(stagePaths("/data/dji", "/vendor/tg_loader.so"), { stage: "/data/dji/.tg_p", tmp: "/vendor/.tg_tmp" });
-  assert.equal(serviceInstallCommand("/data/dji/.tg_p", "/vendor/tg_a.so", "0755"),
+  const { stage, tmp } = uniqueStagePaths("/data/dji", "/vendor/tg_loader.so");
+  assert.match(`${stage} ${tmp}`, /^\/data\/dji\/(\.tg_[0-9a-f]{8}) \/vendor\/\1$/);
+  assert.equal(serviceInstallCommand("/data/dji/.tg_p", "/vendor/tg_a.so", "0755", "/vendor/.tg_tmp"),
     "cp '/data/dji/.tg_p' '/vendor/.tg_tmp' && sync && mv '/vendor/.tg_tmp' '/vendor/tg_a.so' && chmod 0755 '/vendor/tg_a.so' && sync && rm -f '/data/dji/.tg_p'");
   assert.equal(vendorIsRw("/dev/x /vendor ext4 rw,seclabel 0 0\n"), true);
   assert.equal(vendorIsRw("/dev/x /vendor ext4 ro,seclabel 0 0\n"), false);
@@ -118,7 +119,7 @@ test("pushVendorFiles refuses non-flat destinations before touching the device",
 });
 
 test("dji_services blackbox service frames accept arbitrary short commands; ADB command keeps its allowlist", () => {
-  const n3 = firmwareContract.platforms.zv300.n3_adb;
+  const n3 = firmwareContract.platforms.zv300.blackbox;
   const cmd = "cp '/data/dji/.tg_push_tg_a.so' '/vendor/.tg_a.so.tg_tmp' && sync";
   const payload = blackboxServicePayload(cmd, n3);
   const client = new TextDecoder().decode(payload.subarray(4, payload.length - 1));
@@ -129,7 +130,7 @@ test("dji_services blackbox service frames accept arbitrary short commands; ADB 
   assert.equal(frame[4], n3.sender);
   assert.equal(frame[5], n3.target);
   assert.throws(() => blackboxCommandPayload("cp a b", n3), /blackbox command not allowed/);
-  assert.doesNotThrow(() => blackboxCommandPayload("sh /data/dji/boot-adb.sh", n3));
+  assert.doesNotThrow(() => blackboxCommandPayload("sh /data/dji/tg-adb.sh", n3));
   assert.throws(() => blackboxServicePayload("x".repeat(251), n3), /exceeds 254 bytes/);
   assert.equal(serviceCommandFits("echo hi", n3), true);
   assert.equal(serviceCommandFits("x".repeat(251), n3), false);
@@ -165,7 +166,7 @@ test("a bad mode anywhere in the batch fails before remount or staging", async (
   const dev = fakeDevice();
   const fw = firmwareInfo("01.00.0900", "zv300");
   for (const mode of ["0777", "755", "0644 "]) {
-    assert.throws(() => serviceInstallCommand("stage", "/vendor/tg_a", mode), /invalid file mode/);
+    assert.throws(() => serviceInstallCommand("stage", "/vendor/tg_a", mode, "tmp"), /invalid file mode/);
     await assert.rejects(pushVendorFiles(dev, fw, [
       { dest: "/vendor/tg_a", data: new Uint8Array() },
       { dest: "/vendor/tg_b", data: new Uint8Array(), mode },

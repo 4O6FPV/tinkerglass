@@ -1,19 +1,19 @@
-// How tinkerglass is installed, started and read back on the connected goggles. The two layouts
-// differ in all of it, so each has a backend, picked here once from the firmware contract:
-//   versioned (Goggles 3)  install.ts: tgd swaps /vendor/tinkerglass/v<version>-<id>
-//   flat (Goggles N3)      flatbackend.ts: flat files in /vendor, SELinux stays enforcing
-// Hosts (`tg`, the web app) call these operations and ask what a backend `can` do; only backends
-// look at the layout (host/core/test/backend.test.ts checks that).
-import type { BootRules } from "./bootstart.ts";
+// How tinkerglass is installed, started and removed on the connected goggles. The two layouts differ
+// in that, so each has a backend, picked here once from the firmware contract:
+//   versioned (Goggles 3)  install.ts: requests of the control protocol; tgd swaps
+//                          /vendor/tinkerglass/v<version>-<id>
+//   flat (Goggles N3)      flatbackend.ts: the host writes flat files into /vendor, SELinux stays
+//                          enforcing
+// Everything else (status, settings, files, logs, stop, reboot) is the same on both and goes to the
+// goggles through LinkGoggles. Hosts (`tg`, the web app) ask a backend, and whether it has a part;
+// only backends look at the layout (host/core/test/backend.test.ts checks that).
 import type { Bundle } from "./bundle.ts";
-import type { FirmwareInfo } from "./contract.ts";
-import type { Device } from "./device.ts";
+import { platformName, type FirmwareInfo } from "./contract.ts";
 import { flatBackend } from "./flatbackend.ts";
-import { enterUsbMode, getConfig, install, maybeEnterUsbMode, reloadSession, setBootMode, setBootStart, setConfig, setSafeMode, startSession, uninstall,
-  type BootMode, type ConfigResult, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
-import { readInstalledMods, type InstalledMods } from "./mod/installed.ts";
+import type { LinkGoggles } from "./goggles.ts";
+import { install, reloadSession, setBootMode, startSession, uninstall, type BootMode, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
 import type { Plan, Selection } from "./plan.ts";
-import { log, status, tgd, type TgdResult, type TgdStatus } from "./tgd.ts";
+import type { TgdStatus } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
 /** The goggles' dji_services command channel, open for one operation. */
@@ -23,69 +23,48 @@ export interface ServiceChannel {
 }
 
 export interface HostOpts {
-  /** opens the service channel; called only by a backend that writes through it */
+  /** opens the service channel; called only by a backend that works through it */
   service?: () => Promise<ServiceChannel>;
 }
 
-export type BootOpts = { log: (s: string) => void } & HostOpts;
-export type UsbModeOpts = SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> };
+/** What only some goggles have. */
+export interface BackendParts {
+  /** an install into RAM (`target: "ram"`), a try that a restart undoes */
+  readonly ram: boolean;
+  /** the tinkerglass USB mode (link interfaces, streams) */
+  readonly usbMode: boolean;
+  /** the version before, to swap back to */
+  readonly rollback: boolean;
+}
 
-export interface Backend {
-  readonly can: {
-    /** install into RAM: a try that a restart undoes */
-    readonly ramInstall: boolean;
-    /** the tinkerglass USB mode (control link, video) */
-    readonly usbMode: boolean;
-  };
-  /** Payload bytes by destination for a permanent install, including the generated index. */
+export interface Backend extends BackendParts {
   installBytes(plan: Plan, fw: FirmwareInfo): Promise<{ vendor: number; data: number }>;
-  /** when start at power-on skips a boot or turns itself off */
-  readonly bootRules: BootRules;
-  /** null when tinkerglass is not installed */
-  status(dev: Device): Promise<TgdStatus | null>;
-  installedMods(dev: Device): Promise<InstalledMods | null>;
-  /** the last `lines` lines of tinkerglass' log, "" when there is none */
-  log(dev: Device, lines?: number): Promise<string>;
-  install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts & HostOpts): Promise<InstallResult>;
-  uninstall(dev: Device, purge: boolean, opts: { log: (s: string) => void } & HostOpts): Promise<{ left: number | null }>;
-  start(dev: Device, o: SessionOpts & HostOpts): Promise<SessionResult>;
+  install(g: LinkGoggles, bundle: Bundle, sel: Selection, opts: InstallOpts & HostOpts): Promise<InstallResult>;
+  uninstall(g: LinkGoggles, purge: boolean, o: SessionOpts & HostOpts): Promise<{ left: number | null; status: TgdStatus | null }>;
+  start(g: LinkGoggles, o: SessionOpts & HostOpts): Promise<SessionResult>;
   /** apply changed settings: the running UI again, without more of a restart than needed */
-  reload(dev: Device, o: SessionOpts & HostOpts): Promise<SessionResult>;
-  /** `stopped: false` when nothing ran, where the backend can tell */
-  stop(dev: Device, log: (s: string) => void): Promise<TgdResult>;
-  enterUsbMode(dev: Device, o: UsbModeOpts): Promise<Device>;
-  maybeEnterUsbMode(dev: Device, o: UsbModeOpts): Promise<Device>;
-  setBootStart(dev: Device, on: boolean, o: BootOpts): Promise<Record<string, unknown>>;
-  setBootMode(dev: Device, mode: BootMode, o: BootOpts): Promise<Record<string, unknown>>;
-  setSafeMode(dev: Device, on: boolean): Promise<Record<string, unknown>>;
-  getConfig(dev: Device, mod: string): Promise<Record<string, string>>;
-  setConfig(dev: Device, mod: string, values: Record<string, string>): Promise<ConfigResult>;
+  reload(g: LinkGoggles, o: SessionOpts & HostOpts): Promise<SessionResult>;
+  /** what happened, as a line for people */
+  setBootMode(g: LinkGoggles, mode: BootMode, o: Pick<SessionOpts, "detail"> & HostOpts): Promise<string>;
 }
 
 const versionedBackend: Backend = {
-  can: { ramInstall: true, usbMode: true },
-  bootRules: "tgd",
   async installBytes(plan) {
     const index = new TextEncoder().encode(plan.index).length;
     return { vendor: plan.files.reduce((sum, f) => sum + f.data.length, index), data: 0 };
   },
-  status,
-  installedMods: readInstalledMods,
-  log,
-  install,
-  uninstall: (dev, purge, { log }) => uninstall(dev, purge, log),
+  ram: true, usbMode: true, rollback: true,
+  install, uninstall,
   start: startSession,
-  reload: reloadSession,
-  stop: (dev) => tgd(dev, "stop"),
-  setBootStart: (dev, on) => setBootStart(dev, on),
-  setBootMode: (dev, mode) => setBootMode(dev, mode),
-  enterUsbMode, maybeEnterUsbMode, setSafeMode, getConfig, setConfig,
+  reload: (g, o) => reloadSession(g, o),
+  setBootMode: (g, mode, o) => setBootMode(g, mode, o.detail),
 };
 
 /** The backend for this firmware; the versioned one while the firmware is not known. */
 export const backendOf = (fw: FirmwareInfo | null | undefined): Backend =>
-  fw?.installLayout === "vendor_flat" ? flatBackend : versionedBackend;
+  fw?.installLayout === "vendor_flat" ? flatBackend(fw) : versionedBackend;
 
-export const statusOf = (dev: Device) => backendOf(dev.firmware).status(dev);
-export const logOf = (dev: Device, lines?: number) => backendOf(dev.firmware).log(dev, lines);
-export const installedModsOf = (dev: Device) => backendOf(dev.firmware).installedMods(dev);
+/** Throws, naming the goggles, when they do not have what a command is about. */
+export function requirePart(fw: FirmwareInfo | null | undefined, part: keyof BackendParts, what: string): void {
+  if (!backendOf(fw)[part]) throw new Error(`${what} is not available on the ${platformName(fw?.platform ?? "")}`);
+}

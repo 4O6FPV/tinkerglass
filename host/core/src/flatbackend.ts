@@ -1,26 +1,21 @@
-// The backend of the Goggles N3 (see backend.ts): SELinux stays enforcing there, so files go flat
-// into /vendor through dji_services, the rest to /data/tinkerglass/current, and a launcher starts
-// the mods. tgd is used for the mods' settings only, so that they keep their one writer.
-import type { Backend, BootOpts, HostOpts } from "./backend.ts";
-import { device, devPath, type FirmwareInfo, type FlatInstallConfig } from "./contract.ts";
-import { shq, shOk, type Device } from "./device.ts";
-import { flatBinName, makeFlatPlan } from "./flat.ts";
+// The backend of the Goggles N3 (see backend.ts): SELinux stays enforcing there, so the host's server
+// can't run tgd in the session's domain or write /vendor. The host writes the files itself, flat into
+// /vendor through dji_services and the rest to /data/tinkerglass/current, and gives a start and the
+// boot trigger to the tgd there (flatsession.ts). Everything else goes through the server.
+import type { Backend, HostOpts } from "./backend.ts";
+import { device, type FirmwareInfo } from "./contract.ts";
+import { shq, shOk } from "./device.ts";
 import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
-import { FLAT_STATE_DIR, clearFlatBootState, flatTgdStatus, refuseKilled, setFlatBootStart, setFlatKillSwitch, startFlatSession, stopFlatSession } from "./flatsession.ts";
-import { readInstalledModsFrom } from "./mod/installed.ts";
+import { domainTgd, endOldLauncher } from "./flatsession.ts";
+import { bootUnconfirmed, Conn, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
+import { makeFlatPlan } from "./flat.ts";
 import { makePlan } from "./plan.ts";
-import { requireInstallable } from "./selinux.ts";
-import { suspect, tgdOk } from "./tgd.ts";
+import { assertNoOtherMods } from "./other-mods.ts";
+import { waitHealthy } from "./session.ts";
+import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
-const SESSION_TIMEOUT_MS = 20000;
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
-
-function layout(dev: Device): { fw: FirmwareInfo; cfg: FlatInstallConfig } {
-  const fw = dev.firmware;
-  if (!fw?.flat) throw new Error(`${fw?.platform ?? "this platform"} does not use the flat /vendor layout`);
-  return { fw, cfg: fw.flat };
-}
 
 /** Runs `fn` with the service channel open. */
 async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner) => Promise<T>): Promise<T> {
@@ -29,146 +24,156 @@ async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner
   try { return await fn(channel.run); } finally { await channel.close(); }
 }
 
-/** `tgd config`, from a copy under /data: the ADB shell (su) may read the programs in /vendor but
- *  not execute them (measured on 01.00.0900). The copy is renewed when it differs. */
-async function config(dev: Device, args: string): Promise<Record<string, unknown>> {
-  const { cfg } = layout(dev), tgd = flatBinName(device.files.tgd, cfg), copy = `${cfg.data_current}/tgd`;
-  const renew = `cmp -s ${tgd} ${copy} || ( umask 022; cp ${tgd} ${copy}.$$ && chmod 755 ${copy}.$$ && mv -f ${copy}.$$ ${copy} )`;
-  return tgdOk(dev, `config ${args}`, `${renew}; TG_CURRENT_DIR=${cfg.data_current} ${copy}`);
+/** Throws while the kill switch is on, before anything that runs is stopped: nothing would start again. */
+function refuseKilled(s: TgdStatus | null): void {
+  if (s?.disabled) throw new Error("the kill switch is on (start at power-on is set to never): turn it off first");
 }
 
-/** Start at power-on is the /cache sentinel command (arm/disarm) and the launcher's switch: on
- *  plants the trigger for the next boot, off removes it. */
-async function bootStart(dev: Device, on: boolean, o: BootOpts) {
-  requireInstallable(dev);
-  const { fw } = layout(dev);
-  if (on && !(await flatTgdStatus(dev, fw))) throw new Error("tinkerglass is not installed");
-  if (on && !fw.bootStart) throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
-  await withService(o, on ? "turning on start at power-on" : "turning off start at power-on",
-    (run) => setFlatBootStart(dev, fw, on, run, o.log));
-  return { ok: true, boot: on ? "armed" : "off" };
+/** Throws when nothing is installed: there is no tgd the service channel could run. */
+function needInstall(s: TgdStatus | null): void {
+  if (!s) throw new Error("tinkerglass is not installed");
 }
 
-const start: Backend["start"] = async (dev, o) => {
-  requireInstallable(dev);
-  const st = await withService(o, "starting the mods", (run) =>
-    startFlatSession(dev, layout(dev).fw, run, { log: o.log, timeoutMs: o.healthTimeoutMs ?? SESSION_TIMEOUT_MS }));
-  return { ok: st.running, status: null };
-};
+/** `c`'s connection as a Device: a root shell and files through the server. */
+const dev = (c: Conn) => c.g.device();
 
-const setSafeMode: Backend["setSafeMode"] = async (dev, on) => {
-  requireInstallable(dev);
-  await setFlatKillSwitch(dev, on);
-  if (on) await stopFlatSession(dev);
-  return { ok: true, safe: on };
-};
+async function stopRunning(c: Conn, log: (s: string) => void): Promise<void> {
+  if (!(await c.status())?.session.running) return;
+  log("stopping the running session…");
+  await c.stop(log);
+}
 
-export const flatBackend: Backend = {
-  can: { ramInstall: false, usbMode: false },
-  bootRules: "launcher",
-  async installBytes(plan, fw) {
-    const flat = await makeFlatPlan(plan, fw);
-    const bytes = { vendor: 0, data: 0 };
-    for (const f of flat.files) bytes[f.kind] += f.data.length;
-    return bytes;
-  },
+async function launch(c: Conn, fw: FirmwareInfo, run: ServiceRunner, o: SessionOpts, launched = () => {}): Promise<SessionResult> {
+  o.log("starting the mods…");
+  await c.live();
+  await domainTgd(dev(c), fw.flat!, run, "start --detach");
+  launched();
+  const s = await waitHealthy(c.g, {
+    log: o.log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running,
+    reconnect: o.reconnect && (() => c.relink("health check")),
+  });
+  return { ok: isHealthy(s), status: s };
+}
 
-  status: (dev) => flatTgdStatus(dev, layout(dev).fw),
-  installedMods: (dev) => readInstalledModsFrom(() => flatBackend.status(dev),
-    (path, limit) => shOk(dev, `head -c ${limit + 1} ${shq(path)}`), layout(dev).cfg),
+const PARTS = { ram: false, usbMode: false, rollback: false } as const;
 
-  // the rotated part first; a power cut can leave NUL bytes in the file
-  async log(dev, lines = 300) {
-    const path = devPath("log", device.files.log);
-    return (await dev.sh(`cat ${shq(`${path}.1`)} ${shq(path)} 2>/dev/null | tr -d '\\000' | tail -n ${lines}`)).out;
-  },
+/** Turns start at power-on on or off; no step in between opens anything (install.ts, setBootMode). */
+async function arm(c: Conn, fw: FirmwareInfo, run: ServiceRunner, on: boolean): Promise<string> {
+  const tgd = async (args: string) => domainTgd(dev(c), fw.flat!, run, args), never = !!(await c.status())?.disabled;
+  if (!on) {
+    const said = await tgd("disarm");
+    if (never) await tgd("safe off");
+    return said;
+  }
+  try {
+    if (never) await tgd("safe off");
+    return await tgd("arm");
+  } catch (e) {
+    if (never) await setBootMode(c.g, "never").catch(() => {});
+    throw e;
+  }
+}
 
-  async install(dev, bundle, sel, opts) {
-    const { log, firmware: fw } = opts, selection = { mods: sel.mods, bootStart: false };
-    opts.step?.("check");
-    const plan = await makePlan(bundle, selection, fw.version, fw.platform);
-    if (opts.target === "ram") throw new Error("a RAM install is not supported on this firmware: it installs flat into /vendor");
-    requireInstallable(dev);
-    await opts.preflight?.();
-    await refuseKilled(dev);   // the start after the install would be refused
-    return withService(opts, "installing", async (run) => {
-      const timeoutMs = opts.healthTimeoutMs ?? SESSION_TIMEOUT_MS, start = () => startFlatSession(dev, fw, run, { log, timeoutMs });
-      opts.step?.("prepare");
-      const previous = await readFlatSnapshot(dev, fw, log);
-      let written = false;
-      try {
-        opts.step?.("upload");
-        log("installing flat into /vendor and /data (enforcing backend)…");
-        await installFlat(dev, bundle, selection, fw, run, { log, progress: opts.progress });
-        written = true;
-        opts.step?.("commit");
-        opts.step?.("start");
-        await start();
-      } catch (e) {
-        const who = written ? suspect(await flatBackend.status(dev).catch(() => null)) : null;
-        const why = `the new version ${written ? "did not start" : "could not be written"}${who && who !== "unknown" ? ` (suspect: ${who})` : ""}: ${message(e)}`;
-        log(why);
-        if (!previous) {
-          await stopFlatSession(dev, { log }).catch(() => {});
-          return { ok: false, plan, status: await flatBackend.status(dev).catch(() => null), rolledBack: false, error: why, ...(written ? { suspect: who } : {}) };
-        }
-        let rolledBack = false, rollbackError: string | undefined;
+export const flatBackend = (fw: FirmwareInfo): Backend => {
+  const start: Backend["start"] = async (g, o) => {
+    const c = new Conn(g, o), s = await c.status();
+    needInstall(s);
+    refuseKilled(s);
+    return withService(o, "starting the mods", async (run) => {
+      await stopRunning(c, o.log);
+      return launch(c, fw, run, o);
+    });
+  };
+
+  return {
+    async installBytes(plan) {
+      const bytes = { vendor: 0, data: 0 };
+      for (const file of (await makeFlatPlan(plan, fw)).files) bytes[file.kind] += file.data.length;
+      return bytes;
+    },
+    ...PARTS,
+    start,
+    reload: (g, o) => reloadSession(g, o, () => start(g, o)),
+
+    async setBootMode(g, mode: BootMode, o) {
+      if (mode === "never") return setBootMode(g, mode, o.detail);
+      if (mode === "on" && !fw.bootStart) throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
+      needInstall(await g.status());
+      return withService(o, "changing start at power-on", (run) => arm(new Conn(g, { log: () => {}, ...o }), fw, run, mode === "on"));
+    },
+
+    async install(g, bundle, sel, opts) {
+      const { log } = opts, selection = { mods: sel.mods, bootStart: false }, c = new Conn(g, opts);
+      opts.step?.("check");
+      const plan = await makePlan(bundle, selection, fw.version, fw.platform);
+      if (opts.target === "ram") throw new Error("a RAM install is not supported on this firmware: it installs flat into /vendor");
+      await opts.preflight?.();
+      await assertNoOtherMods(dev(c));
+      refuseKilled(await c.status());   // the start after the install would be refused
+      return withService(opts, "installing", async (run) => {
+        opts.step?.("prepare");
+        const previous = await readFlatSnapshot(dev(c), fw, log);
+        let written = false, wasArmed = false;
+        const failed = async (error: string, more: object = {}) => ({ ok: false, plan, status: await c.status().catch(() => null), rolledBack: false, error, ...more });
         try {
-          log("returning to the previous version…");
-          await rollbackFlat(dev, fw, previous, run, log);
-          rolledBack = true;
-          await start();
-        } catch (f) { log(rollbackError = `${rolledBack ? "the previous version is back, but did not start" : "returning to the previous version failed"}: ${message(f)}`); }
-        return { ok: false, plan, status: await flatBackend.status(dev).catch(() => null), rolledBack, rollbackError,
-          error: rollbackError ? `${why}; ${rollbackError}` : why, ...(written ? { suspect: who } : {}) };
-      }
-      opts.step?.("finish");
-      // the new version runs: nothing from here on undoes the install
-      await sweepFlat(dev, fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
-      let boot = sel.bootStart && fw.bootStart && (opts.bootStartWanted?.() ?? true);
-      if (boot) await setFlatBootStart(dev, fw, true, run, log).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
-      if (!boot) await setFlatBootStart(dev, fw, false, run, log);
-      log(boot ? "start at power-on is on" : "start at power-on is off");
-      log("flat install finished");
-      return { ok: true, plan, status: await flatBackend.status(dev), rolledBack: false };
-    });
-  },
+          wasArmed = await endOldLauncher(dev(c), log);
+          await stopRunning(c, log);
+          opts.step?.("upload");
+          log("installing flat into /vendor and /data (do not switch the goggles off until this step ends)…");
+          await installFlat(dev(c), bundle, selection, fw, run, { log, progress: opts.progress });
+          written = true;
+          opts.written?.();
+          await c.g.link.journal(`install ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
+          opts.step?.("start");
+          const r = await launch(c, fw, run, opts, () => opts.step?.("health"));
+          if (!r.ok) throw new Error(r.status?.last_crash ?? "it did not become healthy");
+        } catch (e) {
+          const who = written ? suspect(await c.status().catch(() => null)) : undefined;
+          const why = `the new version ${written ? "did not start" : "could not be written"}${who ? ` (suspect: ${who})` : ""}: ${message(e)}`;
+          log(why);
+          if (!previous) {
+            await stopRunning(c, log).catch(() => {});
+            return failed(why, { suspect: who });
+          }
+          let rolledBack = false, rollbackError: string | undefined;
+          try {
+            log("returning to the previous version…");
+            await stopRunning(c, log);
+            await rollbackFlat(dev(c), fw, previous, run, log);
+            rolledBack = true;
+            if (!(await launch(c, fw, run, opts)).ok) throw new Error("not healthy");
+          } catch (f) { log(rollbackError = `${rolledBack ? "the previous version is back, but did not start" : "returning to the previous version failed"}: ${message(f)}`); }
+          return failed(rollbackError ? `${why}; ${rollbackError}` : why, { suspect: who, rolledBack, rollbackError });
+        }
+        opts.step?.("finish");
+        // the new version runs: nothing from here on undoes the install
+        await sweepFlat(dev(c), fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
+        let boot = (sel.bootStart || wasArmed) && fw.bootStart && (opts.bootStartWanted?.() ?? true);
+        if (boot) await arm(c, fw, run, true).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
+        if (!boot) await arm(c, fw, run, false).catch((e: unknown) => log(`warning: could not turn start at power-on off: ${message(e)}`));
+        const st = await c.status().catch(() => null), unconfirmed = bootUnconfirmed(st, boot);
+        if (unconfirmed) {
+          const error = `${plan.dir} started healthy, but ${unconfirmed}`;
+          log(error);
+          return { ok: false, plan, status: st, rolledBack: false, error };
+        }
+        log(boot ? "start at power-on is on" : "start at power-on is off");
+        log(`${plan.dir} is running and healthy`);
+        return { ok: true, plan, status: st, rolledBack: false };
+      });
+    },
 
-  async uninstall(dev, purge, opts) {
-    const { log } = opts, { fw } = layout(dev);
-    requireInstallable(dev);
-    return withService(opts, "uninstalling", async (run) => {
-      log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
-      const r = await uninstallFlat(dev, fw, run, { log });
-      await clearFlatBootState(dev);
-      if (purge) for (const dir of [device.paths.data_root, FLAT_STATE_DIR]) await shOk(dev, `rm -rf ${shq(dir)}`);
-      log(`removed ${r.removed.length} flat file(s); the stock UI is running`);
-      return { left: null };
-    });
-  },
-
-  start,
-  reload: start,
-  stop: async (dev, log) => ({ ok: true, stopped: await stopFlatSession(dev, { log }) }),
-
-  async enterUsbMode(dev, o) {
-    o.log("tinkerglass USB mode is not available on the flat /vendor backend; keeping ADB");
-    return dev;
-  },
-  maybeEnterUsbMode: async (dev) => dev,
-
-  setBootStart: bootStart,
-  async setBootMode(dev, mode, o) {
-    if (mode === "never") return setSafeMode(dev, true);
-    const r = await bootStart(dev, mode === "on", o);
-    await setFlatKillSwitch(dev, false);   // last: nothing starts while the rest is not settled
-    return r;
-  },
-  setSafeMode,
-
-  getConfig: async (dev, mod) => (await config(dev, `get ${shq(mod)}`)).config as Record<string, string>,
-  async setConfig(dev, mod, values) {
-    const r = await config(dev, `set ${shq(mod)} ${Object.entries(values).map(([k, v]) => shq(`${k}=${v}`)).join(" ")}`);
-    return { config: r.config as Record<string, string>, reload: !!r.reload };
-  },
+    async uninstall(g, purge, o) {
+      const { log } = o, c = new Conn(g, o);
+      return withService(o, "uninstalling", async (run) => {
+        log(`${purge ? "removing tinkerglass, its settings and data" : "removing tinkerglass (settings and data are kept)"}: this writes /vendor, do not switch the goggles off until it ends…`);
+        await endOldLauncher(dev(c), log);
+        await stopRunning(c, log);
+        const r = await uninstallFlat(dev(c), fw, run, { log });
+        if (purge) await shOk(dev(c), `rm -rf ${shq(device.paths.data_root)}`);
+        log(`removed ${r.removed.length} flat file(s); the stock UI is running`);
+        return { left: null, status: await c.status().catch(() => null) };
+      });
+    },
+  };
 };

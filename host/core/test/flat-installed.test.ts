@@ -1,20 +1,12 @@
 // The installed mods, their panels and settings as read back from the flat layout (Goggles N3).
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { buildHostTgd } from "../../../device/runtime/tgd/test/hostbuild.ts";
-import { tmpDir } from "../../leftovers.ts";
-import { linuxC } from "../../testing.ts";
-import { backendOf, installedModsOf as readInstalledMods } from "../src/backend.ts";
 import { sha256Hex, type Bundle, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
-import type { Device } from "../src/device.ts";
-import { makeFlatPlan, type FlatPlan } from "../src/flat.ts";
+import type { LinkGoggles } from "../src/goggles.ts";
+import { makeFlatPlan, parseFlatIndex, type FlatPlan } from "../src/flat.ts";
 import { composeLocalMods, readLocalModRelease, type LocalModRelease } from "../src/mod/compose.ts";
-import { installedPath, readInstalledLocalMod, readInstalledPanel } from "../src/mod/installed.ts";
+import { installedPath, readInstalledLocalMod, readInstalledMods, readInstalledPanel } from "../src/mod/installed.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { planMarketplace } from "../src/mod/plan.ts";
 import { writeModRelease } from "../src/mod/release.ts";
@@ -28,7 +20,7 @@ const entry = async (path: string, data: string, label: FileEntry["label"], mode
 async function platformBundle(): Promise<Bundle> {
   const data: [string, FileEntry["label"], FileEntry["mode"]][] = [
     ["bin/tgd", "exec", "0755"], ["bin/tg-usbd", "exec", "0755"], ["lib/loader.so", "lib", "0644"],
-    ["lib/bootstrap.so", "lib", "0644"], ["boot.sh", "exec", "0755"], ["boot.rc", "file", "0644"],
+    ["lib/bootstrap.so", "lib", "0644"], ["boot.rc", "file", "0644"],
   ];
   const files = await Promise.all(data.map(([path, label, mode]) => entry(path, path, label, mode)));
   return { source: "local", files: new Map(data.map(([path]) => [path, enc(path)])),
@@ -55,28 +47,26 @@ async function localMod(): Promise<LocalModRelease> {
   }, new Map(native.map(([path]) => [path, enc(path)])), new Map([["index.html", enc(html)]])));
 }
 
-async function installed(): Promise<{ platform: Bundle; mod: LocalModRelease; flat: FlatPlan; files: Map<string, Uint8Array>; dev: Device }> {
+async function installed(): Promise<{ platform: Bundle; mod: LocalModRelease; flat: FlatPlan; files: Map<string, Uint8Array>; dev: LinkGoggles }> {
   const platform = await platformBundle(), mod = await localMod();
   const bundle = await composeLocalMods(platform, [mod]);
   const flat = await makeFlatPlan(await makePlan(bundle, { mods: ["alpha"], bootStart: false }, fw.version, fw.platform), fw);
   const files = new Map(flat.files.map((f) => [f.dest, f.data]));
-  const dev: Device = {
-    label: "fake-n3", firmware: fw,
-    async sh(cmd) {
-      const head = /^head -c (\d+) '([^']+)'$/.exec(cmd);
-      const data = head && files.get(head[2]);
-      return data ? { out: new TextDecoder().decode(data.subarray(0, Number(head[1]))), code: 0 } : { out: "", code: 1 };
+  const dev = {
+    async status() {
+      const index = parseFlatIndex(new TextDecoder().decode(files.get("/data/tinkerglass/current/flat.index") ?? new Uint8Array()));
+      return index ? { installed: true, dir: "/data/tinkerglass/current", version: index.version, mods: index.mods, session: { running: false } } : null;
     },
-    async push() {},
-    async pull(path) { const d = files.get(path); if (!d) throw new Error(`no ${path}`); return d; },
-  };
+    link: { async readWhole(path: string, limit: number) { return files.get(path)?.subarray(0, limit) ?? null; } },
+  } as unknown as LinkGoggles;
   return { platform, mod, flat, files, dev };
 }
 
 test("the installed mods, a panel and a whole local mod are read back from the flat layout", async () => {
-  const { mod, files, dev } = await installed();
+  const { mod, flat, files, dev } = await installed();
   const snapshot = await readInstalledMods(dev);
   assert.ok(snapshot);
+  assert.equal(snapshot.indexedBytes, flat.files.filter(f => !f.dest.endsWith("/flat.index")).reduce((n, f) => n + f.data.length, 0));
   assert.equal(snapshot.dir, "/data/tinkerglass/current");
   assert.deepEqual(snapshot.mods.map((m) => [m.id, m.version, m.local?.sha256]), [["alpha", "1.0.0", mod.sha256]]);
   assert.equal(installedPath(snapshot, "mods/alpha/alpha.so"), "/vendor/tg_alpha.so");
@@ -111,34 +101,7 @@ test("a flat index that does not match the files is refused", async () => {
   await assert.rejects(edit(/\/vendor\/tg_alpha\.so 0644/, "/system/tg_alpha.so 0644"), /invalid installed index file/);
   await assert.rejects(edit(/current\/mods\/alpha\/assets\/a\.jpg/, "current/../a.jpg"), /invalid installed index file/);
   await assert.rejects(edit(/^file vendor \/vendor\/tg_alpha_view .*\n/m, ""), /metadata mismatch for mods\/alpha\/bin\/view/);
-  assert.equal(await readInstalledMods({ ...(await installed()).dev, pull: async () => { throw new Error("none"); } }), null);
-});
-
-linuxC.test("settings go through the flat layout's own tgd and schema", async () => {
-  const root = tmpDir("flat-config-");
-  try {
-    const built = join(root, "built"), vendor = join(root, "tg_tgd"), { flat, dev } = await installed();
-    buildHostTgd(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), built);
-    copyFileSync(built, vendor);
-    chmodSync(vendor, 0o644);   // as on the N3: readable for the ADB shell, not executable
-    for (const f of flat.data) {
-      mkdirSync(dirname(join(root, f.dest)), { recursive: true });
-      writeFileSync(join(root, f.dest), f.data);
-    }
-    execFileSync("mkdir", ["-p", join(root, device.paths.config), join(root, device.paths.log), join(root, device.paths.run)]);
-    dev.sh = async (cmd) => {
-      const copy = "/data/tinkerglass/current/tgd", local = cmd.replaceAll("/vendor/tg_tgd", vendor).replaceAll(copy, join(root, copy));
-      const r = spawnSync("sh", ["-c", local], { env: { ...process.env, TG_ROOT: root }, encoding: "utf8" });
-      return { out: r.stdout, code: r.status ?? 1 };
-    };
-    const { getConfig, setConfig } = backendOf(fw);
-    assert.deepEqual(await getConfig(dev, "alpha"), { picture: "one" });
-    assert.deepEqual(await setConfig(dev, "alpha", { picture: "two" }), { config: { picture: "two" }, reload: false });
-    assert.deepEqual(await getConfig(dev, "alpha"), { picture: "two" });
-    await assert.rejects(setConfig(dev, "alpha", { colour: "red" }), /no setting/);
-    // an update brings another tgd: the copy follows
-    writeFileSync(vendor, "#!/bin/sh\necho '{\"ok\":true,\"config\":{\"picture\":\"new\"}}'\n");
-    assert.deepEqual(await getConfig(dev, "alpha"), { picture: "new" });
-    assert.equal(existsSync(join(root, "data/tinkerglass/current/tgd")), true);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  const none = await installed();
+  none.files.delete(path);
+  assert.equal(await readInstalledMods(none.dev), null);
 });

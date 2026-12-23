@@ -432,8 +432,8 @@ static int toggle(tg_ui *ui, int x_end, int y, int on) {
 }
 
 static int selectable(const tg_ui_item *it) {
-    return it->kind != TG_ITEM_HEADER && it->kind != TG_ITEM_HERO && it->kind != TG_ITEM_LIVE &&
-           it->kind != TG_ITEM_ROW && it->kind != TG_ITEM_NOTE;
+    if (it->kind == TG_ITEM_HERO || it->kind == TG_ITEM_LIVE) return it->keys != NULL;
+    return it->kind != TG_ITEM_HEADER && it->kind != TG_ITEM_ROW && it->kind != TG_ITEM_NOTE;
 }
 
 /* the next selectable row in dir, wrapping around at the ends */
@@ -606,9 +606,10 @@ static void row_shell(tg_ui *ui, pb r, int focused, int danger) {
     }
 }
 
-static void draw_hero(tg_ui *ui, const tg_ui_item *it, pb r) {
-    tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, C_PANE_TILE);
-    edge(ui, r.x, r.y, r.w, r.h, 20, 1, 0x18ffffff, 0);
+static void draw_hero(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
+    tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, focused ? C_PANE_SEL : C_PANE_TILE);
+    if (focused) tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 2, C_ACCENT);
+    else edge(ui, r.x, r.y, r.w, r.h, 20, 1, 0x18ffffff, 0);
     int lx = r.x + 22, rx = r.x + r.w - 20;
     tg_icon(ui, it->icon, lx, r.y + 7, 28, it->level, it->dot);
     lx += 40;
@@ -622,9 +623,9 @@ static void draw_hero(tg_ui *ui, const tg_ui_item *it, pb r) {
     if (it->detail) text_fit(ui, TG_FONT_SMALL, r.x + 22, r.y + r.h - 42, it->detail, r.w - 44, C_MUTED);
 }
 
-static void draw_reading(tg_ui *ui, const tg_ui_item *it, pb r) {
+static void draw_reading(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     int slim = it->kind == TG_ITEM_ROW, size = slim ? 24 : 30;
-    if (!slim) row_shell(ui, r, 0, 0);
+    if (!slim) row_shell(ui, r, focused, 0);
     int lx = r.x + 22, rx = r.x + r.w - 20;
     tg_icon(ui, it->icon, lx, r.y + (r.h - size) / 2, size, it->level, it->dot);
     lx += size + 12;
@@ -690,7 +691,7 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         text_fit(ui, TG_FONT_SMALL, r.x, r.y + (r.h - 37) / 2 + 1, it->label, r.w, C_MUTED);
         return;
     }
-    if (it->kind == TG_ITEM_LIVE || it->kind == TG_ITEM_ROW) { draw_reading(ui, it, r); return; }
+    if (it->kind == TG_ITEM_LIVE || it->kind == TG_ITEM_ROW) { draw_reading(ui, it, r, focused); return; }
     if (it->kind == TG_ITEM_ALERT) { draw_alert(ui, it, r, focused); return; }
     if (it->kind == TG_ITEM_LOG) { draw_log(ui, it, r, focused); return; }
     int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
@@ -876,6 +877,8 @@ static int rows_fit(const tg_ui_item *items, int n, int first, int height) {
 
 static const char *pane_keys(const tg_ui_item *it) {
     switch (it->kind) {
+    case TG_ITEM_HERO:
+    case TG_ITEM_LIVE: return it->keys;
     case TG_ITEM_SUBMENU: return "OK  open";
     case TG_ITEM_TOGGLE: return "OK  switch";
     case TG_ITEM_CHOICE: return "LEFT RIGHT  change";
@@ -1000,6 +1003,7 @@ static void pane_text(const tg_ui_screen *s) {
         fprintf(f, "item\t%d\t%s\t%s\t%s\t%s\t%08x\t%d\t%d%s\n", it->kind, TXT_OF(it->label), TXT_OF(it->value),
                 TXT_OF(it->detail), TXT_OF(it->tag), it->dot, it->icon, it->level,
                 s->focus && i == s->sel ? "\t*" : "");
+        if (it->keys) fprintf(f, "keys\t%s\n", it->keys);
     }
 #undef TXT_OF
     fclose(f);
@@ -1066,7 +1070,7 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
             int tw = (pw - P_HERO_GAP * (k - 1)) / k;
             for (int j = 0; j < k; j++) {
                 pb r = { px + j * (tw + P_HERO_GAP), y, tw, h };
-                draw_hero(ui, &s->items[i + j], r);
+                draw_hero(ui, &s->items[i + j], r, i + j == sel);
             }
             end = y + h;
             y += h + item_gap(it);
@@ -1142,23 +1146,42 @@ static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out
     int lines = 0;
     const char *p = text;
     while (p && *p && lines < 3) {
-        int take = (int)strlen(p);
+        if (*p == '\n') { out[lines++][0] = 0; p++; continue; }
+        const char *nl = strchr(p, '\n');
+        int avail = nl ? (int)(nl - p) : (int)strlen(p);
+        int take = avail > 159 ? 159 : avail;
+        /* never cut inside a character: its bytes are one 0xxxxxxx then 10xxxxxx each */
+        while (take > 1 && ((unsigned char)p[take] & 0xc0) == 0x80) take--;
         char buf[160];
         for (;;) {
-            if (take > 159) take = 159;
             memcpy(buf, p, (size_t)take);
             buf[take] = 0;
-            char *sp = strrchr(buf, ' ');
             if (tg_ui_text_width(ui, font, buf) <= max_w) break;
-            if (!sp) { if (take > 1) take--; else break; continue; }
+            char *sp = strrchr(buf, ' ');
+            if (!sp) {
+                if (take <= 1) break;
+                take--;
+                while (take > 1 && ((unsigned char)p[take] & 0xc0) == 0x80) take--;
+                continue;
+            }
             take = (int)(sp - buf);
             if (take <= 0) break;
         }
-        memcpy(out[lines], buf, (size_t)take + 1);
+        /* one character wider than the line keeps it whole, as fit_bytes does, rather than a byte of it. Only
+         * a complete sequence: a stray continuation byte or a truncated one is one byte, not the rest of the line */
+        if (take == 1) {
+            unsigned char lead = (unsigned char)p[0];
+            int want = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+            int k = 1;
+            while (k < want && k < avail && k < 159 && ((unsigned char)p[k] & 0xc0) == 0x80) k++;
+            if (k == want) take = k;
+        }
+        memcpy(out[lines], p, (size_t)take);
         out[lines][take] = 0;
+        lines++;
         p += take;
         while (*p == ' ') p++;
-        lines++;
+        if (*p == '\n') p++;
     }
     *n = lines;
     return lines;
@@ -1236,13 +1259,18 @@ static int fit_bytes(tg_ui *ui, int font, const char *text, int len, int max_w) 
     return one;
 }
 
-/* All of text, wrapped at spaces where it can and anywhere where it cannot; start[i] and len[i] are
- * line i's bytes. Returns the line count, DETAIL_LINES at most. */
+/* All of text, wrapped at spaces where it can and anywhere where it cannot, and broken at its own
+ * newlines (a paragraph keeps its empty lines); start[i] and len[i] are line i's bytes. Returns the
+ * line count, DETAIL_LINES at most. */
 static int wrap_all(tg_ui *ui, int font, const char *text, int max_w, int *start, int *len) {
     int n = 0, at = 0, total = (int)strlen(text);
     while (at < total && n < DETAIL_LINES) {
-        int take = fit_bytes(ui, font, text + at, total - at, max_w);
-        if (at + take < total) {
+        if (text[at] == '\n') { start[n] = at; len[n++] = 0; at++; continue; }
+        int room = total - at;
+        const char *nl = memchr(text + at, '\n', (size_t)room);
+        int para = nl ? (int)(nl - (text + at)) : room;
+        int take = fit_bytes(ui, font, text + at, para, max_w);
+        if (take < para) {
             int sp = take;
             while (sp > 1 && text[at + sp] != ' ') sp--;
             if (text[at + sp] == ' ' && sp > 0) take = sp;
@@ -1251,6 +1279,7 @@ static int wrap_all(tg_ui *ui, int font, const char *text, int max_w, int *start
         len[n++] = take;
         at += take;
         while (at < total && text[at] == ' ') at++;
+        if (at < total && text[at] == '\n') at++;
     }
     return n;
 }
@@ -1313,7 +1342,7 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
         if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
             free(base);
             ui_state_modal_end(ui);
-            return k == TG_UI_EXIT ? -1 : 0;
+            return k == TG_UI_EXIT ? -1 : k == TG_UI_OK ? 1 : 0;
         }
     }
 }

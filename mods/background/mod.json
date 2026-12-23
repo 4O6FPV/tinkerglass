@@ -1,6 +1,6 @@
 {
   "schema": 3,
-  "sdk": "^1.5.0",
+  "sdk": "^1.6.0",
   "id": "background",
   "name": "Background",
   "version": "4.6.2",

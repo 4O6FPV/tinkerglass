@@ -2,11 +2,11 @@
 // and a cancel/stop control frame after repeated busy/no-reply, on a fake link.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeBlackboxServiceRunner, blackboxControlFrame, blackboxStatusExchange, makeUsbBlackboxLink, parseDumlFrames, type BlackboxLink } from "../src/n3service.ts";
+import { makeBlackboxServiceRunner, blackboxControlFrame, blackboxStatusExchange, makeUsbBlackboxLink, parseDumlFrames, type BlackboxLink } from "../src/blackbox.ts";
 import { blackboxServiceFrame } from "../src/duml.ts";
-import { n3AdbConfig } from "../src/contract.ts";
+import { blackboxConfig } from "../src/contract.ts";
 
-const n3 = n3AdbConfig("zv300")!;
+const n3 = blackboxConfig("zv300")!;
 
 /** A raw reply frame the parser accepts: request header with sender/receiver swapped,
  *  the reply's cmd type (request type | 0x80) and payload[0] = status. An arrival ACK has

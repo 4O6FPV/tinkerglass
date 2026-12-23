@@ -1,10 +1,10 @@
-// Two-domain push of flat files into /vendor on an enforcing Goggles N3 (see docs/t1-enforcing.md):
+// Two-domain push of flat files into /vendor on an enforcing Goggles N3 (see docs/architecture.md, "Two layouts, two backends"):
 //   1. su: mount -o remount,rw /vendor
 //   2. stage file on /data (su push; /data/dji is readable by dji_services)
 //   3. dji_services (through the blackbox channel): cp stage tmp, sync, mv tmp dest, chmod, sync, rm stage
 //   4. su: read the file back and compare with the host copy, then mount -o remount,ro /vendor
 // Pure command planning + a small executor over Device and a service-runner callback (unit-testable).
-import { shq, type Device } from "./device.ts";
+import { pushFile, shq, type Device } from "./device.ts";
 import type { FirmwareInfo } from "./contract.ts";
 
 export interface VendorFile {
@@ -29,23 +29,6 @@ export function flatVendorPath(dest: string): string {
   return name;
 }
 
-/** An existing file in an existing /vendor subdirectory (e.g. /vendor/lib64/libfoo.so):
- *  allowed for existing files only, never for creating new paths. */
-export function vendorExistingPath(dest: string): string {
-  if (!dest.startsWith(VENDOR) || dest.length <= VENDOR.length) throw new Error(`not a /vendor file: ${dest}`);
-  const rel = dest.slice(VENDOR.length);
-  for (const seg of rel.split("/")) {
-    if (!seg || seg.startsWith(".") || seg === "..") throw new Error(`bad /vendor path: ${dest}`);
-    if (/[\s'"\\$`;|&<>]/.test(seg)) throw new Error(`bad character in /vendor path: ${dest}`);
-  }
-  return rel;
-}
-
-/** Fixed short paths for the staged copy on /data and the temporary name in /vendor (files are
- *  pushed one at a time; short names keep the dji_services shell line under the 254-byte cap). */
-export const STAGE_NAME = ".tg_p";
-export const VENDOR_TMP = "/vendor/.tg_tmp";
-
 /** 32-bit FNV-1a, 8 hex chars (keeps the blackbox command well under 254 bytes). */
 function shortHash(s: string): string {
   let h = 0x811c9dc5;
@@ -53,16 +36,10 @@ function shortHash(s: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
-/** Path of the staged copy on /data and the temporary name in /vendor used for the rename. */
-export function stagePaths(stageDir: string, dest: string, existing = false): { stage: string; tmp: string } {
-  if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
-  return { stage: `${stageDir}/${STAGE_NAME}`, tmp: VENDOR_TMP };
-}
-
 /** Per-destination stage/tmp paths: safe when a command is retransmitted (N3 executes each
  *  blackbox command twice) or retried, because no two files share a stage or tmp name. */
-export function uniqueStagePaths(stageDir: string, dest: string, existing = false): { stage: string; tmp: string } {
-  if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
+export function uniqueStagePaths(stageDir: string, dest: string): { stage: string; tmp: string } {
+  flatVendorPath(dest);
   const h = shortHash(dest);
   return { stage: `${stageDir}/.tg_${h}`, tmp: `/vendor/.tg_${h}` };
 }
@@ -76,8 +53,8 @@ function checkMode(mode: string): void {
 }
 
 /** The dji_services shell line that installs the staged bytes as `dest` (cp -> sync -> mv -> chmod -> sync -> rm stage). */
-export function serviceInstallCommand(stage: string, dest: string, mode: string, existing = false, tmp = VENDOR_TMP): string {
-  if (existing) vendorExistingPath(dest); else flatVendorPath(dest);
+export function serviceInstallCommand(stage: string, dest: string, mode: string, tmp: string): string {
+  flatVendorPath(dest);
   checkMode(mode);
   return `cp ${shq(stage)} ${shq(tmp)} && sync && mv ${shq(tmp)} ${shq(dest)} && chmod ${mode} ${shq(dest)} && sync && rm -f ${shq(stage)}`;
 }
@@ -100,12 +77,12 @@ function vendorOptions(mountOut: string): string | null {
 }
 
 /** Length in bytes of the dji_blackbox client string for a service command (the channel's 1-byte cap). */
-export function serviceCommandBytes(cmd: string, n3: { command_prefix: string; max_client_bytes: number }): number {
-  return new TextEncoder().encode(n3.command_prefix + cmd).length;
+export function serviceCommandBytes(cmd: string, channel: { command_prefix: string; max_client_bytes: number }): number {
+  return new TextEncoder().encode(channel.command_prefix + cmd).length;
 }
 
-export function serviceCommandFits(cmd: string, n3: { command_prefix: string; max_client_bytes: number }): boolean {
-  return serviceCommandBytes(cmd, n3) <= n3.max_client_bytes;
+export function serviceCommandFits(cmd: string, channel: { command_prefix: string; max_client_bytes: number }): boolean {
+  return serviceCommandBytes(cmd, channel) <= channel.max_client_bytes;
 }
 
 /** True when `mount` output shows /vendor mounted read-write. */
@@ -140,14 +117,13 @@ export async function pushVendorFiles(
   files: VendorFile[],
   runService: ServiceRunner,
   log: (s: string) => void = () => {},
-  opts: { existing?: boolean; pushed?: (i: number) => void } = {},
+  opts: { pushed?: (i: number) => void } = {},
 ): Promise<void> {
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
-  if (!fw.n3Adb) throw new Error(`${fw.platform} has no dji_services command channel configured (n3_adb)`);
-  const existing = opts.existing === true;
+  if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
   for (const f of files) {
-    if (existing) vendorExistingPath(f.dest); else flatVendorPath(f.dest);
+    flatVendorPath(f.dest);
     if (f.mode !== undefined) checkMode(f.mode);
   }
   if (!files.length) return;
@@ -157,14 +133,14 @@ export async function pushVendorFiles(
   try {
     await remount(dev, "rw");
     for (const [i, f] of files.entries()) {
-      const { stage, tmp } = uniqueStagePaths(cfg.stage_dir, f.dest, existing);
+      const { stage, tmp } = uniqueStagePaths(cfg.stage_dir, f.dest);
       const mode = f.mode ?? "0644";
       log(`staging ${f.dest} (${f.data.length} B) at ${stage}`);
-      await dev.push(stage, f.data, 0o644);
+      await pushFile(dev, stage, f.data);
       log(`dji_services: installing ${f.dest}`);
-      const scmd = serviceInstallCommand(stage, f.dest, mode, existing, tmp);
-      if (!serviceCommandFits(scmd, fw.n3Adb))
-        throw new Error(`service command for ${f.dest} exceeds the ${fw.n3Adb.max_client_bytes}-byte blackbox limit (${serviceCommandBytes(scmd, fw.n3Adb)} B)`);
+      const scmd = serviceInstallCommand(stage, f.dest, mode, tmp);
+      if (!serviceCommandFits(scmd, fw.blackbox))
+        throw new Error(`service command for ${f.dest} exceeds the ${fw.blackbox.max_client_bytes}-byte blackbox limit (${serviceCommandBytes(scmd, fw.blackbox)} B)`);
       try {
         await runService(scmd);
       } finally {
@@ -202,8 +178,8 @@ export async function removeVendorFiles(
 ): Promise<void> {
   const cfg = fw.flat;
   if (fw.installLayout !== "vendor_flat" || !cfg) throw new Error(`${fw.platform} does not use the flat /vendor layout`);
-  if (!fw.n3Adb) throw new Error(`${fw.platform} has no dji_services command channel configured (n3_adb)`);
-  for (const d of dests) if (!/^\/vendor\/\.tg_[0-9a-f]+$/.test(d)) vendorExistingPath(d);   // or a cut-off push's temporary file
+  if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
+  for (const d of dests) if (!/^\/vendor\/\.tg_[0-9a-f]+$/.test(d)) flatVendorPath(d);   // or a cut-off push's temporary file
   if (!dests.length) return;
   log("remounting /vendor read-write…");
   let failed: unknown;
@@ -212,8 +188,8 @@ export async function removeVendorFiles(
     for (const dest of dests) {
       log(`dji_services: removing ${dest}`);
       const rcmd = `rm -f ${shq(dest)} && sync`;
-      if (!serviceCommandFits(rcmd, fw.n3Adb))
-        throw new Error(`service command for ${dest} exceeds the ${fw.n3Adb.max_client_bytes}-byte blackbox limit`);
+      if (!serviceCommandFits(rcmd, fw.blackbox))
+        throw new Error(`service command for ${dest} exceeds the ${fw.blackbox.max_client_bytes}-byte blackbox limit`);
       await runService(rcmd);
       const t = await dev.sh(`test ! -e ${shq(dest)}`);
       if (t.code !== 0) throw new Error(`verification failed: ${dest} still exists`);

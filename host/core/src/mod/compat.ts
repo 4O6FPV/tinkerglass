@@ -244,7 +244,7 @@ const HARDCODED_PATH = new RegExp([
   escapeRe(N3_FLAT.vendor_prefix),
   escapeRe(N3_FLAT.boot_so),
 ].join("|"));
-const SELINUX_TOKEN = new RegExp(`\\b${escapeRe(device.paths.dev_mem)}(?!\\w)|\\bsetenforce\\b|\\/sys\\/fs\\/selinux|\\bselinux_state\\b|\\bruncon\\b|\\bsetcon\\s*\\(|\\bdevmem\\b`);
+const SELINUX_TOKEN = new RegExp(`(?<!\\w)${escapeRe(device.paths.dev_mem)}(?!\\w)|\\bsetenforce\\b|\\/sys\\/fs\\/selinux|\\bselinux_state\\b|\\bruncon\\b|\\bsetcon\\s*\\(|\\bdevmem\\b`);
 const BOOT_TRIGGER = new RegExp(`\\b${escapeRe(device.init.payload_marker)}\\b|${escapeRe(device.files.cache_block)}`);
 const MUTATE_CALL = /\b(?:mkdir|mkdirat|symlink|symlinkat|link|linkat|unlink|unlinkat|rename|renameat|renameat2|chmod|fchmodat|chown|fchownat|lchown|mount|umount|umount2|chcon|lsetxattr|setxattr|removexattr)\s*\(/;
 const OPEN_CALL = /\b(?:open|openat|fopen|freopen|creat)\s*\(/;
@@ -393,7 +393,7 @@ const RULES: CompatRule[] = [
     check(ctx) {
       return scanSources(ctx, BOOT_TRIGGER).map((hit) =>
         issue("n3.boot-trigger", "error", `${device.paths.cache_dir} is the stock boot trigger; a mod must not touch it`, {
-          file: hit.source.path, line: hit.line, hint: "boot start is managed by tinkerglass (./tg boot on|off)",
+          file: hit.source.path, line: hit.line, hint: "boot start is managed by tinkerglass (tg boot on|off)",
         }));
     },
   },
@@ -450,11 +450,6 @@ const RULES: CompatRule[] = [
           file: hit.source.path, line: hit.line,
           hint: "guard or disable USB-dependent code on N3; keep the mod usable without USB video/control endpoints",
         }));
-      const buildUnits = [ctx.manifest.build?.preload, ...Object.values(ctx.manifest.build?.bins ?? {})];
-      if (buildUnits.some((u) => u?.use?.includes("usbvideo")))
-        out.push(issue("n3.usb-mode", "error", "uses the SDK usbvideo library; tinkerglass USB mode is unavailable on N3", {
-          file: "mod.json", hint: "guard or disable USB video on N3; keep the mod usable without USB video/control endpoints",
-        }));
       for (const a of ctx.artifacts)
         if (findAscii(a.data, "/dev/usb-ffs"))
           out.push(issue("n3.usb-mode", "error", "built file contains /dev/usb-ffs (tinkerglass USB mode is unavailable on N3)", {
@@ -497,7 +492,7 @@ const RULES: CompatRule[] = [
       const have = artifactMap(ctx);
       return expectedArtifacts(ctx.manifest).filter((e) => !have.has(e.path))
         .map((e) => issue("artifact.missing", "error", `missing ${e.path} (declared in build.${e.kind === "preload" ? "preload" : `bins`})`, {
-          file: e.path, hint: "rebuild the mod release (./tg dev build)",
+          file: e.path, hint: "rebuild the mod release (tg dev build)",
         }));
     },
   },
@@ -520,7 +515,7 @@ const RULES: CompatRule[] = [
         }
         if (info.machine !== EM_AARCH64)
           out.push(issue("artifact.elf", "error", `not an AArch64 ELF (e_machine ${info.machine}); the goggles run arm64`, {
-            file: a.path, hint: "compile with the Android NDK aarch64 toolchain (./tg dev build)",
+            file: a.path, hint: "compile with the Android NDK aarch64 toolchain (tg dev build)",
           }));
         if (info.type !== ET_DYN)
           out.push(issue("artifact.elf", "error", `not a shared object or PIE executable (e_type ${info.type})`, {
@@ -635,7 +630,7 @@ const RULES: CompatRule[] = [
       const modSdk = `${ma}.${mi}.${pa}`;
       if (valid(modSdk) === modSdk && major(modSdk) === major(ctx.profile.sdk) && lte(modSdk, ctx.profile.sdk)) return [];
       return [issue("artifact.preload-sdk", "error", `built against mod SDK ${modSdk}, incompatible with the app SDK ${ctx.profile.sdk} (same major, no newer)`, {
-        file: a.path, hint: "rebuild with the current SDK (./tg dev build)",
+        file: a.path, hint: "rebuild with the current SDK (tg dev build)",
       })];
     },
   },

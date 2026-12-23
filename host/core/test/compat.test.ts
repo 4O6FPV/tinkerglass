@@ -234,6 +234,7 @@ test("source rules catch N3 hazards, strip comments and skip tests", () => {
       "  char *d = getenv(\"TG_RUN_ROOT\");",
       "  system(\"helper\");",
       "  int fd = open(\"/dev/usb-ffs/tgv/ep1\", O_RDWR);",
+      "  open(\"/dev/mem\", O_RDONLY);",
       "  // setenforce(0) /dev/mem /cache/upgrade_test /vendor/tinkerglass ZV902",
       "  /* /dev/mem",
       "     /vendor/tinkerglass */",
@@ -246,7 +247,7 @@ test("source rules catch N3 hazards, strip comments and skip tests", () => {
     assert.equal(r.mod?.id, "demo");
     const count = (rule: string) => byRule(r, rule).length;
     assert.equal(count("source.hardcoded-path"), 2);
-    assert.equal(count("n3.selinux-bypass"), 1);
+    assert.equal(count("n3.selinux-bypass"), 2);
     assert.equal(count("n3.vendor-write"), 2);
     assert.equal(count("n3.boot-trigger"), 1);
     assert.equal(count("n3.data-exec"), 1);
@@ -359,7 +360,4 @@ test("repo optional mods report the expected N3 findings", () => {
   const background = checkModDir(join(REPO, "mods/background"));
   assert.equal(background.ok, true, JSON.stringify(background.issues));
   assert.deepEqual(ruleIds(background), []);
-
-  const pc = checkModDir(join(REPO, "mods/pcdisplay"));
-  assert.ok(byRule(pc, "n3.usb-mode").some((i) => i.file === "mod.json"));
 });

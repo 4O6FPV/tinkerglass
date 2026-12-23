@@ -1,4 +1,4 @@
-// The built site (`./tg web --build` → host/web/build, or TG_SITE=<dir>): its service worker,
+// The built site (`tg web --build` → host/web/build, or TG_SITE=<dir>): its service worker,
 // run in a fake scope, precaches every file of the build (each prerendered page, the hashed
 // assets, the bundle, manifest and icons) and accepts only the bundle it was built with; the
 // manifest is installable and its icons exist. Skipped without a build, unless TG_SITE_TEST=1
@@ -17,7 +17,7 @@ import { fakeWorker } from "./fakeworker.ts";
 
 const SITE = resolve(process.env.TG_SITE ?? fileURLToPath(new URL("../build", import.meta.url)));
 const SW = join(SITE, "service-worker.js");
-const skip = !existsSync(SW) && process.env.TG_SITE_TEST !== "1" && `no ${relative(process.cwd(), SW)} (./tg web --build)`;
+const skip = !existsSync(SW) && process.env.TG_SITE_TEST !== "1" && `no ${relative(process.cwd(), SW)} (tg web --build)`;
 // the SW finds its base path from its own URL; any base works for the test
 const BASE = "https://site.test/some/base/";
 
