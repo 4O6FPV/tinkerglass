@@ -42,3 +42,14 @@ test("no fonts: NULL", () => {
   assert.equal(p.status, 1);
   assert.equal(p.stdout, "open failed\n");
 });
+
+test("a popup opened while core.display clears stale lock files keeps its own", () => {
+  const root = join(TMP, "race"), run = join(root, "data/tinkerglass/run");
+  mkdirSync(join(run, "display"), { recursive: true });
+  mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
+  const p = spawnSync(BIN, ["race"], {
+    env: { ...process.env, TG_ROOT: root, TG_RUN_ROOT: run, TG_UI_FONTS: join(REPO, "device/lib/ui/font") },
+    encoding: "utf8",
+  });
+  assert.equal(p.stdout, "quiet=held removed=held checked=held taken=refused\n", p.stderr);
+});

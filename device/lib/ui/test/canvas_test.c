@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* tg_ui_open_canvas on the host: prints what it found, one line, for canvas.test.ts. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include "tg_ui.h"
 
@@ -43,7 +52,44 @@ static int outline_diffs(tg_ui *ui) {
     return bad;
 }
 
-int main(void) {
+/* core.display's check of a lock file, at the two worst moments of an app taking it: just before the app
+ * locks it (nobody holds the file: removed) and during the app's attempt (the check holds the lock). */
+static char g_lock[512];
+static int g_remove, g_refuse;
+int flock(int fd, int op) {
+    if (op & LOCK_EX) {
+        if (g_remove) { g_remove--; unlink(g_lock); }
+        else if (g_refuse) { g_refuse--; errno = EWOULDBLOCK; return -1; }
+    }
+    return (int)syscall(SYS_flock, fd, op);
+}
+
+/* what core.display sees after a popup opened against it: held, free or gone */
+static const char *lock_after(int remove, int refuse) {
+    g_remove = remove;
+    g_refuse = refuse;
+    tg_ui *ui = tg_ui_open_popup_at("race", 0, 0, 8, 8);
+    if (!ui) return "refused";
+    int fd = open(g_lock, O_RDONLY);
+    const char *r = fd < 0 ? "gone" : syscall(SYS_flock, fd, LOCK_SH | LOCK_NB) ? "held" : "free";
+    if (fd >= 0) close(fd);
+    tg_ui_close(ui);
+    return r;
+}
+
+static int lock_race(void) {
+    snprintf(g_lock, sizeof g_lock, "%s/display/popup.lock", getenv("TG_RUN_ROOT"));
+    printf("quiet=%s", lock_after(0, 0));
+    printf(" removed=%s", lock_after(1, 0));
+    printf(" checked=%s", lock_after(0, 1));
+    tg_ui *other = tg_ui_open_popup_at("other", 0, 0, 8, 8);
+    printf(" taken=%s\n", lock_after(0, 0));
+    tg_ui_close(other);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "race")) return lock_race();
     tg_ui *ui = tg_ui_open_canvas("canvas-test");
     if (!ui) { puts("open failed"); return 1; }
     const uint32_t orig_accent = tg_ui_color(ui, TG_PAL_ACCENT);

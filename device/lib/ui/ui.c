@@ -341,17 +341,31 @@ void ui_state_poll(tg_ui *ui) {
     if (*token && strcmp(token, ui->st_written)) st_write(ui, 1);
 }
 
+/* An app's lock file, which core.display checks every round and removes when nobody holds it. That
+ * can fall between our open and our lock: the lock counts only while the path still names the locked
+ * file. Its check also takes the lock for a moment, so one refusal does not mean another app. */
+static int lock_file(const char *path) {
+    for (int tries = 0; tries < 20; tries++) {
+        if (tries) usleep(2000);
+        int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd < 0) return -1;
+        struct stat locked, named;
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0 && fstat(fd, &locked) == 0 && stat(path, &named) == 0 &&
+            locked.st_dev == named.st_dev && locked.st_ino == named.st_ino) return fd;
+        close(fd);
+    }
+    return -1;
+}
+
 /* ---- popup mode: frames for core.display ---------------------------------- */
 
 static int popup_open(tg_ui *ui) {
     char p[TGC_PATH_MAX], l[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POPUP);
     tgc_join(l, sizeof l, TG_PATH_RUN, TG_FILE_POPUP_LOCK);
-    ui->popup_lock = open(l, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    if (ui->popup_lock < 0 || flock(ui->popup_lock, LOCK_EX | LOCK_NB) < 0) {
+    ui->popup_lock = lock_file(l);
+    if (ui->popup_lock < 0) {
         ui_log(ui, 'W', "popup: another app has one open");
-        if (ui->popup_lock >= 0) close(ui->popup_lock);
-        ui->popup_lock = -1;
         return -2;
     }
     ui->popup_len = sizeof(tg_popup_hdr) + (size_t)ui->pop_w * ui->pop_h * 4;
@@ -568,26 +582,9 @@ static int lease_take(tg_ui *ui) {
     char p[TGC_PATH_MAX], ack[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_GUI_HIDE);
     tgc_join(ack, sizeof ack, TG_PATH_RUN, TG_FILE_GUI_HIDDEN);
-    /* core.display removes a lease file nobody holds, possibly between our open and our lock
-     * (right after the previous holder let go): the lock counts only while the path still names
-     * the locked file */
-    int fd = -1;
-    for (int tries = 0; tries < 10 && fd < 0; tries++) {
-        fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) < 0) {
-            ui_log(ui, 'E', "GUI-hide lease unavailable (another app in front?)");
-            if (fd >= 0) close(fd);
-            return -1;
-        }
-        struct stat locked, named;
-        if (fstat(fd, &locked) != 0 || stat(p, &named) != 0 ||
-            locked.st_dev != named.st_dev || locked.st_ino != named.st_ino) {
-            close(fd);
-            fd = -1;
-        }
-    }
+    int fd = lock_file(p);
     if (fd < 0) {
-        ui_log(ui, 'E', "GUI-hide lease file keeps disappearing");
+        ui_log(ui, 'E', "GUI-hide lease unavailable (another app in front?)");
         return -1;
     }
     char b[16];
@@ -795,7 +792,13 @@ void tg_ui_key_sounds(tg_ui *ui) { ui->key_sounds = 1; }
 
 /* ---- open / close -------------------------------------------------------- */
 
-static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h) {
+static void first_frame(tg_ui *ui, tg_ui_draw draw, void *ctx) {
+    if (draw) { draw(ui, ctx); return; }
+    tg_ui_message(ui, "", NULL);
+    tg_ui_present(ui);
+}
+
+static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h, tg_ui_draw draw, void *ctx) {
     tg_ui *ui = calloc(1, sizeof *ui);
     if (!ui) return NULL;
     ui->pop_x = x; ui->pop_y = y; ui->pop_w = w; ui->pop_h = h;
