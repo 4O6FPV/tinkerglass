@@ -38,7 +38,7 @@ import { reportEnvironment } from "#core/report-environment.ts";
 import { blackboxLinkOn, enableAdb, UsbClaimError } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
-import { keptLog, keepLog, LINES, maskDeviceLabel } from "./keptlog.ts";
+import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
@@ -156,7 +156,7 @@ class App {
   }
 
   /** the page's own log, kept across a reload of the page (sessionStorage, bounded) */
-  log = (s: string) => { this.lines = [...this.lines.slice(1 - LINES), s]; keepLog(this.lines); };
+  log = (s: string) => { this.lines = [...this.lines.slice(1 - LINES), stamped(s)]; keepLog(this.lines); };
 
   /** What the browser did (USB, ADB, check steps) for the report. The report must stay free of
    *  serial numbers, so the device label of the "connected" line is masked; the Logs tab shows
@@ -1307,7 +1307,7 @@ class App {
     };
     const g = this.g && !this.g.link.lost ? this.g : null;
     if (g) return JSON.stringify(await collectReport(g, base), null, 2);
-    return JSON.stringify({ report: 1, created: new Date().toISOString(), ...base, selinux: "unknown", logs: {} }, null, 2);
+    return JSON.stringify({ report: 2, created: new Date().toISOString(), ...base, selinux: "unknown", logs: {} }, null, 2);
   };
 
   /** Run a step on ADB and return to the USB control link afterwards (used by tests). */
