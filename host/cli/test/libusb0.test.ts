@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IOCTL, request, usb0Ops, type Handle } from "../src/libusb0.ts";
+import { isUsb0 } from "../src/winusb.ts";
 import { makeUsb0 } from "../../core/src/usb0.ts";
 import { resolvePipes } from "../../core/src/usb.ts";
 import { DUML_PORTS } from "../../core/src/duml.ts";
@@ -72,4 +73,9 @@ test("a device that is gone is told as a disconnect", async () => {
   });
   delete present["0001"];
   assert.equal(await gone, d);
+});
+
+test("DJI Assistant's driver is known under both of its service names", () => {
+  for (const service of ["libusb0", "libusb0_device"]) assert.ok(isUsb0(service), service);
+  for (const service of ["WinUSB", "usbccgp", ""]) assert.ok(!isUsb0(service), service);
 });
