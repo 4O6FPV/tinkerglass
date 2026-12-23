@@ -76,16 +76,33 @@
   {/if}
 </svelte:head>
 
+{#snippet themeButton()}
+  <button
+    type="button"
+    class="theme-btn ghost"
+    onclick={() => theme.cycle()}
+    aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+    title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+  >
+    <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
+  </button>
+{/snippet}
+
 <div class="banners">
   {#if inApp}
     <header class="bar">
       <nav class="row" aria-label="Pages">
         <a class="home" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}><Icon name="goggles" size={18} /> Goggles
           {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}</a>
-        <a href={resolve("/mods")} aria-current={here("/mods/")}><Icon name="puzzle" size={18} /> Mods</a>
         <a href={resolve("/app/settings")} aria-current={here("/app/settings/")}><Icon name="settings" size={18} /> Settings</a>
       </nav>
-      <button type="button" class="theme-btn ghost" onclick={openMenu} aria-haspopup="menu" aria-label="More" title="More"><Icon name="more" size={20} /></button>
+      <div class="tools">
+        {#each [["github", "GitHub", REPO_URL], ["discord", "Discord", DISCORD_URL], ["globe", "Website", SITE_URL]] as const as [icon, label, url] (icon)}
+          <a class="theme-btn out" href={url} target="_blank" rel="noopener" aria-label={label} title={label}><Icon name={icon} size={18} /></a>
+        {/each}
+        {@render themeButton()}
+        <button type="button" class="theme-btn ghost more" onclick={openMenu} aria-haspopup="menu" aria-label="More" title="More"><Icon name="more" size={20} /></button>
+      </div>
     </header>
   {/if}
   {#snippet unreviewed()}
@@ -140,15 +157,7 @@
     <nav class="row">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
       <a class="hide-xs" href={resolve("/about")} aria-current={here("/about/")}>About</a>
-      <button
-        type="button"
-        class="theme-btn ghost"
-        onclick={() => theme.cycle()}
-        aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
-        title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
-      >
-        <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
-      </button>
+      {@render themeButton()}
     </nav>
   </div>
 </header>{/if}
@@ -216,8 +225,10 @@
   .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
   .bar a { display: inline-flex; align-items: center; gap: 8px; }
   .bar .dot { color: var(--ok); }
-  .bar .theme-btn { color: var(--ink); }
-  .bar .theme-btn :global(svg) { stroke-width: 3; }
+  .tools { display: flex; align-items: center; gap: 2px; }
+  .bar .theme-btn { justify-content: center; color: var(--ink); }
+  .bar .out:hover { background: var(--accent-soft); }
+  .bar .more :global(svg) { stroke-width: 3; }
   .theme-btn { width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 8px; color: var(--muted); }
   .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
     background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
@@ -254,5 +265,7 @@
     .theme-btn { width: 44px; height: 44px; }
     .app { padding-inline: 18px; }
   }
+  /* no room for these; the footer links to GitHub and Discord, too */
+  @media (max-width: 480px) { .bar .out { display: none; } }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
 </style>

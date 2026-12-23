@@ -14,7 +14,7 @@ version and talks to them itself, over WebUSB.
   (`autoConnect` in `host/web/src/lib/app.svelte.ts`). Mod panels are sandboxed frames of another origin and get nothing.
 - `window.tgDesktop` (`DesktopBridge` in `host/core/src/desktop.ts`) is all the page sees of the app: its settings, the `tg`
   command, updates, and what the menu asks for. In the app the page has a slim header
-  of its own (`+layout.svelte`): Goggles, Mods, Settings, and ⋯ with a native menu for the rest. The menu bar is hidden on Windows
+  of its own (`+layout.svelte`): Goggles, Settings, buttons for GitHub, Discord, the website and the theme, and ⋯ with a native menu for the rest (Mods, updates, help). The menu bar is hidden on Windows
   and Linux (Alt shows it, its shortcuts work) and stays on macOS.
 - Closing the window disconnects the goggles and leaves the tray icon; its menu shows the goggles' state only while the
   window is open. Closing asks first only while something is installed on the goggles or uninstalled.

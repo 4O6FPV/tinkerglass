@@ -101,18 +101,15 @@ const themeItem = (): MenuItemConstructorOptions => {
     ({ label, click: () => win?.webContents.send("navigate", { theme: mode } satisfies NavigateRequest) });
   return { label: "Theme", submenu: [theme("System", "system"), theme("Light", "light"), theme("Dark", "dark")] };
 };
-const links = (): MenuItemConstructorOptions[] => [
+const helpLinks = [
   link("Release Notes", `${REPO_URL}/releases`),
-  link("GitHub", REPO_URL),
-  link("Project Website", SITE_URL),
   link("Documentation", `${REPO_URL}/tree/main/docs`),
   link("Report a Problem", `${REPO_URL}/issues`),
-  link("Discord", DISCORD_URL),
 ];
 
-/** The ⋯ button of the page's header: what is no page of its own. */
+/** The ⋯ button of the page's header: what has no button there. */
 const headerMenu = (): Menu => Menu.buildFromTemplate([
-  checkItem, themeItem(), line, ...links(), line, page("About tinkerglass", "about"), { role: "quit", label: "Quit" },
+  page("Mods", "mods"), line, checkItem, line, ...helpLinks, line, page("About tinkerglass", "about"), { role: "quit", label: "Quit" },
 ]);
 
 /** The menu bar: always there on macOS; elsewhere the header does its work, Alt shows it, and its shortcuts work. */
@@ -140,7 +137,7 @@ function applicationMenu(): Menu {
       { role: "toggleDevTools", label: "Developer Tools" },
     ] },
     { role: "windowMenu" },
-    { role: "help", submenu: links() },
+    { role: "help", submenu: [...helpLinks, line, link("GitHub", REPO_URL), link("Discord", DISCORD_URL), link("Project Website", SITE_URL)] },
   ]);
 }
 
