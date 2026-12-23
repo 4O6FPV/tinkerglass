@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AdbDaemonTransport } from "@yume-chan/adb";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
-import { HANDSHAKE_MS, WebAdbDevice } from "../src/lib/webadb.ts";
+import { grantedAdbDevice, HANDSHAKE_MS, WebAdbDevice } from "../src/lib/webadb.ts";
 import { pushFile } from "#core/device.ts";
 
 test("an in-place WebADB reconnect cannot swap the goggles behind revealed settings", async (t) => {
@@ -162,4 +162,27 @@ test("pushFile gives the pushed file its mode: this firmware's adbd forces 0644 
 
   assert.deepEqual(writes.map((w) => w.filename), ["/data/tinkerglass/tmp/x"]);
   assert.deepEqual(cmds.filter((c) => c.startsWith("chmod")), ["chmod 755 '/data/tinkerglass/tmp/x'"]);
+});
+
+test("reconnect prefers the original USB device and never guesses between serial matches", async (t) => {
+  const usb = (serialNumber: string, vendorId = 1) => ({ raw: { vendorId, serialNumber } as USBDevice });
+  const original = usb("n3"), first = usb("n3"), second = usb("n3"), other = usb("n3", 2);
+  let granted = [first, original, second];
+  const manager = { async getDevices() { return granted; } };
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: manager });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+
+  assert.equal(await grantedAdbDevice(original.raw), original);
+  granted = [first, second];
+  assert.equal(await grantedAdbDevice(original.raw), undefined);
+  granted = [other];
+  assert.equal(await grantedAdbDevice(original.raw), undefined);
+  granted = [other, second];
+  assert.equal(await grantedAdbDevice(original.raw), second);
+
+  const unnamed = usb("");
+  granted = [unnamed];
+  assert.equal(await grantedAdbDevice(unnamed.raw), unnamed);
+  assert.equal(await grantedAdbDevice(usb("").raw), undefined);
 });
