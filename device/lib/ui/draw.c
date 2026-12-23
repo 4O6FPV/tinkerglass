@@ -228,17 +228,28 @@ void tg_ui_rect(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
 }
 
 void tg_ui_outline(tg_ui *ui, int x, int y, int w, int h, int r, int t, uint32_t argb) {
-    /* ring = outer rounded rect minus inner one, done per pixel near the edge */
+    /* ring = outer rounded rect minus inner one; only its corners need coverage, the sides are runs */
     r = corner(ui, r);
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
     int x1 = x + w > TG_UI_W ? TG_UI_W : x + w, y1 = y + h > TG_UI_H ? TG_UI_H : y + h;
-    int ir = r > t ? r - t : 0;
+    int ir = r > t ? r - t : 0, m = r > t ? r : t;   /* m: a corner's size */
+    int m0 = x + m < x0 ? x0 : x + m, m1 = x + w - m > x1 ? x1 : x + w - m;
+    if (m1 < m0) m0 = m1 = x1;                       /* no straight part: all of it by coverage */
     for (int py = y0; py < y1; py++) {
         uint32_t *row = ui->px + (size_t)py * TG_UI_W;
-        int edge_row = py < y + t + r || py >= y + h - t - r;
+        int inner_y = py >= y + t && py < y + h - t;
+        if (py >= y + m && py < y + h - m && w >= 2 * t) {
+            int l1 = x + t > x1 ? x1 : x + t, r0 = x + w - t < x0 ? x0 : x + w - t;
+            span(row + x0, l1 - x0, argb);
+            span(row + r0, x1 - r0, argb);
+            continue;
+        }
         for (int px = x0; px < x1; px++) {
-            int inner = px >= x + t && px < x + w - t && py >= y + t && py < y + h - t;
-            if (inner && !edge_row && px >= x + t + r && px < x + w - t - r) { px = x + w - t - r - 1; continue; }
+            if (px == m0) {
+                if (!inner_y) span(row + m0, m1 - m0, argb);
+                if ((px = m1) >= x1) break;
+            }
+            int inner = inner_y && px >= x + t && px < x + w - t;
             unsigned o = corner_cov(px, py, x, y, w, h, r);
             unsigned i = inner ? corner_cov(px, py, x + t, y + t, w - 2 * t, h - 2 * t, ir) : 0;
             unsigned cov = o > i ? o - i : 0;
