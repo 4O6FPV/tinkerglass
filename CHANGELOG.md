@@ -8,9 +8,7 @@ Newest first.
 
 ### Changed
 
-- Web app: marketplace mods with maturity alpha are listed, and their detail pages open, only in
-  Developer mode or a pull-request preview. Installed releases, and the alpha releases a legacy
-  or locally-installed mod can migrate to (unless a compatible non-alpha release exists), stay available.
+- Web app: marketplace mods with maturity alpha are listed only in Developer mode.
 
 ### Fixed
 

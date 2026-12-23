@@ -5,7 +5,7 @@ import { modSource } from "../../core/src/mod/source.ts";
 import type { Bundle } from "../../core/src/bundle.ts";
 import type { InstalledMods } from "../../core/src/mod/installed.ts";
 import type { KnownMod } from "../../core/src/mod/proxy.ts";
-import { availableUpdates, catalogChoices, catalogReleases, compatibleManifest, compatibleReleases, filterMods, isInstalledRelease, isLegacyMod, isUntrustedItem, localUntrustedIds, marketplaceSelection, mergeRepositories, migrationIds, modSelectionKey, modVariantKey, replacedOwner, repositoryOptions, sourceLabel, spdxLicenseUrl, versionOptions, type ListedMod } from "../src/lib/mod-catalog.ts";
+import { availableUpdates, catalogChoices, catalogReleases, compatibleManifest, compatibleReleases, filterMods, isInstalledRelease, isLegacyMod, isUntrustedItem, marketplaceSelection, mergeRepositories, modSelectionKey, modVariantKey, replacedOwner, repositoryOptions, sourceLabel, spdxLicenseUrl, versionOptions, type ListedMod } from "../src/lib/mod-catalog.ts";
 import { changeAction, platformAction, reviewWarnings } from "../src/lib/mod-review.ts";
 import { loadModDetails, type ModDetailsTarget } from "../src/lib/mod-details.ts";
 import { highlightJson } from "../src/lib/json-highlight.ts";
@@ -161,213 +161,6 @@ test("installed versions stay selected, can be removed, and untrusted variants s
   assert.equal(catalogChoices([{ ...alphaRelease, ...old, manifest: alphaRelease.manifest }], installed, false, "zv902", "1.0.1600", false, undefined, false).length, 1, "an installed alpha release stays listed");
 });
 
-type CatalogRelease = KnownMod & { trusted: boolean; trust?: { provenance: boolean; org: boolean; maintainer: boolean } };
-
-function alphaFixture() {
-  const source = modSource("https://github.com/tinkerglass-org/example");
-  const release = (id: string, version: string, extra: Partial<CatalogRelease> = {}, maturity = "alpha"): CatalogRelease => ({
-    source, tag: `v${version}`, sha256: (id.length + Number(version[0])).toString().repeat(64).slice(0, 64), id, name: id, summary: "A useful mod", version,
-    manifest: manifest(id, version, { maturity }), downloads: 0, stars: null, attestations: 1, trusted: true, trust: { provenance: true, org: true, maintainer: false }, ...extra,
-  });
-  const legacy = [{ id: "legacy", version: "0.9.0" }] as InstalledMods["mods"];
-  const local = [{ id: "mine", version: "0.9.0", release: null,
-    local: { sha256: "f".repeat(64), meta: { schema: 1, sdk: "1.0.0", manifest: manifest("mine", "0.9.0"), files: [] } } }] as InstalledMods["mods"];
-  return { source, release, legacy, local };
-}
-
-test("hidden alpha releases stay for legacy and untrusted-local mods that must migrate", () => {
-  const { release, legacy, local } = alphaFixture();
-  const choose = (mods: CatalogRelease[], installed: InstalledMods["mods"], allowUntrusted = false, firmware = "1.0.1600") =>
-    catalogChoices(mods, installed, allowUntrusted, "zv902", firmware, false, undefined, false,
-      migrationIds(installed, allowUntrusted, [])).map((mod) => `${mod.id}@${mod.version}`);
-  const mods = [release("legacy", "1.0.0"), release("mine", "1.0.0"), release("other", "1.0.0")];
-  assert.deepEqual(choose(mods, legacy), ["legacy@1.0.0"], "unrelated alpha mods stay hidden");
-  assert.deepEqual(choose(mods, local), ["mine@1.0.0"]);
-  assert.deepEqual(choose(mods, [...legacy, ...local]).sort(), ["legacy@1.0.0", "mine@1.0.0"]);
-  assert.deepEqual(choose(mods, local, true), [], "Developer-mode installs are not migrated");
-  assert.deepEqual([...localUntrustedIds(local, false, [{ id: "mine" }])], [], "a local checkout keeps the install");
-  assert.deepEqual(choose([release("legacy", "1.0.0", { trusted: false })], legacy), [], "untrusted releases are not offered");
-  assert.deepEqual(choose([release("legacy", "1.0.0", { yanked: "unsafe" })], legacy), [], "yanked releases are not offered");
-  assert.deepEqual(choose(mods, legacy, false, "2.0.0"), [], "incompatible releases are not offered");
-  const stable = release("legacy", "0.8.0", {}, "stable");
-  assert.deepEqual(choose([release("legacy", "1.0.0"), stable], legacy), ["legacy@0.8.0"], "a compatible non-alpha release is preferred");
-  const yankedStable = release("legacy", "0.8.0", { yanked: "bad" }, "stable");
-  assert.deepEqual(choose([release("legacy", "1.0.0"), yankedStable], legacy), ["legacy@1.0.0"], "an unusable non-alpha release does not hide the alpha");
-});
-
-test("alpha policy applies to detail pages, keeping installed releases and migration candidates", async () => {
-  const { source, release } = alphaFixture();
-  const alpha = release("alpha", "1.0.0"), alpha2 = release("alpha", "2.0.0");
-  const incompat = release("alpha", "3.0.0", { manifest: manifest("alpha", "3.0.0", { maturity: "alpha", platforms: { zv902: "^2.0.0" } }) });
-  const snapshotOf = (mods: object[]) => async () => ({ dir: "t", version: "1", mods }) as never;
-  const installedAlpha = (item: typeof alpha) => ({ id: "alpha", version: item.version, release: {
-    identity: { schema: 1, source: source.url, tag: item.tag, sha256: item.sha256, releaseId: 1, assetId: 2 }, manifest: item.manifest, files: [] } });
-  const bundle = null;
-  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false,
-    listKnownMods: async () => [alpha, alpha2, incompat], currentBundle: () => bundle, installedSnapshot: async () => null,
-    loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
-  const remote = { kind: "remote" as const, source: source.url };
-  await assert.rejects(loadModDetails(remote, deps), /not in the marketplace/, "unqualified URL");
-  await assert.rejects(loadModDetails({ ...remote, id: "alpha", tag: alpha.tag }, deps), /not in the marketplace/, "explicit tag");
-  await assert.rejects(loadModDetails({ ...remote, sha256: alpha2.sha256 }, deps), /not in the marketplace/, "explicit digest");
-  assert.equal((await loadModDetails(remote, { ...deps, showAlpha: true })).tag, alpha2.tag, "Developer mode or PR preview");
-  assert.deepEqual((await loadModDetails({ ...remote, tag: alpha.tag }, { ...deps, showAlpha: true })).versions?.map((v) => v.tag), [alpha2.tag, alpha.tag]);
-  // an installed release stays, with its own variant, even when yanked or incompatible; other alpha releases stay hidden
-  const withInstalled = { ...deps, installedSnapshot: snapshotOf([installedAlpha(alpha)]) };
-  const kept = await loadModDetails({ ...remote, tag: alpha.tag }, withInstalled);
-  assert.equal(kept.digest, alpha.sha256);
-  assert.deepEqual(kept.versions?.map((v) => v.tag), [alpha.tag]);
-  assert.deepEqual(kept.installedVariants, [modVariantKey(alpha)]);
-  await assert.rejects(loadModDetails({ ...remote, tag: alpha2.tag }, withInstalled), /not in the marketplace/);
-  assert.equal((await loadModDetails(remote, withInstalled)).tag, alpha.tag, "unqualified URL falls back to the installed release");
-  const yanked = { ...alpha, yanked: "unsafe" };
-  assert.equal((await loadModDetails({ ...remote, tag: alpha.tag }, { ...withInstalled, listKnownMods: async () => [yanked, alpha2] })).yanked, "unsafe");
-  assert.equal((await loadModDetails({ ...remote, tag: incompat.tag }, { ...deps, installedSnapshot: snapshotOf([installedAlpha(incompat)]) })).tag, incompat.tag);
-  const sibling = { ...alpha, sha256: "9".repeat(64) };
-  await assert.rejects(loadModDetails({ ...remote, tag: alpha.tag, sha256: sibling.sha256 }, { ...withInstalled, listKnownMods: async () => [alpha, sibling] }), /not in the marketplace/, "a different digest is not the installed release");
-  // a legacy mod's alpha release stays inspectable; a non-alpha one is preferred
-  const migrating = { ...deps, installedSnapshot: async () => ({ dir: "t", version: "1", mods: [{ id: "alpha", version: "0.9.0" }] }) as never };
-  assert.equal((await loadModDetails(remote, migrating)).tag, alpha2.tag);
-  assert.equal((await loadModDetails({ ...remote, tag: alpha.tag }, migrating)).tag, alpha.tag);
-  const other = release("other", "1.0.0");
-  assert.equal((await loadModDetails(remote, { ...migrating, listKnownMods: async () => [alpha, other] })).id, "alpha");
-  await assert.rejects(loadModDetails({ ...remote, id: "other" }, { ...migrating, listKnownMods: async () => [alpha, other] }), /not in the marketplace/);
-  const stable = release("alpha", "0.8.0", {}, "stable");
-  const preferred = await loadModDetails(remote, { ...migrating, listKnownMods: async () => [alpha2, stable] });
-  assert.equal(preferred.tag, stable.tag);
-  assert.deepEqual(preferred.versions?.map((v) => v.tag), [stable.tag]);
-  // untrusted migration candidates need the trust a download would
-  const untrusted: CatalogRelease = { ...alpha2, trusted: false, trust: { provenance: false, org: false, maintainer: false } };
-  await assert.rejects(loadModDetails(remote, { ...migrating, listKnownMods: async () => [untrusted] }), /not in the marketplace/);
-  assert.equal((await loadModDetails(remote, { ...migrating, allowUntrusted: true, listKnownMods: async () => [untrusted] })).tag, alpha2.tag);
-});
-
-test("detail version lists keep installed releases that are yanked or incompatible", async () => {
-  const { source, release } = alphaFixture();
-  const alpha = release("alpha", "1.0.0"), alpha2 = release("alpha", "2.0.0");
-  const incompat = release("alpha", "3.0.0", { manifest: manifest("alpha", "3.0.0", { maturity: "alpha", platforms: { zv902: "^2.0.0" } }) });
-  const stable = release("alpha", "0.8.0", {}, "stable");
-  const installedOf = (item: CatalogRelease) => async () => ({ dir: "t", version: "1", mods: [{ id: "alpha", version: item.version, release: {
-    identity: { schema: 1, source: source.url, tag: item.tag, sha256: item.sha256, releaseId: 1, assetId: 2 }, manifest: item.manifest, files: [] } }] }) as never;
-  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", showAlpha: true, allowUntrusted: false,
-    currentBundle: () => null, installedSnapshot: async () => null, listKnownMods: async () => [alpha, alpha2, incompat, stable],
-    loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
-  const remote = { kind: "remote" as const, source: source.url, id: "alpha" };
-  const tags = async (target: ModDetailsTarget, over: object) => (await loadModDetails(target, { ...deps, ...over }) as { versions?: { tag: string }[] }).versions?.map((v) => v.tag);
-  assert.deepEqual(await tags({ ...remote, tag: alpha2.tag }, {}), [alpha2.tag, alpha.tag, stable.tag], "neither yanked nor incompatible releases are listed unless installed");
-  const yanked = { ...alpha, yanked: "unsafe" };
-  assert.deepEqual(await tags({ ...remote, tag: alpha2.tag }, { listKnownMods: async () => [yanked, alpha2, stable] }), [alpha2.tag, stable.tag]);
-  assert.deepEqual(await tags({ ...remote, tag: alpha2.tag }, { listKnownMods: async () => [yanked, alpha2, stable], installedSnapshot: installedOf(alpha) }),
-    [alpha2.tag, alpha.tag, stable.tag], "installed yanked release");
-  assert.deepEqual(await tags({ ...remote, tag: alpha2.tag }, { installedSnapshot: installedOf(incompat) }),
-    [incompat.tag, alpha2.tag, alpha.tag, stable.tag], "installed incompatible release");
-  assert.deepEqual(await tags({ ...remote, tag: stable.tag }, { showAlpha: false, listKnownMods: async () => [yanked, alpha2, stable], installedSnapshot: installedOf(alpha) }),
-    [alpha.tag, stable.tag], "hidden alpha policy still keeps the installed alpha, and nothing else");
-  assert.deepEqual(await tags({ ...remote, tag: stable.tag }, { showAlpha: false, installedSnapshot: installedOf(incompat) }),
-    [incompat.tag, stable.tag]);
-});
-
-test("details do not ask the goggles about requests no installed state can change, and tell an unreadable state from an empty one", async () => {
-  const { source, release } = alphaFixture();
-  const alpha = release("alpha", "1.0.0"), stable = release("beta", "1.0.0", {}, "stable");
-  const installedAlpha = { dir: "t", version: "1", mods: [{ id: "alpha", version: "1.0.0", release: {
-    identity: { schema: 1, source: source.url, tag: alpha.tag, sha256: alpha.sha256, releaseId: 1, assetId: 2 }, manifest: alpha.manifest, files: [] } }] } as unknown as InstalledMods;
-  let reads = 0, state: "empty" | "down" | "installed" = "down";
-  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false,
-    currentBundle: () => null, listKnownMods: async () => [alpha, stable],
-    installedSnapshot: async () => {
-      reads++;
-      if (state === "down") throw new Error("goggles disconnected");
-      return state === "installed" ? installedAlpha : null;
-    },
-    loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
-  const exact = { kind: "remote" as const, source: source.url, id: "alpha", tag: alpha.tag, sha256: alpha.sha256 };
-  // rejected before the read
-  await assert.rejects(loadModDetails({ kind: "remote", source: "https://github.com/nobody/nothing" }, deps), /not in the marketplace catalog/);
-  await assert.rejects(loadModDetails({ ...exact, tag: "v9.9.9" }, deps), /release is not in the marketplace/);
-  await assert.rejects(loadModDetails({ kind: "remote", source: source.url, id: "alpha", sha256: "e".repeat(64) }, deps), /release is not in the marketplace/);
-  await assert.rejects(loadModDetails({ kind: "remote", source: source.url }, { ...deps, firmware: "9.9.9",
-    listKnownMods: async () => [{ ...alpha, manifest: manifest("alpha", "1.0.0", { maturity: "alpha", platforms: { zv902: "^2.0.0" } }) }] }), /No compatible release/);
-  assert.equal(reads, 0, "no read for a request that cannot succeed");
-  // unknown state is not an empty one
-  await assert.rejects(loadModDetails(exact, deps), (error: Error) =>
-    /could not be read \(goggles disconnected\)/.test(error.message) && /Reconnect the goggles/.test(error.message) && !/not in the marketplace catalog/.test(error.message));
-  assert.equal(reads, 1);
-  await assert.rejects(loadModDetails({ kind: "remote", source: source.url, id: "alpha" }, deps), /could not be read/);
-  // a confirmed empty state still hides the alpha, with the catalogue's message
-  state = "empty";
-  await assert.rejects(loadModDetails(exact, deps), /not in the marketplace catalog/);
-  // a successful retry restores the installed exception
-  state = "down";
-  await assert.rejects(loadModDetails(exact, deps), /could not be read/);
-  state = "installed";
-  const retried = await loadModDetails(exact, deps);
-  assert.equal(retried.digest, alpha.sha256);
-  assert.deepEqual(retried.installedVariants, [modVariantKey(alpha)]);
-  // a release that needs no installed state opens even when it cannot be read
-  state = "down";
-  const open = await loadModDetails({ kind: "remote", source: source.url, id: "beta" }, deps);
-  assert.equal(open.id, "beta");
-  assert.equal(open.installedVariants, undefined, "which releases are installed is unknown, not none");
-  assert.equal(open.installedError, "goggles disconnected");
-  // the installed-only route reads the state itself and reports its failure as it is
-  await assert.rejects(loadModDetails({ kind: "installed", id: "alpha" }, deps), /goggles disconnected/);
-  state = "installed";
-  assert.equal((await loadModDetails({ kind: "installed", id: "alpha" }, deps)).tag, alpha.tag);
-  state = "empty";
-  await assert.rejects(loadModDetails({ kind: "installed", id: "alpha" }, deps), /not installed/);
-});
-
-test("a stable release opens with an unknown installed state marked as such, and a retry replaces it", async () => {
-  const { source, release } = alphaFixture();
-  const stable = release("beta", "1.0.0", {}, "stable");
-  let state: "down" | "empty" | "installed" = "down";
-  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false,
-    currentBundle: () => null, listKnownMods: async () => [stable],
-    installedSnapshot: async () => {
-      if (state === "down") throw new Error("goggles disconnected");
-      return state === "empty" ? null : { dir: "t", version: "1", mods: [{ id: "beta", version: "1.0.0", release: {
-        identity: { schema: 1, source: source.url, tag: stable.tag, sha256: stable.sha256, releaseId: 1, assetId: 2 }, manifest: stable.manifest, files: [] } }] } as unknown as InstalledMods;
-    },
-    loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
-  const target = { kind: "remote" as const, source: source.url, id: "beta" };
-  const unknown = await loadModDetails(target, deps);
-  assert.equal(unknown.installedError, "goggles disconnected");
-  assert.equal(unknown.installedVariants, undefined, "not an empty list");
-  assert.equal(unknown.id, "beta", "the release itself still opens");
-  state = "empty";
-  const none = await loadModDetails(target, deps);
-  assert.deepEqual(none.installedVariants, [], "a confirmed empty state is an empty list");
-  assert.equal(none.installedError, undefined);
-  state = "installed";
-  const known = await loadModDetails(target, deps);
-  assert.deepEqual(known.installedVariants, [modVariantKey(stable)]);
-  assert.equal(known.installedError, undefined);
-  assert.equal((await loadModDetails({ kind: "remote", source: source.url, id: "beta" }, { ...deps, installedSnapshot: async () => { throw "plain text"; } })).installedError, "plain text");
-});
-
-test("the migration preference spans repositories in catalog and detail pages", async () => {
-  const { release, legacy } = alphaFixture();
-  const other = modSource("https://github.com/tinkerglass-org/elsewhere");
-  const alphaB = release("legacy", "1.0.0");
-  const stableA = release("legacy", "0.8.0", { source: other }, "stable");
-  const installed = legacy;
-  const inCatalog = (mods: CatalogRelease[]) => catalogChoices(mods, installed, false, "zv902", "1.0.1600", false, undefined, false,
-    migrationIds(installed, false, [])).map((mod) => `${mod.source.url}@${mod.version}`);
-  assert.deepEqual(inCatalog([alphaB, stableA]), [`${other.url}@0.8.0`], "the stable release in another repository outranks the alpha");
-  assert.deepEqual(inCatalog([alphaB]), [`${alphaB.source.url}@1.0.0`]);
-  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false,
-    currentBundle: () => null, installedSnapshot: async () => ({ dir: "t", version: "1", mods: [{ id: "legacy", version: "0.9.0" }] }) as never,
-    listKnownMods: async () => [alphaB, stableA],
-    loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
-  await assert.rejects(loadModDetails({ kind: "remote", source: alphaB.source.url, id: "legacy", tag: alphaB.tag }, deps), /not in the marketplace/);
-  await assert.rejects(loadModDetails({ kind: "remote", source: alphaB.source.url }, deps), /not in the marketplace/);
-  assert.equal((await loadModDetails({ kind: "remote", source: other.url, id: "legacy" }, deps)).tag, stableA.tag);
-  assert.equal((await loadModDetails({ kind: "remote", source: alphaB.source.url, id: "legacy", tag: alphaB.tag },
-    { ...deps, listKnownMods: async () => [alphaB] })).tag, alphaB.tag, "without a stable release elsewhere the alpha stays inspectable");
-  assert.equal((await loadModDetails({ kind: "remote", source: alphaB.source.url, id: "legacy", tag: alphaB.tag }, { ...deps, showAlpha: true })).tag, alphaB.tag);
-});
-
 test("available updates use the newest compatible non-yanked release from the installed source", () => {
   const source = modSource("https://github.com/tinkerglass-org/example");
   const base = manifest("alpha", "1.0.0");
@@ -401,7 +194,7 @@ test("license links use SPDX license pages only for single identifiers", () => {
 
 test("mod details reject route parameters no link produces", async () => {
   const deps = { locals: [], listKnownMods: async () => [], currentBundle: () => null, installedSnapshot: async () => null,
-    platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false,
+    platform: "zv902", firmware: "1.0.1600",
     loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
   const targets: ModDetailsTarget[] = [
     { kind: "local", directory: "." }, { kind: "local", directory: ".." }, { kind: "local", directory: "../example" },
@@ -423,7 +216,7 @@ test("catalog and details preserve same-tag variant digests", async () => {
   const key = modSelectionKey(first);
   assert.equal(catalogReleases(compatibleReleases([first, second], "zv902", "1.0.1600"), { [key]: modVariantKey(second) })[0].sha256, second.sha256);
   const incompatible = { ...first, manifest: { ...base, platforms: { zv902: "^2.0.0" } } };
-  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false, listKnownMods: async () => [incompatible, second],
+  const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", listKnownMods: async () => [incompatible, second],
     currentBundle: () => null, installedSnapshot: async () => null,
     loadBundle: async (): Promise<Bundle> => ({ source: "local", files: new Map(), meta: {
       schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0", runtime: { files: [] }, mods: [],
@@ -433,9 +226,7 @@ test("catalog and details preserve same-tag variant digests", async () => {
   const withInstalled = { ...deps, installedSnapshot: async () => ({ mods: [{ id: "alpha", version: "1.0.0",
     release: { identity: { source: source.url, tag: second.tag, sha256: second.sha256 } } }] }) as never };
   assert.deepEqual((await loadModDetails(target, withInstalled)).installedVariants, [modVariantKey(second)]);
-  const offline = await loadModDetails(target, { ...deps, installedSnapshot: async () => { throw new Error("offline"); } });
-  assert.equal(offline.installedVariants, undefined);
-  assert.equal(offline.installedError, "offline");
+  assert.deepEqual((await loadModDetails(target, { ...deps, installedSnapshot: async () => { throw new Error("offline"); } })).installedVariants, []);
   assert.equal((await loadModDetails({ ...target, sha256: first.sha256 }, deps)).digest, first.sha256);
   const all = await loadModDetails({ ...target, sha256: second.sha256 }, { ...deps, listKnownMods: async () => [first, second] });
   assert.deepEqual(all.versions?.map((version) => version.sha256), [first.sha256, second.sha256]);
@@ -465,7 +256,7 @@ test("mod details resolve the exact source, checkout, or installed version", asy
   let snapshot: InstalledMods | null = { dir: "test", version: "1.0.0", mods: [
     { id: "alpha", version: "1.0.0", release: null },
   ] };
-  const deps = { locals: [{ id: "alpha", directory: "checkout-name" }], platform: "zv902", firmware: "1.0.1600", showAlpha: false, allowUntrusted: false,
+  const deps = { locals: [{ id: "alpha", directory: "checkout-name" }], platform: "zv902", firmware: "1.0.1600",
     listKnownMods: async () => [incompatible, mod, older], loadBundle: async () => bundle,
     currentBundle: () => bundle, installedSnapshot: async () => snapshot };
   assert.equal((await loadModDetails({ kind: "remote", source: source.url }, deps)).manifest.version, "2.0.0");

@@ -65,38 +65,12 @@ export function marketplaceSelection(
   };
 }
 
-/** Installed locally, and neither a local checkout nor Developer mode keeps it: replaced by a marketplace release, or removed. */
-export const localUntrustedIds = (installed: InstalledMod[], allowUntrusted: boolean, locals: { id: string }[]): Set<string> =>
-  new Set(installed.filter((mod) => !!mod.local && !allowUntrusted && !locals.some((item) => item.id === mod.id)).map((mod) => mod.id));
-
-/** The ids of installed mods that must be migrated to a marketplace release or removed: legacy installs and untrusted local ones. */
-export const migrationIds = (installed: InstalledMod[], allowUntrusted: boolean, locals: { id: string }[]): Set<string> =>
-  new Set([...installed.filter(isLegacyMod).map((mod) => mod.id), ...localUntrustedIds(installed, allowUntrusted, locals)]);
-
-/**
- * The releases that remain when alpha releases are hidden (`showAlpha` false). Kept: non-alpha releases, installed
- * releases (by ID, source, tag and digest), and, for a mod that must migrate, its trusted, compatible, non-yanked alpha
- * releases, unless it has such a non-alpha release (that one is preferred).
- */
-export function visibleReleases<T extends KnownMod>(
-  mods: T[], installed: InstalledMod[], migrating: ReadonlySet<string>, trusted: (mod: T) => boolean, showAlpha: boolean,
-  platform: string, firmware: string, allowUnknown = false, sdk = device.sdk,
-): T[] {
-  if (showAlpha) return mods;
-  const eligible = migrating.size
-    ? compatibleReleases(mods.filter((mod) => migrating.has(mod.id) && trusted(mod)), platform, firmware, allowUnknown, sdk)
-    : [];
-  const preferred = new Set(eligible.filter((mod) => modMaturity(mod.manifest) !== "alpha").map((mod) => mod.id));
-  const migration = new Set(eligible.filter((mod) => !preferred.has(mod.id)));
-  return mods.filter((mod) => modMaturity(mod.manifest) !== "alpha" || isInstalledRelease(mod, installed) || migration.has(mod));
-}
-
 export function catalogChoices<T extends KnownMod & { trusted: boolean }>(
   mods: T[], installed: InstalledMod[], allowUntrusted: boolean, platform: string, firmware: string, allowUnknown = false, sdk = device.sdk,
-  showAlpha = true, migrating: ReadonlySet<string> = new Set(),
+  showAlpha = true,
 ): T[] {
   const permitted = mods.filter((mod) => allowUntrusted || mod.trusted);
-  const listed = visibleReleases(permitted, installed, migrating, () => true, showAlpha, platform, firmware, allowUnknown, sdk);
+  const listed = showAlpha ? permitted : permitted.filter((mod) => modMaturity(mod.manifest) !== "alpha");
   const compatible = compatibleReleases(listed, platform, firmware, allowUnknown, sdk);
   const selected = new Set(compatible);
   return mods.filter((mod) => selected.has(mod) || permitted.includes(mod) && isInstalledRelease(mod, installed))

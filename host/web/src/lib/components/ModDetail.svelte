@@ -5,7 +5,6 @@
   import AuthorLinks from "./AuthorLinks.svelte";
   import { device } from "#core/contract.ts";
   import { app, localMods } from "#web/app.svelte.ts";
-  import { PREVIEW_PR } from "#web/site.ts";
   import { modVariantKey, safeModLink, spdxLicenseUrl, versionOptions } from "#web/mod-catalog.ts";
   import { loadModDetails, type ModDetails, type ModDetailsTarget } from "#web/mod-details.ts";
   import { listKnownMods, proxiedArchiveUrl } from "#web/mod-proxy.ts";
@@ -38,22 +37,17 @@
   $effect(() => {
     const current = target;
     void retry;
-    const showAlpha = app.devMode || PREVIEW_PR !== undefined;
-    const allowUntrusted = app.allowUntrusted;
     let active = true;
-    const reads = new AbortController();
     loading = true;
     error = "";
     detail = null;
     untrack(() => loadModDetails(current, {
       locals: localMods,
-      showAlpha,
-      allowUntrusted,
       platform: device.platform,
       firmware: app.fw?.version ?? "",
       listKnownMods,
       loadBundle: () => app.loadBundle(),
-      installedSnapshot: () => app.detailSnapshot(reads.signal),
+      installedSnapshot: () => app.installedSnapshot(),
       currentBundle: () => app.bundle,
     }))
       .then(
@@ -74,7 +68,6 @@
       });
     return () => {
       active = false;
-      reads.abort();
     };
   });
 </script>
@@ -119,10 +112,6 @@
         }} /></div>
       {/if}
       <ModFacts {manifest} source={detail.source} tag={detail.tag} stars={detail.stars} downloads={detail.downloads} attestations={detail.attestations} trust={detail.trust} />
-      {#if detail.installedError !== undefined}<div class="note warn" role="alert">
-          <p>Which releases are installed on the goggles is unknown: the installed mods could not be read ({detail.installedError}). Reconnect the goggles in the app and retry.</p>
-          <button onclick={() => retry++}>Retry</button>
-        </div>{/if}
       {#if detail.yanked !== undefined}<p class="note warn" role="alert">
           Yanked{detail.yanked ? `: ${detail.yanked}` : ""}
         </p>{/if}

@@ -106,7 +106,7 @@ export class WebAdbDevice implements Device {
     if (!d && pick && !expected) d = await manager().requestDevice({ filters });
     if (!d) throw new Error(expected ? "the connected goggles are not in ADB mode" : "no goggles in ADB mode");
     const dev = new WebAdbDevice(await open(d), d.serial, d.raw);
-    try { await connected(dev); } catch (e) { await dev.close().catch(() => {}); throw e; }
+    try { await connected(dev); } catch (e) { await dev.close(); throw e; }
     return dev;
   }
 
@@ -173,15 +173,14 @@ export class WebAdbDevice implements Device {
         } catch (e) { last = e; await sleep(1000); continue; /* still settling */ }
         // a half-set-up connection would pass later status reads and never be set up again:
         // close it and set up a new one (adbd may still be settling)
-        try { await connected(this); return; } catch (e) { last = e; await this.close().catch(() => {}); }
+        try { await connected(this); return; } catch (e) { last = e; await this.close(); }
       }
       await sleep(1000);
     }
     throw last;
   }
 
-  /** Close the transport. Rejects when it cannot be closed: the caller then still owns the connection. */
   async close(): Promise<void> {
-    await this.adb.close();
+    try { await this.adb.close(); } catch { /* ignore */ }
   }
 }
