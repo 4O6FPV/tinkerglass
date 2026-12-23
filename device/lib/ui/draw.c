@@ -1003,6 +1003,7 @@ static void pane_text(const tg_ui_screen *s) {
         fprintf(f, "item\t%d\t%s\t%s\t%s\t%s\t%08x\t%d\t%d%s\n", it->kind, TXT_OF(it->label), TXT_OF(it->value),
                 TXT_OF(it->detail), TXT_OF(it->tag), it->dot, it->icon, it->level,
                 s->focus && i == s->sel ? "\t*" : "");
+        if (it->keys) fprintf(f, "keys\t%s\n", it->keys);
     }
 #undef TXT_OF
     fclose(f);

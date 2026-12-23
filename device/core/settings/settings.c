@@ -582,6 +582,7 @@ static void home_add(frame_t *f, const home_t *h, tg_ui_item it) {
         const app_t *a = &g_apps[i];
         const char *progress = app_progress(a);
         it.keys = a->kind == APP_TOGGLE ? "OK  switch" : a->kind == APP_ACTION ? "OK  run" : "OK  open";
+        if (strcmp(a->label, h->label)) it.keys = strf("%s %s", it.keys, a->label);   /* the card has another entry's name */
         if (progress) {
             it.dot = TG_UI_DOT_AMBER;
             if (it.kind == TG_ITEM_HERO) it.detail = progress;

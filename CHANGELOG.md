@@ -8,8 +8,8 @@ Newest first.
 
 ### Console
 
-- Home's cards and rows can be selected: OK flips the mod's switch or starts its app, as the first
-  row of its page does. Mods declare nothing new; one without a menu entry stays read-only.
+- Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
+  starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
 ### Tooling
 

@@ -534,7 +534,7 @@ const status = (r: string, id: string, ...lines: string[]) => writeFileSync(join
 
 // what each frame said (TG_UI_TEXT, device/lib/ui/draw.c)
 const K = { SUBMENU: 0, TOGGLE: 1, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14 } as const;
-interface Item { kind: number; label: string; value: string; detail: string; tag: string; dot: string; icon: number; level: number; sel: boolean }
+interface Item { kind: number; label: string; value: string; detail: string; tag: string; dot: string; icon: number; level: number; sel: boolean; keys: string }
 interface Screen { title: string; note: string; content: boolean; live: { label: string; value: string; dot: string }[]; items: Item[] }
 function screens(r: string, keys: string, remember = false): Screen[] {
   const file = join(mkdtempSync(join(TMP, "text-")), "screens.txt");
@@ -545,7 +545,8 @@ function screens(r: string, keys: string, remember = false): Screen[] {
     if (f[0] === "screen") out.push({ title: f[1], note: f[2], content: f[3] === "1", live: [], items: [] });
     else if (f[0] === "live") out.at(-1)!.live.push({ label: f[1], value: f[2], dot: f[3] });
     else if (f[0] === "item")
-      out.at(-1)!.items.push({ kind: +f[1], label: f[2], value: f[3], detail: f[4], tag: f[5], dot: f[6], icon: +f[7], level: +f[8], sel: f[9] === "*" });
+      out.at(-1)!.items.push({ kind: +f[1], label: f[2], value: f[3], detail: f[4], tag: f[5], dot: f[6], icon: +f[7], level: +f[8], sel: f[9] === "*", keys: "" });
+    else if (f[0] === "keys") out.at(-1)!.items.at(-1)!.keys = f[1];
   }
   return out;
 }
@@ -596,12 +597,14 @@ test("OK on a Home card or row does what the mod's page starts: its switch, or i
   assert.equal(of(last(on, "RIGHT,OK"), K.HERO)[0].detail, "Stopping…");
   assert.equal(launched(on), "stream.0\n");
   const app = withMenu();
-  assert.equal(last(app, "RIGHT,DOWN,OK,DOWN").title, "Home", "an app closes the console: the last key is never read");
+  assert.equal(last(app, "RIGHT,DOWN,OK,LEFT,DOWN").title, "Home", "an app closes the console: the keys that would show Mods are never read");
   assert.equal(launched(app), "pcdisplay.0\n");
   const both = validateManifest({ ...streamMod, menu: [{ label: "Tune", run: "stream_bridge", priority: 1 }, ...streamMod.menu!] });
   const b = withMenu(both);
-  run(b, "RIGHT,OK");
+  const [tune] = of(last(b, "RIGHT,OK"), K.HERO);
   assert.equal(launched(b), "stream.1\n", "the switch goes before an app listed first");
+  assert.deepEqual([tune.label, tune.keys], ["Tune", "OK  switch Stream"], "the hint names an entry the card is not named after");
+  assert.equal(card.keys, "OK  switch");
 });
 
 test("Home's cards lie in a row: Left and Right walk it, Up and Down leave it; a mod without an entry is skipped", () => {
