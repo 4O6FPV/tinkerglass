@@ -55,7 +55,8 @@ them in the container (Docker Desktop or Podman); nothing else (no WSL setup, no
 DJI Assistant 2 installs libusb-win32 (`libusb0`) for the goggles' interfaces 3–7. `tg` and the desktop app
 ([desktop.md](desktop.md)) talk to that driver themselves (`host/cli/src/libusb0.ts`) to turn ADB on over DUML (interface 4); a
 browser cannot, so on Windows use one of them. `tg doctor` shows the driver (`usb driver`). Without DJI Assistant the interface
-has no driver: install it. An interface bound to WinUSB works everywhere, the browser included.
+has no driver: install it. While tinkerglass runs on the goggles, Windows gives its own interfaces WinUSB by itself and the browser
+connects, too. An interface bound to WinUSB works everywhere, the browser included.
 If the app does not work with DJI's driver, or you want to use a browser, bind it yourself: open [Zadig](https://zadig.akeo.ie),
 Options → List All Devices, pick **BULK Interface (Interface 4)** (USB ID `2CA3 0020 04`; all five DJI bulk interfaces have
 that name, only the number differs), choose WinUSB, Replace Driver, replug. DJI Assistant may want its own driver back: Device
@@ -235,7 +236,7 @@ qualifies; `tg dev test --container` provides an executable tmpfs.
   The one zip is the device bundle (`tg install --bundle=<zip>`) plus the built web app, a dependency-free local
   server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/release](../host/release).
 - npm: the same workflow publishes the package `tinkerglass` ([host/release/pack-npm.mjs](../host/release/pack-npm.mjs)): the CLI compiled with
-  esbuild to `dist/tg.js` (`usb` stays an optional dependency, and `TG_PACKAGED` makes it the package's CLI), the site of that
+  esbuild to `dist/tg.js` (`koffi` is a dependency and `usb` an optional one, and `TG_PACKAGED` makes it the package's CLI), the site of that
   release in `site/`, and the licence files. The package version is the version of the bundle embedded in the site, which must be
   `package.json`'s (a `-dev-`/`-pr-` suffix in CI, where ci.yml packs and installs it as a check but does not publish).
   `npm publish --provenance` runs by trusted publishing (OIDC, no token): the package's *Trusted publisher* on npmjs.com

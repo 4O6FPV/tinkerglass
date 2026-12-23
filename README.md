@@ -101,7 +101,7 @@ npm i -g tinkerglass@latest     # Update
 ```
 
 On Windows, use the [desktop app](#desktop-app) or `tg` with [DJI Assistant 2](https://www.dji.com/downloads/softwares/dji-assistant-2-consumer-drones-series)
-installed: they work with its USB driver, which a browser cannot use. If that does not work, [Zadig](https://zadig.akeo.ie) can give
+installed: they work with its USB driver, which a browser cannot use. Once tinkerglass runs on the goggles, a browser can connect, too. If that does not work, [Zadig](https://zadig.akeo.ie) can give
 the interface WinUSB instead ([docs/dev.md](docs/dev.md)).
 iPhone and iPad can't connect: iOS has no WebUSB support.
 
