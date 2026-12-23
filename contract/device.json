@@ -190,7 +190,7 @@
     "menu_entries": 32,
     "settings_fields": 32,
     "settings_strings": 6,
-    "popup_slide_ms": 220,
+    "popup_slide_ms": 160,
     "analog_search_fresh_min": 10
   },
   "keys_note": "Hardware buttons as the UI reads them (getevent on fw 01.00.1600). The joystick (omc_keys, a uinput device) reports both axes mirrored: pushing it up sends KEY_DOWN. A physical press lasts about 240 ms; injected taps use key_hold_ms (100): with sendevent process overhead, 240 ms sometimes auto-repeats.",

@@ -11,7 +11,6 @@
 #define SLIDE_H
 
 #define SLIDE_STEP_MS 34    /* two frames of the 60 Hz panel */
-#define SLIDE_HOLD_MS 400   /* the longest wait off screen for the app's first drawn frame */
 
 static inline long slide_time(long t, long round) {
     return t + (round < 0 ? 0 : round > SLIDE_STEP_MS ? SLIDE_STEP_MS : round);

@@ -224,9 +224,9 @@ Result:
   started with `TG_LAUNCHED_BY=menu` like a tap). A second press while the console starts starts
   a second instance that cannot take the popup lock and exits. With core.display's `console_key`
   setting off (it is on by default), LEFT reaches the UI untouched. Every new popup slides in
-  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread, once the app's
-  first drawn frame is in (`tg_ui` opens with an empty card; `slide.h` caps the wait). A slow round
-  of the UI makes the slide longer, not its steps bigger. Frames copied meanwhile are invalidated in
+  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread. A slow
+  round of the UI makes the slide longer, not its steps bigger (`slide.h`); the console draws its
+  content as the first frame (`tg_ui_open_popup_drawn`), so none has to be copied meanwhile. Frames copied meanwhile are invalidated in
   the popup's own coordinates.
   It also draws the status pills (`badge.h`): a card left of DJI's bottom readouts, as tall as
   their icons (`contract/device.json` `status_badge`), with the pills the mods declare
@@ -323,7 +323,7 @@ PC Display panel, eyepiece-pc) and `tg dev open` write them; an app started from
 as `su` instead, with the shell's environment. One protocol for every writer
 (`device/sdk/tg_request.h`): a request has a name of its own, so none replaces another; it is
 written as `.<name>` and renamed into place, so `core.menu` never reads half of one; `core.menu`
-claims it by renaming exactly that file away before reading it (every 100 ms); a writer that waits
+claims it by renaming exactly that file away before reading it (every 30 ms); a writer that waits
 for its request to be taken and gives up removes its own file, never another's. The requests need
 the mods running; a new UI drops the ones from before it unread.
 
