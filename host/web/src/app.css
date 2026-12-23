@@ -134,6 +134,10 @@ code { overflow-wrap: anywhere; }
 /* the desktop app (host/desktop): a header of its own (+layout.svelte), no footer, and the page fills the window */
 html[data-desktop] .wrap { max-width: none; padding: 16px; }
 html[data-desktop] footer { display: none; }
+/* only the page under the header scrolls, so the header reaches the window's edge */
+html[data-desktop] { scrollbar-gutter: auto; }
+html[data-desktop] body { display: flex; flex-direction: column; height: 100vh; }
+html[data-desktop] main { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .stack { display: grid; gap: 16px; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .between { justify-content: space-between; }

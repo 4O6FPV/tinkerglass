@@ -1,7 +1,7 @@
 <script lang="ts">
   import "../app.css";
   import { onMount } from "svelte";
-  import { goto } from "$app/navigation";
+  import { afterNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
@@ -55,6 +55,9 @@
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
   const running = $derived(connection.connected && app.running && !app.lost);
+  // in the app the page scrolls by itself, not the window, which SvelteKit puts back to the top
+  let main: HTMLElement;
+  afterNavigate(({ to }) => { if (inApp && !to?.url.hash) main.scrollTop = 0; });
   /** The app's menu opens under its button. */
   const openMenu = (e: MouseEvent & { currentTarget: HTMLElement }) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -150,7 +153,7 @@
   </div>
 </header>{/if}
 
-<main>{@render children()}</main>
+<main bind:this={main}>{@render children()}</main>
 
 <footer>
   <div class="wrap foot">
