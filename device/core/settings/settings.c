@@ -1403,8 +1403,8 @@ int main(int argc, char **argv) {
         tg_ui_present(ui);
         usleep(600000);
     }
-    remember_save(&c);
     tg_ui_close(ui);
+    remember_save(&c);   /* syncs to flash: not while the popup still shows */
     publish_close(&c);
     return 0;
 }
