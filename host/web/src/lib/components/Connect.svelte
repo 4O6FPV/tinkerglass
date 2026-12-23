@@ -1,6 +1,8 @@
 <script lang="ts">
   // Start: connect the goggles. One button; the stages show while it works, and a second
   // click is asked for only when the browser needs a fresh permission for the ADB device.
+  import { onMount } from "svelte";
+  import { desktopBridge } from "#web/desktop.ts";
   import { app, type ConnectStage } from "#web/app.svelte.ts";
   import { resolve } from "$app/paths";
   import Icon from "./Icon.svelte";
@@ -16,6 +18,8 @@
     ["reading", "Reading what's on the goggles"],
   ];
   const at = $derived(stages.findIndex(([k]) => k === app.stage));
+  let inApp = $state(false);
+  onMount(() => { inApp = !!desktopBridge(); });
   const connecting = $derived(app.screen === "connecting");
 </script>
 
@@ -61,7 +65,7 @@
     <ol class="how">
       <li>Switch the goggles on and wait for their menu.</li>
       <li>Plug them into this {mobile ? "phone" : "computer"} with a USB-C cable.</li>
-      <li>{mobile ? "Tap" : "Click"} Connect and choose the goggles in the list.</li>
+      <li>{mobile ? "Tap" : "Click"} Connect{inApp ? "" : " and choose the goggles in the list"}.</li>
     </ol>
   {/if}
 

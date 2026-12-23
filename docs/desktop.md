@@ -16,6 +16,8 @@ version and talks to them itself, over WebUSB.
   command, updates, and what the menu asks for. In the app the page has a slim header
   of its own (`+layout.svelte`): Goggles, Settings, buttons for GitHub, Discord, the website and the theme, and ⋯ with a native menu for the rest (Mods, updates, help). The menu bar is hidden on Windows
   and Linux (Alt shows it, its shortcuts work) and stays on macOS.
+- The first unlock of the goggles' USB access asks for the risks, and only a click on Connect starts it; after that the app
+  does it by itself.
 - When another program has the goggles' USB, the page names it (`host/desktop/src/usb-holders.ts`: Linux only) and offers to stop an
   adb server, which takes every device in ADB mode.
 - Closing the window disconnects the goggles and leaves the tray icon; its menu shows the goggles' state only while the
