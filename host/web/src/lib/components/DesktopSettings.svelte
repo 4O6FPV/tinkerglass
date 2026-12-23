@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The desktop app's own settings (host/desktop answers): the window at start, the `tg` command, updates.
+  // The desktop app's own settings (host/desktop answers): the tray icon, the window at start, the `tg` command, updates.
   import { onMount } from "svelte";
   import type { CliState, DesktopSettings, UpdateState } from "#core/desktop.ts";
   import { desktopBridge } from "#web/desktop.ts";
@@ -36,18 +36,31 @@
 <div class="stack">
   {#if error}<div class="note bad" role="alert"><Icon name="alert" /><strong>{error}</strong></div>{/if}
 
-  <div class="card">
+  <div class="card stack">
     <div class="row between">
       <div class="stack tight">
-        <h3>Open the window at start</h3>
-        <p class="muted small">Off: the app starts as a tray icon only.</p>
+        <h3>Keep running when the window is closed</h3>
+        <p class="muted small">The app stays as an icon in the system tray, on macOS in the menu bar. Off: closing the window quits it.</p>
       </div>
       <label class="switch">
-        <span class="sr">Open the window at start</span>
-        <input type="checkbox" role="switch" checked={settings?.openOnStart ?? true} disabled={!settings || working}
-          onchange={(e) => { const openOnStart = e.currentTarget.checked; void run(async () => { settings = await bridge.setSettings({ openOnStart }); }); }} />
+        <span class="sr">Keep running when the window is closed</span>
+        <input type="checkbox" role="switch" checked={settings?.tray ?? false} disabled={!settings || working}
+          onchange={(e) => { const tray = e.currentTarget.checked; void run(async () => { settings = await bridge.setSettings({ tray }); }); }} />
       </label>
     </div>
+    {#if settings?.tray}
+      <div class="row between">
+        <div class="stack tight">
+          <h3>Open the window at start</h3>
+          <p class="muted small">Off: the app starts as the icon only.</p>
+        </div>
+        <label class="switch">
+          <span class="sr">Open the window at start</span>
+          <input type="checkbox" role="switch" checked={settings.openOnStart} disabled={working}
+            onchange={(e) => { const openOnStart = e.currentTarget.checked; void run(async () => { settings = await bridge.setSettings({ openOnStart }); }); }} />
+        </label>
+      </div>
+    {/if}
   </div>
 
   <div class="card stack">

@@ -1,5 +1,6 @@
-// The desktop app: the web app in a window of its own, a tray icon, and the `tg` CLI inside. The window's page talks to the
-// goggles itself (WebUSB); they are connected only while it is open. Bundled to CommonJS by ../build.mjs.
+// The desktop app: the web app in a window of its own, a tray icon if the settings say so, and the `tg` CLI inside. The
+// window's page talks to the goggles itself (WebUSB); they are connected only while it is open. Bundled to CommonJS by
+// ../build.mjs.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -214,8 +215,10 @@ function answerPage(): void {
   const answers: { [K in Exclude<keyof DesktopBridge, "usb0" | "setStatus" | "showMenu" | "onNavigate" | "onUpdate">]: DesktopBridge[K] } = {
     getSettings: async () => loadSettings(settingsFile()),
     setSettings: async (patch) => {
-      const next = { ...loadSettings(settingsFile()), ...patch };
+      const now = loadSettings(settingsFile());
+      const next = { tray: patch.tray ?? now.tray, openOnStart: patch.openOnStart ?? now.openOnStart };
       saveSettings(settingsFile(), next);
+      showTray(next.tray);
       return next;
     },
     cliState: () => cliState(cliEnv()),
@@ -241,20 +244,23 @@ function answerPage(): void {
   ipcMain.on("menu", (_, x: number, y: number) => { if (win) headerMenu().popup({ window: win, x, y }); });
 }
 
-function createTray(): void {
+function showTray(on: boolean): void {
+  if (on === !!tray) return;
+  if (!on) { tray?.destroy(); tray = null; return; }
   const image = mac ? nativeImage.createFromPath(join(__dirname, "trayTemplate@2x.png")).resize({ width: 22, height: 22 })
     : nativeImage.createFromPath(join(SITE, "icons/icon-192.png")).resize({ width: 24, height: 24 });
   if (mac) image.setTemplateImage(true);
   tray = new Tray(image);
   tray.setToolTip("tinkerglass");
   if (!mac) tray.on("click", () => openWindow());   // on macOS a click opens the menu
+  setStatus(status);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => openWindow());
   app.on("activate", () => openWindow());
-  app.on("window-all-closed", () => { if (quitting) app.quit(); });   // stays in the tray
+  app.on("window-all-closed", () => { if (quitting || !tray) app.quit(); });
   app.on("before-quit", () => { quitting = true; });
   void app.whenReady().then(() => {
     if (!existsSync(join(SITE, "index.html"))) throw new Error(`no site in ${SITE}`);
@@ -262,10 +268,10 @@ else {
     permissions();
     answerPage();
     Menu.setApplicationMenu(applicationMenu());
-    createTray();
-    setStatus(status);
+    const settings = loadSettings(settingsFile());
+    showTray(settings.tray);
     startUpdates((s) => win?.webContents.send("update", s));
-    if (loadSettings(settingsFile()).openOnStart) openWindow();
+    if (settings.openOnStart || !settings.tray) openWindow();
     void lookForUpdate();
     setInterval(() => void lookForUpdate(), 6 * 3600_000);
   }).catch((e: unknown) => {

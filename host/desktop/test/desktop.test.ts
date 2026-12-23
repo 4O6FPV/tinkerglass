@@ -66,14 +66,17 @@ test("the Windows command keeps the user's name in the variable; the AppImage's 
   assert.doesNotMatch(image, /mount_x/);
 });
 
-test("the window opens at start unless that was switched off; a broken file gives the default", async (t) => {
+test("no tray icon unless it was switched on, and the window opens at start unless that was switched off; a broken file gives the defaults", async (t) => {
   const { home } = await setup(t);
   const file = join(home, "a/settings.json");
-  assert.equal(loadSettings(file).openOnStart, true);
-  saveSettings(file, { openOnStart: false });
+  assert.deepEqual(loadSettings(file), { tray: false, openOnStart: true });
+  saveSettings(file, { tray: true, openOnStart: false });
   assert.equal(loadSettings(file).openOnStart, false);
+  assert.equal(loadSettings(file).tray, true);
+  await writeFile(file, '{ "openOnStart": false }');   // from before there was the tray setting
+  assert.equal(loadSettings(file).tray, false);
   await writeFile(file, "{");
-  assert.equal(loadSettings(file).openOnStart, true);
+  assert.deepEqual(loadSettings(file), { tray: false, openOnStart: true });
 });
 
 test("the site's pages and files are found, nothing outside it and no service worker", async (t) => {

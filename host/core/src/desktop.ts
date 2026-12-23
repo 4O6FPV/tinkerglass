@@ -4,7 +4,9 @@
 import type { Usb0Ops } from "./usb0.ts";
 
 export interface DesktopSettings {
-  /** open the window when the app starts, not only the tray icon */
+  /** a tray icon, with which the app stays when its window is closed; without it, closing the window quits */
+  tray: boolean;
+  /** open the window when the app starts, not only the tray icon; without the tray it always opens */
   openOnStart: boolean;
 }
 

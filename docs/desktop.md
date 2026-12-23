@@ -20,8 +20,8 @@ version and talks to them itself, over WebUSB.
   does it by itself.
 - When another program has the goggles' USB, the page names it (`host/desktop/src/usb-holders.ts`: Linux only) and offers to stop an
   adb server, which takes every device in ADB mode.
-- Closing the window disconnects the goggles and leaves the tray icon; its menu shows the goggles' state only while the
-  window is open. Closing asks first only while something is installed on the goggles or uninstalled.
+- Closing the window disconnects the goggles and quits the app. With **Keep running when the window is closed** in the
+  settings (off by default) it leaves a tray icon, whose menu shows the goggles' state while the window is open. Closing asks first only while something is installed on the goggles or uninstalled.
 
 ## Windows: DJI Assistant's USB driver
 
@@ -54,7 +54,7 @@ pnpm tg dev desktop --dir          # only the unpacked app: faster
 ```
 
 The first run installs Electron and electron-builder (`host/desktop` has its own dependencies). An app that already runs is
-shown instead of a second one: quit it first (tray → Quit).
+shown instead of a second one: quit it first (⋯ → Quit).
 
 `--bundle=<zips>` takes built core-only device bundles instead of the NDK, `--no-site` the site already in `host/web/build`.
 An app is built only for the system and processor it is built on.
