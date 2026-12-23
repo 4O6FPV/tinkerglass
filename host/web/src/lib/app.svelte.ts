@@ -377,7 +377,9 @@ class App {
       if (e instanceof UsbHeld || e instanceof UsbClaimError) {
         this.heldRetry = label === "Starting" ? this.start : label === "Connecting" ? this.connect
           : async () => { await this.disconnect(); await this.connect(); };
-        this.held = await desktopBridge()?.usbHolders().catch(() => null) ?? null;
+        const held = await desktopBridge()?.usbHolders().catch(() => null) ?? null;
+        // adb takes only the ADB interface: that another one could not be claimed is no sign of it
+        this.held = held && e instanceof UsbClaimError ? { ...held, adb: held.adb && held.programs.includes("adb") } : held;
       }
       return false;
     } finally {

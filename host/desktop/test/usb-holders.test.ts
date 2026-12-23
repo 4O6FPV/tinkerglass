@@ -4,7 +4,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { adbRunning, openedBy, stopAdb } from "../src/usb-holders.ts";
+import { adbRunning, openedBy, stopAdb, usbHolders } from "../src/usb-holders.ts";
 
 test("an adb server is recognised and stopped; something else on its port is not taken for one", async () => {
   const listen = async (answer: (request: string) => string) => {
@@ -15,6 +15,10 @@ test("an adb server is recognised and stopped; something else on its port is not
   const asked: string[] = [];
   const adb = await listen((r) => { asked.push(r); if (r.endsWith("kill")) adb.s.close(); return "OKAY00040029"; });
   assert.equal(await adbRunning(adb.port), true);
+  assert.equal((await usbHolders(0, adb.port, [])).adb, true);
+  assert.equal((await usbHolders(0, adb.port, ["adb", "chrome"])).adb, true);
+  assert.equal((await usbHolders(0, adb.port, ["chrome"])).adb, false, "it runs for another device");
+  asked.length = 1;
   await stopAdb(adb.port);
   assert.deepEqual(asked, ["000chost:version", "0009host:kill"]);
   assert.equal(await adbRunning(adb.port), false);

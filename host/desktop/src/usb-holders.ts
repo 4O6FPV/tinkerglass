@@ -50,6 +50,7 @@ export function openedBy(vendorId: number, self = process.pid, root = "/"): stri
   return [...names].sort();
 }
 
-export async function usbHolders(vendorId: number): Promise<UsbHolders> {
-  return { adb: await adbRunning(), programs: process.platform === "linux" ? openedBy(vendorId) : [] };
+/** An adb server counts unless other programs are known to have the goggles: it then runs for another device. */
+export async function usbHolders(vendorId: number, port = PORT, programs = process.platform === "linux" ? openedBy(vendorId) : []): Promise<UsbHolders> {
+  return { adb: (!programs.length || programs.includes("adb")) && await adbRunning(port), programs };
 }

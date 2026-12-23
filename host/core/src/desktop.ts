@@ -55,7 +55,7 @@ export interface PageStatus {
 
 /** Who has the goggles' USB when the page cannot get it. */
 export interface UsbHolders {
-  /** an adb server runs on this computer */
+  /** an adb server runs on this computer, and no other program is known to have the goggles instead */
   adb: boolean;
   /** the programs that have the goggles open; only Linux tells, elsewhere empty */
   programs: string[];

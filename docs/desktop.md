@@ -18,10 +18,11 @@ version and talks to them itself, over WebUSB.
   and Linux (Alt shows it, its shortcuts work) and stays on macOS.
 - The first unlock of the goggles' USB access asks for the risks, and only a click on Connect starts it; after that the app
   does it by itself.
-- When another program has the goggles' USB, the page names it (`host/desktop/src/usb-holders.ts`: Linux only) and offers to stop an
-  adb server, which takes every device in ADB mode.
+- When another program has the goggles' USB, the page names it (`host/desktop/src/usb-holders.ts`: Linux only) and offers to
+  stop an adb server, which takes every device in ADB mode, unless only other programs have the goggles.
 - Closing the window disconnects the goggles and quits the app. With **Keep running when the window is closed** in the
-  settings (off by default) it leaves a tray icon, whose menu shows the goggles' state while the window is open. Closing asks first only while something is installed on the goggles or uninstalled.
+  settings (off by default) it leaves a tray icon, whose menu shows the goggles' state while the window is open. Closing
+  asks first only while something is installed on the goggles or uninstalled.
 
 ## Windows: DJI Assistant's USB driver
 
