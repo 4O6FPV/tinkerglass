@@ -130,8 +130,7 @@ let cachedBackend: Promise<WinUsbBackend | null> | null = null;
 async function loadKoffiBackend(): Promise<WinUsbBackend | null> {
   if (process.platform !== "win32") return null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let koffi: any;
-  try { koffi = (await import("koffi")).default; } catch { return null; }
+  const koffi: any = (await import("koffi")).default;
 
   const setupapi = koffi.load("setupapi.dll");
   const kernel32 = koffi.load("kernel32.dll");
