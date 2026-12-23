@@ -323,10 +323,11 @@ class App {
     return this.bundle = bundle;
   }
 
+  /** `guard` calls that have not ended yet */
+  private active = 0;
   /** Run one operation: `busy` names it (an update waits for it, see UpdateNotice), errors
    *  end up in `error`. Nested calls keep the outer label; `busy` clears when the last of
    *  several overlapping operations ends. */
-  private active = 0;
   private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
     const outer = this.busy;
     if (!outer) { this.error = null; this.claimError = null; this.noneChosen = false; }
