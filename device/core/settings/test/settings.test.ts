@@ -1516,7 +1516,6 @@ test("Info: CPU is the busy share while Info shows, over half a second or more",
     env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
   });
   const LOAD = "Load 1.2, 0.5, 2.1";
-  const window = () => new Promise((done) => setTimeout(done, 600));   // CPU_WINDOW_MS
   const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
   async function step(cmd: string) {
     p.stdin.write(`${cmd}\n`);
@@ -1529,12 +1528,10 @@ test("Info: CPU is the busy share while Info shows, over half a second or more",
     for (let i = 0; i < 3; i++) await step("down");
     assert.deepEqual(await step("down"), ["Measuring…", LOAD], "one sample is no share yet");
     stat(103, 100, 701, 100);
-    assert.deepEqual(await step("poll"), ["Measuring…", LOAD], "a few ticks are no share either");
-    await window();
+    assert.deepEqual(await step("early"), ["Measuring…", LOAD], "a few ticks are no share either");
     stat(400, 200, 1200, 200);   // 400 of 1000 ticks busy: idle and I/O wait are not
     assert.deepEqual(await step("poll"), ["40% busy", LOAD]);
     assert.deepEqual(await step("poll"), ["40% busy", LOAD], "no time passed: the last share stays");
-    await window();
     stat(400, 200, 2200, 200);
     assert.deepEqual(await step("poll"), ["0% busy", LOAD]);
     rmSync(join(r, "proc/stat"));
