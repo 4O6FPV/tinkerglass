@@ -14,7 +14,17 @@
 
 /* ---- paths ---------------------------------------------------------------- */
 
-char *tgc_path(char *out, size_t n, const char *abs) {
+static volatile int g_legacy_data;   /* tgc_legacy_data: the data tree is the one of 0.3.0 and older */
+
+static char *map_path(char *out, size_t n, const char *abs, int legacy) {
+    char mapped[TGC_PATH_MAX];
+    size_t l = sizeof TG_PATH_DATA_ROOT - 1;
+    size_t t = sizeof TG_PATH_TMP - 1;       /* the temp folder is the host's, whatever is installed */
+    int tmp = !strncmp(abs, TG_PATH_TMP, t) && (abs[t] == '/' || !abs[t]);
+    if (legacy && !tmp && !strncmp(abs, TG_PATH_DATA_ROOT, l) && (abs[l] == '/' || !abs[l])) {
+        snprintf(mapped, sizeof mapped, "%s%s", TG_PATH_LEGACY_DATA_ROOT, abs + l);
+        abs = mapped;
+    }
 #ifdef TG_HOST
     const char *root = getenv("TG_ROOT");
     if (root && *root && abs[0] == '/' && strncmp(abs, root, strlen(root)) != 0) {
@@ -24,6 +34,36 @@ char *tgc_path(char *out, size_t n, const char *abs) {
 #endif
     snprintf(out, n, "%s", abs);
     return out;
+}
+
+const char *tgc_current_dir(void) {
+    static const char *dir;
+    if (!dir) {
+        const char *env = getenv("TG_CURRENT_DIR");
+        dir = env && *env ? env : TG_PATH_CURRENT;
+    }
+    return dir;
+}
+
+char *tgc_path(char *out, size_t n, const char *abs) {
+    return map_path(out, n, abs, g_legacy_data);
+}
+
+/* The installed index of 0.3.0 and older says "sdk 1"; later SDKs have three numbers. */
+static int legacy_install(void) {
+    char p[TGC_PATH_MAX], head[512];
+    tgc_join(p, sizeof p, TG_PATH_CURRENT, TG_FILE_INDEX);
+    return tgc_read(p, head, sizeof head) > 0 && strstr(head, "\nsdk 1\n") != NULL;
+}
+
+int tgc_legacy_data(void) {
+    char state[TGC_PATH_MAX], old[TGC_PATH_MAX];
+    /* never cleared on the way: the event thread maps paths meanwhile */
+    map_path(state, sizeof state, TG_PATH_STATE, 0);
+    tgc_join(old, sizeof old, TG_PATH_LEGACY_DATA_ROOT, "state");
+    /* both trees after a downgrade or a rollback to 0.3.0: the installed version's */
+    g_legacy_data = tgc_is_dir(old) && (!tgc_is_dir(state) || legacy_install());
+    return g_legacy_data;
 }
 
 char *tgc_join(char *out, size_t n, const char *dir, const char *name) {
@@ -177,6 +217,71 @@ int tgc_copy_file(const char *src, const char *dst, mode_t mode) {
     return rc;
 }
 
+/* ---- the temp folder ------------------------------------------------------ */
+
+int tgc_tmp_fresh_host(const char *dir, const char *name) {
+    char p[TGC_PATH_MAX];
+    struct stat st;
+    if (strncmp(name, "host-", 5)) return 0;
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    if (stat(p, &st) < 0) return 0;
+    long long age = (long long)time(NULL) - (long long)st.st_mtime;
+    return age > -TG_LIMIT_TMP_HOST_FRESH_S && age < TG_LIMIT_TMP_HOST_FRESH_S;   /* either way: the clock may jump */
+}
+
+/* everything in dir except keep (and the lock); a directory on keep's way is emptied, not removed */
+static int empty_but(const char *dir, const char *keep, int top) {
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !strcmp(e->d_name, ".lock")) continue;
+        char p[TGC_PATH_MAX];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        size_t l = strlen(p);
+        if (!strcmp(p, keep)) continue;
+        if (!strncmp(keep, p, l) && keep[l] == '/') { if (empty_but(p, keep, 0) < 0) rc = -1; continue; }
+        if (top && tgc_tmp_fresh_host(dir, e->d_name)) continue;
+        if (tgc_rm_rf(p) < 0) rc = -1;
+    }
+    closedir(d);
+    return rc;
+}
+
+static void boot_id(char *out, size_t n) {
+#ifdef TG_HOST
+    const char *t = getenv("TG_TEST_BOOT_ID");
+    if (t) { snprintf(out, n, "%s\n", t); return; }
+#endif
+    if (tgc_read("/proc/sys/kernel/random/boot_id", out, n) < 0) out[0] = 0;
+}
+
+int tgc_tmp_dir(char *out, size_t n) {
+    tgc_path(out, n, TG_PATH_TMP);
+    if (tgc_mkdirs(out, 0755) < 0) return -1;
+    char lock[TGC_PATH_MAX], mark[TGC_PATH_MAX], now[64], was[64], exe[TGC_PATH_MAX];
+    snprintf(lock, sizeof lock, "%s/.lock", out);
+    snprintf(mark, sizeof mark, "%s/.boot", out);
+    boot_id(now, sizeof now);
+    if (!now[0]) return 0;                   /* no boot id: nothing to compare, nothing removed */
+    int fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    int rc;
+    while ((rc = flock(fd, LOCK_EX)) < 0 && errno == EINTR) {}
+    if (!rc && (tgc_read(mark, was, sizeof was) < 0 || strcmp(was, now))) {
+        ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
+        exe[k > 0 ? k : 0] = 0;
+        if (empty_but(out, exe, 1) < 0) tgc_log('W', "tgc", "%s: not everything of the last boot could be removed", out);
+        /* without the marker the next of our programs would empty it again, this boot */
+        if (tgc_write_str(mark, now) < 0) rc = -1;
+    }
+    int e = errno;
+    close(fd);
+    errno = e;
+    return rc;
+}
+
 int tgc_session_running(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, "session.lock");
@@ -185,6 +290,52 @@ int tgc_session_running(void) {
     int running = flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
     close(fd);
     return running;
+}
+
+/* The log can grow by 30 KB/s while a report comes every 1 to 6 s: look further back only when needed. */
+#define REPORT_TAIL_MIN (64 << 10)
+#define REPORT_TAIL_MAX (1 << 20)
+
+int tgc_dji_report(const char *key, char *out, size_t n) {
+    char path[TGC_PATH_MAX];
+    FILE *f = fopen(tgc_path(path, sizeof path, TG_PATH_BLACKBOX_LOG), "re");
+    if (!f) return 0;
+    int found = 0;
+    long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : 0;
+    for (long want = REPORT_TAIL_MIN; size > 0 && !found && want <= REPORT_TAIL_MAX; want *= 4) {
+        long take = size > want ? want : size;
+        char *buf = malloc((size_t)take + 1);
+        if (!buf || fseek(f, size - take, SEEK_SET) != 0) { free(buf); break; }
+        size_t got = fread(buf, 1, (size_t)take, f);
+        for (size_t i = 0; i < got; i++) if (!buf[i]) buf[i] = ' ';   /* a power cut can leave NULs in the log */
+        buf[got] = 0;
+        /* a line still being written has no newline yet: not complete */
+        char *last = NULL, *end = NULL;
+        for (char *q = strstr(buf, key); q; q = strstr(q + 1, key)) {
+            char *nl = strchr(q, '\n');
+            if (!nl) break;
+            last = q; end = nl;
+        }
+        if (last) { *end = 0; snprintf(out, n, "%s", last); found = 1; }
+        free(buf);
+        if (take == size) break;
+    }
+    fclose(f);
+    return found;
+}
+
+/* "DUSS7F  : 1,10,real_soc:97,bat_on_charge:1,...,temperature:250,...". Nothing else exposes it:
+ * there is no /sys/class/power_supply and no battery service. */
+int tgc_battery(int *soc, int *charging, int *temp_c10) {
+    char l[256];
+    int v = 0, ch = 0, t = 0;
+    if (!tgc_dji_report("real_soc:", l, sizeof l) || sscanf(l, "real_soc:%d", &v) != 1) return 0;
+    const char *c = strstr(l, "bat_on_charge:"), *tt = strstr(l, "temperature:");
+    int has_t = tt && sscanf(tt, "temperature:%d", &t) == 1;
+    *soc = v;
+    *charging = c && sscanf(c, "bat_on_charge:%d", &ch) == 1 && ch != 0;
+    *temp_c10 = has_t ? t : 0;
+    return has_t ? 2 : 1;
 }
 
 int tgc_power_request(int off) {
@@ -383,21 +534,7 @@ int tgc_sha256_file(const char *path, char hex[65], long long *size) {
     return 0;
 }
 
-/* ---- JSON + validation ---------------------------------------------------- */
-
-void tgc_json_str(FILE *f, const char *s) {
-    if (!s) { fputs("null", f); return; }
-    fputc('"', f);
-    for (; *s; s++) {
-        unsigned char ch = (unsigned char)*s;
-        if (ch == '"' || ch == '\\') { fputc('\\', f); fputc(ch, f); }
-        else if (ch == '\n') fputs("\\n", f);
-        else if (ch == '\t') fputs("\\t", f);
-        else if (ch < 0x20) fprintf(f, "\\u%04x", ch);
-        else fputc(ch, f);
-    }
-    fputc('"', f);
-}
+/* ---- validation ---------------------------------------------------------- */
 
 int tgc_valid_token(const char *s, size_t max) {
     size_t n = 0;
@@ -435,7 +572,7 @@ int tgc_valid_relpath(const char *p) {
 
 static int cfg_schema(char *buf, size_t n) {
     char p[TGC_PATH_MAX], abs[TGC_PATH_MAX];
-    snprintf(abs, sizeof abs, "%s/%s", TG_PATH_CURRENT, TG_FILE_SETTINGS);
+    snprintf(abs, sizeof abs, "%s/%s", tgc_current_dir(), TG_FILE_SETTINGS);
     tgc_path(p, sizeof p, abs);
     return tgc_read(p, buf, n) < 0 ? -1 : 0;
 }
@@ -696,23 +833,3 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
     return rc;
 }
 
-int tgc_cfg_mod_name(const char *mod, char *out, size_t n) {
-    char *buf = malloc(65536);
-    if (n) out[0] = 0;
-    if (!buf) return 0;
-    int found = 0;
-    if (cfg_schema(buf, 65536) == 0) {
-        size_t ml = strlen(mod);
-        for (char *l = buf; l && *l && !found;) {
-            if (!strncmp(l, "mod\t", 4) && !strncmp(l + 4, mod, ml) && l[4 + ml] == '\t') {
-                const char *name = l + 5 + ml;
-                cfg_copy(out, n, name, strcspn(name, "\n"));
-                found = 1;
-            }
-            l = strchr(l, '\n');
-            if (l) l++;
-        }
-    }
-    free(buf);
-    return found;
-}

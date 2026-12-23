@@ -3,7 +3,7 @@
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { PREVIEW_PR } from "#web/site.ts";
-  import { device } from "#core/contract.ts";
+  import { device, targetPlatform } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import type { InstalledMod } from "#core/mod/installed.ts";
   import {
@@ -18,7 +18,7 @@
     compatibleManifest,
     filterMods,
     isInstalledRelease,
-    isLegacyMod,
+    needsReplacement,
     isUntrustedItem,
     mergeRepositories,
     modSelectionKey,
@@ -72,6 +72,7 @@
   } = $props();
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
+  const platform = $derived(app.fw?.platform ?? targetPlatform());
   const sdk = $derived(app.bundle?.meta.sdk ?? device.sdk);
   let variants = $state<Record<string, string>>({});
   // the repository a card shows for a mod ID that more than one repository lists
@@ -97,11 +98,37 @@
       mods,
       installed,
       app.allowUntrusted,
-      device.platform,
+      platform,
       firmwareVersion,
       browseAllWhenDisconnected,
       sdk,
       app.devMode || PREVIEW_PR !== undefined,
+    ),
+  );
+  const choicesByMod = $derived.by(() => {
+    const map = new Map<string, CatalogMod[]>();
+    for (const choice of choices) {
+      const key = modSelectionKey(choice);
+      const list = map.get(key);
+      if (list) list.push(choice);
+      else map.set(key, [choice]);
+    }
+    return map;
+  });
+  const installedBySourceKey = $derived.by(() => {
+    const map = new Map<string, InstalledMod>();
+    for (const mod of installed) {
+      if (mod.release) map.set(`${mod.release.identity.source}\0${mod.id}`, mod);
+    }
+    return map;
+  });
+  const installedReleaseKeys = $derived(
+    new Set(
+      installed.flatMap((mod) =>
+        mod.release
+          ? [`${mod.release.identity.source}\0${mod.id}\0${modVariantKey(mod.release.identity)}`]
+          : [],
+      ),
     ),
   );
   const installedVariants = $derived(
@@ -112,9 +139,7 @@
     ),
   );
   function versionsFor(mod: KnownMod) {
-    return choices.filter(
-      (choice) => choice.source.url === mod.source.url && choice.id === mod.id,
-    );
+    return choicesByMod.get(modSelectionKey(mod)) ?? [];
   }
   // a local build counts as chosen when picked, or when it is installed and nothing else replaces it
   function localActive(id: string): boolean {
@@ -135,9 +160,10 @@
     if (localActive(mod.id)) onselect?.(mod, false);
     else onversion?.(mod);
   }
-  // installed before the marketplace, or installed locally without Developer mode: replaced by a marketplace release, or removed
+  // installed before the marketplace or built for another tinkerglass version (both without a release), or installed
+  // locally without Developer mode: replaced by a marketplace release, or removed
   const legacyIds = $derived(
-    new Set(installed.filter(isLegacyMod).map((mod) => mod.id)),
+    new Set(installed.filter(needsReplacement).map((mod) => mod.id)),
   );
   const localUntrustedIds = $derived(
     new Set(
@@ -152,7 +178,7 @@
         !!mod.manifest &&
         compatibleManifest(
           mod.manifest,
-          device.platform,
+          platform,
           firmwareVersion,
           browseAllWhenDisconnected,
           sdk,
@@ -184,7 +210,8 @@
   function shownRepository(id: string): string | undefined {
     const key = selected.find((value) => value.split("\0")[1] === id);
     if (key) return key.split("\0")[0];
-    const source = installed.find((mod) => mod.id === id)?.release?.identity.source;
+    const own = installed.find((mod) => mod.id === id);
+    const source = own?.release?.identity.source ?? own?.incompatible?.source;
     if (source && !removed.includes(id) && !localActive(id) && `${source}\0${id}` in installedVariants) return source;
     return repositories[id] || source;
   }
@@ -199,7 +226,7 @@
       ...(onselectInstalled
         ? installed
             .filter((mod) =>
-              isLegacyMod(mod) || localUntrustedIds.has(mod.id)
+              needsReplacement(mod) || localUntrustedIds.has(mod.id)
                 ? !remote.some((item) => item.id === mod.id) &&
                   !localMods.some((item) => item.id === mod.id)
                 : !(mod.local && localMods.some((item) => item.id === mod.id)) &&
@@ -222,11 +249,7 @@
       ),
     ];
   });
-  const previousOf = (mod: KnownMod) =>
-    installed.find(
-      (item) =>
-        item.id === mod.id && item.release?.identity.source === mod.source.url,
-    );
+  const previousOf = (mod: KnownMod) => installedBySourceKey.get(modSelectionKey(mod));
   const updatesOf = (mod: KnownMod) => {
     const previous = previousOf(mod);
     return previous ? availableUpdates(previous, versionsFor(mod)) : [];
@@ -312,7 +335,7 @@
       status.length > 0 ||
       trust.length > 0,
   );
-  // a legacy or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
+  // a legacy, incompatible or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
   const preselected = new Set<string>();
   $effect(() => {
     if (!onselect || loading || error) return;
@@ -347,9 +370,10 @@
   function migration(
     item: ListedMod,
     isSelected: boolean,
-  ): "migrate" | "remove" | "unlisted" | "local-untrusted" | undefined {
+  ): "migrate" | "remove" | "unlisted" | "local-untrusted" | "incompatible" | undefined {
     const id = item.mod.id;
     if (removed.includes(id)) return "remove";
+    if (item.kind === "installed" && item.mod.incompatible) return "incompatible";
     if (legacyIds.has(id))
       return !isSelected ? "remove" : item.kind === "installed" ? "unlisted" : "migrate";
     if (localUntrustedIds.has(id))
@@ -611,6 +635,7 @@
     {@const key = modSelectionKey(item.mod)}
     {@const previous = previousOf(item.mod)}
     {@const updates = updatesOf(item.mod)}
+    {@const versions = versionsFor(item.mod)}
     {@const localSelected = !!item.local && localActive(item.mod.id)}
     {@const isSelected = itemSelected(item)}
     <AvailableMod
@@ -626,9 +651,11 @@
       replaces={replacedOwner(item.mod, installed) ?? undefined}
       migration={migration(item, isSelected)}
       versions={versionOptions(
-        versionsFor(item.mod),
+        versions,
         (release) =>
-          isInstalledRelease({ ...item.mod, ...release }, installed),
+          installedReleaseKeys.has(
+            `${item.mod.source.url}\0${item.mod.id}\0${modVariantKey(release)}`,
+          ),
         item.local,
       )}
       versionValue={localSelected
@@ -643,7 +670,7 @@
           if (item.local && !localSelected) onselectLocal?.(item.mod.id);
           return;
         }
-        const mod = versionsFor(item.mod).find(
+        const mod = versions.find(
           (choice) => modVariantKey(choice) === variant,
         );
         if (mod) chooseVersion(mod);
@@ -753,11 +780,6 @@
   }
   .catalog-controls select {
     box-sizing: border-box;
-    padding: 9px 11px;
-    border-radius: 10px;
-    border: 1px solid var(--line-strong);
-    background: var(--surface);
-    font: inherit;
     font-weight: 400;
   }
   @media (min-width: 701px) {
@@ -767,13 +789,12 @@
     }
   }
   .catalog-controls input {
-    font: inherit;
     font-size: 15px;
-    padding: 9px 11px;
-    border-radius: 10px;
-    border: 1px solid var(--line-strong);
-    background: var(--surface);
-    color: var(--ink);
+  }
+  @media (pointer: coarse), (max-width: 600px) {
+    .catalog-controls input {
+      font-size: 16px;
+    }
   }
   .list-head {
     display: flex;
@@ -855,14 +876,14 @@
     gap: 8px;
   }
   .orange {
-    background: #f28c28;
+    background: var(--update);
     border-color: transparent;
-    color: #1f1100;
+    color: var(--update-ink);
     font-weight: 700;
   }
   .orange:hover:not(:disabled) {
-    background: #f59b45;
+    background: var(--update-hover);
     border-color: transparent;
-    color: #1f1100;
+    color: var(--update-ink);
   }
 </style>

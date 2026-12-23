@@ -1,14 +1,19 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
-// Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
+// Loaded only by the dev server (`tg web`, `?demo=<name>` on /app/); builds strip it.
 import { firmwareInfo } from "#core/contract.ts";
+import { SessionMode, type ControlLink } from "#core/link.ts";
+import { formatOtherModsError, type ModFinding } from "#core/other-mods.ts";
+import { formatDiagnosticsFilename, type DiagnosticsSummary } from "#core/diagnostics.ts";
 import type { TgdStatus } from "#core/tgd.ts";
+import { strToU8, zipSync } from "fflate";
 import { app } from "./app.svelte.ts";
-import { AdbGoggles } from "#core/goggles.ts";
+import { LinkGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
+import { diagnostics } from "./diagnostics.svelte.ts";
 import type { WebAdbDevice } from "./webadb.ts";
 import { seam } from "#mods/screencast/web/cast.ts";
-import { accessUnits, replayInterface } from "#mods/screencast/web/replay.ts";
+import { accessUnits, replayStream } from "#mods/screencast/web/replay.ts";
 
 // memory and storage for the overview (an SD card with some recordings on it)
 const SYSINFO = `MemTotal: 459856 kB\nMemAvailable: 201344 kB\n@@df
@@ -22,12 +27,25 @@ Filesystem              1K-blocks    Used Available Use% Mounted on
 
 const fakeDev = {
   label: "USB demo",
-  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : "", code: 0 }),
+  sh: async () => ({ out: "", code: 0 }),
   push: async () => {},
   pull: async () => new Uint8Array(),
   close: async () => {},
   reconnect: async () => {},
 } as unknown as WebAdbDevice;
+
+// the goggles' server: memory, storage, no files, no settings
+const [MEMINFO, DF] = SYSINFO.split("@@df\n");
+const fakeLink = {
+  readWhole: async (path: string) => (path === "/proc/meminfo" ? new TextEncoder().encode(MEMINFO) : null),
+  readFile: async () => ({ exists: false, offset: 0, data: new Uint8Array() }),
+  diskUsage: async () => DF.trim().split("\n").slice(1).map((l) => {
+    const [device, total, used, avail, , path] = l.split(/\s+/);
+    return { device, path, totalKb: Number(total), usedKb: Number(used), availKb: Number(avail) };
+  }),
+  getConfig: async () => ({ mods: [] }),
+  close: async () => {},
+} as unknown as ControlLink;
 
 function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): TgdStatus {
   const mods = (app.bundle?.meta.mods ?? []).filter((m) => m.manifest.default || m.manifest.id.startsWith("core."))
@@ -36,10 +54,13 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
     ok: true, tgd: "0.1.0", installed: true, version: app.bundle?.meta.version ?? "0.1.0", dir: "v0.1.0", mods, other_versions: [],
     boot_start_installed: true, boot_trigger: false, armed: false, disabled: false, attempts: 0, attempts_max: 2,
     build: { current: "10.00.67.17", installed: "10.00.67.17" }, last_boot: null, last_crash: null,
-    session: running ? { running: true, info: `mode=start tgd=100 ui=200 started=${Date.now() - 40000} healthy=${healthy ? 1 : 0}`, health: "pid=200 loaded=4 expected=4 frames=310 t=30" }
+    session: running ? {
+      running: true, info: { mode: SessionMode.START, tgdPid: 100, uiPid: 200, startedMs: Date.now() - 40000, healthy, dir: "v0.1.0", tgdVersion: "0.1.0" },
+      health: { pid: 200, loaded: 4, expected: 4, frames: 310, seconds: 30 },
+    }
       : { running: false, info: null, health: null },
     stock_ui: running ? "stopped" : "running", vendor_ro: true, ram: false, tree: null,
-    battery: { soc: 82, charging: true, temp_c10: 275 }, ...p,
+    battery: { soc: 82, charging: true, temp_c10: 275 }, usb: { enabled: true, active: true, restart: false }, ...p,
   };
 }
 
@@ -48,7 +69,7 @@ export async function demo(name: string) {
   const fw = name.includes("untested") ? firmwareInfo("01.00.1500") : firmwareInfo("01.00.1600");
   const connect = () => {
     app.dev = fakeDev;
-    app.g = new AdbGoggles(fakeDev);
+    app.g = new LinkGoggles(fakeLink, "adb");
     app.fw = fw;
     connection.fw = fw;
     connection.connected = true;
@@ -58,14 +79,35 @@ export async function demo(name: string) {
   const base = name.replace(/-untested$/, "");
   switch (base) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
+    case "nonechosen": app.noneChosen = true; break;
     case "needclick": app.needClick = true; break;
     case "install": connect(); app.status = null; app.screen = "install"; break;
-    case "natartos": connect(); app.status = null; app.legacy = { present: true, running: false, version: "1.4", leftovers: true }; app.screen = "install"; break;
+    case "riskdialog": app.riskQuestion = { answer: () => {} }; break;
+    case "devicedialog": {
+      // a class instance, as a real USBDevice is: $state would proxy a plain object, and the
+      // disconnect's device would no longer be the one asked about
+      const device = new (class FakeUSBDevice {})() as unknown as USBDevice;
+      app.screen = "connecting"; app.stage = "usb"; app.busy = "Connecting";
+      app.deviceQuestion = { id: { raw: "xx000", assumedPlatform: "zv902" }, device, answer: () => { app.deviceQuestion = null; } };
+      // U unplugs it: WebUSB's disconnect event for this device, through the app's own listener
+      addEventListener("keydown", (e) => {
+        if (e.key.toLowerCase() === "u") navigator.usb?.dispatchEvent(Object.assign(new Event("disconnect"), { device }));
+      });
+      break;
+    }
     case "fwdialog": connect(); app.status = null; app.screen = "install"; app.fwQuestion = { fw: firmwareInfo("01.00.1500"), when: "install", answer: () => {} }; break;
     case "upload": {
       connect(); app.screen = "working"; app.busy = "Installing"; app.op = { kind: "install", title: "Installing tinkerglass" };
       const t = timeline(["check", "prepare", "upload", "commit", "start", "health"], now - 7000, { totalHint: 420_000 });
       t.step = "upload"; t.stepAt = now - 2500; t.upload = { done: 260_000, total: 420_000, firstAt: now - 2400, firstDone: 20_000 };
+      app.progress = t;
+      break;
+    }
+    case "writing": {
+      connect(); app.screen = "working"; app.busy = "Installing"; app.op = { kind: "install", title: "Installing tinkerglass" };
+      const t = timeline(["check", "prepare", "upload", "commit", "start", "health"], now - 12000, { totalHint: 420_000 });
+      t.step = "commit"; t.stepAt = now - 2000; t.upload = { done: 420_000, total: 420_000, firstAt: now - 9000, firstDone: 0 };
+      t.writing = true; t.detail = "tgd: writing /vendor/tinkerglass/current"; t.detailAt = now;
       app.progress = t;
       break;
     }
@@ -102,8 +144,10 @@ export async function demo(name: string) {
     case "crash": connect(); app.status = status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=pcdisplay; breadcrumb init" }, false); app.screen = "overview"; break;
     case "update": connect(); app.status = status({ version: "0.0.9", armed: true, last_boot: "2026-11-22T19:02:11.000Z bypassed: BACK at power-on" }); app.screen = "overview"; break;
     case "error": connect(); app.status = status(); app.screen = "overview"; app.error = "The mods started, but stopped before their final check (most likely pcdisplay). The previous version is back."; break;
+    case "blocked-install": connect(); app.status = null; app.screen = "install"; app.error = formatOtherModsError(DEMO_BLOCKING); break;
+    case "link-busy": connect(); app.status = status(); app.screen = "overview"; app.linkBusy = "Both link interfaces of the goggles are in use"; break;
     case "busy": app.error = "The goggles' ADB is in use by another program; close it, then Connect again:\n" +
-      "- an adb server: run adb kill-server (Android Studio and scrcpy start one)\n- another tab or window with this app"; break;
+      "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n- Another tab or window with tinkerglass"; break;
     case "disconnected": app.disconnected = true; break;
     case "mod-update": {
       // the same tinkerglass version, an older mod on the goggles
@@ -132,18 +176,96 @@ export async function demo(name: string) {
       g.getConfig = async (mod) => ({ ...config[mod] });
       g.setConfig = async (mod, values) => {
         config[mod] = { ...config[mod], ...values };
-        return { config: { ...config[mod] }, reload: false };
+        return { config: { ...config[mod] }, reload: false, reloading: false };
       };
-      // the replay is in place before Start can be pressed, and bound to this fake device as the
-      // panel sees it ($state wraps the object): real goggles connected later in the page cast for real
+      // the replay is in place before Start can be pressed, and bound to this fake link: real
+      // goggles connected later in the page cast for real
       const units = accessUnits(new Uint8Array(await (await fetch("/demo-liveview.h264")).arrayBuffer()));
-      app.usb = {} as USBDevice;
-      seam.usb = app.usb;
-      seam.video = async () => replayInterface(units, { fps: 30 });
-      app.link = { launch: async () => ({ pid: 0 }), close: async () => {} } as unknown as typeof app.link;
+      (g.link as unknown as { launch: () => Promise<{ pid: number }> }).launch = async () => ({ pid: 0 });
+      seam.link = g.link;
+      seam.stream = async () => replayStream(units, { fps: 30 });
       break;
     }
     case "downgrade": connect(); app.status = status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
   }
+}
+
+const DEMO_BLOCKING: ModFinding[] = [
+  { mod: "wtfosG3 / ThirdParty", severity: "blocking", kind: "prop", path: "/vendor/default.prop", detail: "ro.boot.json=/vendor/lib64/thirdparty-gui.json" },
+  { mod: "natartos", severity: "blocking", kind: "dir", path: "/vendor/natartos", detail: "natartos directory on /vendor" },
+  { mod: "other mod", severity: "blocking", kind: "shim", path: "/vendor/lib64/gps.default.so", detail: 'contains shim marker "LD_PRELOAD"' },
+  { mod: "helmi-mod", severity: "blocking", kind: "trigger", path: "/cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD", detail: "foreign boot trigger in /cache/upgrade_test" },
+];
+
+const DEMO_WARNINGS: ModFinding[] = [
+  { mod: "OpenDJI / N3 ROOT", severity: "warning", kind: "file", path: "/data/dji/boot-adb.sh", detail: "existing boot-adb.sh script (not touched by tinkerglass)" },
+  { mod: "natartos", severity: "warning", kind: "file", path: "/data/local/tmp/open_log.txt", detail: "leftover natartos log file in /data/local/tmp" },
+];
+
+export function diagnosticsDemo(mode: string) {
+  const blocking = mode === "blocked" ? DEMO_BLOCKING : [];
+  const installed = mode === "installed";
+  const warnings = mode === "blocked" || mode === "warning" ? DEMO_WARNINGS : [];
+  const summary: DiagnosticsSummary = {
+    diagnostics: 1,
+    created: new Date().toISOString(),
+    client: "web demo",
+    platform: "Chromium on Linux",
+    fullBlackbox: false,
+    device: {
+      platform: "zv902",
+      firmware: "01.00.1600",
+      firmwareStatus: "supported",
+      buildVersion: "10.00.67.17",
+      incremental: "38460",
+      fingerprint: "e3t/e3t_zv902/e3t_zv902:9/PD1A.180720.031/38460:userdebug/test-keys",
+      slotSuffix: "2",
+      bootJson: mode === "blocked" ? "/vendor/lib64/thirdparty-gui.json" : null,
+      bootInitRc: null,
+      selinux: "Enforcing",
+      uname: "Linux localhost 5.4.86-rt48 #1 SMP PREEMPT_RT aarch64",
+      uptime: "up 0:04, load average: 1.42, 1.18, 0.72",
+    },
+    tinkerglass: {
+      installed,
+      layout: installed ? "versioned" : "none",
+      vendorPaths: installed ? ["/vendor/tinkerglass", "/vendor/tinkerglass/current"] : [],
+      dataPaths: installed ? ["/data/tinkerglass"] : [],
+      currentTarget: null,
+      version: null,
+      armed: false,
+      disabled: false,
+      attempts: null,
+      lastBoot: null,
+      lastCrash: null,
+      bootTrigger: mode === "blocked" ? "foreign" : "none",
+      runningProcesses: [],
+    },
+    otherMods: {
+      findings: [...blocking, ...warnings],
+      blocking,
+      warnings,
+      unreadable: [],
+    },
+    collected: [
+      { archivePath: "system/props.txt", devicePath: "getprop", bytes: 18_420, truncated: false, totalBytes: 18_420 },
+      { archivePath: "listings/vendor.txt", devicePath: "/vendor", bytes: 12_880, truncated: false, totalBytes: 12_880 },
+      { archivePath: "blackbox/system/system.log", devicePath: "/blackbox/system/system.log", bytes: 12_450_112, truncated: false, totalBytes: 12_450_112 },
+      { archivePath: "blackbox/system/coredump/flight0115.core.dji_camera3.1057.cam_svc.1565.1769970657S.v10.00.50.34.tar.gz", devicePath: "/blackbox/system/coredump/flight0115.core.dji_camera3.1057.cam_svc.1565.1769970657S.v10.00.50.34.tar.gz", bytes: 5_739_870, truncated: false, totalBytes: 5_739_870 },
+      { archivePath: "blackbox/info/boot_list.json", devicePath: "/blackbox/info/boot_list.json", bytes: 32_302, truncated: false, totalBytes: 32_302 },
+    ],
+    skipped: mode === "blocked" ? [{ path: "/cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD", reason: "permission denied" }] : [],
+    host: ["connected (goggles)", "Collecting system properties and runtime info", "Checking tinkerglass and other mods"],
+  };
+  const zip = zipSync({ "summary.json": strToU8(JSON.stringify(summary, null, 2) + "\n") }, { level: 6 });
+  diagnostics.reset();
+  diagnostics.result = { summary, zip, archiveBytes: zip.length, filename: formatDiagnosticsFilename() };
+  diagnostics.stage = "done";
+  diagnostics.lines = [
+    "running read-only scan (goggles)…",
+    "Collecting system properties and runtime info",
+    "Checking tinkerglass and other mods",
+    `done: ${summary.collected.length} file(s), ${blocking.length} blocking finding(s), ${warnings.length} warning(s)`,
+  ];
 }
