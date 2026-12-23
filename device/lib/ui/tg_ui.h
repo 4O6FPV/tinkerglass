@@ -106,7 +106,7 @@ enum tg_ui_item_kind {
     TG_ITEM_HEADER,
     TG_ITEM_PICKER,
     TG_ITEM_HERO,         /* a compact live card: consecutive heroes share the row */
-    TG_ITEM_LIVE,         /* one line of a status list: icon, label, reading; not selectable */
+    TG_ITEM_LIVE,         /* one line of a status list: icon, label, reading */
     TG_ITEM_ROW,          /* a slim reading: icon, label, value, tag; not selectable */
     TG_ITEM_ALERT,        /* a slim selectable line: level chip, text, time, an open chevron */
     TG_ITEM_NOTE,         /* a slim non-selectable line of text */
@@ -124,6 +124,7 @@ typedef struct {
     uint32_t dot;
     int danger;
     const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
+    const char *keys;     /* hero and live only: the key hint ("OK  switch"), which makes it selectable; NULL: read-only */
 } tg_ui_item;
 
 #define TG_UI_DOT_GREY  0xff6b7b7eu
