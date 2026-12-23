@@ -24,8 +24,10 @@
   });
   // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed: the
   // browser's own "leave site?" box. Attached only while busy, a handler costs the page its bfcache.
+  // Connecting changes nothing worth keeping, and a reload is the way out when it hangs.
+  const LEAVABLE = ["Connecting", "Reconnecting"];
   $effect(() => {
-    if (!app.busy) return;
+    if (!app.busy || LEAVABLE.includes(app.busy)) return;
     const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };   // returnValue: older browsers
     addEventListener("beforeunload", guard);
     return () => removeEventListener("beforeunload", guard);
