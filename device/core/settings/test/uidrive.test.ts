@@ -25,7 +25,7 @@ test("the console reports what it shows: rail, rows, selection, a dialog, closed
     assert.equal(s.app, "settings");
     assert.equal(s.focus, "rail");
     assert.deepEqual(s.path, ["Home"]);
-    assert.deepEqual(s.rail.map((r) => r.label), ["Home", "Mods", "Logs", "System"]);
+    assert.deepEqual(s.rail.map((r) => r.label), ["Home", "Mods", "Logs", "System", "Info"]);
     const text = readFileSync(rig.run(device.files.ui_state), "utf8");
     assert.match(text, /^tgui\t1\nseq\t\d+\nreq\thost-\S+\npid\t\d+\napp\tsettings\nopen\t1\nkeys\t0\n/);
     await d.tab("System");
@@ -37,6 +37,13 @@ test("the console reports what it shows: rail, rows, selection, a dialog, closed
       ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently"]);
     assert.ok(sys.items.filter((i) => i.selectable).every((i) => i.danger));
     assert.equal(sys.items.find((i) => i.label === "TINKERGLASS")?.selectable, false);
+    await d.tab("Info");
+    const info = d.state!;
+    assert.deepEqual(info.items.filter((i) => i.kind === "meter").map((i) => i.label), ["Version", "Uptime", "CPU", "RAM", "CPU", "RF", "Battery", "Fan", "Data", "Vendor"]);
+    assert.ok(info.items.every((i) => !i.selectable), "read-only");
+    assert.match(info.status, /^SDK \d/);
+    await d.press(["RIGHT"]);
+    assert.deepEqual([d.state!.focus, d.state!.sel], ["rail", -1], "everything fits: nothing to enter or select");
     await d.close();
     assert.equal(d.state?.open, false);
   });
