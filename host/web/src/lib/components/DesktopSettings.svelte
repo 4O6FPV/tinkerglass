@@ -60,7 +60,7 @@
         {cli.conflict ? "Name taken" : cli.stale ? "Needs a repair" : cli.installed ? "Installed" : "Not installed"}</span>{/if}
     </div>
     {#if cli}
-      <p class="small muted">{cli.path}</p>
+      <p class="small muted path">{cli.path}</p>
       {#if cli.conflict}<p class="small">Something else is there, so it is left alone. Remove it first to use the app's command.</p>{/if}
       <div class="row">
         {#if !cli.installed || cli.stale}
@@ -118,6 +118,7 @@
 
 <style>
   .tight { gap: 4px; }
+  .path { overflow-wrap: anywhere; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .chip { padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); flex: none; }
   .chip.ok { background: var(--ok-soft); color: var(--ok); }

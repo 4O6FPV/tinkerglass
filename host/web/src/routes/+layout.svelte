@@ -212,6 +212,9 @@
   /* the desktop app's header */
   .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
   .bar a { display: inline-flex; align-items: center; gap: 8px; }
+  .bar .dot { color: var(--ok); }
+  .bar .theme-btn { color: var(--ink); }
+  .bar .theme-btn :global(svg) { stroke-width: 3; }
   .theme-btn { width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 8px; color: var(--muted); }
   .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
     background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
