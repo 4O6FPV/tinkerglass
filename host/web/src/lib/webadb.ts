@@ -23,6 +23,13 @@ export function sameUsbDevice(a: USBDevice, b: USBDevice): boolean {
   return a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);
 }
 
+/** The device another driver gives for the same goggles as `usb`: by serial number, or the only one when a side has none. */
+export function sameGoggles(devices: USBDevice[], usb: USBDevice): USBDevice {
+  const found = devices.filter((d) => !d.serialNumber || !usb.serialNumber || sameUsbDevice(d, usb));
+  if (found.length !== 1) throw new Error("the connected goggles could not be told apart from other DJI devices on USB: unplug the others");
+  return found[0];
+}
+
 export async function grantedAdbDevice(expected?: USBDevice): Promise<AdbDaemonWebUsbDevice | undefined> {
   const devices = await manager().getDevices({ filters });
   if (!expected) return devices[0];
