@@ -47,9 +47,10 @@ export async function checkUpdate(quiet = false): Promise<UpdateState> {
   if (!quiet) set({ phase: "checking" });
   try {
     const found = await latest();
+    if (quiet && state !== before) return state;   // the user started a check or the download meanwhile
     return set(found ? { phase: "available", latest: found } : { phase: "current", latest: undefined });
   } catch (e) {
-    return quiet ? set(before) : set({ phase: "error", message: reason(e) });
+    return quiet ? state : set({ phase: "error", message: reason(e) });
   }
 }
 
