@@ -733,8 +733,8 @@ class App {
 
   /** Connect without a click (the desktop app): when goggles are plugged in, nothing runs and the user did not disconnect. */
   async autoConnect(): Promise<void> {
-    if (this.g || this.busy || this.disconnected || this.lost || this.screen !== "start") return;
-    if ((await navigator.usb.getDevices()).length && !this.busy) await this.connecting(false);
+    const may = () => !(this.g || this.busy || this.disconnected || this.lost || this.screen !== "start");
+    if (may() && (await navigator.usb.getDevices()).length && may()) await this.connecting(false);
   }
 
   /** Second click after enabling (some systems need a fresh permission). */
