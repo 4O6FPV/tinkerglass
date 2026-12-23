@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
@@ -362,6 +362,17 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   mkdirSync(stage, { recursive: true });
   mkdirSync(objs, { recursive: true });
 
+  // before any compiler starts: a missing or refused asset ends the build
+  const made = join(work, "generated");
+  const modAssets = new Map<string, string[]>();
+  for (const { dir, manifest: m } of mods) {
+    const generated = opts.generatedAssets && !isCore(m.id) ? stageGeneratedAssets(dir, resolve(opts.generatedAssets), made) : [];
+    const assets = m.assets ? expand(dir, m.assets, generated.length ? made : undefined) : [];
+    for (const name of generated)
+      if (!assets.includes(join(made, "assets", name))) throw new Error(`generated asset ${name} matches no entry of assets in ${m.id}'s mod.json`);
+    modAssets.set(m.id, assets);
+  }
+
   const sdk = join(root, "device/sdk");
   const common = join(root, "device/runtime/common");
   const COMMON = ["-O2", "-g0", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
@@ -473,15 +484,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
       say(`  ${rel} (${size} bytes)`);
     }
-    const made = opts.generatedAssets && !isCore(m.id) ? join(work, "generated") : undefined;
-    const generated = made ? stageGeneratedAssets(dir, resolve(opts.generatedAssets!), made) : [];
-    const assets = m.assets ? expand(dir, m.assets, made) : [];
-    for (const name of generated) {
-      const file = join(made!, "assets", name);
-      if (!assets.includes(file)) throw new Error(`generated asset ${name} matches no entry of assets in ${m.id}'s mod.json`);
-      say(`  generated assets/${name} sha256:${await sha256Hex(new Uint8Array(readFileSync(file)))}`);
-    }
-    for (const a of assets) {
+    for (const a of modAssets.get(m.id)!) {
+      if (a.startsWith(made + sep)) say(`  generated assets/${basename(a)} sha256:${await sha256Hex(new Uint8Array(readFileSync(a)))}`);
       const rel = `${rootRel}/assets/${basename(a)}`;
       if (files.has(rel)) throw new Error(`duplicate asset ${rel}`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
