@@ -38,6 +38,9 @@ export interface EnableOpts {
   switchMs?: number;
 }
 
+/** Another program has the goggles' ADB interface: trying again does not help until it lets go. */
+export class UsbHeld extends Error {}
+
 export class UsbClaimError extends Error {
   readonly reason?: string;
   constructor(reason?: string) {

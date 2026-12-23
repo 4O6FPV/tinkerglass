@@ -8,6 +8,7 @@ import { bootTurnedOff, bootUnconfirmed, enterUsbMode, uninstall, usbSwitchWante
 import type { LinkGoggles } from "../src/goggles.ts";
 import type { TgdStatus } from "../src/tgd.ts";
 import { isRunning, sessionPhase, sessionView, settleLeft, waitHealthy } from "../src/session.ts";
+import { UsbHeld } from "../src/usb.ts";
 
 /** "a=1 b=2" → { a: 1, b: 2 } */
 const kv = (line: string | null | undefined) =>
@@ -154,6 +155,14 @@ test("USB switch: a link that goes with the switch request is relinked, a refusa
 
   const refused = goggles(async () => { throw new Error("USB mode: tgd refused"); });
   assert.equal(await enterUsbMode(refused, { log: () => {}, reconnect: async () => { throw new Error("no relink expected"); } }), refused);
+});
+
+test("USB switch: goggles that another program took are given up after two tries, not after a minute", { timeout: 20_000 }, async () => {
+  const link = { lost: null, close: async () => {}, usb: async () => ({ enabled: true, active: false, config: "", switching: true, message: "" }) };
+  const g = { via: "adb", link, status: async () => st({ running: false }) } as unknown as LinkGoggles;
+  let tries = 0;
+  await assert.rejects(enterUsbMode(g, { log: () => {}, reconnect: async () => { tries++; throw new UsbHeld("in use by another program"); } }), UsbHeld);
+  assert.equal(tries, 2);
 });
 
 test("a stop this host sent over the USB link reconnects as ended (ADB at once)", async () => {

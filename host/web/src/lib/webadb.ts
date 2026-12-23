@@ -9,7 +9,7 @@ import { device as contract, type FirmwareInfo } from "#core/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
 import { usbStateBusy, type Pipe } from "#core/link.ts";
 import { connected } from "#core/selinux.ts";
-import { NoDeviceChosenError } from "#core/usb.ts";
+import { NoDeviceChosenError, UsbHeld } from "#core/usb.ts";
 
 const filters = [{ vendorId: contract.usb.vid }];
 
@@ -57,7 +57,7 @@ async function claim(d: AdbDaemonWebUsbDevice): Promise<AdbDaemonWebUsbConnectio
         continue;
       }
       if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
-        throw new NeedsUser("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
+        throw new UsbHeld("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
           "- DJI Assistant 2 (on a PC) or DJI Fly (on an Android phone)\n" +
           "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n" +
           "- Another tab or window with tinkerglass");
@@ -136,7 +136,7 @@ export class WebAdbDevice implements Device {
         try { await connected(dev, platformHint); } catch (e) { await dev.close(); throw e; }
         return dev;
       } catch (e) {
-        if (!left || e instanceof NeedsUser) throw e;
+        if (!left || e instanceof NeedsUser || e instanceof UsbHeld) throw e;
         await d?.raw.close().catch(() => {});
         await sleep(1000);
         d = await grantedAdbDevice(known);   // a new USBDevice after they re-enumerated

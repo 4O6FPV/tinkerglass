@@ -17,6 +17,8 @@ const bridge: DesktopBridge = {
   updateState: () => ipcRenderer.invoke("updateState"),
   checkUpdate: () => ipcRenderer.invoke("checkUpdate"),
   installUpdate: () => ipcRenderer.invoke("installUpdate"),
+  usbHolders: () => ipcRenderer.invoke("usbHolders"),
+  stopAdb: () => ipcRenderer.invoke("stopAdb"),
   setStatus: (status) => ipcRenderer.send("status", status),
   showMenu: (x, y) => ipcRenderer.send("menu", x, y),
   onNavigate: (listener) => { ipcRenderer.on("navigate", (_, request) => listener(request)); },

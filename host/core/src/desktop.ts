@@ -51,6 +51,14 @@ export interface PageStatus {
   busy: string | null;
 }
 
+/** Who has the goggles' USB when the page cannot get it. */
+export interface UsbHolders {
+  /** an adb server runs on this computer */
+  adb: boolean;
+  /** the programs that have the goggles open; only Linux tells, elsewhere empty */
+  programs: string[];
+}
+
 export interface DesktopBridge {
   getSettings(): Promise<DesktopSettings>;
   setSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>;
@@ -60,6 +68,9 @@ export interface DesktopBridge {
   updateState(): Promise<UpdateState>;
   checkUpdate(): Promise<UpdateState>;
   installUpdate(): Promise<void>;
+  usbHolders(): Promise<UsbHolders>;
+  /** end the adb server, as `adb kill-server` does */
+  stopAdb(): Promise<void>;
   /** the USB driver of DJI Assistant, which the page's WebUSB cannot use; only on Windows */
   usb0?: Usb0Ops;
   setStatus(status: PageStatus): void;
