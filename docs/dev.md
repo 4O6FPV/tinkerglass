@@ -132,7 +132,8 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 Place a checkout with a schema 3 `mod.json` under `mods-external/`, either as the `mods-external/`
 directory itself or in an immediate child directory. A checkout's own `mod.json`
 takes precedence; nested directories are ignored. `tg dev build` and `tg dev push`
-include local mods automatically; `tg install` remains platform-only. Use
+include local mods automatically (`tg dev push <mod...>` builds only the mods it names and what
+they require); `tg install` remains platform-only. Use
 `--core-only` to build a platform-only bundle.
 CI, release and Nix bundles are platform-only so marketplace plans can compose
 them with selected mods.
