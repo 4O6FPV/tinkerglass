@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { addNotices, bundledPackages } from "../release/notices.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, "../..");
 const npm = resolve(process.argv.find((a) => a.startsWith("--npm="))?.slice(6) ?? join(root, "out/npm"));
@@ -17,10 +18,10 @@ if (!existsSync(join(npm, "dist/tg.js"))) throw new Error(`${npm} is no npm pack
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(app, "node_modules"), { recursive: true });
 for (const f of ["dist", "site", "LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"]) cpSync(join(npm, f), join(app, f), { recursive: true });
-await build({
+const { metafile } = await build({
   entryPoints: { main: join(here, "src/main.ts"), preload: join(here, "src/preload.ts") },
   outdir: join(app, "dist"), outExtension: { ".js": ".cjs" },
-  bundle: true, platform: "node", format: "cjs", target: "node24", external: ["electron", "koffi"], legalComments: "none", logLevel: "warning",
+  bundle: true, platform: "node", format: "cjs", target: "node24", external: ["electron", "koffi"], metafile: true, legalComments: "none", logLevel: "warning",
 });
 cpSync(join(here, "assets/trayTemplate@2x.png"), join(app, "dist/trayTemplate@2x.png"));
 const pkg = JSON.parse(readFileSync(join(npm, "package.json"), "utf8"));
@@ -35,7 +36,7 @@ const modules = join(app, "node_modules"), target = `${process.platform}-${proce
 const usb = realpathSync(dirname(from.resolve("usb/package.json")));
 const prebuild = readdirSync(join(usb, "prebuilds")).find((d) => { const [os, arch] = d.split(/-(.*)/); return os === process.platform && arch.split("+").includes(process.arch); });
 if (!prebuild) throw new Error(`usb has no binary for ${target}`);
-for (const f of ["package.json", "LICENSE", "dist", join("prebuilds", prebuild)]) if (existsSync(join(usb, f))) cpSync(join(usb, f), join(modules, "usb", f), { recursive: true });
+for (const f of ["package.json", "LICENSE", "libusb/COPYING", "dist", join("prebuilds", prebuild)]) if (existsSync(join(usb, f))) cpSync(join(usb, f), join(modules, "usb", f), { recursive: true });
 cpSync(realpathSync(dirname(createRequire(join(usb, "package.json")).resolve("node-gyp-build/package.json"))), join(modules, "node-gyp-build"), { recursive: true });
 if (process.platform === "win32") {
   // neither package exports its package.json; pnpm puts a package's dependencies beside it
@@ -44,6 +45,8 @@ if (process.platform === "win32") {
   cpSync(koffi, join(modules, "koffi"), { recursive: true, filter: (f) => !/[\\/](vendor|doc)$/.test(f) && (statSync(f).isDirectory() || /\.(c?js|json|txt)$/.test(f)) });
   cpSync(realpathSync(join(koffi, "..", native)), join(modules, native), { recursive: true });
 }
+// Electron brings its own licenses
+addNotices(join(app, "THIRD-PARTY-NOTICES"), [...bundledPackages(metafile), ...["usb", "node-gyp-build", ...(process.platform === "win32" ? ["koffi"] : [])].map((m) => join(modules, m))]);
 
 if (process.argv.includes("--app")) process.exit(0);
 
