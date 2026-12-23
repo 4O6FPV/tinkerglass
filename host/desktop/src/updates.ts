@@ -53,15 +53,15 @@ export async function checkUpdate(quiet = false): Promise<UpdateState> {
   }
 }
 
-/** Download the update found and restart into it. `restart` runs right before (the window must not ask to stay). */
-export async function installUpdate(restart: () => void): Promise<void> {
+/** Download the update found and restart into it, if `mayRestart` agrees then; otherwise it is offered again. */
+export async function installUpdate(mayRestart: () => boolean): Promise<void> {
   if (state.phase !== "available") return;
   if (manual) { await shell.openExternal(`${REPO_URL}/releases/latest`); return; }
   set({ phase: "downloading", progress: 0 });
   try {
     await autoUpdater.downloadUpdate();
+    if (!mayRestart()) { set({ phase: "available" }); return; }
     set({ phase: "ready" });
-    restart();
     autoUpdater.quitAndInstall();
   } catch (e) {
     set({ phase: "error", message: reason(e) });

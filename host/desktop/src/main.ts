@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { device } from "../../core/src/contract.ts";
-import type { DesktopBridge, NavigateRequest, PageStatus } from "../../core/src/desktop.ts";
+import type { DesktopBridge, NavigateRequest, PageStatus, UpdatePhase } from "../../core/src/desktop.ts";
 import type { Usb0Ops } from "../../core/src/usb0.ts";
 import { windowsUsb0 } from "../../cli/src/libusb0.ts";
 import { DISCORD_URL, REPO_URL, SITE_URL } from "../../web/src/lib/links.ts";
@@ -101,7 +101,7 @@ function applicationMenu(): Menu {
   return Menu.buildFromTemplate([
     { label: "tinkerglass", submenu: [
       page("About tinkerglass", "about"),
-      { label: "Check for Updates…", click: () => void lookForUpdate(true) },
+      { label: "Check for Updates…", click: () => void askedForUpdate() },
       line,
       page("Settings…", "settings", ","),
       line,
@@ -133,15 +133,28 @@ function applicationMenu(): Menu {
 }
 
 let told = "";
-/** Look for an update and tell about a new one, once per version; a check asked for opens the settings, which show its result. */
-async function lookForUpdate(asked: boolean): Promise<void> {
-  if (asked) goTo("settings");
-  const s = await checkUpdate(!asked);
-  if (asked || s.phase !== "available" || !s.latest || s.latest === told) return;
+/** Look for an update and tell about a new one, once per version. */
+async function lookForUpdate(): Promise<void> {
+  const s = await checkUpdate(true);
+  if (s.phase !== "available" || !s.latest || s.latest === told) return;
   told = s.latest;
   const n = new Notification({ title: `tinkerglass ${s.latest} is available`, body: "Click to install it from the settings." });
   n.on("click", () => goTo("settings"));
   n.show();
+}
+
+/** The menu's check: it always says what it found. */
+async function askedForUpdate(): Promise<void> {
+  const s = await checkUpdate();
+  const answers: Partial<Record<UpdatePhase, [string, string]>> = {
+    off: ["This is a development build", `tinkerglass ${s.version} does not update itself; only releases do.`],
+    current: ["tinkerglass is up to date", `${s.version} is the newest version.`],
+    error: ["The check for updates failed", s.message ?? ""],
+  };
+  const answer = answers[s.phase];
+  if (!answer) { goTo("settings"); return; }   // one is available, or on its way: the settings install it
+  const [message, detail] = answer, box = { type: s.phase === "error" ? "warning" as const : "info" as const, message, detail };
+  await (win ? dialog.showMessageBox(win, box) : dialog.showMessageBox(box));
 }
 
 function serveSite(): void {
@@ -190,7 +203,11 @@ function answerPage(): void {
     removeCli: () => removeCli(cliEnv()),
     updateState: async () => updateState(),
     checkUpdate: () => checkUpdate(),
-    installUpdate: async () => { if (mayClose()) await installUpdate(() => { status = { lines: [], busy: null }; quitting = true; }); },
+    installUpdate: () => installUpdate(() => {
+      if (!mayClose()) return false;
+      status = { lines: [], busy: null };
+      return quitting = true;
+    }),
   };
   for (const [name, answer] of Object.entries(answers)) ipcMain.handle(name, (_, arg) => (answer as (arg: unknown) => unknown)(arg));
   const usb0 = windowsUsb0();
@@ -228,8 +245,8 @@ else {
     setStatus(status);
     startUpdates((s) => win?.webContents.send("update", s));
     if (loadSettings(settingsFile()).openOnStart) openWindow();
-    void lookForUpdate(false);
-    setInterval(() => void lookForUpdate(false), 6 * 3600_000);
+    void lookForUpdate();
+    setInterval(() => void lookForUpdate(), 6 * 3600_000);
   }).catch((e: unknown) => {
     dialog.showErrorBox("tinkerglass could not start", e instanceof Error ? e.message : String(e));
     app.exit(1);
