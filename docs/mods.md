@@ -558,7 +558,8 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
   by default, with a warning label; Developer mode controls alpha mods only: the web app
-  lists and offers them (marketplace and bundled mods) only with it on, except installed ones. End-of-life
+  lists and offers them (marketplace and bundled mods) only with it on, except
+  installed ones and, for a mod installed as alpha, the other alpha releases of its repository. End-of-life
   mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.

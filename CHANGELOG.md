@@ -109,7 +109,8 @@ Newest first.
   `tg_ui_detail` returns 1 for OK where it returned 0, so a mod can tell closing from exiting.
 - The `./tg` and `tg.cmd` launchers are gone: `pnpm tg …` in a checkout, `tg` when installed. An installed `tg`
   stops with "needs a checkout" for what builds from source (`tg web --build`, `tg dev build`, …).
-- Web app: marketplace mods with maturity alpha are listed only in Developer mode.
+- Web app: marketplace mods with maturity alpha are listed only in Developer mode; one that is
+  installed as alpha stays listed and keeps getting alpha updates.
 
 ### Fixed
 
