@@ -822,9 +822,8 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
         int rc = popup_open(ui);
         if (rc == -2) goto fail;
         if (rc == 0) {
-            if (popup == 2) memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);   /* a bar: nothing yet */
-            else tg_ui_message(ui, "", NULL);
-            tg_ui_present(ui);
+            if (popup == 2) tg_ui_present(ui);   /* a bar: nothing yet */
+            else first_frame(ui, draw, ctx);
 #ifdef TG_HOST
             int ok = 1;
 #else
@@ -850,8 +849,7 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
 #endif
     if (screen_open(ui) < 0) goto fail;
     /* our first frame goes under the GUI before the GUI hides: no flash of the video plane */
-    tg_ui_message(ui, "", NULL);
-    tg_ui_present(ui);
+    first_frame(ui, draw, ctx);
     if (lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
     ui_log(ui, 'I', "in front");
     ui->st_live = 1;
@@ -880,12 +878,15 @@ tg_ui *tg_ui_open_canvas(const char *app) {
     return NULL;
 }
 
-tg_ui *tg_ui_open(const char *app) { return open_common(app, 0, POP_X, POP_Y, POP_W, POP_H); }
-tg_ui *tg_ui_open_popup(const char *app) { return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H); }
+tg_ui *tg_ui_open(const char *app) { return open_common(app, 0, POP_X, POP_Y, POP_W, POP_H, NULL, NULL); }
+tg_ui *tg_ui_open_popup(const char *app) { return tg_ui_open_popup_drawn(app, NULL, NULL); }
+tg_ui *tg_ui_open_popup_drawn(const char *app, tg_ui_draw draw, void *ctx) {
+    return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H, draw, ctx);
+}
 
 tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h) {
     if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > TG_UI_W - w || y > TG_UI_H - h) return NULL;
-    return open_common(app, 2, x, y, w, h);
+    return open_common(app, 2, x, y, w, h, NULL, NULL);
 }
 
 void tg_ui_close(tg_ui *ui) {

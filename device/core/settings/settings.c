@@ -1326,6 +1326,16 @@ static void publish_close(const console_t *c) {
     if (*c->launch && tg_request_publish(c->launch) < 0) tgc_log('E', "settings", "cannot start the app: %s", strerror(errno));
 }
 
+typedef struct { console_t c; frame_t f; int64_t polled; } first_t;
+
+static void draw_first(tg_ui *ui, void *ctx) {
+    first_t *s = ctx;
+    refresh(ui, &s->c);
+    s->polled = tgc_mono_ms();
+    g_drawn = 0;
+    render(ui, &s->c, &s->f);
+}
+
 int main(int argc, char **argv) {
     tgc_log('I', "settings", "start");
     g_sources[0].label = "tinkerglass";
@@ -1337,16 +1347,16 @@ int main(int argc, char **argv) {
     link_apps();
     sort_mods();
     sort_home();
-    tg_ui *ui = tg_ui_open_popup("settings");
+    static first_t s = { .c = { .page = -1, .follow = -1, .action = ACT_NONE } };
+    remember_load(&s.c);
+    tg_ui *ui = tg_ui_open_popup_drawn("settings", draw_first, &s);
     if (!ui) return 1;
-    console_t c = { .page = -1, .follow = -1, .action = ACT_NONE };
+    console_t c = s.c;
+    frame_t frame = s.f;
     tg_ui_key_sounds(ui);
     if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
-    remember_load(&c);
-    frame_t frame;
-    int draw = 1;
-    refresh(ui, &c);
-    int64_t polled = tgc_mono_ms();
+    int draw = 0;
+    int64_t polled = s.polled;
     for (;;) {
         if (draw) render(ui, &c, &frame);
         int interval = refresh_interval();
