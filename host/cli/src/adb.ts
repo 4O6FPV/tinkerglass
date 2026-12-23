@@ -176,8 +176,8 @@ export class AdbDevice implements Device {
   }
 }
 
-/** The one connected goggle (or the one named by --serial / $ANDROID_SERIAL), made permissive
- *  by the host's server (adblink.ts; refused where that does not take). `platformHint`: what the DUML
+/** The one connected goggle (or the one named by --serial / $ANDROID_SERIAL). SELinux stays as it is:
+ *  the host's server switches it when it starts (adblink.ts). `platformHint`: what the DUML
  *  handshake said, for goggles whose properties do not say. */
 export async function connectDevice(serial?: string, platformHint?: string): Promise<AdbDevice> {
   if (!adbAvailable()) throw new Error("adb not found: install Android platform-tools (or set $ADB)");
