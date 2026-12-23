@@ -335,9 +335,9 @@ class App {
     // shared locks coexist: overlapping and nested calls each hold their own
     try { await holdBusyLock(fn); return true; } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (e instanceof NoDeviceChosenError) { this.noneChosen = true; this.log(msg); return; }
+      if (e instanceof NoDeviceChosenError) { this.noneChosen = true; this.log(msg); return false; }
       // disconnect() answered the device question: the refusal is the user's own, not an error
-      if (e instanceof UnknownDeviceError && this.disconnected) { this.log(msg); return; }
+      if (e instanceof UnknownDeviceError && this.disconnected) { this.log(msg); return false; }
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
       else this.error = msg;   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
