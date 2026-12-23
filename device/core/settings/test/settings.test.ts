@@ -605,6 +605,8 @@ test("OK on a Home card or row does what the mod's page starts: its switch, or i
   assert.equal(launched(b), "stream.1\n", "the switch goes before an app listed first");
   assert.deepEqual([tune.label, tune.keys], ["Tune", "OK  switch Stream"], "the hint names an entry the card is not named after");
   assert.equal(card.keys, "OK  switch");
+  const odd = validateManifest({ ...pcMod, menu: [{ ...pcMod.menu![0], page_label: "Band   ·   OK  stop" }] });
+  assert.equal(of(last(withMenu(odd), "RIGHT"), K.LIVE)[0].keys, "OK  open", "a label cannot add a key to the hint line");
 });
 
 test("Home's cards lie in a row: Left and Right walk it, Up and Down leave it; a mod without an entry is skipped", () => {
