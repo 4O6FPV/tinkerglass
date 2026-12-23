@@ -13,6 +13,8 @@ Newest first.
   data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
   preload exports, embedded SDK), with `--json`, `--strict`, `--list-rules` and a reusable
   `COMPAT_RULES` API ([docs/mods.md](docs/mods.md)).
+- `tg dev push <mod...>` builds only the mods it names and what they require, so its size warning is
+  about what it installs.
 
 ### Goggles N3
 

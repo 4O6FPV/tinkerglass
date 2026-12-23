@@ -72,16 +72,18 @@ const progress = (r: { json: boolean; out: Out }) =>
 /** Read once when the connection opened (connectDevice). */
 const deviceFirmware = (dev: Device): FirmwareInfo => (dev as AdbDevice).firmware;
 
-async function loadBundle(r: DevRun<BundleOpts & { experimental?: boolean }>, platform: string, includeLocalMods: boolean, namedLocalMods: boolean): Promise<Bundle> {
+async function loadBundle(r: DevRun<BundleOpts & { experimental?: boolean }>, platform: string, includeLocalMods: boolean, named: string[]): Promise<Bundle> {
   const { out, opts } = r;
   if (opts.bundle) return readBundle(new Uint8Array(readFileSync(opts.bundle)), "local");
   // nothing to build from: the bundle this package carries (local mods and `dev push` still need a checkout)
-  if (INSTALLED && !includeLocalMods && !namedLocalMods) return embeddedBundle(ROOT, platform);
+  if (INSTALLED && !includeLocalMods && !named.length) return embeddedBundle(ROOT, platform);
   // every built file only with --verbose; otherwise what changed in the tree and a summary
   const built = await build(ROOT, {
     platform,
     coreOnly: !includeLocalMods,
-    experimental: !!opts.experimental || namedLocalMods,
+    // named mods (alpha ones too) and what they require; the rest of the tree is not installed
+    only: includeLocalMods && named.length ? named : undefined,
+    experimental: !!opts.experimental,
     log: r.json ? undefined : (s) => { if (opts.verbose || s.startsWith("updated ")) out(s); },
   });
   for (const w of built.warnings) out(`warning: ${w}`);
@@ -506,7 +508,7 @@ async function installCmd(r: Run<InstallOpts>, target: "vendor" | "ram"): Promis
   const cur = await g.status();
   const fw = fwOf(cur), backend = backendOf(fw);
   if (target === "ram") requirePart(fw, "ram", "a temporary install");
-  const bundle = await loadBundle(r, fw.platform, hasLocalMods, localNames.length > 0);
+  const bundle = await loadBundle(r, fw.platform, hasLocalMods, localNames);
   if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${fw.latest ? `; only ${fw.latest} is supported` : ` on ${fw.platform}`}`);
   const readInstalled = () => readInstalledMods(g);
   const installedSnapshot = await readInstalled();
