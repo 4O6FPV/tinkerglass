@@ -828,7 +828,8 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
             int ok = 1;
 #else
             int ok = 0;
-            for (int i = 0; i < 50 && !(ok = popup_shown()); i++) usleep(20000);
+            /* its answer is a file, and creating one has taken over 1 s with the storage busy (after an install) */
+            for (int i = 0; i < 150 && !(ok = popup_shown()); i++) usleep(20000);
 #endif
             if (ok && keys_open(ui) == 0) {
                 ui_log(ui, 'I', "popup in front");
