@@ -126,9 +126,11 @@ The reusable workflow signs build provenance before publication; failure blocks 
 Its calling job must grant `contents: write`, `id-token: write` and `attestations: write`.
 Pin the reusable workflow to a platform commit SHA: it checks out that same commit for the
 toolchain and pins its actions. GitHub Enterprise Server does not provide the required reusable
-workflow identity context. Define supported SDK/app versions before publishing: archive readers require
-an exact SDK match, so an SDK bump can make existing mod releases incompatible with newer apps and
-new mod releases incompatible with older apps.
+workflow identity context.
+
+Before publishing, check [version compatibility](#version-compatibility). The app can read
+an archive built with its own SDK version or an earlier version in the same major series.
+
 For example, add `.github/workflows/ci.yml` to the mod repository:
 
 ```yaml
