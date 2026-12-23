@@ -120,6 +120,14 @@ Newest first.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
 
+### SDK 1.8.0
+
+- `tg_ui_open_popup_drawn` in [tg_ui.h](device/lib/ui/tg_ui.h): opens a popup with a first frame the
+  app draws, so it comes up with its content instead of an empty card. `tg_ui_open_popup` is unchanged.
+- Fixed in `tg_ui`, for a mod once it is built with this SDK: a popup could come up full screen after a
+  second, or not at all, when core.display checked its lock file while the app was taking it. Popups also
+  draw with less CPU and are gone as soon as they are closed.
+
 ### SDK 1.7.0
 
 - `TG_ITEM_METER` in [tg_ui.h](device/lib/ui/tg_ui.h): a read-only reading tile (icon, label, value,
@@ -197,6 +205,20 @@ Newest first.
 
 - The battery is found in DJI's log also when other lines fill its last 64 KiB, and a report still
   being written is skipped.
+
+### core.display 1.1.2
+
+- A popup slides in faster (160 ms), and a busy UI makes the slide longer instead of making it jump.
+- The console key works again right after the console was opened with the joystick held to the left; the
+  next press was ignored before.
+
+### core.menu 1.1.2
+
+- Launch requests are picked up every 30 ms (100 ms before).
+
+### core.settings 1.8.1
+
+- Opens with its content instead of an empty card, and redraws with less CPU.
 
 ### core.settings 1.8.0
 
