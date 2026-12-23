@@ -1476,8 +1476,31 @@ static int system_key(tg_ui *ui, console_t *c, int i) {
     return c->action != ACT_NONE;
 }
 
+static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key);
+
+/* The pointer selects what it is over; a click on it is OK, on a choice or slider row Left or
+ * Right by the half clicked. A category is chosen by clicking it. */
+static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
+    tg_ui_target t = tg_ui_hit(ui);
+    if (t.zone == TG_UI_TAB && key == TG_UI_CLICK) {
+        if (c->tab != t.index && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
+        c->tab = t.index;
+        c->content = 0;
+        return 0;
+    }
+    if (t.zone != TG_UI_ITEM || t.index >= f->n) return 0;
+    c->content = 1;
+    *selection(c) = t.index;
+    anchor_selection(c, f);
+    if (key != TG_UI_CLICK) return 0;
+    int kind = f->it[t.index].kind;
+    int step = kind == TG_ITEM_CHOICE || kind == TG_ITEM_SLIDER;
+    return handle_key(ui, c, f, !step ? TG_UI_OK : t.half < 0 ? TG_UI_LEFT : TG_UI_RIGHT);
+}
+
 static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     if (key == TG_UI_EXIT) return 1;
+    if (key == TG_UI_POINT || key == TG_UI_CLICK) return pointer_key(ui, c, f, key);
     if (!c->content) {
         int was = c->tab;
         if (key == TG_UI_UP) c->tab = (c->tab - 1 + NTABS) % NTABS;
@@ -1604,6 +1627,7 @@ int main(int argc, char **argv) {
     console_t c = s.c;
     frame_t frame = s.f;
     tg_ui_key_sounds(ui);
+    tg_ui_pointer(ui, 1);
     if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
     int draw = 0;
     int64_t polled = s.polled;
@@ -1620,7 +1644,8 @@ int main(int argc, char **argv) {
                 break;
             }
             draw = 1;
-            g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas */
+            /* a dialog, dropdown or detail may have drawn over the canvas */
+            if (key != TG_UI_POINT) g_drawn = 0;
         }
         if (key == TG_UI_NONE || tgc_mono_ms() - polled >= interval) {
             draw |= refresh(ui, &c);

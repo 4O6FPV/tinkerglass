@@ -495,6 +495,7 @@ static void card_base(tg_ui *ui, int x, int y, int w, int h) {
 
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     ui_state_message(ui, title, text);
+    ui->nhits = 0;
     if (ui->popup) {
         card_base(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h);
     } else {
@@ -560,6 +561,23 @@ int tg_ui_move(const tg_ui_item *items, int n, int sel, int dir) {
     for (int i = sel; i < n; i++) if (selectable(&items[i])) return i;
     for (int i = sel - 1; i >= 0; i--) if (selectable(&items[i])) return i;
     return -1;
+}
+
+/* ---- what the pointer can aim at ------------------------------------------- */
+
+void ui_hit_add(tg_ui *ui, int x, int y, int w, int h, int zone, int index) {
+    if (ui->nhits < UI_HITS) ui->hits[ui->nhits++] = (ui_hit){ x, y, w, h, { zone, index, 0 } };
+}
+
+tg_ui_target ui_hit_at(const tg_ui *ui, int x, int y) {
+    for (int i = ui->nhits - 1; i >= 0; i--) {
+        const ui_hit *h = &ui->hits[i];
+        if (x < h->x || y < h->y || x >= h->x + h->w || y >= h->y + h->h) continue;
+        tg_ui_target t = h->t;
+        t.half = x < h->x + h->w / 2 ? -1 : 1;
+        return t;
+    }
+    return (tg_ui_target){ TG_UI_NOWHERE, 0, 0 };
 }
 
 static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 20, 10, c); }
@@ -1021,6 +1039,20 @@ static int rows_fit(const tg_ui_item *items, int n, int first, int height) {
     return 1;
 }
 
+/* whether the list may stay scrolled to `first`: the target's row still shows. Under the pointer
+ * it must not move, or the pointer would be on another row each time. */
+static int stays(const tg_ui_item *items, int n, int first, int target, int height) {
+    int i = 0, used = 0;
+    while (i < n && i < first) i = next_row(items, n, i);
+    if (i != first || target < first) return 0;
+    for (; i < n; i = next_row(items, n, i)) {
+        used += item_h(&items[i]);
+        if (next_row(items, n, i) > target) return used <= height;
+        used += item_gap(&items[i]);
+    }
+    return 0;
+}
+
 static const char *pane_keys(const tg_ui_item *it) {
     switch (it->kind) {
     case TG_ITEM_HERO:
@@ -1112,7 +1144,7 @@ static int strip_pill_w(tg_ui *ui, const tg_ui_item *it) {
     return tg_ui_text_width(ui, TG_FONT_SMALL, it->label ? it->label : "") + 54;
 }
 
-static void draw_strip(tg_ui *ui, const tg_ui_item *items, int n, pb r, int sel, int focus) {
+static void draw_strip(tg_ui *ui, const tg_ui_item *items, int n, pb r, int sel, int focus, int at) {
     int natural = 0, space = r.w - 8 * (n - 1);
     for (int i = 0; i < n; i++) natural += strip_pill_w(ui, &items[i]);
     int x = r.x;
@@ -1126,6 +1158,7 @@ static void draw_strip(tg_ui *ui, const tg_ui_item *items, int n, pb r, int sel,
         text_fit(ui, TG_FONT_SMALL, x + 16, y + (h - sh) / 2 + 2, items[i].label ? items[i].label : "", w - 52, C_TEXT);
         int tx = x + w - 24, ty = y + h / 2 - 4;
         for (int j = 0; j < 9; j++) tg_ui_rect(ui, tx + j, ty + j, 18 - 2 * j, 1, 0, C_TEXT);
+        ui_hit_add(ui, x, y, w, h, TG_UI_ITEM, at + i);
         if (i == sel) {
             ui->row_box[0] = x; ui->row_box[1] = y; ui->row_box[2] = w; ui->row_box[3] = h;
             ui->row_box_ok = 1;
@@ -1161,6 +1194,7 @@ int tg_ui_pane_more(tg_ui *ui) { return ui->pane_more; }
 static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     pb c = cbox(ui);
     part(ui);
+    ui->nhits = 0;                   /* per pass: the pane is drawn more than once */
     card_base(ui, c.x, c.y, c.w, c.h);
     pb rail = { c.x + PAD, c.y + PAD, RAIL_W, c.h - 2 * PAD };
     int px = rail.x + rail.w + PANE_GAP;
@@ -1189,6 +1223,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         pb t = { rail.x + 12, rail.y + 92 + i * (TAB_H + TAB_GAP), rail.w - 24, TAB_H };
         part(ui);
         draw_tab(ui, &s->tabs[i], t, i == s->tab, s->focus == 0, s->dim_rail);
+        if (!s->dim_rail) ui_hit_add(ui, t.x, t.y, t.w, t.h, TG_UI_TAB, i);
     }
     part(ui);
     draw_live(ui, s, rail);
@@ -1211,6 +1246,9 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         bottom -= mark_h;
         if (!s->scroll) first = first_visible(s->items, n, target, bottom - top);
     }
+    if (ui->pointing && !rows_fit(s->items, n, 0, bottom - top) &&
+        stays(s->items, n, ui->scroll_first, target, bottom - top)) first = ui->scroll_first;
+    ui->scroll_first = first;
     int y = top, end = top, more = 0;
     for (int i = first; i < n;) {
         const tg_ui_item *it = &s->items[i];
@@ -1224,6 +1262,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
                 pb r = { px + j * (tw + P_HERO_GAP), y, tw, h };
                 part(ui);
                 draw_hero(ui, &s->items[i + j], r, i + j == sel);
+                if (selectable(&s->items[i + j])) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i + j);
             }
             end = y + h;
             y += h + item_gap(it);
@@ -1245,7 +1284,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         if (strip_item(it->kind)) {
             if (y + P_STRIP > bottom) { more = n - i; break; }
             pb r = { px, y, pw, P_STRIP };
-            draw_strip(ui, it, k, r, sel - i, s->focus);
+            draw_strip(ui, it, k, r, sel - i, s->focus, i);
             end = y + P_STRIP;
             y += P_STRIP + P_STRIP_GAP;
             i += k;
@@ -1255,6 +1294,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         if (y + h > bottom) { more = n - i; break; }
         pb r = { px, y, pw, h };
         pane_row(ui, it, r, i == sel && s->focus == 1);
+        if (selectable(it)) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i);
         if (i == sel) {
             ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
             ui->row_box_ok = 1;
@@ -1276,12 +1316,14 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         pb r = { px, py, pw, item_h(it) };
         part(ui);
         pane_row(ui, it, r, i == sel && s->focus == 1);
+        if (selectable(it)) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i);
         py += r.h + item_gap(it);
     }
     if (bar_index >= 0) {
         pb r = { px, bar_y, pw, P_BAR };
         part(ui);
         draw_bar(ui, &s->items[bar_index], r, sel == bar_index && s->focus == 1);
+        ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, bar_index);
         if (sel == bar_index) {
             ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
             ui->row_box_ok = 1;
@@ -1397,6 +1439,36 @@ static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out
     return lines;
 }
 
+/* A modal takes the pointer in every app; one already resting somewhere does not choose. Returns
+ * what modal_end restores. */
+static int modal_begin(tg_ui *ui) {
+    int was = ui->pointer;
+    ui->pointer = 1;
+    ui->anchored = 1;
+    ui->anchor_x = ui->ptr_x;
+    ui->anchor_y = ui->ptr_y;
+    ui->hover = (tg_ui_target){ 0 };
+    return was;
+}
+
+static void modal_end(tg_ui *ui, int was) {
+    ui->pointer = was;
+    ui->nhits = 0;
+}
+
+/* The next key, the pointer turned into one: a choice sets *sel (clicked: OK), a click off the
+ * card is Back. */
+static int modal_key(tg_ui *ui, int *sel) {
+    int k = tg_ui_key(ui, -1);
+    if (k != TG_UI_POINT && k != TG_UI_CLICK) return k;
+    tg_ui_target t = tg_ui_hit(ui);
+    if (t.zone == TG_UI_ITEM) {
+        *sel = t.index;
+        return k == TG_UI_CLICK ? TG_UI_OK : TG_UI_NONE;
+    }
+    return k == TG_UI_CLICK && t.zone == TG_UI_NOWHERE ? TG_UI_BACK : TG_UI_NONE;
+}
+
 int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger) {
     pb c = cbox(ui);
     int w = 720, h = 410, x = c.x + (c.w - w) / 2, y = c.y + (c.h - h) / 2;
@@ -1407,8 +1479,11 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
     for (int r = 0; r < h; r++)
         memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
     int focus = danger ? 1 : 0;
+    int pointer = modal_begin(ui);
     for (;;) {
         restore(ui, base, box);
+        ui->nhits = 0;
+        ui_hit_add(ui, x, y, w, h, TG_UI_CARD, 0);
         tg_ui_rect(ui, x, y, w, h, 32, C_MODAL);
         if (danger) tg_ui_outline(ui, x, y, w, h, 32, 2, 0x99ff6b6bu);
         else edge(ui, x, y, w, h, 32, 2, C_CARD_EDGE, 0);
@@ -1434,15 +1509,17 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
             uint32_t ink = !sel ? (i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_TEXT)
                                : fill ? (danger ? 0xffffffffu : C_ACCENT_INK) : C_ACCENT;
             tg_ui_text(ui, TG_FONT_STRONG, bxx[i] + (bw - lw) / 2, by + (bh - 48) / 2 + 2, labels[i], ink);
+            ui_hit_add(ui, bxx[i], by, bw, bh, TG_UI_ITEM, i);
         }
         ui_state_dialog(ui, title, text, ok, alt, danger, focus);
         tg_ui_present(ui);
-        int k = tg_ui_key(ui, -1);
+        int k = modal_key(ui, &focus);
         if (k == TG_UI_LEFT) focus = 0;
         if (k == TG_UI_RIGHT) focus = 1;
         if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_EXIT) {
             free(base);
             ui_state_modal_end(ui);
+            modal_end(ui, pointer);
             return k == TG_UI_EXIT ? -1 : k == TG_UI_OK && focus == 0;
         }
     }
@@ -1524,8 +1601,11 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
         memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
     uint32_t tc = level == 2 ? C_DANGER : level == 1 ? TG_UI_DOT_AMBER : C_TEXT;
     int first = 0;
+    int pointer = modal_begin(ui), inside = 0;
     for (;;) {
         restore(ui, base, box);
+        ui->nhits = 0;
+        ui_hit_add(ui, x, y, w, h, TG_UI_ITEM, 0);   /* a click on the card is OK */
         tg_ui_rect(ui, x, y, w, h, 32, level ? C_DIAGNOSTIC_BG : C_MODAL);
         tg_ui_outline(ui, x, y, w, h, 32, 2, level == 2 ? 0x99ff6b6bu : level == 1 ? TG_UI_DOT_AMBER : C_CARD_EDGE);
         text_fit(ui, TG_FONT_STRONG, x + pad, y + 30, title, w - 2 * pad,
@@ -1546,12 +1626,13 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
         hint_line(ui, x + pad, hint_y, w - 2 * pad, hint);
         ui_state_detail(ui, title, text, first, n);
         tg_ui_present(ui);
-        int k = tg_ui_key(ui, -1);
+        int k = modal_key(ui, &inside);
         if (k == TG_UI_UP && first > 0) first--;
         if (k == TG_UI_DOWN && first + vis < n) first++;
         if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
             free(base);
             ui_state_modal_end(ui);
+            modal_end(ui, pointer);
             return k == TG_UI_EXIT ? -1 : k == TG_UI_OK ? 1 : 0;
         }
     }
@@ -1579,15 +1660,19 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
     for (int r = 0; r < h; r++)
         memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
     int sel = current >= 0 && current < n ? current : 0, start = 0;
+    int pointer = modal_begin(ui);
     for (;;) {
         if (sel < start) start = sel;
         if (sel >= start + vis) start = sel - vis + 1;
         restore(ui, base, box);
+        ui->nhits = 0;
+        ui_hit_add(ui, x, y, w, h, TG_UI_CARD, 0);
         tg_ui_rect(ui, x, y, w, h, 24, C_MODAL);
         edge(ui, x, y, w, h, 24, 2, C_CARD_EDGE, 0);
         text_fit(ui, TG_FONT_SMALL, x + 22, y + 12, title, w - 44, C_ACCENT);
         for (int j = 0; j < vis && start + j < n; j++) {
             int i = start + j, oy = y + 16 + 37 + j * rowh;
+            ui_hit_add(ui, x + 12, oy, w - 24, rowh - 6, TG_UI_ITEM, i);
             if (i == sel) {
                 tg_ui_rect(ui, x + 12, oy, w - 24, rowh - 6, 14, C_PANE_SEL);
                 tg_ui_outline(ui, x + 12, oy, w - 24, rowh - 6, 14, 2, C_ACCENT);
@@ -1599,12 +1684,13 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
         hint_line(ui, x + 22, y + h - 42, w - 44, "UP DOWN  choose   ·   OK  pick   ·   BACK");
         ui_state_dropdown(ui, title, options, n, current, sel);
         tg_ui_present(ui);
-        int k = tg_ui_key(ui, -1);
+        int k = modal_key(ui, &sel);
         if (k == TG_UI_UP) sel = (sel - 1 + n) % n;
         else if (k == TG_UI_DOWN) sel = (sel + 1) % n;
         else if (k == TG_UI_OK || k == TG_UI_RIGHT || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
             free(base);
             ui_state_modal_end(ui);
+            modal_end(ui, pointer);
             return k == TG_UI_EXIT ? -2 : k == TG_UI_OK || k == TG_UI_RIGHT ? sel : -1;
         }
     }

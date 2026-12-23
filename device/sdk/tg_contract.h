@@ -204,6 +204,17 @@
 #define TG_KEY_RIGHT_DEV "event3"
 #define TG_KEY_RIGHT_CODE 105
 #define TG_BYPASS_KEY_CODE 158
+#define TG_MOTION_TOUCH_DEV "ext_touch"
+#define TG_MOTION_BACK_DEV "ext_key"
+#define TG_MOTION_WHEEL_DEV "wheel_keys"
+#define TG_MOTION_BACK_CODE 158
+#define TG_MOTION_UP_CODE 104
+#define TG_MOTION_DOWN_CODE 109
+#define TG_MOTION_LEFT_CODE 102
+#define TG_MOTION_RIGHT_CODE 107
+#define TG_MOTION_CLICK_CODE 333
+#define TG_MOTION_CCW_CODE 335
+#define TG_MOTION_CW_CODE 336
 
 
 /* usb: DJI's ids and modes, and the tinkerglass USB mode */
