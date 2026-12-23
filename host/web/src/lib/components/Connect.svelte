@@ -2,6 +2,7 @@
   // Start: connect the goggles. One button; the stages show while it works, and a second
   // click is asked for only when the browser needs a fresh permission for the ADB device.
   import { app, type ConnectStage } from "#web/app.svelte.ts";
+  import { resolve } from "$app/paths";
   import Icon from "./Icon.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
@@ -98,6 +99,8 @@ sudo udevadm control --reload</pre>
         <p class="small">It turns on the goggles' developer access over USB (ADB), the way DJI's own tools do, and reads what is
           installed. Nothing on the goggles changes until you {tap} Install. A restart of the goggles turns the access off again.</p>
       </details>
+      <p class="small muted">Having trouble connecting, or want to collect logs and check for other mods?
+        <a href={resolve("/app/diagnostics")}>Run diagnostics</a></p>
     </div>
   {/if}
 

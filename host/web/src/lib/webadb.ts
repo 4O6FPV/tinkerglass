@@ -233,6 +233,20 @@ export class WebAdbDevice implements Device {
     }
   }
 
+  async pullStream(path: string, onChunk: (chunk: Uint8Array) => void | Promise<void>): Promise<void> {
+    const sync = await this.adb.sync();
+    try {
+      const reader = sync.read(path).getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.length) await onChunk(value);
+      }
+    } finally {
+      await sync.dispose();
+    }
+  }
+
   private reconnecting?: Promise<void>;
 
   /** After the goggles re-enumerated or rebooted: the device stays granted, so no click.

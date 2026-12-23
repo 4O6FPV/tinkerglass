@@ -133,6 +133,16 @@ before it replaces it and writes it back when the new one does not start. Files 
 dropped mods go once the new version runs. An uninstall removes the `/cache` boot trigger first, then
 our flat `/vendor` files and `/data/tinkerglass/current`; DJI's files are left untouched.
 
+### Other mods
+
+Before it writes anything, an install on either layout looks for other mod frameworks
+([other-mods.ts](../host/core/src/other-mods.ts)) and refuses while one is active: its programs, a replaced
+library, a boot property or trigger, or a running process. What those tools' own uninstallers leave behind
+(settings, pictures) is only a warning, since the user could not clear it with them. tinkerglass never removes
+another mod's files. `tg doctor` and the diagnostics scan ([diagnostics.ts](../host/core/src/diagnostics.ts))
+show the same findings. The scan only reads; the app's diagnostics page offers the normal uninstall next to its
+result.
+
 ## Processes and SELinux domains
 
 Nothing of ours runs inside DJI's daemons except the stock UI, `dji_glasses`, and only when `tgd`

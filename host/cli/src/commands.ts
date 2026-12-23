@@ -1,7 +1,7 @@
 // Device commands of `tg`. Each prints a short human answer, or with --json
 // one JSON object; exit code 0 means success.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { readBundle, requireBundleFor, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
@@ -26,13 +26,15 @@ import { modSource, type ModSource } from "../../core/src/mod/source.ts";
 import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { defaultSelection, fitsRamInstall } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
+import { detectOtherMods } from "../../core/src/other-mods.ts";
+import { collectDiagnostics, formatDiagnosticsFilename, type DiagnosticsSink } from "../../core/src/diagnostics.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
 import { Argument, Command, Option } from "commander";
-import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, program, ROOT, type Run, serialOption } from "./registry.ts";
+import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
 import { embeddedBundle } from "./packaged.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./ci.ts";
@@ -931,6 +933,20 @@ readingOptions(program.command("doctor").description("read-only check of this ma
           if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");
         }
         if (t) add("stock UI service", t.stock_ui === "running" || t.session.running, `init.svc.dji_glasses=${t.stock_ui || "?"}${t.session.running ? " (session running)" : ""}`);
+        await detectOtherMods(g.device()).then((m) => {
+          const unread = m.unreadable.length ? `; unreadable: ${m.unreadable.join(", ")}` : "";
+          if (m.blocking.length > 0) {
+            const detail = m.blocking.map((f) => `${f.mod}:${f.path}`).join(", ");
+            add("other mods", false, `blocking: ${detail}${unread}`);
+          } else if (m.warnings.length > 0) {
+            const detail = m.warnings.map((f) => `${f.mod}:${f.path}`).join(", ");
+            add("other mods", true, `none blocking; warnings: ${detail}${unread}`);
+          } else if (m.unreadable.length > 0) {
+            add("other mods", true, `none found (unreadable: ${m.unreadable.join(", ")})`);
+          } else {
+            add("other mods", true, "none found");
+          }
+        }, (e: Error) => add("other mods", false, e.message));
       } finally {
         await g.link.close().catch(() => {});
       }
@@ -938,6 +954,72 @@ readingOptions(program.command("doctor").description("read-only check of this ma
     out(checks.map((c) => `${c.ok ? "ok  " : "WARN"} ${c.name.padEnd(18)} ${c.detail}`).join("\n"), { ok: checks.every((c) => c.ok), checks });
     return 0;
   })));
+
+program.command("diagnostics").description("read-only scan over plain ADB: collects broad system info, directory listings, tinkerglass logs/state/configs, crash dumps, and /blackbox logs, and checks for other mods or leftover shims")
+  .addOption(serialOption())
+  .option("--out <file>", "output archive path (default: tinkerglass-diagnostics-<timestamp>.zip)")
+  .option("--full-blackbox", "include the entire /blackbox partition (all flight* and flight_record directories; several GB)")
+  .action(act<{ serial?: string; out?: string; fullBlackbox?: boolean }>(async (r) => {
+    const dev = await connectDevice(r.opts.serial);
+    const outPath = r.opts.out ?? formatDiagnosticsFilename();
+    const ws = createWriteStream(outPath);
+    let streamErr: Error | null = null;
+    ws.on("error", (e) => { streamErr ??= e; });
+    const sink: DiagnosticsSink = {
+      write: (chunk) => new Promise<void>((resolve, reject) => {
+        if (streamErr) { reject(streamErr); return; }
+        if (ws.write(chunk)) {
+          if (streamErr) reject(streamErr);
+          else resolve();
+          return;
+        }
+        const onDrain = () => { ws.off("error", onErr); if (streamErr) reject(streamErr); else resolve(); };
+        const onErr = (e: Error) => { ws.off("drain", onDrain); reject(streamErr ?? e); };
+        ws.once("drain", onDrain);
+        ws.once("error", onErr);
+      }),
+      close: () => new Promise<void>((resolve, reject) => {
+        if (streamErr) { reject(streamErr); return; }
+        const onFinish = () => { ws.off("error", onErr); if (streamErr) reject(streamErr); else resolve(); };
+        const onErr = (e: Error) => { ws.off("finish", onFinish); reject(streamErr ?? e); };
+        ws.once("finish", onFinish);
+        ws.once("error", onErr);
+        ws.end();
+      }),
+    };
+    let res;
+    try {
+      res = await collectDiagnostics(dev, {
+        client: `tg ${packageVersion()}`,
+        platform: process.platform,
+        fullBlackbox: !!r.opts.fullBlackbox,
+        sink,
+        onProgress: (p) => { if (p.detail && p.step !== "blackbox") progress(r)(p.detail); },
+      });
+    } catch (e) {
+      await new Promise<void>((resolve) => {
+        if (ws.closed) { resolve(); return; }
+        ws.once("close", () => resolve());
+        ws.destroy();
+      });
+      rmSync(outPath, { force: true });
+      throw e;
+    }
+    const { device: d, tinkerglass: tg, otherMods: om, collected, skipped } = res.summary;
+    const kb = Math.round(res.archiveBytes / 1024);
+    const lines = [
+      `device:      ${d.platform ?? "unknown"} fw ${d.firmware ?? "unknown"} (${d.selinux})`,
+      `tinkerglass: ${tg.installed ? `${tg.layout}${tg.version ? ` ${tg.version}` : ""}` : "not installed"}; boot trigger: ${tg.bootTrigger}`,
+      `other mods:  ${om.blocking.length ? `${om.blocking.length} blocking` : "none blocking"}${om.warnings.length ? `, ${om.warnings.length} warning(s)` : ""}`,
+    ];
+    for (const f of om.blocking) lines.push(`  BLOCKING [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
+    for (const f of om.warnings) lines.push(`  warning  [${f.mod}] ${f.path} (${f.kind}): ${f.detail}`);
+    if (tg.vendorPaths.length) lines.push("remove:      tg uninstall [--purge] removes tinkerglass (keep the archive: its state and crash records go too)");
+    lines.push(`archive:     ${outPath} (${collected.length} files, ${kb} KB${skipped.length ? `, ${skipped.length} skipped` : ""})`);
+    lines.push("note:        archive may contain serial numbers, configs (including Wi-Fi passwords) and logs — share only privately with developers");
+    r.out(lines.join("\n"), { ok: true, file: outPath, bytes: res.archiveBytes, summary: res.summary });
+    return 0;
+  }));
 
 networkOptions(readingOptions(program.command("network").description("show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → tinkerglass → Mods → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg screencast --discover)")))
   .option("--show-psk", "show the passwords")
