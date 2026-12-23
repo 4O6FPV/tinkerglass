@@ -487,6 +487,8 @@ static int pointer_event(tg_ui *ui, int x, int y, int click) {
     ui->ptr_x = x;
     ui->ptr_y = y;
     if (!ui->pointer) return click ? TG_UI_OK : TG_UI_NONE;
+    /* aimed off the screen: not a click on what is behind the card */
+    if (click && (x < 0 || y < 0 || x >= TG_UI_W || y >= TG_UI_H)) return TG_UI_NONE;
     if (!click && ui->anchored &&
         llabs((long long)x - ui->anchor_x) < UI_HOVER_SLACK && llabs((long long)y - ui->anchor_y) < UI_HOVER_SLACK)
         return TG_UI_NONE;
@@ -965,7 +967,7 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
     if (k == UI_KEY_BACK_HELD) {
         tg_ui_key_sound(ui, TG_UI_BACK);
         k = TG_UI_EXIT;
-    } else tg_ui_key_sound(ui, k == TG_UI_CLICK && ui->hit.zone != TG_UI_NOWHERE ? TG_UI_OK : k);
+    } else tg_ui_key_sound(ui, k == TG_UI_CLICK && ui->hit.zone != TG_UI_CARD ? TG_UI_OK : k);
     if (k != TG_UI_NONE && k != TG_UI_POINT) {
         ui->st_keys++;
         if (k != TG_UI_CLICK) pointer_rest(ui);

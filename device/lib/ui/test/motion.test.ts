@@ -34,11 +34,16 @@ test("positions move without a contact; a click is on the release, aimed where t
 const SYSTEM = `CLICK@500:${188 + 3 * 110 + 50}`;
 const POWER_OFF = "900:375", STOP = "900:527", DIALOG_OK = "787:663";
 
+// a mod's page: Volume (slider, its bar at x 1250..1530) at y 269, Mode (choice) at y 375
+const SETTINGS = "tinkerglass-settings\t1\nmod\tm\tM\nint\tm\tvolume\t40\tVolume\t10|200|5|%\n" +
+  "enum\tm\tmode\talpha\tMode\talpha|bravo|charlie\n";
+const PAGE = `CLICK@500:${188 + 110 + 50},CLICK@900:269`;
+
 function drive(keys: string) {
   const r = mkdtempSync(join(TMP, "root-"));
   mkdirSync(join(r, "vendor/tinkerglass/v1"), { recursive: true });
   symlinkSync("v1", join(r, "vendor/tinkerglass/current"));
-  writeFileSync(join(r, "vendor/tinkerglass/v1/settings"), "");
+  writeFileSync(join(r, "vendor/tinkerglass/v1/settings"), SETTINGS);
   for (const d of ["config", "run/display", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
   const text = join(r, "screens");
   const p = spawnSync(BIN, [], {
@@ -46,7 +51,12 @@ function drive(keys: string) {
     encoding: "utf8", timeout: 20000,
   });
   assert.equal(p.status, 0, p.stderr);
-  return { screen: readFileSync(text, "utf8").split("\nscreen\t").at(-1)!, stop: existsSync(join(r, "data/tinkerglass/run", device.files.stop_req)) };
+  const conf = join(r, "data/tinkerglass/config/m.conf");
+  return {
+    screen: readFileSync(text, "utf8").split("\nscreen\t").at(-1)!,
+    stop: existsSync(join(r, "data/tinkerglass/run", device.files.stop_req)),
+    conf: existsSync(conf) ? readFileSync(conf, "utf8") : "",
+  };
 }
 const selected = (screen: string) => screen.split("\n").find((l) => l.endsWith("\t*"))?.split("\t")[2];
 
@@ -60,7 +70,22 @@ test("a click opens a row's dialog; a click picks its button, one off the card c
   assert.ok(!drive(`${SYSTEM},CLICK@${STOP},CLICK@5:5`).stop);
 });
 
-test("pointing and clicking off every target changes nothing", () => {
-  assert.equal(drive("CLICK@5:5,POINT@-2000:40").screen.replace(/^screen\t/, ""), drive("").screen.replace(/^screen\t/, ""));
+test("pointing off every target and clicking off the screen or on bare card changes nothing", () => {
+  assert.equal(drive("CLICK@-200:5,POINT@-2000:40,CLICK@700:80").screen.replace(/^screen\t/, ""), drive("").screen.replace(/^screen\t/, ""));
+});
+
+test("a click beside the card closes the console", () => {
+  assert.match(drive(`CLICK@5:5,${SYSTEM}`).screen, /Home\t/);
+});
+
+test("a click on a slider's bar sets that value, elsewhere on the row nothing; closing applies it", () => {
+  assert.match(drive(`${PAGE},CLICK@1530:269,CLICK@5:5`).conf, /^volume=200$/m);
+  assert.match(drive(`${PAGE},CLICK@1390:269,CLICK@5:5`).conf, /^volume=105$/m);
+  assert.doesNotMatch(drive(`${PAGE},CLICK@800:269,CLICK@5:5`).conf, /volume/);
+});
+
+test("a choice steps back on its left arrow and forward elsewhere", () => {
+  assert.match(drive(`${PAGE},CLICK@800:375,CLICK@5:5`).conf, /^mode=bravo$/m);
+  assert.match(drive(`${PAGE},CLICK@1330:375,CLICK@5:5`).conf, /^mode=charlie$/m);
 });
 

@@ -1354,6 +1354,20 @@ static int apply_page(console_t *c, modset_t *m) {
     return 0;
 }
 
+static void field_changed(console_t *c, modset_t *m, int i) {
+    field_t *fd = &m->f[i];
+    if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
+    c->follow = i;   /* rows above it may come or go */
+}
+
+/* the step nearest to `at` thousandths of the slider's bar */
+static void slide_to(field_t *f, int at) {
+    int64_t v = ((int64_t)f->max - f->min) * at / 1000;
+    v = f->min + (v + f->step / 2) / f->step * f->step;
+    if (at >= 1000 || v > f->max) v = f->max;
+    snprintf(f->value, sizeof f->value, "%d", (int)v);
+}
+
 static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) {
     field_t *fd = &m->f[i];
     int picker = key == TG_UI_OK && fd->kind == TG_ITEM_PICKER;
@@ -1364,8 +1378,7 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
         if (to < 0) return to == -2;
         snprintf(fd->value, sizeof fd->value, "%s", fd->opt[to]);
     } else if (key == TG_UI_LEFT || key == TG_UI_RIGHT || key == TG_UI_OK) change(fd, key == TG_UI_LEFT ? -1 : 1);
-    if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
-    c->follow = i;   /* rows above it may come or go */
+    field_changed(c, m, i);
     return 0;
 }
 
@@ -1478,8 +1491,8 @@ static int system_key(tg_ui *ui, console_t *c, int i) {
 
 static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key);
 
-/* The pointer selects what it is over; a click on it is OK, on a choice or slider row Left or
- * Right by the half clicked. A category is chosen by clicking it. */
+/* The pointer selects what it is over; a click on it is OK, on a choice's left arrow Left, on a
+ * slider's bar that value. A category is chosen by clicking it. */
 static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     tg_ui_target t = tg_ui_hit(ui);
     if (t.zone == TG_UI_TAB && key == TG_UI_CLICK) {
@@ -1492,14 +1505,23 @@ static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         c->content = 0;
         return 0;
     }
+    if (t.zone == TG_UI_NOWHERE && key == TG_UI_CLICK)   /* beside the card: close, as Back would */
+        return c->page < 0 || apply_page(c, &g_mods[c->page]) == 0;
     if (t.zone != TG_UI_ITEM || t.index >= f->n) return 0;
     c->content = 1;
     *selection(c) = t.index;
     anchor_selection(c, f);
     if (key != TG_UI_CLICK) return 0;
     int kind = f->it[t.index].kind;
-    int step = kind == TG_ITEM_CHOICE || kind == TG_ITEM_SLIDER;
-    return handle_key(ui, c, f, !step ? TG_UI_OK : t.half < 0 ? TG_UI_LEFT : TG_UI_RIGHT);
+    if (kind == TG_ITEM_SLIDER) {            /* only its bar sets it */
+        if (c->page >= 0 && t.part == TG_UI_TRACK && g_rows[t.index].what == ROW_FIELD) {
+            modset_t *m = &g_mods[c->page];
+            slide_to(&m->f[g_rows[t.index].i], t.at);
+            field_changed(c, m, g_rows[t.index].i);
+        }
+        return 0;
+    }
+    return handle_key(ui, c, f, kind == TG_ITEM_CHOICE && t.part == TG_UI_PREV ? TG_UI_LEFT : TG_UI_OK);
 }
 
 static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {

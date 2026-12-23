@@ -42,12 +42,18 @@ enum tg_ui_zone {
     TG_UI_NOWHERE,
     TG_UI_TAB,        /* a category in the rail */
     TG_UI_ITEM,       /* a selectable item */
-    TG_UI_CARD,       /* a dialog or list, but none of its choices */
+    TG_UI_CARD,       /* the screen's card, a dialog or a list, but none of its targets */
+};
+enum tg_ui_part {
+    TG_UI_WHOLE,      /* the tab or item, outside its controls */
+    TG_UI_PREV,       /* a choice's left arrow */
+    TG_UI_TRACK,      /* a slider's bar; see at */
 };
 typedef struct {
     int zone;
     int index;        /* tab or item index */
-    int half;         /* -1 the target's left half, 1 its right half */
+    int part;
+    int at;           /* TG_UI_TRACK: 0 at the bar's left end .. 1000 at its right */
 } tg_ui_target;
 
 enum tg_ui_font { TG_FONT_BODY, TG_FONT_STRONG, TG_FONT_SMALL, TG_FONT_TITLE, TG_FONT_MONO, TG_FONT_COUNT };

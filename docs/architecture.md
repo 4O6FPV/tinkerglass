@@ -813,8 +813,10 @@ errors or a mod that has a menu entry has none), or Info while rows are hidden b
 toolkit's `scroll` mode: `sel` is how many rows are above); Left or Back returns to the rail; Back
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
 adjust a field or flip the switch, and Back returns to the list.
-With an RC Motion 3 pointing at a row selects it and a trigger click is OK; on a choice or slider
-row the left half is Left and the right half Right, and a category is chosen by clicking it, also
+With an RC Motion 3 pointing at a row selects it and a trigger click is OK; on a choice its left
+arrow steps back and anything else forward, on a slider only the bar reacts and sets the value
+clicked. A click beside the card closes the console (a mod's page is applied first). A category is
+chosen by clicking it, also
 from a mod's page (which is applied, as by Back). Its joystick pushed left on the home screen opens
 the console too.
 The rail's LIVE footer shows the mods that declare a `footer`. The host writes the

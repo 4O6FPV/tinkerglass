@@ -566,18 +566,33 @@ int tg_ui_move(const tg_ui_item *items, int n, int sel, int dir) {
 /* ---- what the pointer can aim at ------------------------------------------- */
 
 void ui_hit_add(tg_ui *ui, int x, int y, int w, int h, int zone, int index) {
-    if (ui->nhits < UI_HITS) ui->hits[ui->nhits++] = (ui_hit){ x, y, w, h, { zone, index, 0 } };
+    if (ui->nhits < UI_HITS) ui->hits[ui->nhits++] = (ui_hit){ x, y, w, h, { zone, index, TG_UI_WHOLE, 0 } };
 }
+
+/* a row, with its control on top */
+static void hit_row(tg_ui *ui, int x, int y, int w, int h, int index) {
+    ui_hit_add(ui, x, y, w, h, TG_UI_ITEM, index);
+    if (!ui->ctl.w || ui->nhits >= UI_HITS) return;
+    ui->ctl.t.zone = TG_UI_ITEM;
+    ui->ctl.t.index = index;
+    ui->hits[ui->nhits++] = ui->ctl;
+}
+
+/* the track's ends are inside the hit rectangle by this much, so both can be reached */
+#define TRACK_PAD 16
 
 tg_ui_target ui_hit_at(const tg_ui *ui, int x, int y) {
     for (int i = ui->nhits - 1; i >= 0; i--) {
         const ui_hit *h = &ui->hits[i];
         if (x < h->x || y < h->y || x >= h->x + h->w || y >= h->y + h->h) continue;
         tg_ui_target t = h->t;
-        t.half = x < h->x + h->w / 2 ? -1 : 1;
+        if (t.part == TG_UI_TRACK) {
+            int at = (x - h->x - TRACK_PAD) * 1000 / (h->w - 2 * TRACK_PAD);
+            t.at = at < 0 ? 0 : at > 1000 ? 1000 : at;
+        }
         return t;
     }
-    return (tg_ui_target){ TG_UI_NOWHERE, 0, 0 };
+    return (tg_ui_target){ TG_UI_NOWHERE, 0, 0, 0 };
 }
 
 static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 20, 10, c); }
@@ -842,6 +857,7 @@ static void draw_log(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
 }
 
 static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
+    ui->ctl.w = 0;
     if (it->kind == TG_ITEM_HEADER) {
         int sh = tg_ui_line_height(ui, TG_FONT_SMALL), w = text_fit(ui, TG_FONT_SMALL, r.x, r.y + 2, it->label, r.w, C_ACCENT);
         tg_ui_rect(ui, r.x + w + 18, r.y + 2 + sh / 2, r.w - w - 18, 1, 0, C_LINE);
@@ -873,6 +889,7 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         if (cw > r.w / 2 - 2 * aw - 32) cw = r.w / 2 - 2 * aw - 32;
         int ch = lh + 12, cy = r.y + (r.h - ch) / 2, vy = r.y + (r.h - lh) / 2 + 2;
         vw = aw + 16 + cw + 16 + aw;
+        ui->ctl = (ui_hit){ rx - vw - 16, r.y, aw + 32, r.h, { .part = TG_UI_PREV } };
         tg_ui_text(ui, TG_FONT_STRONG, rx - vw, vy, "‹", focused ? C_ACCENT : C_MUTED);
         tg_ui_rect(ui, rx - aw - 16 - cw, cy, cw, ch, ch / 2, C_PANE_CHIP);
         text_fit(ui, TG_FONT_STRONG, rx - aw - 16 - cw + 22, vy, it->value ? it->value : "", cw - 44, focused ? C_ACCENT : C_TEXT);
@@ -897,6 +914,7 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         int64_t span = (int64_t)it->max - it->min;
         int p = it->pos < it->min ? it->min : it->pos > it->max ? it->max : it->pos;
         int fill = span > 0 ? (int)(((int64_t)p - it->min) * bw / span) : 0;
+        ui->ctl = (ui_hit){ bx - TRACK_PAD, r.y, bw + 2 * TRACK_PAD, r.h, { .part = TG_UI_TRACK } };
         if (STYLED(TRACKBAR)) {
             int gy = r.y + r.h / 2 - 3, tx = bx + fill - 11, ty = r.y + (r.h - 40) / 2;
             tg_ui_rect(ui, bx, gy, bw, 6, 3, C_OFF);
@@ -1196,6 +1214,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     part(ui);
     ui->nhits = 0;                   /* per pass: the pane is drawn more than once */
     card_base(ui, c.x, c.y, c.w, c.h);
+    ui_hit_add(ui, c.x, c.y, c.w, c.h, TG_UI_CARD, 0);
     pb rail = { c.x + PAD, c.y + PAD, RAIL_W, c.h - 2 * PAD };
     int px = rail.x + rail.w + PANE_GAP;
     int pw = c.x + c.w - PAD - px;
@@ -1296,7 +1315,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         if (y + h > bottom) { more = n - i; break; }
         pb r = { px, y, pw, h };
         pane_row(ui, it, r, i == sel && s->focus == 1);
-        if (selectable(it)) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i);
+        if (selectable(it)) hit_row(ui, r.x, r.y, r.w, r.h, i);
         if (i == sel) {
             ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
             ui->row_box_ok = 1;
@@ -1318,7 +1337,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         pb r = { px, py, pw, item_h(it) };
         part(ui);
         pane_row(ui, it, r, i == sel && s->focus == 1);
-        if (selectable(it)) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i);
+        if (selectable(it)) hit_row(ui, r.x, r.y, r.w, r.h, i);
         py += r.h + item_gap(it);
     }
     if (bar_index >= 0) {

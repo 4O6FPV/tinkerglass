@@ -21,7 +21,8 @@ Newest first.
 
 ### core.settings 1.8.0
 
-- Point at a category or row with the RC Motion 3 and click it with the trigger.
+- Point at a category or row with the RC Motion 3 and click it with the trigger. A click on a
+  slider's bar sets that value; a click beside the console closes it.
 
 ### core.display 1.2.0
 

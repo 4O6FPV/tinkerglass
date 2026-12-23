@@ -77,6 +77,7 @@ struct tg_ui {
     tg_ui_target hover, hit;
     ui_hit hits[UI_HITS];            /* the targets on screen, later ones on top */
     int nhits, scroll_first;
+    ui_hit ctl;                      /* the control of the row just drawn (w 0: none) */
     /* GUI-hide lease */
     int lease_fd;
     /* popup mode: shared frame file and its lock (core.display shows it) */
