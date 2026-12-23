@@ -55,7 +55,7 @@ function openWindow(page: Page = "app"): void {
   }
   const w = win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 380, minHeight: 480, title: "tinkerglass",
-    ...(mac ? {} : { icon: join(SITE, "icons/icon-512.png"), autoHideMenuBar: false }),
+    ...(mac ? {} : { icon: join(SITE, "icons/icon-512.png"), autoHideMenuBar: true }),
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   w.webContents.setWindowOpenHandler(({ url }) => {
@@ -92,16 +92,35 @@ function setStatus(next: PageStatus): void {
   ]));
 }
 
-function applicationMenu(): Menu {
-  const page = (label: string, go: Page, key?: string): MenuItemConstructorOptions => ({ label, click: () => goTo(go), ...(key ? { accelerator: `CmdOrCtrl+${key}` } : {}) });
-  const link = (label: string, url: string): MenuItemConstructorOptions => ({ label, click: () => void shell.openExternal(url) });
+const line: MenuItemConstructorOptions = { type: "separator" };
+const page = (label: string, go: Page, key?: string): MenuItemConstructorOptions => ({ label, click: () => goTo(go), ...(key ? { accelerator: `CmdOrCtrl+${key}` } : {}) });
+const link = (label: string, url: string): MenuItemConstructorOptions => ({ label, click: () => void shell.openExternal(url) });
+const checkItem: MenuItemConstructorOptions = { label: "Check for Updates…", click: () => void askedForUpdate() };
+const themeItem = (): MenuItemConstructorOptions => {
   const theme = (label: string, mode: NonNullable<NavigateRequest["theme"]>): MenuItemConstructorOptions =>
     ({ label, click: () => win?.webContents.send("navigate", { theme: mode } satisfies NavigateRequest) });
-  const line: MenuItemConstructorOptions = { type: "separator" };
+  return { label: "Theme", submenu: [theme("System", "system"), theme("Light", "light"), theme("Dark", "dark")] };
+};
+const links = (): MenuItemConstructorOptions[] => [
+  link("Release Notes", `${REPO_URL}/releases`),
+  link("GitHub", REPO_URL),
+  link("Project Website", SITE_URL),
+  link("Documentation", `${REPO_URL}/tree/main/docs`),
+  link("Report a Problem", `${REPO_URL}/issues`),
+  link("Discord", DISCORD_URL),
+];
+
+/** The ⋯ button of the page's header: what is no page of its own. */
+const headerMenu = (): Menu => Menu.buildFromTemplate([
+  checkItem, themeItem(), line, ...links(), line, page("About tinkerglass", "about"), { role: "quit", label: "Quit" },
+]);
+
+/** The menu bar: always there on macOS; elsewhere the header does its work, Alt shows it, and its shortcuts work. */
+function applicationMenu(): Menu {
   return Menu.buildFromTemplate([
     { label: "tinkerglass", submenu: [
       page("About tinkerglass", "about"),
-      { label: "Check for Updates…", click: () => void askedForUpdate() },
+      checkItem,
       line,
       page("Settings…", "settings", ","),
       line,
@@ -110,25 +129,18 @@ function applicationMenu(): Menu {
     ] },
     { role: "editMenu" },
     { label: "Go", submenu: [
-      page("App", "app", "1"), page("Mods", "mods", "2"), page("About", "about", "3"),
+      page("Goggles", "app", "1"), page("Mods", "mods", "2"), page("About", "about", "3"),
       line,
       { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => { if (win && mayClose()) win.webContents.reload(); } },
     ] },
     { label: "View", submenu: [
-      { label: "Theme", submenu: [theme("System", "system"), theme("Light", "light"), theme("Dark", "dark")] },
+      themeItem(),
       { role: "togglefullscreen" },
       line,
       { role: "toggleDevTools", label: "Developer Tools" },
     ] },
     { role: "windowMenu" },
-    { role: "help", submenu: [
-      link("Release Notes", `${REPO_URL}/releases`),
-      link("GitHub", REPO_URL),
-      link("Project Website", SITE_URL),
-      link("Documentation", `${REPO_URL}/tree/main/docs`),
-      link("Report a Problem", `${REPO_URL}/issues`),
-      link("Discord", DISCORD_URL),
-    ] },
+    { role: "help", submenu: links() },
   ]);
 }
 
@@ -191,7 +203,7 @@ function permissions(): void {
 }
 
 function answerPage(): void {
-  const answers: { [K in Exclude<keyof DesktopBridge, "usb0" | "setStatus" | "onNavigate" | "onUpdate">]: DesktopBridge[K] } = {
+  const answers: { [K in Exclude<keyof DesktopBridge, "usb0" | "setStatus" | "showMenu" | "onNavigate" | "onUpdate">]: DesktopBridge[K] } = {
     getSettings: async () => loadSettings(settingsFile()),
     setSettings: async (patch) => {
       const next = { ...loadSettings(settingsFile()), ...patch };
@@ -218,6 +230,7 @@ function answerPage(): void {
     return (ops[method] as (...args: unknown[]) => unknown)(...args);
   });
   ipcMain.on("status", (_, next: PageStatus) => setStatus(next));
+  ipcMain.on("menu", (_, x: number, y: number) => { if (win) headerMenu().popup({ window: win, x, y }); });
 }
 
 function createTray(): void {

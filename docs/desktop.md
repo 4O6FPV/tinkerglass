@@ -13,7 +13,9 @@ version and talks to them itself, over WebUSB.
 - DJI's USB devices are granted to that origin, so the page connects by itself when it opens and when goggles are plugged in
   (`autoConnect` in `host/web/src/lib/app.svelte.ts`). Mod panels are sandboxed frames of another origin and get nothing.
 - `window.tgDesktop` (`DesktopBridge` in `host/core/src/desktop.ts`) is all the page sees of the app: its settings, the `tg`
-  command, updates, and what the menu asks for. `<html data-desktop>` hides the header and footer (`app.css`).
+  command, updates, and what the menu asks for. In the app the page has a slim header
+  of its own (`+layout.svelte`): Goggles, Mods, Settings, and ⋯ with a native menu for the rest. The menu bar is hidden on Windows
+  and Linux (Alt shows it, its shortcuts work) and stays on macOS.
 - Closing the window disconnects the goggles and leaves the tray icon; its menu shows the goggles' state only while the
   window is open. Closing asks first only while something is installed on the goggles or uninstalled.
 
@@ -25,7 +27,7 @@ too) and the page gets them as `tgDesktop.usb0`; `host/core/src/usb0.ts` makes a
 
 ## The `tg` command
 
-The app's executable also runs as Node (`ELECTRON_RUN_AS_NODE`). **App** (or Settings) installs a small script that runs the
+The app's executable also runs as Node (`ELECTRON_RUN_AS_NODE`). **Settings** installs a small script that runs the
 CLI in the app with it: `~/.local/bin/tg`, on Windows `%LOCALAPPDATA%\tinkerglass\bin\tg.cmd` and an entry in the user's
 PATH. An update of the app updates the command too. After moving the app (or the AppImage) the same place offers a repair.
 

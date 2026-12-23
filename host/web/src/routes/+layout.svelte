@@ -23,6 +23,7 @@
 
   // the desktop app's window: its menu says where to go, its tray shows the goggles' state
   const desktop = desktopBridge();
+  let inApp = $state(false);   // set after mount: the prerendered page is the website's
   const DESKTOP_PAGES = { app: "/app", mods: "/mods", about: "/about", settings: "/app/settings" } as const;
   $effect(() => { desktop?.setStatus({ lines: app.g ? trayLines(app.status) : [], busy: app.writing }); });
   onMount(() => {
@@ -32,6 +33,7 @@
     void updates.start();
     if (desktop) {
       document.documentElement.dataset.desktop = "";
+      inApp = true;
       desktop.onNavigate(({ go, theme: mode }) => {
         if (go) void goto(resolve(DESKTOP_PAGES[go]));
         if (mode) theme.set(mode);
@@ -53,6 +55,11 @@
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
   const running = $derived(connection.connected && app.running && !app.lost);
+  /** The app's menu opens under its button. */
+  const openMenu = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    desktop?.showMenu(Math.round(r.left), Math.round(r.bottom + 4));
+  };
 </script>
 
 <svelte:head>
@@ -67,6 +74,17 @@
 </svelte:head>
 
 <div class="banners">
+  {#if inApp}
+    <header class="bar">
+      <nav class="row" aria-label="Pages">
+        <a class="home" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}><Icon name="goggles" size={18} /> Goggles
+          {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}</a>
+        <a href={resolve("/mods")} aria-current={here("/mods/")}><Icon name="puzzle" size={18} /> Mods</a>
+        <a href={resolve("/app/settings")} aria-current={here("/app/settings/")}><Icon name="settings" size={18} /> Settings</a>
+      </nav>
+      <button type="button" class="theme-btn ghost" onclick={openMenu} aria-haspopup="menu" aria-label="More" title="More"><Icon name="more" size={20} /></button>
+    </header>
+  {/if}
   {#snippet unreviewed()}
     <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change.</span>
   {/snippet}
@@ -102,7 +120,7 @@
   {/if}
 </div>
 
-<header class="top">
+{#if !inApp}<header class="top">
   <div class="wrap top-in">
     <a class="brand" href={resolve("/")}>
       <!-- the two-lens mark of docs/images/mark.svg, in the theme's colours -->
@@ -130,7 +148,7 @@
       </button>
     </nav>
   </div>
-</header>
+</header>{/if}
 
 <main>{@render children()}</main>
 
@@ -191,6 +209,9 @@
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
   nav a:hover { color: var(--ink); background: var(--accent-soft); }
   nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+  /* the desktop app's header */
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .bar a { display: inline-flex; align-items: center; gap: 8px; }
   .theme-btn { width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 8px; color: var(--muted); }
   .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
     background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
@@ -223,6 +244,7 @@
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
     .brand { font-size: 0; gap: 0; }
     nav a { padding-inline: 10px; }
+    .bar { padding: 4px 8px; }
     .theme-btn { width: 44px; height: 44px; }
     .app { padding-inline: 18px; }
   }

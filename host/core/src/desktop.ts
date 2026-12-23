@@ -63,6 +63,8 @@ export interface DesktopBridge {
   /** the USB driver of DJI Assistant, which the page's WebUSB cannot use; only on Windows */
   usb0?: Usb0Ops;
   setStatus(status: PageStatus): void;
+  /** the menu of the header's ⋯ button, at this point of the page */
+  showMenu(x: number, y: number): void;
   onNavigate(listener: (request: NavigateRequest) => void): void;
   onUpdate(listener: (state: UpdateState) => void): () => void;
 }

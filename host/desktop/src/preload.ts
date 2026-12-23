@@ -18,6 +18,7 @@ const bridge: DesktopBridge = {
   checkUpdate: () => ipcRenderer.invoke("checkUpdate"),
   installUpdate: () => ipcRenderer.invoke("installUpdate"),
   setStatus: (status) => ipcRenderer.send("status", status),
+  showMenu: (x, y) => ipcRenderer.send("menu", x, y),
   onNavigate: (listener) => { ipcRenderer.on("navigate", (_, request) => listener(request)); },
   onUpdate: (listener) => {
     const on = (_: unknown, state: UpdateState) => listener(state);
