@@ -98,6 +98,7 @@ export function usb0Ops(openPath: (path: string) => Handle | null): Usb0Ops & { 
     },
     async open(path) {
       if (handles.has(path)) return;
+      if (!/^\\\\\.\\libusb0-\d{4}$/.test(path)) throw new Error("not a libusb0 device");
       const h = openPath(path);
       if (!h) throw new Error("Windows did not open the USB device (is DJI Assistant running?)");
       const dji = await djiDescriptor(h);
@@ -162,7 +163,10 @@ export async function windowsUsb0(): Promise<ReturnType<typeof usb0Ops> | null> 
           const got = [0];
           const ok = await new Promise<number>((resolve, reject) =>
             GetOverlappedResult.async(file, overlapped, got, 1, (e: unknown, r: number) => e ? reject(e) : resolve(r)));
-          if (!ok) throw failed();
+          if (!ok) {
+            GetOverlappedResult(file, overlapped, got, 0);   // Windows keeps the error for each thread: ask again on this one
+            throw failed();
+          }
           return got[0];
         } finally {
           running--;

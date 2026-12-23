@@ -69,6 +69,8 @@ test("no other vendor's device opens, whatever path is asked for", async () => {
   await assert.rejects(ops.open(path), /not a DJI device/);
   assert.deepEqual(closed, ["0001"]);
   await assert.rejects(ops.write(path, 4, new Uint8Array(1)), /closed/);
+  await assert.rejects(ops.open("C:\\0001"), /not a libusb0 device/);
+  assert.deepEqual(closed, ["0001"], "nothing else is even opened");
 });
 
 test("a device that is gone is told as a disconnect", async () => {
