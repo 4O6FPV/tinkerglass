@@ -15,8 +15,8 @@ export interface Usb0Info {
 
 /** The driver calls: plain values only, so that they can cross to another process. */
 export interface Usb0Ops {
-  /** the present devices of this vendor; Windows gives every interface of the goggles a device of its own */
-  list(vendorId: number): Promise<Usb0Info[]>;
+  /** DJI's present devices, the only ones that open; Windows gives every interface of the goggles a device of its own */
+  list(): Promise<Usb0Info[]>;
   open(path: string): Promise<void>;
   close(path: string): Promise<void>;
   control(path: string, op: "configure" | "claim" | "release" | "reset", value: number): Promise<void>;
@@ -57,12 +57,12 @@ function usb0Device(ops: Usb0Ops, info: Usb0Info): USBDevice {
 }
 
 /** The DUML interfaces under libusb0 as a WebUSB `USB`: a device stays the same object while it is there. */
-export function makeUsb0(ops: Usb0Ops, vendorId: number): USB {
+export function makeUsb0(ops: Usb0Ops): USB {
   const known = new Map<string, USBDevice>(), listeners = new Set<(e: USBConnectionEvent) => void>();
   const duml = new Set(DUML_PORTS.map((p) => p.iface));
   let timer: ReturnType<typeof setInterval> | undefined;
   const getDevices = async (): Promise<USBDevice[]> => {
-    const now = (await ops.list(vendorId)).filter((d) => d.configurations.some((c) => c.interfaces.some((i) => duml.has(i.interfaceNumber))));
+    const now = (await ops.list()).filter((d) => d.configurations.some((c) => c.interfaces.some((i) => duml.has(i.interfaceNumber))));
     for (const d of now) if (!known.has(d.path)) known.set(d.path, usb0Device(ops, d));
     for (const [path, device] of known) if (!now.some((d) => d.path === path)) {
       known.delete(path);

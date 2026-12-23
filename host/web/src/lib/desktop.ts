@@ -1,4 +1,3 @@
-import { device } from "#core/contract.ts";
 import type { DesktopBridge } from "#core/desktop.ts";
 import { makeUsb0 } from "#core/usb0.ts";
 
@@ -9,6 +8,6 @@ export const desktopBridge = (): DesktopBridge | undefined =>
 
 /** WebUSB for the DUML interface: the page's own, or in the desktop app on Windows DJI Assistant's driver when that has it. */
 export async function dumlUsb(): Promise<USB> {
-  const ops = desktopBridge()?.usb0, usb0 = ops && makeUsb0(ops, device.usb.vid);
+  const ops = desktopBridge()?.usb0, usb0 = ops && makeUsb0(ops);
   return usb0 && (await usb0.getDevices().catch(() => [])).length ? usb0 : navigator.usb;
 }

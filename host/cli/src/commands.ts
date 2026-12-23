@@ -1068,7 +1068,7 @@ interface UsbModule {
 async function dumlUsb(): Promise<{ usb: USB; usbMod?: UsbModule }> {
   const usb0 = await windowsUsb0();
   if (usb0) {
-    const usb = makeUsb0(usb0, device.usb.vid);
+    const usb = makeUsb0(usb0);
     if ((await usb.getDevices()).length) return { usb };
   }
   let usbMod: UsbModule;

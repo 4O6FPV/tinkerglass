@@ -48,7 +48,7 @@ test("libusb0 request codes and layout are libusb-win32's", () => {
 
 test("the DUML interface under libusb0 works as a WebUSB device; other interfaces and vendors are left out", async () => {
   const { ops, calls } = driver({ "0001": descriptors(4, 0x1234), "0002": descriptors(3), "0003": descriptors(4) });
-  const usb = makeUsb0(ops, 0x2ca3), devices = await usb.getDevices();
+  const usb = makeUsb0(ops), devices = await usb.getDevices();
   assert.equal(devices.length, 1);
   const [d] = devices;
   assert.deepEqual([d.productName, d.serialNumber], ["DJI Goggles 3", "TESTSER1"]);
@@ -64,9 +64,16 @@ test("the DUML interface under libusb0 works as a WebUSB device; other interface
   await d.close();
 });
 
+test("no other vendor's device opens, whatever path is asked for", async () => {
+  const { ops, closed } = driver({ "0001": descriptors(4, 0x1234) }), path = "\\\\.\\libusb0-0001";
+  await assert.rejects(ops.open(path), /not a DJI device/);
+  assert.deepEqual(closed, ["0001"]);
+  await assert.rejects(ops.write(path, 4, new Uint8Array(1)), /closed/);
+});
+
 test("a device that is gone is told as a disconnect", async () => {
   const present: Record<string, Record<string, Buffer>> = { "0001": descriptors(4) };
-  const usb = makeUsb0(driver(present).ops, 0x2ca3), [d] = await usb.getDevices();
+  const usb = makeUsb0(driver(present).ops), [d] = await usb.getDevices();
   const gone = new Promise<USBDevice>((resolve) => {
     const listener = (e: USBConnectionEvent) => { usb.removeEventListener("disconnect", listener); resolve(e.device); };
     usb.addEventListener("disconnect", listener);

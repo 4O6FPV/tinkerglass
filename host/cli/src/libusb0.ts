@@ -1,6 +1,7 @@
 /// <reference types="w3c-web-usb" />
 // The calls of libusb-win32's kernel driver (libusb0.sys), which DJI Assistant installs for the goggles' bulk interfaces,
 // over DeviceIoControl. Codes and request layout: driver_api.h of libusb-win32. host/core/src/usb0.ts makes WebUSB of them.
+import { device } from "../../core/src/contract.ts";
 import type { Usb0Info, Usb0Ops } from "../../core/src/usb0.ts";
 
 // CTL_CODE(FILE_DEVICE_UNKNOWN, fn, method, FILE_ANY_ACCESS)
@@ -53,9 +54,15 @@ async function descriptor(h: Handle, type: number, index: number, length: number
   return data.subarray(0, await h.ioctl(IOCTL.descriptor, request(type, index, language), data).catch(() => 0));
 }
 
-async function describe(path: string, h: Handle, vendorId: number): Promise<Usb0Info | null> {
+/** The device descriptor when it is one of DJI's: the app's page can ask for any path, and gets no other device. */
+async function djiDescriptor(h: Handle): Promise<Buffer | null> {
   const d = await descriptor(h, DEVICE, 0, 18);
-  if (d.length < 18 || d.readUInt16LE(8) !== vendorId) return null;
+  return d.length === 18 && d.readUInt16LE(8) === device.usb.vid ? d : null;
+}
+
+async function describe(path: string, h: Handle): Promise<Usb0Info | null> {
+  const d = await djiDescriptor(h);
+  if (!d) return null;
   const text = async (index: number) => {
     const s = index ? await descriptor(h, STRING, index, 255, 0x0409) : Buffer.alloc(0);
     return s.length > 2 ? s.toString("utf16le", 2, Math.min(s[0], s.length)) : "";
@@ -65,7 +72,7 @@ async function describe(path: string, h: Handle, vendorId: number): Promise<Usb0
     const config = parseConfig(await descriptor(h, CONFIG, i, 4096));
     if (config) configurations.push(config);
   }
-  return { path, vendorId, productId: d.readUInt16LE(10), productName: await text(d[15]), serialNumber: await text(d[16]), configurations };
+  return { path, vendorId: device.usb.vid, productId: d.readUInt16LE(10), productName: await text(d[15]), serialNumber: await text(d[16]), configurations };
 }
 
 /** The driver calls of host/core/src/usb0.ts on what `openPath` opens (null: no such device). */
@@ -77,13 +84,13 @@ export function usb0Ops(openPath: (path: string) => Handle | null): Usb0Ops & { 
     return h;
   };
   return {
-    async list(vendorId) {
+    async list() {
       const found: Usb0Info[] = [];
       for (let i = 1; i <= MAX_DEVICES; i++) {
         const path = `\\\\.\\libusb0-${String(i).padStart(4, "0")}`, h = openPath(path);
         if (!h) continue;
         try {
-          const info = await describe(path, h, vendorId);
+          const info = await describe(path, h);
           if (info) found.push(info);
         } finally { h.close(); }
       }
@@ -93,7 +100,10 @@ export function usb0Ops(openPath: (path: string) => Handle | null): Usb0Ops & { 
       if (handles.has(path)) return;
       const h = openPath(path);
       if (!h) throw new Error("Windows did not open the USB device (is DJI Assistant running?)");
-      handles.set(path, h);
+      const dji = await djiDescriptor(h);
+      if (dji && !handles.has(path)) { handles.set(path, h); return; }
+      h.close();
+      if (!dji) throw new Error("not a DJI device");
     },
     async close(path) {
       const h = handles.get(path);
