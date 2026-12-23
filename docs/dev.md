@@ -262,7 +262,7 @@ qualifies; `tg dev test --container` provides an executable tmpfs.
   on Cloudflare Workers: [preview.yml](../.github/workflows/preview.yml) deploys every
   successful PR build with `wrangler preview` to the worker `tinkerglass-previews`, at
   `https://pr-<n>.pr-previews.tinkerglass.org/app/` (one origin per PR), and keeps one comment
-  on the PR up to date. It needs the same two secrets (setup steps in the workflow header), and
+  on the PR up to date, which also links to the build's desktop apps (GitHub login needed). It needs the same two secrets (setup steps in the workflow header), and
   nothing else depends on it. It only uploads the static site CI built, also for forks, and
   never runs PR code with the secrets. CI
   artifacts are kept 14 days.
