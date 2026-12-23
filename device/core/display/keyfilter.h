@@ -14,7 +14,9 @@
  *    key is still down (e.g. the OK that launched the app) and never sees a
  *    release without its press;
  *  - a trigger key (the console's key on the home screen) is ours: its press,
- *    its repeats and its release are dropped, and the press is counted.
+ *    its repeats and its release are dropped, and the press is counted. The
+ *    release may never come: the app the press opened grabs the buttons, so a
+ *    second press without one is a new press.
  *
  * Header-only so a host test can drive it. SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -60,6 +62,7 @@ static inline size_t kf_filter(kf_state *s, struct input_event *ev, size_t n, co
         const struct input_event *e = &ev[i];
         int keep = 1;
         if (e->type == EV_KEY && e->code <= KEY_MAX && kf_watched(e->code, codes, ncodes)) {
+            if (e->value == 1) kf_set_bit(s->taken, e->code, 0);
             if (e->value == 0) {                 /* release: only after a press the UI got */
                 keep = kf_is_down(s, e->code);
                 kf_set_down(s, e->code, 0);

@@ -90,3 +90,10 @@ test("disarmed: the key goes to the UI; a press the UI got keeps its repeats and
   assert.deepEqual(ui, [`1 ${LEFT} 1`]);
   assert.deepEqual(later, [`1 ${LEFT} 2`, `1 ${LEFT} 0`, "fired 1"], "the next press is a trigger again");
 });
+
+test("a trigger's release that never came (the console grabbed the buttons first) does not cost the next press", () => {
+  const [first, again, off] = run([`trigger ${LEFT}`, key(LEFT, 1), "read", key(LEFT, 1), "read", "trigger 0", key(LEFT, 1), key(LEFT, 2), "read"]);
+  assert.deepEqual(first, ["fired 1"]);
+  assert.deepEqual(again, ["fired 1"], "it opens the console again");
+  assert.deepEqual(off, [`1 ${LEFT} 1`, `1 ${LEFT} 2`], "away from the home screen the UI gets the press and its repeats");
+});
