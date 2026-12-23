@@ -380,7 +380,7 @@ async function sinceMs(g: LinkGoggles, v: string | undefined, now: number): Prom
 }
 
 /** One timeline: tinkerglass's log (wall time), the bridge's log (ms since boot) and the kernel
- *  log (s since boot), all in wall time, sorted. */
+ *  log (s since boot), all in wall time, each in its own order (TimelineWindow sorts them). */
 async function timeline(dev: Device, g: LinkGoggles, lines: number): Promise<TimelineRow[]> {
   const [first, up] = (await dev.sh("date +%s%3N; cat /proc/uptime 2>/dev/null")).out.trim().split("\n");
   const now = Number(first), boot = now - parseFloat(up) * 1000;
@@ -395,7 +395,7 @@ async function timeline(dev: Device, g: LinkGoggles, lines: number): Promise<Tim
   // without a clock or an uptime the bridge and kernel lines can't be placed: leave them out
   if (!Number.isFinite(boot)) {
     note("bridge and kernel lines left out: the goggles' uptime is not readable");
-    return out.sort((x, y) => x.t - y.t);
+    return out;
   }
   for (const [mod, tag] of [["pcdisplay", "bridge"], ["screencast", "screencast"]]) {
     const bridge = await dev.sh(`tail -n ${lines} ${shq(devPath("run", `${mod}/bridge.log`))} 2>/dev/null`);
@@ -414,7 +414,7 @@ async function timeline(dev: Device, g: LinkGoggles, lines: number): Promise<Tim
     if (m) { const t = boot + parseFloat(m[1]) * 1000; out.push({ t, source: "kernel", raw: l, line: `${iso(t)} K ${m[2]}` }); }
     else if (l.startsWith("dmesg:")) note(`kernel log: ${l.slice(6).trim()}`);
   }
-  return out.sort((x, y) => x.t - y.t);
+  return out;
 }
 
 readingOptions(program.command("logs").description("the goggles' tinkerglass log; --all: one timeline with the PC Display and Screen Cast bridge (B) and kernel (K) logs, in wall time"))

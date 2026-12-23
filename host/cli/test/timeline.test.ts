@@ -26,3 +26,19 @@ test("busy sources cannot evict quiet rows and expired history is discarded", ()
     assert.deepEqual(w.push([quiet, row(String(i), "bridge")]), i ? ["0 " + i] : ["0 quiet", "0 0"]);
   assert.deepEqual(w.push([quiet, row("0", "bridge")]), ["0 0"]);
 });
+
+test("a source missing from one read does not print its history again", () => {
+  const w = new TimelineWindow();
+  const tgd = row("a", "tgd");
+  w.push([tgd, row("1"), row("2")]);
+  assert.deepEqual(w.push([tgd]), []);
+  assert.deepEqual(w.push([tgd]), []);
+  assert.deepEqual(w.push([tgd, row("2"), row("3")]), ["0 3"]);
+});
+
+test("the initial limit takes the source's last rows, also after the clock stepped back", () => {
+  const w = new TimelineWindow();
+  const rows = [row("A", "tgd", 12), row("B", "tgd", 11), row("K", "kernel", 5)];
+  assert.deepEqual(w.push(rows, 1), ["5 K", "11 B"]);
+  assert.deepEqual(new TimelineWindow().push(rows), ["5 K", "11 B", "12 A"]);
+});
