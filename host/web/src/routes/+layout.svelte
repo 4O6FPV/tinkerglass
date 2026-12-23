@@ -24,7 +24,7 @@
   // the desktop app's window: its menu says where to go, its tray shows the goggles' state
   const desktop = desktopBridge();
   const DESKTOP_PAGES = { app: "/app", mods: "/mods", about: "/about", settings: "/app/settings" } as const;
-  $effect(() => { desktop?.setStatus({ lines: app.g ? trayLines(app.status) : [], busy: app.busy }); });
+  $effect(() => { desktop?.setStatus({ lines: app.g ? trayLines(app.status) : [], busy: app.writing }); });
   onMount(() => {
     const stopTheme = theme.start();
     updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing

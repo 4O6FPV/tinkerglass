@@ -120,6 +120,12 @@ test("the web app uses one transport at a time, and only the goggles it is conne
   };
   const idle = async () => { while (app.busy) await new Promise((r) => setTimeout(r, 1)); };
 
+  // closing the desktop app asks only while an install is written, not for a connection
+  for (const [busy, writing] of [["Connecting", null], ["Restarting", null], ["Installing", "Installing"], [null, null]] as const) {
+    app.busy = busy;
+    assert.equal(app.writing, writing);
+  }
+
   // on ADB of goggles A; B comes up in the tinkerglass mode: its link replaces A's ADB
   const adbA = new AdbFixture(a);
   app.dev = asAdb(adbA);

@@ -43,11 +43,11 @@ export interface NavigateRequest {
   theme?: "system" | "light" | "dark";
 }
 
-/** What the page tells the app: the tray shows it, and closing the window asks first while something runs. */
+/** What the page tells the app: the tray shows it, and closing the window asks first while it is busy. */
 export interface PageStatus {
   /** one line each for the tray; empty when no goggles are connected */
   lines: string[];
-  /** the running operation, e.g. "Installing" */
+  /** the operation that closing would break off halfway, e.g. "Installing"; not a connection or a restart of the mods */
   busy: string | null;
 }
 

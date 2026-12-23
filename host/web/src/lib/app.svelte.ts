@@ -78,6 +78,8 @@ function storedNumber(key: string): number | null {
 /** The status is read again this often while connected, so a pulled cable, an adb server that
  *  went away or a session that died shows up without the user having to click something. */
 const HEALTH_MS = 5000;
+/** The operations (`busy`) that put an install on the goggles or take it off. */
+const WRITES = new Set(["Installing", "Updating", "Downgrading", "Uninstalling"]);
 
 class App {
   screen = $state<Screen>("start");
@@ -346,6 +348,9 @@ class App {
     if (!import.meta.env.DEV || !import.meta.env.VITE_TG_LIVE_BUNDLE) return null;
     return (await this.liveLoader.load(ifChanged)).bundle;
   }
+
+  /** The running operation when it writes an install to the goggles: the one not to break off. */
+  get writing(): string | null { return this.busy && WRITES.has(this.busy) ? this.busy : null; }
 
   /** the operations (`guard` calls) that have not ended yet, the newest last */
   private labels: string[] = [];

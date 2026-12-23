@@ -37,12 +37,12 @@ const cliEnv = (): CliEnv => ({
   exe: process.execPath, tgJs: join(ROOT, "dist/tg.js"), appImage: process.env.APPIMAGE, shell: process.env.SHELL,
 });
 
-/** Closing the window drops the connection: ask while an operation (an install, say) runs. */
+/** Closing the window drops the connection: ask only while that would break off an install. */
 function mayClose(): boolean {
   if (!status.busy || !win) return true;
   return dialog.showMessageBoxSync(win, {
     type: "warning", buttons: ["Keep open", "Close anyway"], defaultId: 0, cancelId: 0,
-    message: `“${status.busy}” is still running.`, detail: "Closing the window disconnects the goggles in the middle of it.",
+    message: `“${status.busy}” is still running.`, detail: "Closing the window disconnects the goggles and breaks it off.",
   }) === 1;
 }
 
