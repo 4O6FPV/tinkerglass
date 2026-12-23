@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1170,11 +1171,18 @@ static void remember_load(console_t *c) {
     memcpy(c->sel, sel, sizeof sel);
 }
 
-static void remember_save(const console_t *c) {
-    char p[TGC_PATH_MAX], b[128];
+/* Aside, while the popup goes: a console opened again at once reads it, and the storage holds even an unsynced
+ * write for up to 1 s now and then. What a power cut leaves of the file, remember_load takes or skips. */
+static void *remember_save(void *console) {
+    const console_t *c = console;
+    char p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_SETTINGS_REMEMBER);
-    snprintf(b, sizeof b, "%d 2 %d %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3], c->sel[4]);
-    tgc_write_str(p, b);
+    snprintf(tmp, sizeof tmp, "%s.tmp.%d", p, (int)getpid());
+    FILE *f = fopen(tmp, "we");
+    if (!f) return NULL;
+    fprintf(f, "%d 2 %d %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3], c->sel[4]);
+    if (fclose(f) != 0 || rename(tmp, p) < 0) unlink(tmp);
+    return NULL;
 }
 
 static int save_live(modset_t *m, field_t *fd) {
@@ -1638,8 +1646,11 @@ int main(int argc, char **argv) {
         tg_ui_present(ui);
         usleep(600000);
     }
+    pthread_t save;
+    int aside = pthread_create(&save, NULL, remember_save, &c) == 0;
     tg_ui_close(ui);
-    remember_save(&c);   /* syncs to flash: not while the popup still shows */
     publish_close(&c);
+    if (aside) pthread_join(save, NULL);
+    else remember_save(&c);
     return 0;
 }
