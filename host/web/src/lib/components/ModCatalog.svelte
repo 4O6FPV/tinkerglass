@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
+  import { PREVIEW_PR } from "#web/site.ts";
   import { device, targetPlatform } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import type { InstalledMod } from "#core/mod/installed.ts";
@@ -101,6 +102,7 @@
       firmwareVersion,
       browseAllWhenDisconnected,
       sdk,
+      app.devMode || PREVIEW_PR !== undefined,
     ),
   );
   const choicesByMod = $derived.by(() => {
@@ -499,7 +501,7 @@
     bind:selected={status}
     options={[
       { value: "stable", label: "Stable" },
-      { value: "alpha", label: "Alpha" },
+      ...(app.devMode || PREVIEW_PR !== undefined ? [{ value: "alpha" as const, label: "Alpha" }] : []),
       { value: "beta", label: "Beta" },
       { value: "eol", label: "End of life" },
     ]}
