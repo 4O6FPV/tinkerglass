@@ -266,6 +266,7 @@ static kf_state g_kf;
 static unsigned long g_kf_dropped;   /* button events kept from the UI, logged per app */
 static const unsigned g_kf_codes[] = {
     TG_KEY_BACK_CODE, TG_KEY_OK_CODE, TG_KEY_UP_CODE, TG_KEY_DOWN_CODE, TG_KEY_LEFT_CODE, TG_KEY_RIGHT_CODE,
+    TG_MOTION_LEFT_CODE,                     /* the Motion 3's joystick, in wheel_keys */
 };
 
 static int is_evdev(int fd) {
@@ -300,7 +301,8 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
                            !kf_watched(TG_KEY_LEFT_CODE, drop, ndrop) &&
                            __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED) ? TG_KEY_LEFT_CODE : 0;
         int fired = 0;
-        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger, &fired);
+        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger,
+                             trigger ? TG_MOTION_LEFT_CODE : 0, &fired);
         if (fired) {
             __atomic_store_n(&g_console_want, 1, __ATOMIC_RELEASE);
             worker_wake();

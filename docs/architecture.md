@@ -814,7 +814,9 @@ toolkit's `scroll` mode: `sel` is how many rows are above); Left or Back returns
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
 adjust a field or flip the switch, and Back returns to the list.
 With an RC Motion 3 pointing at a row selects it and a trigger click is OK; on a choice or slider
-row the left half is Left and the right half Right, and a category is chosen by clicking it.
+row the left half is Left and the right half Right, and a category is chosen by clicking it, also
+from a mod's page (which is applied, as by Back). Its joystick pushed left on the home screen opens
+the console too.
 The rail's LIVE footer shows the mods that declare a `footer`. The host writes the
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice

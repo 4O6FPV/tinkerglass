@@ -54,9 +54,9 @@ static inline void kf_set_down(kf_state *s, unsigned code, int on) { kf_set_bit(
 
 /* Filter n input events in place; returns how many are left (in order).
  * drop: the watched keys whose presses the UI must not get now.
- * trigger: a watched key whose press is ours now (0: none); *fired counts those presses. */
+ * trigger, trigger2: watched keys whose press is ours now (0: none); *fired counts those presses. */
 static inline size_t kf_filter(kf_state *s, struct input_event *ev, size_t n, const unsigned *drop, int ndrop,
-                               const unsigned *codes, int ncodes, unsigned trigger, int *fired) {
+                               const unsigned *codes, int ncodes, unsigned trigger, unsigned trigger2, int *fired) {
     size_t out = 0;
     for (size_t i = 0; i < n; i++) {
         const struct input_event *e = &ev[i];
@@ -69,7 +69,7 @@ static inline size_t kf_filter(kf_state *s, struct input_event *ev, size_t n, co
                 kf_set_bit(s->taken, e->code, 0);
             } else if (kf_bit(s->taken, e->code)) {          /* repeat of a trigger's press */
                 keep = 0;
-            } else if (e->value == 1 && e->code == trigger) {
+            } else if (e->value == 1 && (e->code == trigger || e->code == trigger2)) {
                 keep = 0;
                 kf_set_bit(s->taken, e->code, 1);
                 if (fired) (*fired)++;

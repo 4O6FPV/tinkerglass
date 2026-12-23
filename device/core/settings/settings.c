@@ -1483,6 +1483,10 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key);
 static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     tg_ui_target t = tg_ui_hit(ui);
     if (t.zone == TG_UI_TAB && key == TG_UI_CLICK) {
+        if (c->page >= 0) {                  /* leaving the page saves it, as Back does */
+            if (apply_page(c, &g_mods[c->page]) < 0) return 0;
+            c->page = -1;
+        }
         if (c->tab != t.index && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
         c->tab = t.index;
         c->content = 0;
@@ -1644,8 +1648,7 @@ int main(int argc, char **argv) {
                 break;
             }
             draw = 1;
-            /* a dialog, dropdown or detail may have drawn over the canvas */
-            if (key != TG_UI_POINT) g_drawn = 0;
+            g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas; a hover */
         }
         if (key == TG_UI_NONE || tgc_mono_ms() - polled >= interval) {
             draw |= refresh(ui, &c);

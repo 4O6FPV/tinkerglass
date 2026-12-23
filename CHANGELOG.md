@@ -23,6 +23,10 @@ Newest first.
 
 - Point at a category or row with the RC Motion 3 and click it with the trigger.
 
+### core.display 1.2.0
+
+- The RC Motion 3's joystick pushed left on the home screen opens the console, like the goggles'.
+
 ### Tooling
 
 - `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK

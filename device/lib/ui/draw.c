@@ -1223,7 +1223,9 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         pb t = { rail.x + 12, rail.y + 92 + i * (TAB_H + TAB_GAP), rail.w - 24, TAB_H };
         part(ui);
         draw_tab(ui, &s->tabs[i], t, i == s->tab, s->focus == 0, s->dim_rail);
-        if (!s->dim_rail) ui_hit_add(ui, t.x, t.y, t.w, t.h, TG_UI_TAB, i);
+        ui_hit_add(ui, t.x, t.y, t.w, t.h, TG_UI_TAB, i);   /* also from a page over the rail */
+        if (ui->pointing && ui->hover.zone == TG_UI_TAB && ui->hover.index == i)
+            tg_ui_outline(ui, t.x, t.y, t.w, t.h, 20, 3, C_ACCENT);
     }
     part(ui);
     draw_live(ui, s, rail);

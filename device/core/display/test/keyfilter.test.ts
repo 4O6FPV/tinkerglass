@@ -79,6 +79,12 @@ test("the console's key with a shown GUI whose lease claims other keys: it fires
   assert.deepEqual(r, ["0 0 0", "fired 1"]);
 });
 
+test("the Motion 3's joystick left fires the console too", () => {
+  const MOTION_LEFT = 102;
+  const [r] = run([`trigger ${LEFT} ${MOTION_LEFT}`, key(MOTION_LEFT, 1), key(MOTION_LEFT, 0), SYN, "read"]);
+  assert.deepEqual(r, ["0 0 0", "fired 1"]);
+});
+
 test("a trigger press stays ours after the trigger is disarmed (the home screen left meanwhile)", () => {
   const [first, rest] = run([`trigger ${LEFT}`, key(LEFT, 1), "read", "trigger 0", key(LEFT, 2), key(LEFT, 0), "read"]);
   assert.deepEqual(first, ["fired 1"]);

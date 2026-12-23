@@ -493,8 +493,9 @@ static int pointer_event(tg_ui *ui, int x, int y, int click) {
     ui->anchored = 0;
     tg_ui_target t = ui_hit_at(ui, x, y);
     int same = t.zone == ui->hover.zone && t.index == ui->hover.index;
+    int left_tab = ui->hover.zone == TG_UI_TAB;      /* its highlight goes */
     ui->hover = t;
-    if (!click && (same || (t.zone != TG_UI_TAB && t.zone != TG_UI_ITEM))) return TG_UI_NONE;
+    if (!click && (same || (t.zone != TG_UI_TAB && t.zone != TG_UI_ITEM && !left_tab))) return TG_UI_NONE;
     ui->hit = t;
     ui->pointing = 1;
     return click ? TG_UI_CLICK : TG_UI_POINT;
