@@ -294,15 +294,15 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
             drop = g_claim;
             ndrop = __atomic_load_n(&g_nclaim, __ATOMIC_ACQUIRE);
         }
-        /* the console key, only where the UI itself would ignore it (see ui_tick) and LEFT is nobody's
+        /* the console key, only where the UI itself would ignore it (see ui_tick) and it is nobody's
          * else: not behind a popup or a hidden GUI, not among a shown GUI's claimed keys (analog's
          * lease shows the GUI and claims only UP) */
-        unsigned trigger = __atomic_load_n(&g_console_key, __ATOMIC_RELAXED) &&
-                           !kf_watched(TG_KEY_LEFT_CODE, drop, ndrop) &&
-                           __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED) ? TG_KEY_LEFT_CODE : 0;
+        int console = __atomic_load_n(&g_console_key, __ATOMIC_RELAXED) && __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED);
+        unsigned trigger = console && !kf_watched(TG_KEY_LEFT_CODE, drop, ndrop) ? TG_KEY_LEFT_CODE : 0;
+        unsigned motion = console && !kf_watched(TG_MOTION_LEFT_CODE, drop, ndrop) ? TG_MOTION_LEFT_CODE : 0;
         int fired = 0;
         size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger,
-                             trigger ? TG_MOTION_LEFT_CODE : 0, &fired);
+                             motion, &fired);
         if (fired) {
             __atomic_store_n(&g_console_want, 1, __ATOMIC_RELEASE);
             worker_wake();

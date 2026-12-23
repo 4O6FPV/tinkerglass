@@ -1362,8 +1362,8 @@ static void field_changed(console_t *c, modset_t *m, int i) {
 
 /* the step nearest to `at` thousandths of the slider's bar */
 static void slide_to(field_t *f, int at) {
-    int64_t v = ((int64_t)f->max - f->min) * at / 1000;
-    v = f->min + (v + f->step / 2) / f->step * f->step;
+    int64_t offset = ((int64_t)f->max - f->min) * at;   /* in thousandths */
+    int64_t v = f->min + (offset + 500ll * f->step) / (1000ll * f->step) * f->step;
     if (at >= 1000 || v > f->max) v = f->max;
     snprintf(f->value, sizeof f->value, "%d", (int)v);
 }

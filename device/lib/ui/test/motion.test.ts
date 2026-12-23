@@ -26,7 +26,7 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 test("positions move without a contact; a click is on the release, aimed where the trigger was pressed", () => {
   const p = spawnSync(DECODER, [], { encoding: "utf8" });
   assert.equal(p.status, 0, p.stderr);
-  assert.equal(p.stdout, "move -200 50\nmove 300 400\nmove 320 430\nclick 300 400\n");
+  assert.equal(p.stdout, "move -200 50\nmove 300 400\nmove 320 430\nclick 300 400\nclick 320 430\n");
 });
 
 // the popup: 1240x940 at 340,70; the rail's tabs from y 188 every 110. System's rows: Reboot at 221,
@@ -81,6 +81,7 @@ test("a click beside the card closes the console", () => {
 test("a click on a slider's bar sets that value, elsewhere on the row nothing; closing applies it", () => {
   assert.match(drive(`${PAGE},CLICK@1530:269,CLICK@5:5`).conf, /^volume=200$/m);
   assert.match(drive(`${PAGE},CLICK@1390:269,CLICK@5:5`).conf, /^volume=105$/m);
+  assert.match(drive(`${PAGE},CLICK@1254:269,CLICK@5:5`).conf, /^volume=15$/m);   // 12.66: the nearer step
   assert.doesNotMatch(drive(`${PAGE},CLICK@800:269,CLICK@5:5`).conf, /volume/);
 });
 

@@ -13,8 +13,9 @@ Newest first.
 
 ### SDK 1.7.0
 
-- The RC Motion 3 drives every app built on `tg_ui`: Back, joystick, wheel and trigger; DJI's UI
-  does not get its input while such an app is open. An app that reads the controller itself turns
+- The RC Motion 3 drives every app built on `tg_ui`: Back, joystick, wheel and trigger. Its input
+  is grabbed while such an app is open, so DJI's UI does not get it (under SELinux enforcing the
+  grab is refused and DJI's UI gets it too). An app that reads the controller itself turns
   this off with `tg_ui_motion(ui, 0)`.
 - `tg_ui_pointer` and `tg_ui_hit` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer as
   `TG_UI_POINT` and `TG_UI_CLICK` with the `tg_ui_pane` target under it.

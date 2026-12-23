@@ -581,6 +581,15 @@ static void hit_row(tg_ui *ui, int x, int y, int w, int h, int index) {
 /* the track's ends are inside the hit rectangle by this much, so both can be reached */
 #define TRACK_PAD 16
 
+void ui_row_box(tg_ui *ui, int index) {
+    for (int i = 0; i < ui->nhits; i++) {
+        const ui_hit *h = &ui->hits[i];
+        if (h->t.zone != TG_UI_ITEM || h->t.index != index || h->t.part != TG_UI_WHOLE) continue;
+        ui->row_box[0] = h->x; ui->row_box[1] = h->y; ui->row_box[2] = h->w; ui->row_box[3] = h->h;
+        ui->row_box_ok = 1;
+    }
+}
+
 tg_ui_target ui_hit_at(const tg_ui *ui, int x, int y) {
     for (int i = ui->nhits - 1; i >= 0; i--) {
         const ui_hit *h = &ui->hits[i];
@@ -1469,12 +1478,17 @@ static int modal_begin(tg_ui *ui) {
     ui->anchor_x = ui->ptr_x;
     ui->anchor_y = ui->ptr_y;
     ui->hover = (tg_ui_target){ 0 };
+    ui_touch_cancel(ui, 1);          /* a trigger pulled before the modal must not answer it */
     return was;
 }
 
 static void modal_end(tg_ui *ui, int was) {
     ui->pointer = was;
     ui->nhits = 0;
+    ui->anchored = 1;                /* the hover was on the modal's targets */
+    ui->anchor_x = ui->ptr_x;
+    ui->anchor_y = ui->ptr_y;
+    ui->hover = (tg_ui_target){ 0 };
 }
 
 /* The next key, the pointer turned into one: a choice sets *sel (clicked: OK), a click off the

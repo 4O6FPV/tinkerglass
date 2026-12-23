@@ -110,7 +110,8 @@ int tg_ui_present(tg_ui *ui);                     /* 0 ok */
 /* Next key, waiting up to timeout_ms (-1 = forever). TG_UI_NONE on timeout. */
 int tg_ui_key(tg_ui *ui, int timeout_ms);
 /* The RC Motion 3 works in every app: Back, joystick, wheel (turn: up and down, click: OK) and
- * the trigger (OK); its input is grabbed, so the hidden stock UI does not get it. 0 turns that
+ * the trigger (OK); its input is grabbed, so the hidden stock UI does not get it (under SELinux
+ * enforcing the grab is refused and it does). 0 turns that
  * off, for an app that reads the controller itself. */
 void tg_ui_motion(tg_ui *ui, int on);
 /* For apps that draw with tg_ui_pane: report the pointer as TG_UI_POINT and TG_UI_CLICK (instead

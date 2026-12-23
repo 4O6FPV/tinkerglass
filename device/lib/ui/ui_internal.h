@@ -63,7 +63,7 @@ struct tg_ui {
     ui_font font[TG_FONT_COUNT];
     /* buttons */
     int key_fd[2];
-    int64_t opened_ms, back_down_ms;
+    int64_t opened_ms, back_down_ms[2];  /* the goggles' Back, the controller's */
     int key_sounds, sound_fd, sound_warned;
     /* Motion 3 */
 #ifndef TG_HOST
@@ -110,6 +110,9 @@ struct tg_ui {
 void ui_log(tg_ui *ui, char level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 void ui_hit_add(tg_ui *ui, int x, int y, int w, int h, int zone, int index);
 tg_ui_target ui_hit_at(const tg_ui *ui, int x, int y);
+void ui_row_box(tg_ui *ui, int index);
+/* a held trigger's release is no click any more; drain: also one still queued */
+void ui_touch_cancel(tg_ui *ui, int drain);
 void ui_state_pane(tg_ui *ui, const tg_ui_screen *s);
 void ui_state_message(tg_ui *ui, const char *title, const char *text);
 void ui_state_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current, int sel);

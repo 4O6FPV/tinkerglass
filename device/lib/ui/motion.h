@@ -14,7 +14,7 @@
 typedef struct {
     int x, y;
     int press_x, press_y;          /* where the trigger was pressed: pulling it moves the aim */
-    int slot, down, pressed, released, moved;
+    int slot, down, pressed, released, moved, stale;
 } tgm_touch;
 
 #define TGM_MOVE  1
@@ -22,6 +22,11 @@ typedef struct {
 
 static inline void tgm_reset(tgm_touch *t) {
     *t = (tgm_touch){ .x = TGM_UNKNOWN, .y = TGM_UNKNOWN, .press_x = TGM_UNKNOWN, .press_y = TGM_UNKNOWN };
+}
+
+/* The screen changed under a held trigger: its release is no click. */
+static inline void tgm_cancel(tgm_touch *t) {
+    if (t->down || t->pressed) t->stale = 1;
 }
 
 /* One event; returns TGM_* bits at the end of a report, else 0. */
@@ -33,7 +38,7 @@ static inline int tgm_feed(tgm_touch *t, const struct input_event *e) {
         else if (e->code == ABS_MT_POSITION_Y && e->value != t->y) t->y = e->value, t->moved = 1;
         else if (e->code == ABS_MT_TRACKING_ID) {
             int down = e->value >= 0;
-            if (down && !t->down) t->pressed = 1;
+            if (down && !t->down) t->pressed = 1, t->stale = 0;
             if (!down && t->down) t->released = 1;
             t->down = down;
         }
@@ -41,7 +46,7 @@ static inline int tgm_feed(tgm_touch *t, const struct input_event *e) {
     }
     if (e->type != EV_SYN || e->code != SYN_REPORT) return 0;
     if (t->pressed) t->press_x = t->x, t->press_y = t->y;
-    int r = (t->moved ? TGM_MOVE : 0) | (t->released ? TGM_CLICK : 0);
+    int r = (t->moved ? TGM_MOVE : 0) | (t->released && !t->stale ? TGM_CLICK : 0);
     t->moved = t->pressed = t->released = 0;
     return r;
 }

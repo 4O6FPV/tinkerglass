@@ -500,6 +500,8 @@ static int pointer_event(tg_ui *ui, int x, int y, int click) {
     if (!click && (same || (t.zone != TG_UI_TAB && t.zone != TG_UI_ITEM && !left_tab))) return TG_UI_NONE;
     ui->hit = t;
     ui->pointing = 1;
+    /* a list the click opens goes under the clicked row, which may not be the drawn selection */
+    if (click && t.zone == TG_UI_ITEM) ui_row_box(ui, t.index);
     return click ? TG_UI_CLICK : TG_UI_POINT;
 }
 
@@ -510,6 +512,7 @@ static void pointer_rest(tg_ui *ui) {
     ui->anchor_x = ui->ptr_x;
     ui->anchor_y = ui->ptr_y;
     ui->hover = (tg_ui_target){ 0 };
+    ui_touch_cancel(ui, 0);
 }
 
 void tg_ui_pointer(tg_ui *ui, int on) { ui->pointer = on; }
@@ -737,6 +740,14 @@ static void motion_scan(tg_ui *ui) {
 
 static void motion_close(tg_ui *ui) {
     for (int i = 0; i < UI_MOTION_DEVS; i++) if (ui->motion_fd[i] >= 0) { close(ui->motion_fd[i]); ui->motion_fd[i] = -1; }
+    ui->back_down_ms[1] = 0;                     /* its release will not arrive */
+}
+
+void ui_touch_cancel(tg_ui *ui, int drain) {
+    struct input_event ev;
+    if (drain && ui->motion_fd[UI_MOTION_TOUCH] >= 0)
+        while (read(ui->motion_fd[UI_MOTION_TOUCH], &ev, sizeof ev) == (ssize_t)sizeof ev) tgm_feed(&ui->touch, &ev);
+    tgm_cancel(&ui->touch);
 }
 
 void tg_ui_motion(tg_ui *ui, int on) {
@@ -782,15 +793,16 @@ static void keys_close(tg_ui *ui) {
     motion_close(ui);
 }
 
-static int back_key(tg_ui *ui, int value) {
-    if (value == 1) ui->back_down_ms = tgc_mono_ms();
-    else if (value == 0 && ui->back_down_ms) { ui->back_down_ms = 0; return TG_UI_BACK; }
+/* src: 0 the goggles' button, 1 the controller's; each holds on its own */
+static int back_key(tg_ui *ui, int src, int value) {
+    if (value == 1) ui->back_down_ms[src] = tgc_mono_ms();
+    else if (value == 0 && ui->back_down_ms[src]) { ui->back_down_ms[src] = 0; return TG_UI_BACK; }
     return TG_UI_NONE;
 }
 
 static int motion_key(tg_ui *ui, int dev, const struct input_event *ev) {
     if (ev->type != EV_KEY) return TG_UI_NONE;
-    if (dev == UI_MOTION_BACK) return ev->code == TG_MOTION_BACK_CODE ? back_key(ui, ev->value) : TG_UI_NONE;
+    if (dev == UI_MOTION_BACK) return ev->code == TG_MOTION_BACK_CODE ? back_key(ui, 1, ev->value) : TG_UI_NONE;
     if (ev->value == 1) {
         if (ev->code == TG_MOTION_CLICK_CODE) return TG_UI_OK;
         if (ev->code == TG_MOTION_CW_CODE) return TG_UI_DOWN;
@@ -842,7 +854,11 @@ static int key_next(tg_ui *ui, int timeout_ms) {
             ui_state_poll(ui);
             ui->served_ms = now;
         }
-        if (ui->back_down_ms && now - ui->back_down_ms >= 1500) { ui->back_down_ms = 0; return UI_KEY_BACK_HELD; }
+        for (int i = 0; i < 2; i++)
+            if (ui->back_down_ms[i] && now - ui->back_down_ms[i] >= 1500) {
+                ui->back_down_ms[0] = ui->back_down_ms[1] = 0;
+                return UI_KEY_BACK_HELD;
+            }
         if (end >= 0 && now >= end) return TG_UI_NONE;
         if (ui->motion && now - ui->motion_scan_ms >= 2000) motion_scan(ui);
         struct pollfd pf[2 + UI_MOTION_DEVS] = { { ui->key_fd[0], POLLIN, 0 }, { ui->key_fd[1], POLLIN, 0 } };
@@ -860,7 +876,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
                 for (size_t k = 0; k < sizeof KEYMAP / sizeof KEYMAP[0]; k++) {
                     if (strcmp(KEYMAP[k].dev, devs[i]) || KEYMAP[k].code != ev.code) continue;
                     if (KEYMAP[k].key == TG_UI_BACK) {
-                        if (back_key(ui, ev.value)) return TG_UI_BACK;
+                        if (back_key(ui, 0, ev.value)) return TG_UI_BACK;
                     } else if (ev.value == 1 || (ev.value == 2 && KEYMAP[k].key != TG_UI_OK)) {
                         return KEYMAP[k].key;
                     }
@@ -871,6 +887,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
             if (pf[2 + i].revents & (POLLERR | POLLHUP | POLLNVAL)) {   /* dji_glasses restarted */
                 close(ui->motion_fd[i]);
                 ui->motion_fd[i] = -1;
+                if (i == UI_MOTION_BACK) ui->back_down_ms[1] = 0;
             } else if (pf[2 + i].revents & POLLIN) {
                 int k = motion_read(ui, i);
                 if (k != TG_UI_NONE) return k;
@@ -890,6 +907,7 @@ static void lease_give(tg_ui *ui) { (void)ui; }
 static int keys_open(tg_ui *ui) { (void)ui; return 0; }
 static void keys_close(tg_ui *ui) { (void)ui; }
 void tg_ui_motion(tg_ui *ui, int on) { (void)ui; (void)on; }
+void ui_touch_cancel(tg_ui *ui, int drain) { (void)ui; (void)drain; }
 
 /* a key's name, or the pointer: POINT@x:y and CLICK@x:y */
 static int token_key(tg_ui *ui, const char *tok) {

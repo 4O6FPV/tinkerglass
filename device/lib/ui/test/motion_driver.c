@@ -22,5 +22,11 @@ int main(void) {
     at(320, 430); syn();
     ev(EV_ABS, ABS_MT_TRACKING_ID, -1); syn();
     at(320, 430); syn();   /* unchanged: nothing */
+    /* held while the screen changes: no click; the next pull clicks again */
+    ev(EV_ABS, ABS_MT_TRACKING_ID, 1); syn();
+    tgm_cancel(&t);
+    ev(EV_ABS, ABS_MT_TRACKING_ID, -1); syn();
+    ev(EV_ABS, ABS_MT_TRACKING_ID, 2); syn();
+    ev(EV_ABS, ABS_MT_TRACKING_ID, -1); syn();
     return 0;
 }
