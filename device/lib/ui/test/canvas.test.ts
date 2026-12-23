@@ -46,7 +46,7 @@ test("no fonts: NULL", () => {
   assert.equal(p.stdout, "open failed\n");
 });
 
-test("scroll mode: sel is the first row shown, from the top while the rail has the keys; the rest is counted", () => {
+test("scroll mode: sel is how many rows are above, none while the rail has the keys; the rest is counted", () => {
   const root = join(TMP, "pane-root");
   mkdirSync(join(root, "data/tinkerglass/run/display"), { recursive: true });
   const p = spawnSync(PANE, [], { env: { ...process.env, TG_ROOT: root, TG_UI_FONTS: join(REPO, "device/lib/ui/font") }, encoding: "utf8" });
@@ -54,9 +54,9 @@ test("scroll mode: sel is the first row shown, from the top while the rail has t
   const m = /^rail=(\d+) ((?:\d+ ?)+) fits=(\d+)$/.exec(p.stdout.trim());
   assert.ok(m, p.stdout);
   const hidden = +m[1], bySel = m[2].trim().split(" ").map(Number);
-  assert.ok(hidden > 0 && hidden < 20, "twenty rows do not fit; the rail shows the top, whatever sel says");
+  assert.ok(hidden > 0 && hidden < 20 && hidden % 2 === 0, "twenty tiles in ten rows do not fit; the rail shows the top, whatever sel says");
   assert.equal(bySel[0], hidden, "entered at the top: the same rows");
-  for (let k = 0; k < hidden; k++) assert.equal(bySel[k + 1], bySel[k] - 1, "each step shows one row more at the foot");
-  assert.ok(bySel.slice(hidden).every((n) => n === 0), "at the end, and past it, nothing is hidden");
+  for (let k = 0; k < hidden / 2; k++) assert.equal(bySel[k + 1], bySel[k] - 2, "each step shows one row, two tiles, more at the foot");
+  assert.ok(bySel.slice(hidden / 2).every((n) => n === 0), "at the end, and past it, nothing is hidden");
   assert.equal(+m[3], 0, "rows that fit hide nothing");
 });

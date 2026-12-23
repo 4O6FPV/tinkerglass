@@ -9,7 +9,7 @@ enum tg_ui_icon {
     TG_ICON_CAST, TG_ICON_SIGNAL, TG_ICON_ROUTER, TG_ICON_DEVICES, TG_ICON_LOGS, TG_ICON_FAULT,
     TG_ICON_PERSON, TG_ICON_DISPLAY, TG_ICON_PICTURE, TG_ICON_REBOOT, TG_ICON_DISABLE,
     TG_ICON_UNINSTALL, TG_ICON_INFO, TG_ICON_CLOCK, TG_ICON_STORAGE, TG_ICON_TAG, TG_ICON_CPU,
-    TG_ICON_MEMORY, TG_ICON_THERMOMETER, TG_ICON_BATTERY,
+    TG_ICON_MEMORY, TG_ICON_THERMOMETER, TG_ICON_BATTERY, TG_ICON_FAN,
 };
 
 static inline int tg_ui_icon_named(const char *name) {
@@ -144,6 +144,10 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
         break;
     case TG_ICON_BATTERY:
         on = FRAME(2, 7, 19, 17) || BOX(19, 10, 22, 14) || BOX(5, 10, 13, 14);
+        break;
+    case TG_ICON_FAN:
+        on = RING(12, 12, 10) || DISC(12, 12, 1.6f) || DISC(12, 7, 2.6f) || DISC(17, 12, 2.6f) ||
+             DISC(12, 17, 2.6f) || DISC(7, 12, 2.6f);
         break;
     default: break;
     }

@@ -237,10 +237,10 @@ static void read_version(reading_t *r) {
     char build[64] = "";
     int n = dash ? (int)(dash - v) : (int)strlen(v), pr = 0, used = 0;
     snprintf(r->value, sizeof r->value, "v%.*s", n, v);
-    if (dash && !strncmp(dash, "-dev-", 5)) { kind = "Development build"; snprintf(build, sizeof build, "%s", dash + 5); }
-    else if (dash && sscanf(dash, "-pr-%d-%n", &pr, &used) == 1 && used) { kind = "Pull request"; snprintf(build, sizeof build, "#%d  ·  %s", pr, dash + used); }
+    if (dash && !strncmp(dash, "-dev-", 5)) { kind = "Dev build"; snprintf(build, sizeof build, "%s", dash + 5); }
+    else if (dash && sscanf(dash, "-pr-%d-%n", &pr, &used) == 1 && used) { kind = "PR"; snprintf(build, sizeof build, "#%d  ·  %s", pr, dash + used); }
     else if (dash) { kind = "Build"; snprintf(build, sizeof build, "%s", dash + 1); }
-    snprintf(r->detail, sizeof r->detail, "%s%s%s  ·  SDK %s", kind, *build ? " " : "", build, TG_SDK_VERSION);
+    snprintf(r->detail, sizeof r->detail, "%s%s%s", kind, *build ? " " : "", build);
 }
 
 /* minutes: the row changes once a minute, not at every refresh */
@@ -256,7 +256,7 @@ static void read_uptime(reading_t *r) {
 }
 
 /* the share of time all cores were busy (not idle, not waiting for I/O) since the last sample */
-typedef struct { unsigned long long busy, total; int cores; } cpu_sample;
+typedef struct { unsigned long long busy, total; int cores; int64_t ms; } cpu_sample;
 static cpu_sample g_cpu;
 static int g_cpu_pct = -1;
 
@@ -266,17 +266,20 @@ static int cpu_read(cpu_sample *s) {
     unsigned long long v[8] = { 0 };
     if (sscanf(b, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) < 4)
         return -1;
-    *s = (cpu_sample){ .cores = 0 };
+    *s = (cpu_sample){ .ms = tgc_mono_ms() };
     for (int i = 0; i < 8; i++) s->total += v[i];
     s->busy = s->total - v[3] - v[4];
     for (const char *l = strstr(b, "\ncpu"); l; l = strstr(l + 1, "\ncpu")) s->cores += l[4] >= '0' && l[4] <= '9';
     return 0;
 }
 
-/* a counter that did not move (no time passed) keeps the last share */
+/* over less than this the share is a few clock ticks: noise */
+#define CPU_WINDOW_MS 500
+
 static void cpu_sample_now(void) {
     cpu_sample s;
     if (cpu_read(&s) < 0) { g_cpu_pct = -1; g_cpu.total = 0; return; }
+    if (g_cpu.total && s.ms - g_cpu.ms < CPU_WINDOW_MS) return;
     if (g_cpu.total && s.total > g_cpu.total && s.busy >= g_cpu.busy) {
         unsigned long long dt = s.total - g_cpu.total, db = s.busy - g_cpu.busy;
         g_cpu_pct = (int)((db * 100 + dt / 2) / dt);
@@ -295,9 +298,8 @@ static void read_cpu(reading_t *r) {
         r->pct = g_cpu_pct;
         snprintf(r->value, sizeof r->value, "%d%% busy", g_cpu_pct);
     }
-    int n = snprintf(r->detail, sizeof r->detail, "%d core%s", g_cpu.cores, g_cpu.cores == 1 ? "" : "s");
     if (tgc_read(tgc_path(p, sizeof p, "/proc/loadavg"), b, sizeof b) >= 0 && sscanf(b, "%lf %lf %lf", &l1, &l5, &l15) == 3)
-        snprintf(r->detail + n, sizeof r->detail - (size_t)n, "  ·  load %.1f, %.1f, %.1f", l1, l5, l15);
+        snprintf(r->detail, sizeof r->detail, "Load %.1f, %.1f, %.1f", l1, l5, l15);
 }
 
 static long long meminfo_kb(const char *b, const char *key) {
@@ -318,10 +320,10 @@ static void read_ram(reading_t *r) {
     if (all <= 0 || avail < 0 || avail > all) { strcpy(r->value, "Unknown"); return; }
     r->pct = (int)((all - avail) * 100 / all);
     size_text(r->value, sizeof r->value, (unsigned long long)avail * 1024);
-    strcat(r->value, " available");
+    strcat(r->value, " free");
     size_text(used, sizeof used, (unsigned long long)(all - avail) * 1024);
     size_text(total, sizeof total, (unsigned long long)all * 1024);
-    snprintf(r->detail, sizeof r->detail, "%d%% used  ·  %s of %s", r->pct, used, total);
+    snprintf(r->detail, sizeof r->detail, "%s of %s used", used, total);
 }
 
 static void size_text(char *out, size_t n, unsigned long long bytes) {
@@ -343,7 +345,7 @@ static void read_disk(reading_t *r, const char *mount) {
     strcat(r->value, " free");
     size_text(used, sizeof used, u);
     size_text(total, sizeof total, all);
-    snprintf(r->detail, sizeof r->detail, "%d%% used  ·  %s of %s", r->pct, used, total);
+    snprintf(r->detail, sizeof r->detail, "%s of %s used", used, total);
 }
 
 static int compare_int(const void *a, const void *b) { return (*(const int *)a > *(const int *)b) - (*(const int *)a < *(const int *)b); }
@@ -366,7 +368,7 @@ static void read_cpu_temp(reading_t *r) {
     qsort(t, (size_t)n, sizeof t[0], compare_int);
     int median = n % 2 ? t[n / 2] : (t[n / 2 - 1] + t[n / 2]) / 2;
     snprintf(r->value, sizeof r->value, "%d °C", (median + 500) / 1000);
-    snprintf(r->detail, sizeof r->detail, "Median of %d sensor%s  ·  %d–%d °C", n, n == 1 ? "" : "s",
+    snprintf(r->detail, sizeof r->detail, "%d sensor%s, %d–%d °C", n, n == 1 ? "" : "s",
              (t[0] + 500) / 1000, (t[n - 1] + 500) / 1000);
 }
 
@@ -378,20 +380,47 @@ static void read_battery_temp(reading_t *r) {
     snprintf(r->detail, sizeof r->detail, "%d%% charged%s", soc, charging ? "  ·  charging" : "");
 }
 
+/* DJI's groups, tenths of a degree: "rf_temperature_group, 0<-> 450,  60, ..."; 0 is no measurement */
+static void read_rf_temp(reading_t *r) {
+    char l[128];
+    int t = 0;
+    if (!tgc_dji_report("rf_temperature_group", l, sizeof l) || sscanf(l, "rf_temperature_group, %*d<-> %d", &t) != 1 || !t) {
+        strcpy(r->value, "Unknown");
+        return;
+    }
+    snprintf(r->value, sizeof r->value, "%d °C", (t + (t < 0 ? -5 : 5)) / 10);
+    strcpy(r->detail, "Radio");
+}
+
+/* "fan capture cnt[0:7]: period[..], cycle[..], duty[50], target[60], rps[125], rpm[7500]": target is the
+ * speed DJI asks for in %, duty only the tachometer signal's */
+static void read_fan(reading_t *r) {
+    char l[256];
+    int rpm = 0, target = 0;
+    const char *p = tgc_dji_report("fan capture cnt[", l, sizeof l) ? strstr(l, "rpm[") : NULL;
+    if (!p || sscanf(p, "rpm[%d]", &rpm) != 1) { strcpy(r->value, "Unknown"); return; }
+    snprintf(r->value, sizeof r->value, "%d rpm", rpm);
+    p = strstr(l, "target[");
+    if (!p || sscanf(p, "target[%d]", &target) != 1 || target < 0 || target > 100) return;
+    r->pct = target;
+    snprintf(r->detail, sizeof r->detail, "Set to %d%%", target);
+}
+
 static void read_data(reading_t *r) { read_disk(r, TG_PATH_DATA_ROOT); }
 static void read_vendor(reading_t *r) { read_disk(r, TG_PATH_VENDOR_MOUNT); }
 
-/* A new reading is a function and a line here; a new section starts where the name changes.
- * INFO_WARN: its bar's colour also marks the Info tab (a lasting state, not a busy moment).
- * INFO_LAZY: read only while Info shows (it costs more than a small file). */
-enum { INFO_WARN = 1, INFO_LAZY = 2 };
+/* A new reading is a function and a line here; a new section starts where the name changes. Read only while
+ * Info shows, except INFO_WARN: its bar's colour also marks the Info tab (a lasting state, not a busy moment). */
+enum { INFO_WARN = 1 };
 static const struct { const char *section, *label; int icon, flags; void (*read)(reading_t *); } INFO[] = {
-    { "TINKERGLASS", "Version", TG_ICON_TAG, 0, read_version },
-    { "GOGGLES", "Uptime", TG_ICON_CLOCK, 0, read_uptime },
-    { "GOGGLES", "CPU", TG_ICON_CPU, 0, read_cpu },
-    { "GOGGLES", "RAM", TG_ICON_MEMORY, 0, read_ram },
-    { "TEMPERATURE", "CPU", TG_ICON_THERMOMETER, 0, read_cpu_temp },
-    { "TEMPERATURE", "Battery", TG_ICON_BATTERY, INFO_LAZY, read_battery_temp },   /* a 64 KiB log tail */
+    { "SYSTEM", "Version", TG_ICON_TAG, 0, read_version },
+    { "SYSTEM", "Uptime", TG_ICON_CLOCK, 0, read_uptime },
+    { "SYSTEM", "CPU", TG_ICON_CPU, 0, read_cpu },
+    { "SYSTEM", "RAM", TG_ICON_MEMORY, 0, read_ram },
+    { "TEMPERATURE AND FAN", "CPU", TG_ICON_THERMOMETER, 0, read_cpu_temp },
+    { "TEMPERATURE AND FAN", "RF", TG_ICON_SIGNAL, 0, read_rf_temp },
+    { "TEMPERATURE AND FAN", "Battery", TG_ICON_BATTERY, 0, read_battery_temp },
+    { "TEMPERATURE AND FAN", "Fan", TG_ICON_FAN, 0, read_fan },
     { "STORAGE", "Data", TG_ICON_STORAGE, INFO_WARN, read_data },
     { "STORAGE", "Vendor", TG_ICON_STORAGE, INFO_WARN, read_vendor },
 };
@@ -401,13 +430,20 @@ static reading_t g_info[NINFO];
 static int refresh_info(int shown) {
     int changed = 0;
     for (size_t i = 0; i < NINFO; i++) {
-        if ((INFO[i].flags & INFO_LAZY) && !shown) continue;
+        if (!shown && !(INFO[i].flags & INFO_WARN)) continue;
         reading_t r = { .pct = -1 };
         INFO[i].read(&r);
         changed |= memcmp(&r, &g_info[i], sizeof r) != 0;
         g_info[i] = r;
     }
     return changed;
+}
+
+/* the CPU share starts anew: it was not sampled while another category showed */
+static void enter_info(void) {
+    g_cpu.total = 0;
+    g_cpu_pct = -1;
+    refresh_info(1);
 }
 
 static uint32_t usage_tone(int pct) { return pct >= 95 ? TG_UI_DOT_RED : pct >= 80 ? TG_UI_DOT_AMBER : 0; }
@@ -1073,7 +1109,7 @@ static void build_info(frame_t *f) {
         if (!i || strcmp(INFO[i].section, INFO[i - 1].section))
             add(f, (tg_ui_item){ .label = INFO[i].section, .kind = TG_ITEM_HEADER });
         const reading_t *r = &g_info[i];
-        add(f, (tg_ui_item){ .label = INFO[i].label, .kind = TG_ITEM_METER, .icon = INFO[i].icon, .value = r->value,
+        add(f, (tg_ui_item){ .label = INFO[i].label, .kind = TG_ITEM_METER, .icon = INFO[i].icon, .level = 4, .value = r->value,
                              .detail = *r->detail ? r->detail : NULL, .pos = r->pct, .max = r->pct >= 0 ? 100 : 0,
                              .dot = usage_tone(r->pct) });
     }
@@ -1193,7 +1229,7 @@ static void anchor_selection(console_t *c, const frame_t *f) {
     c->anchor[c->tab] = i >= 0 && i < n ? lines[i].id : (line_id){0};
 }
 
-/* Info has nothing to select: its content scrolls, and the selection is the first row shown */
+/* Info has nothing to select: its content scrolls if it does not fit, and the selection counts the rows above */
 static int scrolls(const console_t *c) { return c->tab == TAB_INFO && c->page < 0; }
 
 static void restore_selection(console_t *c, const frame_t *f) {
@@ -1276,7 +1312,10 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
                                  .kind = actions[i].action == ACT_NONE ? TG_ITEM_HEADER : TG_ITEM_ACTION,
                                  .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE });
         break;
-    case TAB_INFO: build_info(f); break;
+    case TAB_INFO:
+        build_info(f);
+        head.status = "SDK " TG_SDK_VERSION;
+        break;
     }
     restore_selection(c, f);
     tg_ui_screen sc = { .tabs = tabs, .ntabs = NTABS, .tab = c->tab, .focus = c->content, .dim_rail = c->page >= 0,
@@ -1429,7 +1468,7 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         if (key == TG_UI_UP) c->tab = (c->tab - 1 + NTABS) % NTABS;
         if (key == TG_UI_DOWN) c->tab = (c->tab + 1) % NTABS;
         if (c->tab != was && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
-        if (c->tab != was && scrolls(c)) refresh_info(1);   /* its lazy readings, before it draws */
+        if (c->tab != was && scrolls(c)) enter_info();
         int enter = scrolls(c) ? tg_ui_pane_more(ui) > 0 : tg_ui_move(f->it, f->n, 0, 0) >= 0;
         if ((key == TG_UI_RIGHT || key == TG_UI_OK) && enter) {
             c->content = 1;
@@ -1524,7 +1563,6 @@ static void publish_close(const console_t *c) {
 
 int main(int argc, char **argv) {
     tgc_log('I', "settings", "start");
-    cpu_sample_now();   /* the first frame's CPU share then spans the popup's opening */
     g_sources[0].label = "tinkerglass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
     g_nsources = 1;

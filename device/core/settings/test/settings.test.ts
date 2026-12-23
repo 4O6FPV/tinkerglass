@@ -1395,32 +1395,23 @@ test("Info: a row per reading under its section, read-only; Home no longer shows
   const s = last(r, INFO);
   assert.deepEqual([s.title, s.content], ["Info", false]);
   assert.deepEqual(s.items.map((i) => [i.kind, i.label]), [
-    [K.HEADER, "TINKERGLASS"], [K.METER, "Version"], [K.HEADER, "GOGGLES"], [K.METER, "Uptime"], [K.METER, "CPU"],
-    [K.METER, "RAM"], [K.HEADER, "TEMPERATURE"], [K.METER, "CPU"], [K.METER, "Battery"],
+    [K.HEADER, "SYSTEM"], [K.METER, "Version"], [K.METER, "Uptime"], [K.METER, "CPU"], [K.METER, "RAM"],
+    [K.HEADER, "TEMPERATURE AND FAN"], [K.METER, "CPU"], [K.METER, "RF"], [K.METER, "Battery"], [K.METER, "Fan"],
     [K.HEADER, "STORAGE"], [K.METER, "Data"], [K.METER, "Vendor"],
   ]);
   const row = (label: string) => s.items.find((i) => i.label === label)!;
-  assert.deepEqual([row("Version").value, row("Version").detail], ["v0.5.0", `Pull request #12  ·  abc1234  ·  SDK ${device.sdk}`]);
+  assert.deepEqual([row("Version").value, row("Version").detail], ["v0.5.0", "PR #12  ·  abc1234"]);
   assert.deepEqual([row("Uptime").value, row("Uptime").detail], ["1h 2m", "Since the goggles started"]);
   for (const disk of [row("Data"), row("Vendor")]) {
     assert.match(disk.value, /^\d+(\.\d)? [KMGT]?B free$/);
-    assert.match(disk.detail, /^\d+% used  ·  \S+ [KMGT]?B of \S+ [KMGT]?B$/);
+    assert.match(disk.detail, /^\S+ [KMGT]?B of \S+ [KMGT]?B used$/);
   }
   assert.ok(!s.items.some((i) => i.sel), "no row is selected");
 });
 
-test("Info scrolls when its rows do not fit: OK enters, Up and Down move the first row shown, Left leaves", () => {
-  const r = withMenu();
-  const first = (s: Screen) => s.items.findIndex((i) => i.sel);
-  const s = screens(r, `${INFO},OK,DOWN,DOWN,UP,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,LEFT`);
-  const inside = s.slice(5, -1);
-  assert.ok(inside.every((x) => x.content && x.title === "Info"), "OK entered: the content has the keys");
-  assert.deepEqual(inside.slice(0, 4).map(first), [0, 1, 2, 1], "Down and Up move one row");
-  const end = first(inside.at(-1)!);
-  assert.ok(end > 2 && end < inside[0].items.length - 1, "Down stops once the last row shows");
-  assert.equal(first(inside.at(-2)!), end);
-  assert.deepEqual([s.at(-1)!.content, first(s.at(-1)!)], [false, -1], "Left returns to the rail");
-  assert.ok(!s.at(-1)!.items.some((i) => i.sel), "nothing highlighted");
+test("Info fits on one screen: OK has nothing to enter", () => {
+  const s = screens(withMenu(), `${INFO},OK`);
+  assert.deepEqual([s.at(-1)!.title, s.at(-1)!.content], ["Info", false]);
 });
 
 const OMC = "sys/devices/platform/soc/f8100000.apb/f8046000.omc";
@@ -1436,9 +1427,9 @@ test("Info: the CPU temperature is the median of the SoC monitor's channels, onl
   const r = withMenu();
   const cpu = () => last(r, INFO).items.filter((i) => i.label === "CPU").at(-1)!;
   soc(r, 12, [53000, 51333, 51333, 51333, 50250]);
-  assert.deepEqual([cpu().value, cpu().detail], ["51 °C", "Median of 5 sensors  ·  50–53 °C"]);
+  assert.deepEqual([cpu().value, cpu().detail], ["51 °C", "5 sensors, 50–53 °C"]);
   soc(r, 12, [40000, 60000]);
-  assert.deepEqual([cpu().value, cpu().detail], ["50 °C", "Median of 2 sensors  ·  40–60 °C"], "an even count: the mean of the middle two");
+  assert.deepEqual([cpu().value, cpu().detail], ["50 °C", "2 sensors, 40–60 °C"], "an even count: the mean of the middle two");
   soc(r, 0, [53000, 51333]);
   assert.equal(cpu().value, "Unknown", "a stopped monitor's values are old: not shown (and never started by us)");
   assert.equal(readFileSync(join(r, OMC, "start"), "utf8"), "0\n", "start is left alone");
@@ -1466,6 +1457,27 @@ test("Info: the battery temperature and charge come from the pack's last report 
   assert.deepEqual([battery().value, battery().detail], ["31 °C", "81% charged"], "a line still being written waits for its end");
 });
 
+const LOG = "blackbox/system/system.log";
+const row = (r: string, label: string) => {
+  const i = last(r, INFO).items.find((x) => x.label === label)!;
+  return [i.value, i.detail];
+};
+
+test("Info: the RF temperature and the fan come from DJI's log, further back than a busy log's last 64 KiB", () => {
+  const r = withMenu();
+  assert.deepEqual([row(r, "RF")[0], row(r, "Fan")[0]], ["Unknown", "Unknown"], "no log");
+  mkdirSync(join(r, "blackbox/system"), { recursive: true });
+  const rf = (t: number) => `x E DUSS5A  :             rf_temperature_group, 0<-> ${t},  60, 0, 0, 0\n`;
+  const fan = "x I DUSS5A  : fan capture cnt[0:7]: period[3979520], cycle[1995420], duty[50], target[60], rps[125], rpm[7500]\n";
+  writeFileSync(join(r, LOG), rf(430) + rf(456) + fan + "\0".repeat(100) + "noise\n".repeat(50_000));
+  assert.deepEqual(row(r, "RF"), ["46 °C", "Radio"]);
+  assert.deepEqual(row(r, "Fan"), ["7500 rpm", "Set to 60%"]);
+  appendFileSync(join(r, LOG), rf(0));
+  assert.equal(row(r, "RF")[0], "Unknown", "0 is no measurement");
+  appendFileSync(join(r, LOG), rf(450) + "noise\n".repeat(200_000));
+  assert.equal(row(r, "RF")[0], "Unknown", "a report over 1 MiB back is not looked for");
+});
+
 test("Info: uptime in minutes, hours and days; a missing reading says so", () => {
   const r = withMenu();
   const shown = () => last(r, INFO).items.find((i) => i.label === "Uptime")!.value;
@@ -1484,14 +1496,14 @@ test("Info: RAM is what programs can still get (MemAvailable), with a bar of the
   mkdirSync(join(r, "proc"), { recursive: true });
   writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\nMemFree:           58072 kB\nMemAvailable:     118812 kB\n");
   const ram = () => last(r, INFO).items.find((i) => i.label === "RAM")!;
-  assert.deepEqual([ram().value, ram().detail, ram().dot], ["116 MB available", "74% used  ·  334 MB of 450 MB", "00000000"]);
+  assert.deepEqual([ram().value, ram().detail, ram().dot], ["116 MB free", "334 MB of 450 MB used", "00000000"]);
   writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\nMemAvailable:      18812 kB\n");
   assert.equal(ram().dot, DOT.RED, "nearly full: the bar turns red");
   writeFileSync(join(r, "proc/meminfo"), "MemTotal:         460436 kB\n");
   assert.deepEqual([ram().value, ram().detail], ["Unknown", ""]);
 });
 
-test("Info: CPU is the busy share between two refreshes; until the second it is being measured", async () => {
+test("Info: CPU is the busy share while Info shows, over half a second or more", async () => {
   const r = withMenu();
   mkdirSync(join(r, "proc"), { recursive: true });
   const cores = "cpu0 1 0 1 1 0 0 0 0 0 0\ncpu1 1 0 1 1 0 0 0 0 0 0\ncpu2 1 0 1 1 0 0 0 0 0 0\ncpu3 1 0 1 1 0 0 0 0 0 0\n";
@@ -1503,6 +1515,8 @@ test("Info: CPU is the busy share between two refreshes; until the second it is 
   const p = spawn(join(TMP, "render"), [], {
     env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
   });
+  const LOAD = "Load 1.2, 0.5, 2.1";
+  const window = () => new Promise((done) => setTimeout(done, 600));   // CPU_WINDOW_MS
   const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
   async function step(cmd: string) {
     p.stdin.write(`${cmd}\n`);
@@ -1513,12 +1527,16 @@ test("Info: CPU is the busy share between two refreshes; until the second it is 
   }
   try {
     for (let i = 0; i < 3; i++) await step("down");
-    assert.deepEqual(await step("down"), ["Measuring…", "4 cores  ·  load 1.2, 0.5, 2.1"], "one sample is no share yet");
+    assert.deepEqual(await step("down"), ["Measuring…", LOAD], "one sample is no share yet");
+    stat(103, 100, 701, 100);
+    assert.deepEqual(await step("poll"), ["Measuring…", LOAD], "a few ticks are no share either");
+    await window();
     stat(400, 200, 1200, 200);   // 400 of 1000 ticks busy: idle and I/O wait are not
-    assert.deepEqual(await step("poll"), ["40% busy", "4 cores  ·  load 1.2, 0.5, 2.1"]);
-    assert.deepEqual(await step("poll"), ["40% busy", "4 cores  ·  load 1.2, 0.5, 2.1"], "no time passed: the last share stays");
+    assert.deepEqual(await step("poll"), ["40% busy", LOAD]);
+    assert.deepEqual(await step("poll"), ["40% busy", LOAD], "no time passed: the last share stays");
+    await window();
     stat(400, 200, 2200, 200);
-    assert.deepEqual(await step("poll"), ["0% busy", "4 cores  ·  load 1.2, 0.5, 2.1"]);
+    assert.deepEqual(await step("poll"), ["0% busy", LOAD]);
     rmSync(join(r, "proc/stat"));
     assert.deepEqual(await step("poll"), ["Unknown", ""]);
   } finally {

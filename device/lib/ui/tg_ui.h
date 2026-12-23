@@ -114,7 +114,8 @@ enum tg_ui_item_kind {
     TG_ITEM_BAR,          /* the apply bar, pinned under the pane's content */
     TG_ITEM_LOG,          /* label is the text, value the time, level the severity */
     TG_ITEM_METER,        /* a read-only reading tile: icon, label, value, detail; a usage bar of pos within
-                           * min..max when max > min, filled in `dot` (0: the accent); not selectable */
+                           * min..max when max > min, filled in `dot` (0: the accent); two in a row stand
+                           * side by side; not selectable */
 };
 typedef struct {
     const char *label;
@@ -172,8 +173,8 @@ typedef struct {
     int pinned;           /* the last `pinned` items (before a trailing bar): read-only rows held at the pane's foot,
                            * above the bar, while the rows above them scroll; they scroll too if they need over half */
     const char *hint;     /* after the key hint, e.g. "BACK  close" */
-    int scroll;           /* read-only content that scrolls: `sel` is the first row shown (0 while the rail has the
-                           * keys) and no row is highlighted; the rail offers OK while rows are hidden below */
+    int scroll;           /* read-only content that scrolls: `sel` is how many rows are above the first shown (0
+                           * while the rail has the keys) and no row is highlighted; the rail offers OK while rows are hidden below */
 } tg_ui_screen;
 
 /* Draw a screen: a rail of categories and the live content of the focused one. Clears the

@@ -39,11 +39,11 @@ test("the console reports what it shows: rail, rows, selection, a dialog, closed
     assert.equal(sys.items.find((i) => i.label === "TINKERGLASS")?.selectable, false);
     await d.tab("Info");
     const info = d.state!;
-    assert.deepEqual(info.items.filter((i) => i.kind === "meter").map((i) => i.label), ["Version", "Uptime", "CPU", "RAM", "CPU", "Battery", "Data", "Vendor"]);
+    assert.deepEqual(info.items.filter((i) => i.kind === "meter").map((i) => i.label), ["Version", "Uptime", "CPU", "RAM", "CPU", "RF", "Battery", "Fan", "Data", "Vendor"]);
     assert.ok(info.items.every((i) => !i.selectable), "read-only");
-    assert.equal(info.status, "", "no header status");
-    await d.press(["RIGHT", "DOWN"]);
-    assert.deepEqual([d.state!.focus, d.state!.sel], ["content", -1], "Info scrolls: no row is reported as selected");
+    assert.match(info.status, /^SDK \d/);
+    await d.press(["RIGHT"]);
+    assert.deepEqual([d.state!.focus, d.state!.sel], ["rail", -1], "everything fits: nothing to enter or select");
     await d.close();
     assert.equal(d.state?.open, false);
   });

@@ -479,9 +479,8 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 #define P_STRIP 52
 #define P_STRIP_GAP 14
 #define P_BAR 84
-#define P_METER 88
-#define P_METER_GAP 8
-#define METER_BAR_W 240
+#define P_METER 104
+#define P_METER_GAP 10
 
 #define C_RAIL        COLOR(RAIL)
 #define C_RAIL_ROW    COLOR(RAIL_ROW)
@@ -645,34 +644,34 @@ static void draw_reading(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     text_fit(ui, font, lx, r.y + (r.h - tg_ui_line_height(ui, font)) / 2 + 2, it->label, rx - vw - 16 - lx, C_TEXT);
 }
 
-/* label over detail at the left, the value on the label's line at the right, the bar on the detail's */
+/* the label and the value on one line, the detail under them, the bar at the foot */
 static void draw_meter(tg_ui *ui, const tg_ui_item *it, pb r) {
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 18, C_PANE_TILE);
     if (STYLED(BEVEL)) edge(ui, r.x, r.y, r.w, r.h, 18, 1, 0, 0);
-    int lh = tg_ui_line_height(ui, TG_FONT_BODY), sh = tg_ui_line_height(ui, TG_FONT_SMALL);
-    int bar = it->max > it->min, two = bar || it->detail;
-    int ty = two ? r.y + (r.h - lh - sh) / 2 + 2 : r.y + (r.h - lh) / 2 + 2, dy = ty + lh - 4;
-    int lx = r.x + 24, rx = r.x + r.w - 24;
+    int lh = tg_ui_line_height(ui, TG_FONT_STRONG), sh = tg_ui_line_height(ui, TG_FONT_SMALL), bh = 8;
+    int bar = it->max > it->min;
+    int th = lh + (it->detail || bar ? sh - 4 : 0) + (bar ? bh : 0), ty = r.y + (r.h - th) / 2 - (bar ? 4 : 0);
+    int lx = r.x + 18, rx = r.x + r.w - 20;
     if (it->icon) {
-        tg_ui_rect(ui, lx, r.y + (r.h - 52) / 2, 52, 52, 16, C_PANE_CHIP);
-        tg_icon(ui, it->icon, lx + 11, r.y + (r.h - 30) / 2, 30, it->level, C_ACCENT);
-        lx += 52 + 18;
+        tg_ui_rect(ui, lx, r.y + (r.h - 48) / 2, 48, 48, 14, C_PANE_CHIP);
+        tg_icon(ui, it->icon, lx + 10, r.y + (r.h - 28) / 2, 28, it->level, C_ACCENT);
+        lx += 48 + 16;
     }
-    int vw = it->value ? tg_ui_text_width(ui, TG_FONT_STRONG, it->value) : 0, vmax = (rx - lx) / 2;
+    const char *label = it->label ? it->label : "";
+    int lw = tg_ui_text_width(ui, TG_FONT_SMALL, label), lmax = (rx - lx) / 2;
+    if (lw > lmax) lw = lmax;
+    text_fit(ui, TG_FONT_SMALL, lx, ty + (lh - sh) / 2 + 1, label, lw, C_MUTED);
+    int vw = it->value ? tg_ui_text_width(ui, TG_FONT_STRONG, it->value) : 0, vmax = rx - lx - lw - 14;
     if (vw > vmax) vw = vmax;
-    if (vw) text_fit(ui, TG_FONT_STRONG, rx - vw, ty, it->value, vw, C_TEXT);
-    text_fit(ui, TG_FONT_BODY, lx, ty, it->label ? it->label : "", rx - vw - 20 - lx, C_TEXT);
-    int dend = rx;
+    if (vw > 0) text_fit(ui, TG_FONT_STRONG, rx - vw, ty, it->value, vw, C_TEXT);
+    if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, ty + lh - 4, it->detail, rx - lx, C_MUTED);
     if (bar) {
-        int bh = 10, bx = rx - METER_BAR_W, by = dy + (sh - bh) / 2;
-        int64_t span = (int64_t)it->max - it->min;
+        int w = rx - lx, by = ty + th - bh + 2;
         int p = it->pos < it->min ? it->min : it->pos > it->max ? it->max : it->pos;
-        int fill = (int)(((int64_t)p - it->min) * METER_BAR_W / span);
-        tg_ui_rect(ui, bx, by, METER_BAR_W, bh, bh / 2, C_OFF);
-        if (fill > 0) tg_ui_rect(ui, bx, by, fill < bh ? bh : fill, bh, bh / 2, it->dot ? it->dot : C_ACCENT);
-        dend = bx - 20;
+        int fill = (int)(((int64_t)p - it->min) * w / ((int64_t)it->max - it->min));
+        tg_ui_rect(ui, lx, by, w, bh, bh / 2, C_OFF);
+        if (fill > 0) tg_ui_rect(ui, lx, by, fill < bh ? bh : fill, bh, bh / 2, it->dot ? it->dot : C_ACCENT);
     }
-    if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, dy, it->detail, dend - lx, C_MUTED);
 }
 
 static void draw_alert(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
@@ -883,6 +882,7 @@ static int strip_item(int kind) { return kind == TG_ITEM_FILTER; }
 static int next_row(const tg_ui_item *items, int n, int i) {
     int kind = items[i++].kind;
     if (kind == TG_ITEM_HERO) while (i < n && items[i].kind == kind) i++;
+    if (kind == TG_ITEM_METER && i < n && items[i].kind == kind) i++;   /* two side by side */
     if (strip_item(kind)) while (i < n && strip_item(items[i].kind)) i++;
     return i;
 }
@@ -1091,8 +1091,12 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     int n = rows - pin;
     int sel = s->focus && !s->scroll ? s->sel : -1;
     int target = sel >= n ? n - 1 : sel;
-    int top_row = !s->scroll || !s->focus || s->sel < 0 ? 0 : s->sel >= n ? (n ? n - 1 : 0) : s->sel;
-    int first = s->scroll ? top_row : first_visible(s->items, n, target, bottom - top);
+    int first = s->scroll ? 0 : first_visible(s->items, n, target, bottom - top);
+    for (int k = s->scroll && s->focus ? s->sel : 0; k > 0; k--) {
+        int next = first < n ? next_row(s->items, n, first) : n;
+        if (next >= n) break;
+        first = next;
+    }
     /* rows hidden below: a marker under the last row shown says how many, in room kept for it */
     int mark_h = tg_ui_line_height(ui, TG_FONT_SMALL) + 8;
     if (!rows_fit(s->items, n, first, bottom - top)) {
@@ -1113,6 +1117,15 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
             }
             end = y + h;
             y += h + item_gap(it);
+            i += k;
+            continue;
+        }
+        if (it->kind == TG_ITEM_METER) {
+            if (y + P_METER > bottom) { more = n - i; break; }
+            int tw = (pw - P_METER_GAP * (k - 1)) / k;
+            for (int j = 0; j < k; j++) draw_meter(ui, &s->items[i + j], (pb){ px + j * (tw + P_METER_GAP), y, tw, P_METER });
+            end = y + P_METER;
+            y = end + P_METER_GAP;
             i += k;
             continue;
         }
