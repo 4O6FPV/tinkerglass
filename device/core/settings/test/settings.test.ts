@@ -2,7 +2,7 @@
 // from $TG_UI_KEYS; device paths live under a temporary $TG_ROOT.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
@@ -339,6 +339,36 @@ test("the popup goes to core.display, which also answers screenshots", () => {
   assert.ok(existsSync(join(r, "data/tinkerglass/run/display/screencap.req")), "left for core.display");
   const pop = join(r, "data/tinkerglass/run/display/popup");
   assert.ok(!existsSync(pop), "removed when the app closed");
+});
+
+test("the popup's frames are in RAM behind a link, or on /data where RAM takes none", async () => {
+  for (const ram of [true, false]) {
+    const r = root();
+    const pop = join(r, "data/tinkerglass/run/display/popup");
+    const frame = join(r, device.paths.ram_tmp, device.files.popup_frame);
+    if (ram) mkdirSync(dirname(frame));
+    // what a crashed app left, of either kind, is replaced
+    if (ram) { writeFileSync(frame, "old"); writeFileSync(pop, "old"); }
+    else symlinkSync(frame, pop);
+    const p = spawn(BIN, [], {
+      env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: "-", TG_UI_FONTS: join(REPO, "device/lib/ui/font") },
+      stdio: ["pipe", "ignore", "inherit"],
+    });
+    try {
+      const until = Date.now() + 10_000;
+      while (!((statSync(pop, { throwIfNoEntry: false })?.size ?? 0) > 1e6)) {   // it is replaced meanwhile
+        assert.ok(Date.now() < until && p.exitCode === null, "the frame file appears");
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      assert.equal(lstatSync(pop).isSymbolicLink(), ram);
+      assert.equal(existsSync(frame), ram);
+    } finally {
+      p.stdin.end("EXIT\n");
+      await new Promise((done) => (p.exitCode === null ? p.on("exit", done) : done(0)));
+    }
+    assert.throws(() => lstatSync(pop), "removed when the app closed");
+    assert.ok(!existsSync(frame));
+  }
 });
 
 test("a live setting is marked in the schema and saved without a reload", () => {

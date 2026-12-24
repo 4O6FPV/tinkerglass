@@ -25,10 +25,25 @@ typedef struct {
 #define POP_W 1240
 #define POP_H 940
 
+/* exclusive x1/y1; empty when x1 <= x0 */
+typedef struct { int x0, y0, x1, y1; } ui_box;
+/* one part of a pane (a tab, a row, the hint): a hash of what it draws and where */
+typedef struct { uint64_t hash; ui_box box; } ui_part;
+#define UI_PARTS 96
+#define UI_DAMAGE 4
+
 struct tg_ui {
     char app[32];
     uint32_t *px;                    /* canvas */
     int canvas;                      /* tg_ui_open_canvas: drawing only, nothing to present */
+    int direct;                      /* the app has the canvas pointer: what it changes is not known */
+    ui_box clip;                     /* drawing stays inside */
+    ui_box damage[UI_DAMAGE];        /* drawn on since the last published popup frame */
+    int ndamage;
+    int in_pane, rec;                /* drawing a pane; rec: only noting its parts, no pixels */
+    int pane_ok;                     /* the canvas still is the last pane, as `part` describes it */
+    ui_part part[UI_PARTS], was[UI_PARTS];
+    int nparts, nwas;
     const tg_palette *palette;
     tg_palette pal_buf;
     const tg_style *style;
@@ -78,6 +93,7 @@ void ui_state_detail(tg_ui *ui, const char *title, const char *text, int first, 
 void ui_state_modal_end(tg_ui *ui);
 void ui_state_flush(tg_ui *ui);
 void ui_state_poll(tg_ui *ui);
+void ui_damage(tg_ui *ui, ui_box b);
 int ui_fonts_load(tg_ui *ui, const char *dir);
 void ui_fonts_free(tg_ui *ui);
 

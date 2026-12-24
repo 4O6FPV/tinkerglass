@@ -1653,6 +1653,7 @@ int main(int argc, char **argv) {
         tg_ui_present(ui);
         usleep(600000);
     }
+    tg_ui_hide(ui);
     pthread_t save;
     int aside = pthread_create(&save, NULL, remember_save, &c) == 0;
     tg_ui_close(ui);

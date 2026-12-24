@@ -43,7 +43,7 @@ void ui_log(tg_ui *ui, char level, const char *fmt, ...) {
     va_end(ap);
 }
 
-uint32_t *tg_ui_pixels(tg_ui *ui) { return ui->px; }
+uint32_t *tg_ui_pixels(tg_ui *ui) { ui->direct = 1; return ui->px; }
 
 int tg_ui_load_palette(tg_ui *ui) {
     char p[TGC_PATH_MAX];
@@ -358,7 +358,58 @@ static int lock_file(const char *path) {
     return -1;
 }
 
+/* ---- core.display's socket ------------------------------------------------ */
+
+/* One datagram to core.display's worker: a button sound, or 'f' (popup frame). 1 sent, else 0 with errno. */
+static int display_send(tg_ui *ui, unsigned char what) {
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    char path[TGC_PATH_MAX];
+    tgc_join(path, sizeof path, TG_PATH_RUN, TG_FILE_UI_SOUND_SOCKET);
+    if (strlen(path) >= sizeof a.sun_path) { errno = ENAMETOOLONG; return 0; }
+    strcpy(a.sun_path, path);
+    if (ui->sound_fd < 0) {
+        ui->sound_fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+        if (ui->sound_fd >= 0 &&
+            (fcntl(ui->sound_fd, F_SETFD, FD_CLOEXEC) < 0 ||
+#ifdef TG_HOST   /* scripted keys come faster than the reader empties the queue (10 on Linux) */
+             setsockopt(ui->sound_fd, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){ .tv_sec = 1 }, sizeof(struct timeval)) < 0)) {
+#else
+             fcntl(ui->sound_fd, F_SETFL, O_NONBLOCK) < 0)) {
+#endif
+            int e = errno;
+            close(ui->sound_fd);
+            ui->sound_fd = -1;
+            errno = e;
+        }
+    }
+    return ui->sound_fd >= 0 && sendto(ui->sound_fd, &what, 1, 0, (struct sockaddr *)&a, sizeof a) == 1;
+}
+
 /* ---- popup mode: frames for core.display ---------------------------------- */
+
+#ifndef __linux__   /* the mods' host tests on macOS */
+#define fallocate(fd, mode, off, len) ftruncate(fd, (off) + (len))
+#endif
+
+/* The frame file: in RAM behind a link at the path core.display reads, since on /data a write can
+ * wait for the flash (330 ms seen). Room is reserved, as a full tmpfs is a SIGBUS at the first write
+ * otherwise; without room it is on /data. The lock tells core.display that the file is in use: it
+ * empties the one a crashed app left. -1: neither. */
+static int popup_file(const char *p, off_t len) {
+    char ram[TGC_PATH_MAX];
+    tgc_join(ram, sizeof ram, TG_PATH_RAM_TMP, TG_FILE_POPUP_FRAME);
+    unlink(p);
+    unlink(ram);
+    int fd = open(ram, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        if (flock(fd, LOCK_SH) == 0 && fallocate(fd, 0, 0, len) == 0 && symlink(ram, p) == 0) return fd;
+        close(fd);
+        unlink(ram);
+    }
+    fd = open(p, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd >= 0 && ftruncate(fd, len) < 0) { close(fd); fd = -1; }
+    return fd;
+}
 
 static int popup_open(tg_ui *ui) {
     char p[TGC_PATH_MAX], l[TGC_PATH_MAX];
@@ -374,14 +425,14 @@ static int popup_open(tg_ui *ui) {
     char ack[TGC_PATH_MAX];
     tgc_join(ack, sizeof ack, TG_PATH_RUN, TG_FILE_POPUP ".shown");
     unlink(ack);
-    unlink(p);
-    ui->popup_fd = open(p, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (ui->popup_fd < 0 || ftruncate(ui->popup_fd, (off_t)ui->popup_len) < 0) return -1;
+    ui->popup_fd = popup_file(p, (off_t)ui->popup_len);
+    if (ui->popup_fd < 0) return -1;
     void *m = mmap(NULL, ui->popup_len, PROT_READ | PROT_WRITE, MAP_SHARED, ui->popup_fd, 0);
     if (m == MAP_FAILED) return -1;
     ui->popup_map = m;
     *ui->popup_map = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = ui->pop_x, .y = ui->pop_y, .w = ui->pop_w, .h = ui->pop_h };
     ui->popup = 1;
+    (void)display_send(ui, 'f');   /* core.display prepares the slide while the app draws */
     return 0;
 }
 
@@ -392,9 +443,14 @@ static void popup_close(tg_ui *ui) {
         char p[TGC_PATH_MAX];
         tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POPUP);
         unlink(p);
+        tgc_join(p, sizeof p, TG_PATH_RAM_TMP, TG_FILE_POPUP_FRAME);
+        unlink(p);
         close(ui->popup_fd);
     }
-    if (ui->popup_lock >= 0) close(ui->popup_lock);
+    if (ui->popup_lock >= 0) {
+        close(ui->popup_lock);
+        (void)display_send(ui, 'f');   /* the card goes now */
+    }
     ui->popup_fd = ui->popup_lock = -1;
     ui->popup = 0;
 }
@@ -402,7 +458,16 @@ static void popup_close(tg_ui *ui) {
 /* the card's changed pixels, premultiplied (the UI's bitmaps are), published with the changed
  * area so core.display copies and redraws only that (tg_popup.h) */
 static int popup_present(tg_ui *ui) {
-    if (tg_popup_write(ui->popup_map, ui->px, TG_UI_W) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
+    tg_popup_hdr *h = ui->popup_map;
+    tg_popup_rect a[UI_DAMAGE] = { { 0, 0, h->w, h->h } };
+    int n = 1;
+    if (h->seq && !ui->direct)
+        for (n = 0; n < ui->ndamage; n++)
+            a[n] = (tg_popup_rect){ ui->damage[n].x0 - h->x, ui->damage[n].y0 - h->y, ui->damage[n].x1 - h->x, ui->damage[n].y1 - h->y };
+    ui->ndamage = 0;
+    if (!tg_popup_write_areas(h, ui->px + (size_t)h->y * TG_UI_W + h->x, TG_UI_W, 0, a, n)) return 0;
+    (void)display_send(ui, 'f');   /* not taken: core.display looks every 20 ms anyway */
+    if (!ui->pushed++) ui_log(ui, 'I', "first popup frame");
     return 0;
 }
 
@@ -762,31 +827,17 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
         tg_ui_key_sound(ui, TG_UI_BACK);
         k = TG_UI_EXIT;
     } else tg_ui_key_sound(ui, k);
-    if (k != TG_UI_NONE) ui->st_keys++;
+    if (k != TG_UI_NONE) {
+        ui->st_keys++;
+    }
     return k;
 }
 
 void tg_ui_key_sound(tg_ui *ui, int k) {
     if (ui->key_sounds && k >= TG_UI_UP && k <= TG_UI_BACK) {
-        struct sockaddr_un a = { .sun_family = AF_UNIX };
-        char path[TGC_PATH_MAX];
-        tgc_join(path, sizeof path, TG_PATH_RUN, TG_FILE_UI_SOUND_SOCKET);
-        int n = snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
-        if (ui->sound_fd < 0) {
-            ui->sound_fd = socket(AF_UNIX, SOCK_DGRAM, 0);
-            if (ui->sound_fd >= 0 &&
-                (fcntl(ui->sound_fd, F_SETFD, FD_CLOEXEC) < 0 || fcntl(ui->sound_fd, F_SETFL, O_NONBLOCK) < 0)) {
-                int e = errno;
-                close(ui->sound_fd);
-                ui->sound_fd = -1;
-                errno = e;
-            }
-        }
-        unsigned char sound = 's';
-        int ok = n >= 0 && (size_t)n < sizeof a.sun_path && ui->sound_fd >= 0 &&
-                 sendto(ui->sound_fd, &sound, 1, 0, (struct sockaddr *)&a, sizeof a) == 1;
+        int ok = display_send(ui, 's');
         if (!ok && !ui->sound_warned) {
-            const char *why = n < 0 || (size_t)n >= sizeof a.sun_path ? "socket path too long" : strerror(errno);
+            const char *why = strerror(errno);
 #ifdef TG_HOST
             fprintf(stderr, "%s: button sounds unavailable: %s\n", ui->app, why);
 #else
@@ -824,6 +875,7 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
     if (fe && *fe) snprintf(fonts, sizeof fonts, "%s", fe);
     else tgc_join(fonts, sizeof fonts, tgc_current_dir(), TG_FILE_UI_FONTS);
     ui->px = calloc((size_t)TG_UI_W * TG_UI_H, 4);
+    ui->clip = (ui_box){ 0, 0, TG_UI_W, TG_UI_H };
     if (!ui->px || ui_fonts_load(ui, fonts) < 0) goto fail;
     tg_ui_load_palette(ui);   /* the theme in force, for programs that never poll the file */
     if (popup) {
@@ -838,7 +890,7 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
 #else
             int ok = 0;
             /* its answer is a file, and creating one has taken over 1 s with the storage busy (after an install) */
-            for (int i = 0; i < 150 && !(ok = popup_shown()); i++) usleep(20000);
+            for (int i = 0; i < 1500 && !(ok = popup_shown()); i++) usleep(2000);
 #endif
             if (ok && keys_open(ui) == 0) {
                 ui_log(ui, 'I', "popup in front");
@@ -885,6 +937,7 @@ tg_ui *tg_ui_open_canvas(const char *app) {
     if (fe && *fe) snprintf(fonts, sizeof fonts, "%s", fe);
     else tgc_join(fonts, sizeof fonts, tgc_current_dir(), TG_FILE_UI_FONTS);
     ui->px = calloc((size_t)TG_UI_W * TG_UI_H, 4);
+    ui->clip = (ui_box){ 0, 0, TG_UI_W, TG_UI_H };
     if (ui->px && ui_fonts_load(ui, fonts) == 0) return ui;
     tg_ui_close(ui);
     return NULL;
@@ -901,12 +954,19 @@ tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h) {
     return open_common(app, 2, x, y, w, h, NULL, NULL);
 }
 
+void tg_ui_hide(tg_ui *ui) {
+    if (!ui || !ui->popup) return;
+    popup_close(ui);
+    /* core.display drops its answer as it removes the card; bounded, should it be gone */
+    for (int i = 0; i < 250 && popup_shown(); i++) usleep(2000);
+}
+
 void tg_ui_close(tg_ui *ui) {
     if (!ui) return;
+    popup_close(ui);             /* before the buttons, which take long: the card is gone meanwhile */
     st_write(ui, 0);
-    if (ui->sound_fd >= 0) close(ui->sound_fd);
-    popup_close(ui);             /* before the buttons: the kernel takes long to give those back */
     keys_close(ui);
+    if (ui->sound_fd >= 0) close(ui->sound_fd);
     lease_give(ui);              /* the GUI comes back on top first */
     screen_close(ui);
     ui_log(ui, 'I', "closed");

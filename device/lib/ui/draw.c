@@ -149,6 +149,69 @@ static uint32_t utf8_next(const char **s) {
     return c;
 }
 
+/* ---- what a frame changes ---------------------------------------------- */
+/* Reading and writing the whole card costs ~20 ms on the goggles (memory speed), a key's change
+ * is two rows and the hint. So a pane is first drawn without pixels, which notes for each part a
+ * hash of its drawing calls and their place; only where a part differs from the previous pane is
+ * the pane then drawn (clipped, everything in order, so overlaps come out the same), and only
+ * there does popup_present compare. */
+
+static ui_box box_cut(ui_box a, ui_box b) {
+    return (ui_box){ a.x0 > b.x0 ? a.x0 : b.x0, a.y0 > b.y0 ? a.y0 : b.y0,
+                     a.x1 < b.x1 ? a.x1 : b.x1, a.y1 < b.y1 ? a.y1 : b.y1 };
+}
+static int box_empty(ui_box a) { return a.x1 <= a.x0 || a.y1 <= a.y0; }
+static ui_box box_join(ui_box a, ui_box b) {
+    if (box_empty(a)) return b;
+    if (box_empty(b)) return a;
+    return (ui_box){ a.x0 < b.x0 ? a.x0 : b.x0, a.y0 < b.y0 ? a.y0 : b.y0,
+                     a.x1 > b.x1 ? a.x1 : b.x1, a.y1 > b.y1 ? a.y1 : b.y1 };
+}
+
+/* Add to a short list of boxes that stay apart: rows with only their gap (10 px) between them, or
+ * boxes that overlap, become one, else pixels would be done twice. */
+static void box_add(ui_box *list, int *n, ui_box b) {
+    const int near = 16;
+    if (box_empty(b)) return;
+    for (int i = 0; i < *n;) {
+        const ui_box l = list[i];
+        int apart = b.x0 >= l.x1 + near || l.x0 >= b.x1 + near || b.y0 >= l.y1 + near || l.y0 >= b.y1 + near;
+        if (apart && *n < UI_DAMAGE) { i++; continue; }
+        if (apart && i < *n - 1) { i++; continue; }   /* no room: the last one takes it */
+        b = box_join(b, l);
+        list[i] = list[--*n];
+        i = 0;                                        /* the larger box may reach others */
+    }
+    list[(*n)++] = b;
+}
+
+void ui_damage(tg_ui *ui, ui_box b) {
+    box_add(ui->damage, &ui->ndamage, box_cut(b, (ui_box){ 0, 0, TG_UI_W, TG_UI_H }));
+}
+
+static uint64_t mix(uint64_t h, uint64_t v) { h = (h ^ v) * 0x9e3779b97f4a7c15u; return h ^ h >> 29; }
+
+/* Every drawing call asks here first: its place, and a hash of all else that decides its pixels.
+ * 1: draw, inside ui->clip. */
+static int touch(tg_ui *ui, int x, int y, int w, int h, uint64_t what) {
+    ui_box b = { x, y, x + w, y + h };
+    if (ui->rec) {
+        ui_part *p = &ui->part[ui->nparts - 1];
+        p->hash = mix(mix(mix(p->hash, what), (uint64_t)(uint32_t)x << 32 | (uint32_t)y), (uint64_t)(uint32_t)w << 32 | (uint32_t)h);
+        p->box = box_join(p->box, b);
+        return 0;
+    }
+    if (!ui->in_pane) { ui->pane_ok = 0; ui_damage(ui, b); }
+    return !box_empty(box_cut(b, ui->clip));
+}
+
+/* the drawing calls from here on are a new part of the pane */
+static void part(tg_ui *ui) {
+    if (!ui->rec) return;
+    if (ui->nparts < UI_PARTS) ui->part[ui->nparts++] = (ui_part){ 0 };
+    else ui->part[UI_PARTS - 1].hash = mix(ui->part[UI_PARTS - 1].hash, 1);
+}
+
 /* ---- pixels ------------------------------------------------------------ */
 
 /* source over destination, both with straight alpha (the popup's canvas starts transparent) */
@@ -175,6 +238,7 @@ static inline void blend(uint32_t *d, uint32_t argb, unsigned cov) {
 }
 
 void tg_ui_gradient(tg_ui *ui, uint32_t top, uint32_t bottom) {
+    if (!touch(ui, 0, 0, TG_UI_W, TG_UI_H, mix(top, bottom))) return;
     for (int y = 0; y < TG_UI_H; y++) {
         unsigned t = (unsigned)y * 255 / (TG_UI_H - 1);
         uint32_t c = 0xff000000u;
@@ -214,8 +278,9 @@ void tg_ui_rect(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
     r = corner(ui, r);
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
-    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
-    int x1 = x + w > TG_UI_W ? TG_UI_W : x + w, y1 = y + h > TG_UI_H ? TG_UI_H : y + h;
+    if (!touch(ui, x, y, w, h, mix(mix(1, (uint32_t)r), argb))) return;
+    const ui_box in = box_cut((ui_box){ x, y, x + w, y + h }, ui->clip);
+    int x0 = in.x0, y0 = in.y0, x1 = in.x1, y1 = in.y1;
     /* the columns between the corners */
     int m0 = x + r < x0 ? x0 : x + r, m1 = x + w - r > x1 ? x1 : x + w - r;
     for (int py = y0; py < y1; py++) {
@@ -230,32 +295,36 @@ void tg_ui_rect(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
 void tg_ui_outline(tg_ui *ui, int x, int y, int w, int h, int r, int t, uint32_t argb) {
     /* ring = outer rounded rect minus inner one; only its corners need coverage, the sides are runs */
     r = corner(ui, r);
-    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
-    int x1 = x + w > TG_UI_W ? TG_UI_W : x + w, y1 = y + h > TG_UI_H ? TG_UI_H : y + h;
-    int ir = r > t ? r - t : 0, m = r > t ? r : t;   /* m: a corner's size */
-    int m0 = x + m < x0 ? x0 : x + m, m1 = x + w - m > x1 ? x1 : x + w - m;
-    if (m1 < m0) m0 = m1 = x1;                       /* no straight part: all of it by coverage */
+    if (!touch(ui, x, y, w, h, mix(mix(2, (uint64_t)(uint32_t)r << 32 | (uint32_t)t), argb))) return;
+    const ui_box in = box_cut((ui_box){ x, y, x + w, y + h }, ui->clip);
+    int x0 = in.x0, y0 = in.y0, x1 = in.x1, y1 = in.y1;
+    int ir = r > t ? r - t : 0;
+#define CLIP(v) ((v) < x0 ? x0 : (v) > x1 ? x1 : (v))
+    /* only the corners need a coverage; between them a row is the full stroke or nothing */
+    int side = t + r, l1 = CLIP(x + side), r0 = CLIP(x + w - side);
+    if (r0 < l1) r0 = l1;
     for (int py = y0; py < y1; py++) {
         uint32_t *row = ui->px + (size_t)py * TG_UI_W;
-        int inner_y = py >= y + t && py < y + h - t;
-        if (py >= y + m && py < y + h - m && w >= 2 * t) {
-            int l1 = x + t > x1 ? x1 : x + t, r0 = x + w - t < x0 ? x0 : x + w - t;
-            span(row + x0, l1 - x0, argb);
-            span(row + r0, x1 - r0, argb);
+        int inner_row = py >= y + t && py < y + h - t;
+        if (py >= y + side && py < y + h - side) {
+            int a = CLIP(x + t), b = CLIP(x + w - t);
+            if (b < a) b = a;
+            span(row + x0, a - x0, argb);
+            span(row + b, x1 - b, argb);
             continue;
         }
+        if (!inner_row) span(row + l1, r0 - l1, argb);
         for (int px = x0; px < x1; px++) {
-            if (px == m0) {
-                if (!inner_y) span(row + m0, m1 - m0, argb);
-                if ((px = m1) >= x1) break;
-            }
-            int inner = inner_y && px >= x + t && px < x + w - t;
+            if (px == l1) px = r0;
+            if (px >= x1) break;
+            int inner = inner_row && px >= x + t && px < x + w - t;
             unsigned o = corner_cov(px, py, x, y, w, h, r);
             unsigned i = inner ? corner_cov(px, py, x + t, y + t, w - 2 * t, h - 2 * t, ir) : 0;
             unsigned cov = o > i ? o - i : 0;
             if (cov) blend(&row[px], argb, cov);
         }
     }
+#undef CLIP
 }
 
 int tg_ui_line_height(tg_ui *ui, int font) {
@@ -275,16 +344,28 @@ int tg_ui_text(tg_ui *ui, int font, int x, int y, const char *s, uint32_t argb) 
     const ui_font *f = &ui->font[font];
     int pen = x;
     glyph_t g;
+    ui_box ink = { 0 };
+    uint64_t what = mix(mix(3, (uint32_t)font), argb);
+    for (const char *p = s; *p; pen += g.adv) {
+        uint32_t cp = utf8_next(&p);
+        g.adv = 0;
+        if (glyph(f, cp, &g) < 0) { g.adv = 0; continue; }
+        what = mix(what, cp);
+        ink = box_join(ink, (ui_box){ pen + g.xo, y + g.yo, pen + g.xo + g.w, y + g.yo + g.h });
+    }
+    if (!touch(ui, ink.x0, ink.y0, ink.x1 - ink.x0, ink.y1 - ink.y0, mix(what, (uint32_t)x))) return pen - x;
+    const ui_box c = ui->clip;
+    pen = x;
     while (*s) {
         if (glyph(f, utf8_next(&s), &g) < 0) continue;
         const uint8_t *a = f->data + g.off;
         for (int gy = 0; gy < g.h; gy++) {
             int py = y + g.yo + gy;
-            if (py < 0 || py >= TG_UI_H) continue;
+            if (py < c.y0 || py >= c.y1) continue;
             uint32_t *row = ui->px + (size_t)py * TG_UI_W;
             for (int gx = 0; gx < g.w; gx++) {
                 int px = pen + g.xo + gx;
-                if (px < 0 || px >= TG_UI_W) continue;
+                if (px < c.x0 || px >= c.x1) continue;
                 unsigned cov = a[gy * g.w + gx];
                 if (cov) blend(&row[px], argb, cov);
             }
@@ -365,10 +446,13 @@ static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static void mark_lens(tg_ui *ui, float cx, float cy, float u, int ring_only, unsigned alpha) {
     int x0 = (int)(cx - 124 * u) - 1, x1 = (int)(cx + 124 * u) + 2;
     int y0 = (int)(cy - 124 * u) - 1, y1 = (int)(cy + 124 * u) + 2;
+    if (!touch(ui, x0, y0, x1 - x0, y1 - y0,
+               mix(mix(4, (uint64_t)C_ACCENT << 32 | C_MARK_END), (uint64_t)alpha << 1 | (unsigned)ring_only))) return;
+    const ui_box c = ui->clip;
     for (int py = y0; py < y1; py++) {
-        if (py < 0 || py >= TG_UI_H) continue;
+        if (py < c.y0 || py >= c.y1) continue;
         for (int px = x0; px < x1; px++) {
-            if (px < 0 || px >= TG_UI_W) continue;
+            if (px < c.x0 || px >= c.x1) continue;
             float dx = px + 0.5f - cx, dy = py + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
             float ring = clamp01(0.5f + 20 * u - fabsf(d - 104 * u));
             float t = clamp01(((dx + 104 * u) + (dy + 104 * u)) / (416 * u));
@@ -394,12 +478,25 @@ static void brand_mark(tg_ui *ui, int x, int y, int size) {
 #define C_CARD_EDGE  COLOR(CARD_EDGE)
 #define C_MODAL      (STYLE(modal) >> 24 ? STYLE(modal) : C_CARD)
 
+/* An empty card at the given place. Only that place is cleared, and of an opaque card only the rows
+ * with its corners: it covers the rest, and nothing outside a card is shown. */
+static void card_base(tg_ui *ui, int x, int y, int w, int h) {
+    int r = C_CARD >> 24 == 255 ? corner(ui, 40) : h;
+    if (touch(ui, x, y, w, h, 5)) {
+        const ui_box b = box_cut((ui_box){ x, y, x + w, y + h }, ui->clip);
+        for (int py = b.y0; py < b.y1; py++) {
+            if (py >= y + r && py < y + h - r) continue;
+            memset(ui->px + (size_t)py * TG_UI_W + b.x0, 0, (size_t)(b.x1 - b.x0) * 4);
+        }
+    }
+    tg_ui_rect(ui, x, y, w, h, 40, C_CARD);
+    edge(ui, x, y, w, h, 40, 2, C_CARD_EDGE, 0);
+}
+
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     ui_state_message(ui, title, text);
     if (ui->popup) {
-        memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
-        tg_ui_rect(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h, 40, C_CARD);
-        edge(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h, 40, 2, C_CARD_EDGE, 0);
+        card_base(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h);
     } else {
         tg_ui_gradient(ui, C_BG_TOP, C_BG_BOTTOM);
     }
@@ -519,11 +616,13 @@ static pb cbox(tg_ui *ui) {
 }
 
 static void tg_icon(tg_ui *ui, int kind, int x, int y, int size, int level, uint32_t color) {
+    if (!touch(ui, x, y, size, size, mix(mix(6, (uint64_t)(uint32_t)kind << 32 | (uint32_t)level), color))) return;
+    const ui_box c = ui->clip;
     for (int dy = 0; dy < size; dy++) {
-        if (y + dy < 0 || y + dy >= TG_UI_H) continue;
+        if (y + dy < c.y0 || y + dy >= c.y1) continue;
         uint32_t *row = ui->px + (size_t)(y + dy) * TG_UI_W;
         for (int dx = 0; dx < size; dx++) {
-            if (x + dx < 0 || x + dx >= TG_UI_W) continue;
+            if (x + dx < c.x0 || x + dx >= c.x1) continue;
             blend(&row[x + dx], color, icon_coverage(kind, level, dx, dy, size));
         }
     }
@@ -1059,15 +1158,10 @@ static void pane_text(const tg_ui_screen *s) {
 
 int tg_ui_pane_more(tg_ui *ui) { return ui->pane_more; }
 
-void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
+static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     pb c = cbox(ui);
-    ui_state_pane(ui, s);
-#ifdef TG_HOST
-    pane_text(s);
-#endif
-    memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
-    tg_ui_rect(ui, c.x, c.y, c.w, c.h, 40, C_CARD);
-    edge(ui, c.x, c.y, c.w, c.h, 40, 2, C_CARD_EDGE, 0);
+    part(ui);
+    card_base(ui, c.x, c.y, c.w, c.h);
     pb rail = { c.x + PAD, c.y + PAD, RAIL_W, c.h - 2 * PAD };
     int px = rail.x + rail.w + PANE_GAP;
     int pw = c.x + c.w - PAD - px;
@@ -1093,10 +1187,13 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     tg_ui_rect(ui, rail.x + 22, rail.y + 74, rail.w - 44, 1, 0, C_LINE);
     for (int i = 0; i < s->ntabs && i < 8; i++) {
         pb t = { rail.x + 12, rail.y + 92 + i * (TAB_H + TAB_GAP), rail.w - 24, TAB_H };
+        part(ui);
         draw_tab(ui, &s->tabs[i], t, i == s->tab, s->focus == 0, s->dim_rail);
     }
+    part(ui);
     draw_live(ui, s, rail);
 
+    part(ui);
     draw_head(ui, s, c, px, pw);
     ui->row_box_ok = 0;
     int n = rows - pin;
@@ -1118,12 +1215,14 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     for (int i = first; i < n;) {
         const tg_ui_item *it = &s->items[i];
         int k = next_row(s->items, n, i) - i;
+        part(ui);
         if (it->kind == TG_ITEM_HERO) {
             int h = item_h(it);
             if (y + h > bottom) { more = n - i; break; }
             int tw = (pw - P_HERO_GAP * (k - 1)) / k;
             for (int j = 0; j < k; j++) {
                 pb r = { px + j * (tw + P_HERO_GAP), y, tw, h };
+                part(ui);
                 draw_hero(ui, &s->items[i + j], r, i + j == sel);
             }
             end = y + h;
@@ -1134,7 +1233,10 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         if (it->kind == TG_ITEM_METER) {
             if (y + P_METER > bottom) { more = n - i; break; }
             int tw = (pw - P_METER_GAP * (k - 1)) / k;
-            for (int j = 0; j < k; j++) draw_meter(ui, &s->items[i + j], (pb){ px + j * (tw + P_METER_GAP), y, tw, P_METER });
+            for (int j = 0; j < k; j++) {
+                part(ui);
+                draw_meter(ui, &s->items[i + j], (pb){ px + j * (tw + P_METER_GAP), y, tw, P_METER });
+            }
             end = y + P_METER;
             y = end + P_METER_GAP;
             i += k;
@@ -1162,6 +1264,7 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         i++;
     }
     ui->pane_more = more;
+    part(ui);
     if (more) {
         char m[32];
         snprintf(m, sizeof m, "···  %d more", more);
@@ -1171,11 +1274,13 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     for (int i = n, py = pin_y; i < rows; i++) {
         const tg_ui_item *it = &s->items[i];
         pb r = { px, py, pw, item_h(it) };
+        part(ui);
         pane_row(ui, it, r, i == sel && s->focus == 1);
         py += r.h + item_gap(it);
     }
     if (bar_index >= 0) {
         pb r = { px, bar_y, pw, P_BAR };
+        part(ui);
         draw_bar(ui, &s->items[bar_index], r, sel == bar_index && s->focus == 1);
         if (sel == bar_index) {
             ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
@@ -1193,12 +1298,51 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         if (k && s->hint && *s->hint) snprintf(line, sizeof line, "%s   ·   %s", k, s->hint);
         else snprintf(line, sizeof line, "%s", k ? k : s->hint ? s->hint : "");
     }
+    part(ui);
     hint_line(ui, px, hints_y, pw, line);
+}
+
+void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
+    pb c = cbox(ui);
+    ui_state_pane(ui, s);
+#ifdef TG_HOST
+    pane_text(s);
+#endif
+    const ui_box all = { c.x, c.y, c.x + c.w, c.y + c.h };
+    memcpy(ui->was, ui->part, sizeof ui->was);
+    ui->nwas = ui->nparts;
+    ui->nparts = 0;
+    ui->in_pane = ui->rec = 1;
+    pane_draw(ui, s);
+    ui->rec = 0;
+    ui_box dirty[UI_DAMAGE] = { all };
+    int n = 1;
+    if (ui->pane_ok && !ui->direct && ui->nparts < UI_PARTS && ui->nwas < UI_PARTS) {
+        n = 0;
+        /* in order, so what is equal is also drawn in the same order; another page has other rows,
+         * and those without a counterpart changed */
+        int np = ui->nparts, nw = ui->nwas;
+        for (int i = 0; i < np || i < nw; i++) {
+            const ui_part *a = i < np ? &ui->part[i] : NULL, *b = i < nw ? &ui->was[i] : NULL;
+            if (a && b && a->hash == b->hash) continue;
+            box_add(dirty, &n, box_cut(box_join(a ? a->box : (ui_box){ 0 }, b ? b->box : (ui_box){ 0 }), all));
+        }
+    }
+    const ui_box clip = ui->clip;
+    for (int i = 0; i < n; i++) {
+        ui->clip = dirty[i];
+        ui_damage(ui, dirty[i]);
+        pane_draw(ui, s);
+    }
+    ui->clip = clip;
+    ui->in_pane = 0;
+    ui->pane_ok = 1;
 }
 
 /* ---- the overlays ------------------------------------------------------- */
 
 static void restore(tg_ui *ui, const uint32_t *save, pb r) {
+    if (!touch(ui, r.x, r.y, r.w, r.h, 0)) return;
     for (int y = 0; y < r.h; y++)
         memcpy(ui->px + (size_t)(r.y + y) * TG_UI_W + r.x, save + (size_t)y * r.w, (size_t)r.w * 4);
 }
