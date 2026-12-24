@@ -39,11 +39,11 @@ const SETTINGS = "tinkerglass-settings\t1\nmod\tm\tM\nint\tm\tvolume\t40\tVolume
   "enum\tm\tmode\talpha\tMode\talpha|bravo|charlie\n";
 const PAGE = `CLICK@500:${188 + 110 + 50},CLICK@900:269`;
 
-function drive(keys: string) {
+function drive(keys: string, settings = SETTINGS) {
   const r = mkdtempSync(join(TMP, "root-"));
   mkdirSync(join(r, "vendor/tinkerglass/v1"), { recursive: true });
   symlinkSync("v1", join(r, "vendor/tinkerglass/current"));
-  writeFileSync(join(r, "vendor/tinkerglass/v1/settings"), SETTINGS);
+  writeFileSync(join(r, "vendor/tinkerglass/v1/settings"), settings);
   for (const d of ["config", "run/display", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
   const text = join(r, "screens");
   const p = spawnSync(BIN, [], {
@@ -83,6 +83,20 @@ test("a click on a slider's bar sets that value, elsewhere on the row nothing; c
   assert.match(drive(`${PAGE},CLICK@1390:269,CLICK@5:5`).conf, /^volume=105$/m);
   assert.match(drive(`${PAGE},CLICK@1254:269,CLICK@5:5`).conf, /^volume=15$/m);   // 12.66: the nearer step
   assert.doesNotMatch(drive(`${PAGE},CLICK@800:269,CLICK@5:5`).conf, /volume/);
+});
+
+test("a click leaves no hover behind: the same row number on the page it opens is a new target", () => {
+  const two = SETTINGS.replace("mod\tm\tM\n", "mod\ta\tA\nint\ta\tn\t1\tN\t0|2|1|\nmod\tm\tM\n");
+  const s = drive(`CLICK@500:${188 + 110 + 50},CLICK@900:375,POINT@900:375`, two).screen;
+  assert.equal(selected(s), "Mode");
+});
+
+test("a click on Info shows its readings at once, as the buttons do", () => {
+  const readings = (keys: string) => drive(keys).screen.split("\n").filter((l) => l.startsWith("item\t"))
+    .map((l) => l.split("\t").slice(2, 4)).filter(([label]) => label === "Version" || label === "Uptime");
+  const clicked = readings(`CLICK@500:${188 + 4 * 110 + 50}`);
+  assert.equal(clicked.length, 2);
+  assert.ok(clicked.every(([, value]) => value), JSON.stringify(clicked));
 });
 
 test("a choice steps back on its left arrow and forward elsewhere", () => {

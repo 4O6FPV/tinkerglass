@@ -1491,6 +1491,13 @@ static int system_key(tg_ui *ui, console_t *c, int i) {
 
 static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key);
 
+static void switch_tab(console_t *c, int tab) {
+    if (tab == c->tab) return;
+    c->tab = tab;
+    if (g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
+    if (scrolls(c)) enter_info();
+}
+
 /* The pointer selects what it is over; a click on it is OK, on a choice's left arrow Left, on a
  * slider's bar that value. A category is chosen by clicking it. */
 static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
@@ -1500,8 +1507,7 @@ static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
             if (apply_page(c, &g_mods[c->page]) < 0) return 0;
             c->page = -1;
         }
-        if (c->tab != t.index && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
-        c->tab = t.index;
+        switch_tab(c, t.index);
         c->content = 0;
         return 0;
     }
@@ -1528,11 +1534,8 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     if (key == TG_UI_EXIT) return 1;
     if (key == TG_UI_POINT || key == TG_UI_CLICK) return pointer_key(ui, c, f, key);
     if (!c->content) {
-        int was = c->tab;
-        if (key == TG_UI_UP) c->tab = (c->tab - 1 + NTABS) % NTABS;
-        if (key == TG_UI_DOWN) c->tab = (c->tab + 1) % NTABS;
-        if (c->tab != was && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
-        if (c->tab != was && scrolls(c)) enter_info();
+        if (key == TG_UI_UP) switch_tab(c, (c->tab - 1 + NTABS) % NTABS);
+        if (key == TG_UI_DOWN) switch_tab(c, (c->tab + 1) % NTABS);
         int enter = scrolls(c) ? tg_ui_pane_more(ui) > 0 : tg_ui_move(f->it, f->n, 0, 0) >= 0;
         if ((key == TG_UI_RIGHT || key == TG_UI_OK) && enter) {
             c->content = 1;

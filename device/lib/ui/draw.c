@@ -587,6 +587,7 @@ void ui_row_box(tg_ui *ui, int index) {
         if (h->t.zone != TG_UI_ITEM || h->t.index != index || h->t.part != TG_UI_WHOLE) continue;
         ui->row_box[0] = h->x; ui->row_box[1] = h->y; ui->row_box[2] = h->w; ui->row_box[3] = h->h;
         ui->row_box_ok = 1;
+        return;
     }
 }
 
@@ -1186,10 +1187,6 @@ static void draw_strip(tg_ui *ui, const tg_ui_item *items, int n, pb r, int sel,
         int tx = x + w - 24, ty = y + h / 2 - 4;
         for (int j = 0; j < 9; j++) tg_ui_rect(ui, tx + j, ty + j, 18 - 2 * j, 1, 0, C_TEXT);
         ui_hit_add(ui, x, y, w, h, TG_UI_ITEM, at + i);
-        if (i == sel) {
-            ui->row_box[0] = x; ui->row_box[1] = y; ui->row_box[2] = w; ui->row_box[3] = h;
-            ui->row_box_ok = 1;
-        }
         x += w + 8;
     }
 }
@@ -1325,10 +1322,6 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         pb r = { px, y, pw, h };
         pane_row(ui, it, r, i == sel && s->focus == 1);
         if (selectable(it)) hit_row(ui, r.x, r.y, r.w, r.h, i);
-        if (i == sel) {
-            ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
-            ui->row_box_ok = 1;
-        }
         end = y + h;
         y += h + item_gap(it);
         i++;
@@ -1354,11 +1347,8 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         part(ui);
         draw_bar(ui, &s->items[bar_index], r, sel == bar_index && s->focus == 1);
         ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, bar_index);
-        if (sel == bar_index) {
-            ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
-            ui->row_box_ok = 1;
-        }
     }
+    ui_row_box(ui, sel);
     char line[400];
     if (s->focus == 0) {
         int enter = s->scroll ? more > 0 : tg_ui_move(s->items, s->n, 0, 0) >= 0;
@@ -1474,21 +1464,15 @@ static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out
 static int modal_begin(tg_ui *ui) {
     int was = ui->pointer;
     ui->pointer = 1;
-    ui->anchored = 1;
-    ui->anchor_x = ui->ptr_x;
-    ui->anchor_y = ui->ptr_y;
-    ui->hover = (tg_ui_target){ 0 };
-    ui_touch_cancel(ui, 1);          /* a trigger pulled before the modal must not answer it */
+    ui_pointer_anchor(ui);
+    ui_touch_cancel(ui);             /* a trigger pulled before the modal must not answer it */
     return was;
 }
 
 static void modal_end(tg_ui *ui, int was) {
     ui->pointer = was;
     ui->nhits = 0;
-    ui->anchored = 1;                /* the hover was on the modal's targets */
-    ui->anchor_x = ui->ptr_x;
-    ui->anchor_y = ui->ptr_y;
-    ui->hover = (tg_ui_target){ 0 };
+    ui_pointer_anchor(ui);           /* the hover was on the modal's targets */
 }
 
 /* The next key, the pointer turned into one: a choice sets *sel (clicked: OK), a click off the

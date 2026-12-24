@@ -67,8 +67,8 @@ struct tg_ui {
     int key_sounds, sound_fd, sound_warned;
     /* Motion 3 */
 #ifndef TG_HOST
-    int motion, motion_fd[UI_MOTION_DEVS], grab_warned;
-    int64_t motion_scan_ms, served_ms;
+    int motion, motion_fd[UI_MOTION_DEVS], motion_watch, grab_warned;   /* watch: inotify on the input nodes */
+    int64_t served_ms;
     tgm_touch touch;
 #endif
     int pointer;                     /* the pointer is reported, not the trigger's OK */
@@ -111,8 +111,9 @@ void ui_log(tg_ui *ui, char level, const char *fmt, ...) __attribute__((format(p
 void ui_hit_add(tg_ui *ui, int x, int y, int w, int h, int zone, int index);
 tg_ui_target ui_hit_at(const tg_ui *ui, int x, int y);
 void ui_row_box(tg_ui *ui, int index);
-/* a held trigger's release is no click any more; drain: also one still queued */
-void ui_touch_cancel(tg_ui *ui, int drain);
+/* a held or still queued trigger pull is no click any more */
+void ui_touch_cancel(tg_ui *ui);
+void ui_pointer_anchor(tg_ui *ui);
 void ui_state_pane(tg_ui *ui, const tg_ui_screen *s);
 void ui_state_message(tg_ui *ui, const char *title, const char *text);
 void ui_state_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current, int sel);
