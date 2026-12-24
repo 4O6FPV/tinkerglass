@@ -895,9 +895,17 @@ deviceOptions(dev.command("latency").description("time from a button to the scre
   .option("--rows", "move between the rows of the page (default: between the categories, each key another page)")
   .action(act<DeviceOpts & { rounds: number; keys: number; rows?: boolean }>((r) => withGoggles(r, async ({ dev }) => {
     const { rounds, keys, rows } = r.opts;
-    const l = await measureLatency(dev, { rounds, keys, rows, log: r.json ? undefined : (s) => r.out(s) });
-    r.out(latencyText(l), { ok: true, rounds, keys, ...l });
-    return 0;
+    // Ctrl+C: stop the keys and remove the trace before leaving; a second one ends at once
+    const stop = new AbortController(), onSignal = () => stop.abort(new Error("interrupted"));
+    process.once("SIGINT", onSignal).once("SIGTERM", onSignal);
+    try {
+      const l = await measureLatency(dev, { rounds, keys, rows, signal: stop.signal, log: r.json ? undefined : (s) => r.out(s) });
+      const ok = !l.missing?.open && !l.missing?.close;
+      r.out(latencyText(l), { ok, rounds, keys, ...l });
+      return ok ? 0 : 1;
+    } finally {
+      process.off("SIGINT", onSignal).off("SIGTERM", onSignal);
+    }
   })));
 
 readingOptions(program.command("doctor").description("read-only check of this machine's tools (what is missing, how to get it) and of the goggles"))

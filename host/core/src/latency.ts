@@ -50,6 +50,8 @@ export interface Latency {
   skipped: number;
   /** presses of LEFT that did not open the console */
   ignored?: number;
+  /** rounds whose opening or closing did not reach the screen in the trace */
+  missing?: { open: number; close: number };
 }
 
 const EXIT = "7";   // TG_UI_EXIT (device/lib/ui/tg_ui.h)
@@ -62,9 +64,10 @@ function frame(events: TraceEvent[], from: number, to: number): { drawn: number;
     const e = events[i];
     if (e.stage === "drawn") drawn = e.us;
     if (e.stage !== "published" || !drawn) continue;
-    const at = (stage: string) => events.slice(i, to).find((x) => x.stage === stage && seqOf(x) === seqOf(e))?.us;
+    // core.display can see the frame before the app has written "published"
+    const at = (stage: string) => events.slice(from, to).find((x) => x.us >= drawn && x.stage === stage && seqOf(x) === seqOf(e))?.us;
     const seen = at("seen"), applied = at("applied"), pushed = at("pushed");
-    return seen && applied && pushed ? { drawn, published: e.us, seen, applied, pushed } : null;
+    return seen && applied && pushed ? { drawn, published: Math.min(e.us, seen), seen, applied, pushed } : null;
   }
   return null;
 }
@@ -125,32 +128,52 @@ const waitFor = (stage: string, n: number, polls: number) =>
   `i=0; while ${fewer(stage, n)} && [ $i -lt ${polls} ]; do i=$((i+1)); sleep 0.05; done`;
 
 /** One round's shell script: open with LEFT, the keys, close by holding BACK. No key goes out once the
- *  console closed: it would reach DJI's UI. LEFT is pressed again when nothing opened; "presses N" says
- *  how often. Exit 9: it did not open, 8: it closed early, 7: it did not close. With `rows`, RIGHT goes first:
- *  the console opens on its categories, where RIGHT only moves on to the page's rows. */
+ *  console closed (it would reach DJI's UI) or the trace is removed. LEFT is pressed again when nothing
+ *  opened; "presses N" says how often. Exit 9: it did not open, 8: it closed early, 7: it did not close.
+ *  With `rows`, RIGHT goes first: the console opens on its categories, where RIGHT only moves on to the
+ *  page's rows. A loop, not a line per key: the control link bounds a command's length. */
 export function roundScript(round: number, keys: number, rows = false): string {
-  const open = `${fewer("closed", round)} || exit 8`;
+  const traced = `[ -e ${shq(TRACE)} ]`;
+  const open = `{ ${traced} && ${fewer("closed", round)}; } || exit 8`;
   const lines = [
-    `p=0; while ${fewer("front", round)}; do [ $p -ge 3 ] && exit 9; p=$((p+1)); ${keyScript("LEFT")}; ${waitFor("front", round, 20)}; done; echo "presses $p"`,
+    `p=0; while ${fewer("front", round)}; do ${traced} || exit 8; [ $p -ge 3 ] && exit 9; p=$((p+1)); ${keyScript("LEFT")}; ${waitFor("front", round, 20)}; done; echo "presses $p"`,
     "sleep 0.6",
   ];
   if (rows) lines.push(open, keyScript("RIGHT"), "sleep 0.3");
-  for (let i = 0; i < keys; i++) {
-    const name: KeyName = i % 2 ? "UP" : "DOWN";
-    // uneven gaps, so that the presses don't fall into step with a poll or the screen
-    lines.push(open, keyScript(name), `sleep ${(0.25 + ((i * 7) % 20) / 1000).toFixed(3)}`);
-  }
-  lines.push(open, keyScript("BACK", "tap", 1700), waitFor("closed", round, 40), `${fewer("closed", round)} && exit 7`, "sleep 1");
+  lines.push(
+    `k=0; while [ $k -lt ${keys} ]; do`,
+    open,
+    `if [ $((k % 2)) -eq 0 ]; then ${keyScript("DOWN")}; else ${keyScript("UP")}; fi`,
+    // uneven gaps (0.250 to 0.269 s), so that the presses don't fall into step with a poll or the screen
+    "sleep 0.$((250 + k * 7 % 20)); k=$((k+1))",
+    "done",
+    open, keyScript("BACK", "tap", 1700), waitFor("closed", round, 40), `${fewer("closed", round)} && exit 7`,
+    waitFor("gone", round, 40), "sleep 1",
+  );
   return lines.join("\n");
 }
 
-export async function measureLatency(dev: Device, o: { rounds: number; keys: number; rows?: boolean; log?: (s: string) => void }): Promise<Latency> {
+/** Shell: create the trace, which only one measurement may own. A running one writes to it all the
+ *  time: one untouched for a minute was left by a measurement that was cut off. */
+const CLAIM = `(f=${shq(TRACE)}; [ -e $f ] && [ $(($(date +%s) - $(stat -c %Y $f))) -lt 60 ] && exit 6; rm -f $f; set -C; : > $f)`;
+
+export async function measureLatency(dev: Device,
+  o: { rounds: number; keys: number; rows?: boolean; log?: (s: string) => void; signal?: AbortSignal }): Promise<Latency> {
   let ignored = 0;
-  await shOk(dev, `: > ${shq(TRACE)}`);
+  const claim = await dev.sh(CLAIM);
+  if (claim.code === 6) throw new Error("another latency measurement is running on these goggles (or was cut off less than a minute ago)");
+  if (claim.code !== 0) throw new Error(`the trace file was not created (exit ${claim.code}): ${claim.out.trim()}`);
+  const remove = async () => { await shOk(dev, `rm -f ${shq(TRACE)}`); };
+  // without the file, the running round sends no further key
+  const abort = () => { void remove().catch(() => {}); };
+  o.signal?.addEventListener("abort", abort);
+  let failed = true;
   try {
     for (let round = 1; round <= o.rounds; round++) {
+      o.signal?.throwIfAborted();
       // in a subshell: its exit code is the script's, not the end of the ADB shell
       const r = await dev.sh(`(\n${roundScript(round, o.keys, o.rows)}\n)`);
+      o.signal?.throwIfAborted();
       if (r.code === 8) throw new Error("the console closed during the measurement: stopped, no more keys sent");
       if (r.code === 7) throw new Error("the console did not close when BACK was held");
       if (r.code === 9) throw new Error("the console did not open with LEFT: is a session running, the home screen showing (no menu, no other app), "
@@ -160,9 +183,16 @@ export async function measureLatency(dev: Device, o: { rounds: number; keys: num
       ignored += presses - 1;
       o.log?.(`round ${round} of ${o.rounds}${presses > 1 ? `: LEFT pressed ${presses} times` : ""}`);
     }
-    return { ...analyse(parseTrace(await shOk(dev, `cat ${shq(TRACE)}`))), ignored };
+    const l = analyse(parseTrace(await shOk(dev, `cat ${shq(TRACE)}`)));
+    failed = false;
+    return { ...l, ignored, missing: { open: o.rounds - (l.open.total?.n ?? 0), close: o.rounds - (l.close.total?.n ?? 0) } };
   } finally {
-    await dev.sh(`rm -f ${shq(TRACE)}`).catch(() => {});
+    o.signal?.removeEventListener("abort", abort);
+    await remove().catch((e: Error) => {
+      const left = `${TRACE} was not removed, the goggles keep writing timestamps to it: tg dev shell rm -f ${TRACE} (${e.message})`;
+      if (!failed) throw new Error(left);
+      o.log?.(left);   // the first error is the one to report
+    });
   }
 }
 
@@ -175,5 +205,6 @@ export function latencyText(l: Latency): string {
   return [...table("key to screen", l.key), "", ...table("console opening", l.open), "", ...table("console closing", l.close),
     ...(l.steps.count ? ["", ...table("slide-in", { "pictures (count)": l.steps.count, "time between two": l.steps.gap, total: l.steps.count }).slice(0, 3)] : []),
     ...(l.skipped ? [`${l.skipped} key(s) without a frame of their own, not counted`] : []),
-    ...(l.ignored ? [`${l.ignored} press(es) of LEFT did not open the console`] : [])].join("\n");
+    ...(l.ignored ? [`${l.ignored} press(es) of LEFT did not open the console`] : []),
+    ...(l.missing?.open || l.missing?.close ? [`incomplete: ${l.missing.open} opening(s) and ${l.missing.close} closing(s) not measured`] : [])].join("\n");
 }

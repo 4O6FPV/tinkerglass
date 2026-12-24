@@ -110,7 +110,9 @@ static inline int tg_request_watch(const char *prefix) {
  * watch (refused, or its directory replaced) this is a plain poll every ms. */
 static inline void tg_request_wait(int watch, int ms) {
     struct pollfd p = { watch, POLLIN, 0 };
-    if (watch < 0 || poll(&p, 1, ms) < 0 || (p.revents & ~POLLIN)) { usleep((useconds_t)ms * 1000); return; }
+    int r = watch < 0 ? 0 : poll(&p, 1, ms);
+    if (r < 0 && errno == EINTR) return;   /* a sleep on top would exceed ms */
+    if (watch < 0 || r < 0 || (p.revents & ~POLLIN)) { usleep((useconds_t)ms * 1000); return; }
     char events[1024];
     if (p.revents) while (read(watch, events, sizeof events) > 0) {}
 }

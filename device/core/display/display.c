@@ -420,7 +420,8 @@ static struct {
 static int g_ew_ok = -1;
 /* The mapped frame file of one popup. The worker creates it; popup_remove (UI thread, posted
  * after every apply that uses it) unmaps and frees it. */
-typedef struct { tg_popup_hdr *map; size_t len; int fd; ino_t ino; const uint32_t *screen; } popmap;
+typedef struct { tg_popup_hdr *map; size_t len; int fd; dev_t dev; ino_t ino; const uint32_t *screen; } popmap;
+static int g_popup_maps;    /* popup frames mapped, those waiting for popup_remove too */
 static popmap *g_pm;                         /* worker only */
 static volatile int g_pop_pending;           /* an apply is queued */
 static volatile uint32_t g_pop_have;         /* the frame the bitmap holds (0: none usable) */
@@ -559,6 +560,7 @@ static void popup_remove(void *arg) {
     if (flock(pm->fd, LOCK_EX | LOCK_NB) == 0 && ftruncate(pm->fd, 0) < 0) TG_LOG(H, TG_WARN, "popup: frame file not emptied: %s", strerror(errno));
     close(pm->fd);
     free(pm);
+    __atomic_sub_fetch(&g_popup_maps, 1, __ATOMIC_RELEASE);
 }
 
 /* Copy `a` of the frame straight from the frame file into the bitmap (BGRA in memory on both
@@ -701,18 +703,30 @@ static popmap *popup_map(const char *path) {
     }
     popmap *pm = malloc(sizeof *pm);
     if (!pm) { munmap(m, (size_t)st.st_size); close(fd); return NULL; }
-    *pm = (popmap){ m, (size_t)st.st_size, fd, st.st_ino, NULL };
+    *pm = (popmap){ m, (size_t)st.st_size, fd, st.st_dev, st.st_ino, NULL };
     return pm;
 }
 
 static const uint32_t *last_screen(void);
+
+/* An app that died before its frame was mapped leaves it reserved in RAM. A live one holds a lock on it.
+ * Not while any frame is mapped: emptied under a mapping, it would crash the UI. */
+static void popup_ram_reclaim(void) {
+    if (__atomic_load_n(&g_popup_maps, __ATOMIC_ACQUIRE)) return;
+    int fd = open(TG_PATH_RAM_TMP "/" TG_FILE_POPUP_FRAME, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    struct stat st;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0 && fstat(fd, &st) == 0 && st.st_size && ftruncate(fd, 0) < 0)
+        TG_LOG(H, TG_WARN, "popup: frame file not emptied: %s", strerror(errno));
+    close(fd);
+}
 
 /* worker: the popup lock, and new frames (posted to the UI thread one at a time) */
 static void popup_poll(void) {
     int held = lock_held(g_pop_lock, "popup");
     struct stat st;
     /* a mapping of a file that is gone (closed, or replaced by the next app's) ends */
-    if (g_pm && (!held || stat(g_pop, &st) < 0 || st.st_ino != g_pm->ino)) {
+    if (g_pm && (!held || stat(g_pop, &st) < 0 || st.st_dev != g_pm->dev || st.st_ino != g_pm->ino)) {
         if (api_ui_post(popup_remove, g_pm) < 0) return;   /* queue full: next round */
         g_pm = NULL;
     }
@@ -723,9 +737,10 @@ static void popup_poll(void) {
             TG_LOG(H, TG_INFO, "popup closed (%lu button events kept from the UI)", kept);
         }
     }
-    if (!held) return;
+    if (!held) { popup_ram_reclaim(); return; }
     if (!g_pm) {
         if (!(g_pm = popup_map(g_pop))) return;
+        __atomic_add_fetch(&g_popup_maps, 1, __ATOMIC_RELAXED);
         /* the app says when the file is there, and draws meanwhile */
         if (!__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && (g_pm->screen = last_screen())) api_ui_post(still_take, g_pm);
     }
@@ -840,7 +855,7 @@ out:
 static void overlay_poll(void) {
     struct stat st;
     int show = lock_held(g_ovl_lock, NULL) && !overlay_blocked();
-    if (g_om && (!show || stat(g_ovl, &st) < 0 || st.st_ino != g_om->ino)) {
+    if (g_om && (!show || stat(g_ovl, &st) < 0 || st.st_dev != g_om->dev || st.st_ino != g_om->ino)) {
         if (api_ui_post(overlay_remove, g_om) < 0) return;   /* queue full: next round */
         g_om = NULL;
     }

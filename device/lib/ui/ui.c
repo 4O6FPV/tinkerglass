@@ -452,8 +452,8 @@ static void popup_close(tg_ui *ui) {
     }
     if (ui->popup_lock >= 0) {
         close(ui->popup_lock);
+        TRACE("closed");               /* before core.display is woken: its "gone" comes after */
         (void)display_send(ui, 'f');   /* the card goes now */
-        TRACE("closed");
     }
     ui->popup_fd = ui->popup_lock = -1;
     ui->popup = 0;
@@ -968,7 +968,10 @@ tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h) {
 }
 
 void tg_ui_hide(tg_ui *ui) {
-    if (ui && ui->popup) popup_close(ui);
+    if (!ui || !ui->popup) return;
+    popup_close(ui);
+    /* core.display drops its answer as it removes the card; bounded, should it be gone */
+    for (int i = 0; i < 250 && popup_shown(); i++) usleep(2000);
 }
 
 void tg_ui_close(tg_ui *ui) {

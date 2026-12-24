@@ -49,17 +49,30 @@ test("median, 95th percentile and slowest", () => {
 
 test("each key is sent only after a look that the console is still open", () => {
   const lines = roundScript(2, 3).split("\n");
-  const keys = lines.flatMap((l, i) => (l.startsWith("sendevent") ? [i] : []));
-  assert.equal(keys.length, 4, "three keys and BACK; LEFT is in the opening loop");
-  for (const i of keys) assert.match(lines[i - 1], / closed.*-lt 2 \] \|\| exit 8/);
+  const keys = lines.flatMap((l, i) => (/^(if .*)?sendevent|^if /.test(l) ? [i] : []));
+  assert.equal(keys.length, 2, "the loop's key and BACK; LEFT is in the opening loop");
+  for (const i of keys) assert.match(lines[i - 1], / closed.*-lt 2 \]; \} \|\| exit 8/);
   const rows = roundScript(2, 3, true).split("\n").filter((l) => l.startsWith("sendevent"));
-  assert.equal(rows.length, 5, "RIGHT to the rows, then the same keys");
-  assert.match(lines[0], /^p=0; while .* front.*-lt 2 \]; do \[ \$p -ge 3 \] && exit 9;/);
+  assert.equal(rows.length, 2, "RIGHT to the rows, then the same BACK");
+  assert.match(lines[0], /^p=0; while .* front.*-lt 2 \]; do .*\[ \$p -ge 3 \] && exit 9;/);
+  assert.ok(roundScript(50, 100, true).length < 8000, "fits the control link's command limit");
+});
+
+test("a frame seen before the app wrote that it published it still counts", () => {
+  const l = analyse(parseTrace(KEY.join("\n").replace("14500 seen", "13900 seen")));
+  assert.deepEqual([l.skipped, l.key.publish?.median, l.key.pickup?.median, l.key.total?.median], [0, 0.9, 0, 18]);
+});
+
+test("a second measurement is refused and leaves the first one's trace", async () => {
+  const cmds: string[] = [];
+  const dev = { sh: async (c: string) => { cmds.push(c); return { code: 6, out: "" }; } } as unknown as Device;
+  await assert.rejects(measureLatency(dev, { rounds: 1, keys: 1 }), /another latency measurement/);
+  assert.equal(cmds.length, 1);
 });
 
 test("the trace file is removed also when the console does not open", async () => {
   const cmds: string[] = [];
-  const dev = { sh: async (c: string) => { cmds.push(c); return { code: c.startsWith("(") ? 9 : 0, out: "" }; } } as unknown as Device;
+  const dev = { sh: async (c: string) => { cmds.push(c); return { code: c.includes("sendevent") ? 9 : 0, out: "" }; } } as unknown as Device;
   await assert.rejects(measureLatency(dev, { rounds: 3, keys: 2 }), /did not open with LEFT/);
   assert.match(cmds.at(-1)!, /^rm -f .*ui\.trace/);
   assert.equal(cmds.length, 3, "no further round");
