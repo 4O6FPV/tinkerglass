@@ -54,8 +54,8 @@ import { DUML_PORTS } from "../../core/src/duml.ts";
 /** What a command that talks to the goggles takes, besides `--json`. */
 type DevRun<O = object> = Run<O & DeviceOpts>;
 
-/** A picture for snap / --snap: what the panel shows (video + UI: the display's planes blended
- *  here), or with --ui the UI canvas alone (needs a session; --alpha keeps its transparency). */
+/** A picture for snap / --snap: what the panel shows (the display's own output, video and UI), or
+ *  with --ui the UI canvas alone (needs a session; --alpha keeps its transparency). */
 function snapShot(dev: Device, o: SnapOpts, scale: number): Promise<Shot> {
   const s = o.scale ?? scale;
   return o.ui ? screenshot(dev, { scale: s, opaque: !o.alpha }) : panelShot(dev, { scale: s });
@@ -855,7 +855,7 @@ snapOptions(deviceOptions(dev.command("open").description("start a mod's app as 
     });
   }));
 
-snapOptions(deviceOptions(dev.command("snap").description("screenshot of what the goggles' panel shows (FPV video, cameras and UI) as PNG; lists display effects the blend cannot draw")))
+snapOptions(deviceOptions(dev.command("snap").description("screenshot of what the goggles' panel shows (FPV video, cameras and UI) as PNG; says when it had to be put together from the display's layers")))
   .argument("[file]", "the PNG to write (default snap-<time>.png)")
   .action(act<DeviceOpts & SnapOpts>((r) => withGoggles(r, async ({ dev }) => {
     const shot = await snapShot(dev, r.opts, 1);
