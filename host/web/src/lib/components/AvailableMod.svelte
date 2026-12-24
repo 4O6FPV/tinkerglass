@@ -143,7 +143,11 @@
   .origin.untrusted { color: var(--bad); }
   .origin a, .origin strong { color: inherit; font-weight: 600; text-decoration: none; }
   .origin a:hover { text-decoration: underline; }
-  .meta { display: grid; gap: 14px; margin-top: auto; }
+  .meta { display: grid; gap: 6px; margin-top: auto; }
+  /* label beside its dropdown; touch screens keep the 44 px height of app.css */
+  .meta :global(.version) { grid-template-columns: minmax(6.5em, auto) minmax(0, 1fr); align-items: center; gap: 8px; }
+  .meta :global(.version select) { min-width: 0; padding: 4px 8px; border-radius: 8px; font-size: 13px; }
+  .meta :global(.facts) { margin-top: 6px; }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .fact { padding: 4px 9px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; }
   .migration { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
