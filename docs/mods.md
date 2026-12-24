@@ -355,7 +355,8 @@ Use `--mod-proxy=<url>` for a running
 proxy, or `--proxy-dir` and `--proxy-config` for a different local cache and configuration. Sort
 the list with `--sort=downloads` or `--sort=stars`.
 The proxy fetches and caches each release; the app checks its identity and archive
-again before use. The catalogue supports metadata search, source, maturity and trust filters, and
+again before use. The catalogue supports metadata search, source, maturity and trust filters (and,
+without goggles, a platform filter; each card then chooses platform and version apart), and
 sorting by name, downloads, stars, attestations or author. Download counts cover only archives
 served by that proxy, not GitHub or other proxies. Missing star counts are omitted. Remote cards link to
 the repository and listed release; select a mod's title for its full metadata and highlighted manifest.
