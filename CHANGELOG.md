@@ -212,6 +212,8 @@ Newest first.
 - A popup slides in faster (160 ms), and a busy UI makes the slide longer instead of making it jump.
 - The console key works again right after the console was opened with the joystick held to the left; the
   next press was ignored before.
+- The console, popups and DJI's own UI no longer vanish over an app's picture (analog) once PC Display has
+  run: the UI's layer was asked onto the place DJI's AR home had taken meanwhile, and the display dropped it.
 
 ### core.menu 1.1.2
 

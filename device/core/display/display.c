@@ -84,6 +84,7 @@
 #include "tg.h"
 #include "tgc.h"
 #include "keyfilter.h"
+#include "layers.h"
 #include "slide.h"
 #include "tutorial.h"
 #include "bgsupp.h"
@@ -1181,6 +1182,18 @@ static void screencap(int scale) {
     }
 }
 
+/* The GUI layer's place now. Without the display's own word (N3's policy may refuse it) the one from power-on. */
+static unsigned char gui_place(int plane) {
+    char text[4096];
+    size_t got = 0;
+    ssize_t r;
+    int fd = open("/proc/display/plane", O_RDONLY | O_CLOEXEC);
+    while (fd >= 0 && got < sizeof text - 1 && (r = read(fd, text + got, sizeof text - 1 - got)) > 0) got += (size_t)r;
+    if (fd >= 0) close(fd);
+    text[got] = 0;
+    return (unsigned char)gui_order(text, plane);
+}
+
 /* ---- worker thread: lease + requests, every 20 ms ------------------------- */
 
 static void *worker(void *arg) {
@@ -1247,13 +1260,13 @@ static void *worker(void *arg) {
         if (plane < 0 || !h) continue;          /* GUI has not pushed a frame yet */
         if (!bset) bset = (blending_set_fn)tg_sym("duss_hal_display_plane_blending_set");
         if (!bset) { TG_LOG(H, TG_ERROR, "gui_hide: no blending_set"); ts.tv_sec = 1; continue; }
-        /* stock GUI blending: per-pixel alpha, gfx0 order 2, gfx1 order 1. A lease below 255 sets
+        /* stock GUI blending: per-pixel alpha, its order from layers.h. A lease below 255 sets
          * a global alpha instead; at 255 the plane keeps per-pixel alpha, because with the global
          * alpha enabled the VOP draws the whole GUI plane at that alpha and ignores its
          * transparent pixels: at 255 it covered the app's video completely (seen 2026-12-08). */
         int glb = held && alpha < 255;
         gui_blend_t b = { 1, (unsigned char)glb, 0, 0, glb ? (unsigned)alpha : 255u, 0,
-                          (unsigned char)(plane == 6 ? 1 : 2), { 0, 0 }, 0, 0, 0 };
+                          gui_place(plane), { 0, 0 }, 0, 0, 0 };
         int r = bset(h, (signed char)plane, &b);
         if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }
         __atomic_store_n(&g_alpha_now, held ? alpha : 0, __ATOMIC_RELAXED);
