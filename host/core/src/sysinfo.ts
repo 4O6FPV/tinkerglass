@@ -110,10 +110,10 @@ export function storageEstimate(bytes: { vendor: number; data: number }, disks: 
   });
 }
 
-/** "1.2 GB", "340 MB" from kilobytes */
+/** "1.2 GB", "340 MB", "9.4 MB" from kilobytes; rounds like the goggles' Info page (size_text in settings.c) */
 export function formatKb(kb: number): string {
-  const mb = kb / 1024;
-  if (mb >= 1024 * 100) return `${Math.round(mb / 1024)} GB`;
-  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
-  return `${Math.round(mb)} MB`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let u = 0;
+  for (; kb >= 1024 && u < units.length - 1; u++) kb /= 1024;
+  return `${kb.toFixed(kb > 0 && kb < 10 ? 1 : 0)} ${units[u]}`;
 }

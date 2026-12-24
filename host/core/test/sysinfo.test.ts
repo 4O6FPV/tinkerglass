@@ -60,7 +60,10 @@ test("the SD card: vold's mount, or none", () => {
 });
 
 test("sizes read short", () => {
-  assert.equal(formatKb(512), "1 MB");
+  assert.equal(formatKb(0), "0 KB");
+  assert.equal(formatKb(512), "512 KB");
+  assert.equal(formatKb(9.4 * 1024), "9.4 MB");
+  assert.equal(formatKb(14.8 * 1024 * 1024), "15 GB");
   assert.equal(formatKb(340 * 1024), "340 MB");
   assert.equal(formatKb(3912664), "3.7 GB");
   assert.equal(formatKb(120 * 1024 * 1024), "120 GB");

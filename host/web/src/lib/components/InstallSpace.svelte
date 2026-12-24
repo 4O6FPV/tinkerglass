@@ -9,7 +9,6 @@
   let bytes = $state<{ vendor: number; data: number } | null>(null);
   let failed = $state(false);
   const rows = $derived(bytes ? storageEstimate(bytes, disks) : []);
-  const size = (kb: number) => kb < 1024 ? `${kb} KB` : formatKb(kb);
 
   // Changing the selection only recalculates the plan, never the device readings.
   $effect(() => {
@@ -40,14 +39,14 @@
 
 {#if bytes}
   <section class="small" aria-label="Permanent install size">
-    <strong>Estimated permanent install · {size(Math.ceil((bytes.vendor + bytes.data) / 1024))}</strong>
+    <strong>Estimated permanent install · {formatKb(Math.ceil((bytes.vendor + bytes.data) / 1024))}</strong>
     {#each rows as row (row.mount)}
       <div class:warn={row.exceedsFree || row.remainingKb === 0}>
-        <code>{row.mount}</code> · {size(row.sizeKb)} in files · {row.freeKb === undefined ? "free space unknown" : size(row.freeKb) + " free"}
+        <code>{row.mount}</code> · {formatKb(row.sizeKb)} in files · {row.freeKb === undefined ? "free space unknown" : formatKb(row.freeKb) + " free"}
         {#if row.remainingKb !== undefined}
-          {#if row.remainingKb < 0} · Short by {size(-row.remainingKb)}
+          {#if row.remainingKb < 0} · Short by {formatKb(-row.remainingKb)}
           {:else if row.remainingKb === 0} · No space left for temporary files
-          {:else} · {size(row.remainingKb)} left before overhead{/if}
+          {:else} · {formatKb(row.remainingKb)} left before overhead{/if}
         {/if}
       </div>
     {/each}

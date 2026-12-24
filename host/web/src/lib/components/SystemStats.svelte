@@ -24,8 +24,7 @@
   <div class="card sys">
     <h3>Memory and storage</h3>
     {#if indexedBytes !== undefined}
-      {@const kb = Math.ceil(indexedBytes / 1024)}
-      <div class="small">Active tinkerglass files{ram ? " in RAM" : ""} · <strong>{kb < 1024 ? kb + " KB" : formatKb(kb)}</strong>
+      <div class="small">Active tinkerglass files{ram ? " in RAM" : ""} · <strong>{formatKb(Math.ceil(indexedBytes / 1024))}</strong>
         <div class="muted">Indexed files only. Excludes settings, logs, older versions and filesystem overhead.</div>
       </div>
     {/if}
