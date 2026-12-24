@@ -10,7 +10,11 @@
   import ModFacts from "./ModFacts.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
+  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, children, platforms = [], platform = "", onplatform, platformBadges = false }: {
+    platforms?: VersionOption[];
+    platform?: string;
+    onplatform?: (id: string) => void;
+    platformBadges?: boolean;
     id: string;
     manifest?: Manifest;
     version?: string;
@@ -70,10 +74,11 @@
     <p class="summary">{manifest.summary}</p>
     <div class="meta">
     {#if repositories.length > 1}<VersionSelect label="Repository" name="repository" options={repositories} value={repository} onchange={onrepository} {disabled} />{/if}
+    <VersionSelect label="Platform" name="platform" options={platforms} value={platform} onchange={onplatform} {disabled} />
     <VersionSelect options={versions} value={versionValue} onchange={onversion} {disabled}>
       {#snippet note()}{#if update}<span class="badge">{update.chosen ? `updating to ${update.version}` : `${update.version} available`}</span>{/if}{/snippet}
     </VersionSelect>
-    <ModFacts {manifest} {source} {tag} {stars} {downloads} {attestations} {trust} {local} />
+    <ModFacts {manifest} {source} {tag} {stars} {downloads} {attestations} {trust} {local} platforms={platformBadges} />
     </div>
   {:else}
     <p class="small muted">Mod details unavailable in the current bundle.</p>

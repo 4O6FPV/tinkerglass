@@ -2,14 +2,17 @@
   // The facts row of a mod, shared by the catalog cards and the detail page.
   import { modMaturity, type Manifest } from "#core/mod/manifest.ts";
   import { modReleaseUrl, type ModSource } from "#core/mod/source.ts";
-  import { maturityLabel, isGitHubSource, safeModLink } from "#web/mod-catalog.ts";
+  import { platformShortName } from "#core/contract.ts";
+  import { maturityLabel, isGitHubSource, releasePlatforms, safeModLink } from "#web/mod-catalog.ts";
   import Icon from "./Icon.svelte";
   import { isTrusted, trustReason, type ModTrust } from "#core/mod/trust.ts";
   import ModStats from "./ModStats.svelte";
 
-  let { manifest, source, tag, stars = null, downloads = null, attestations = null, trust, local = false }: {
+  let { manifest, source, tag, stars = null, downloads = null, attestations = null, trust, local = false, platforms = false }: {
     manifest: Manifest;
     local?: boolean;
+    /** badges for the goggles models the manifest names */
+    platforms?: boolean;
     source?: ModSource;
     tag?: string;
     stars?: number | null;
@@ -25,6 +28,7 @@
 
 <div class="facts">
   <ModStats {stars} {downloads} {attestations} {trust} />
+  {#each platforms ? releasePlatforms(manifest) : [] as id (id)}<span class="fact">{platformShortName(id)}</span>{/each}
   {#if sourceUrl}<a class="fact link" href={source && tag ? modReleaseUrl(source, tag) : sourceUrl}>{#if github}<Icon name="github" size={14} />{/if} {github ? "GitHub" : "Source"} ↗</a>{/if}
   {#if local}<span class="fact" title="Installed from a local build">Local</span>{/if}
   {#if maturity !== "stable"}<span class="fact warn">{maturityLabel(maturity)}</span>{/if}

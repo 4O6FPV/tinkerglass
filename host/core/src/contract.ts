@@ -25,6 +25,8 @@ export interface FlatInstallConfig {
 
 interface PlatformFirmware {
   name?: string;
+  /** the badge of the mods page, e.g. "G3" */
+  short?: string;
   latest: string | null;
   install?: string;
   install_flat?: FlatInstallConfig;
@@ -67,6 +69,8 @@ export function targetPlatform(): string {
 
 /** "DJI Goggles 3" for "zv902"; the id itself when the contract has no name. */
 export const platformName = (id: string): string => platforms[id]?.name ?? id;
+
+export const platformShortName = (id: string): string => platforms[id]?.short ?? id;
 
 const platformPatterns = KNOWN_PLATFORMS.map((id) => ({
   id,

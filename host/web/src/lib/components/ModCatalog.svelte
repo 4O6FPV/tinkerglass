@@ -18,6 +18,9 @@
     compatibleManifest,
     filterMods,
     isInstalledRelease,
+    platformOptions,
+    releaseForPlatform,
+    releasePlatforms,
     needsReplacement,
     isUntrustedItem,
     mergeRepositories,
@@ -73,6 +76,9 @@
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
   const platform = $derived(app.fw?.platform ?? targetPlatform());
+  // the /mods page without goggles lists every platform's releases: platform and version are chosen apart
+  const offline = $derived(browseAllWhenDisconnected && !firmwareVersion);
+  let chosenPlatforms = $state<Record<string, string>>({});
   const sdk = $derived(app.bundle?.meta.sdk ?? device.sdk);
   let variants = $state<Record<string, string>>({});
   // the repository a card shows for a mod ID that more than one repository lists
@@ -313,7 +319,7 @@
         ? `installed:${item.mod.id}`
         : `remote:${item.mod.id}`;
   // switching to a local checkout or another repository can move a card between the lists, which draws it anew
-  function keepFocus(item: ListedMod, dropdown: "version" | "repository") {
+  function keepFocus(item: ListedMod, dropdown: "version" | "repository" | "platform") {
     const card = encodeURIComponent(itemKey(item));
     void tick().then(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
@@ -603,7 +609,7 @@
       id={item.mod.id}
       manifest={item.mod.manifest}
       local
-      selected={localActive(item.mod.id)}
+      platformBadges={offline}      selected={localActive(item.mod.id)}
       versions={versionOptions([], () => false, item.mod)}
       versionValue={LOCAL_VERSION}
       migration={migration(item, localActive(item.mod.id))}
@@ -638,9 +644,22 @@
     {@const versions = versionsFor(item.mod)}
     {@const localSelected = !!item.local && localActive(item.mod.id)}
     {@const isSelected = itemSelected(item)}
+    {@const shownPlatforms = releasePlatforms(item.mod.manifest)}
+    {@const chosenPlatform = !offline ? undefined
+      : shownPlatforms.includes(chosenPlatforms[key]) ? chosenPlatforms[key] : shownPlatforms[0]}
+    {@const offered = offline ? platformOptions(versions) : []}
     <AvailableMod
       id={item.mod.id}
       manifest={item.mod.manifest}
+      platformBadges={offline}
+      platforms={offered.length > 1 ? offered : []}
+      platform={chosenPlatform}
+      onplatform={(id) => {
+        keepFocus(item, "platform");
+        chosenPlatforms = { ...chosenPlatforms, [key]: id };
+        const mod = releaseForPlatform(versions, id, item.mod.tag);
+        if (mod) chooseVersion(mod);
+      }}
       source={item.mod.source}
       tag={item.mod.tag}
       stars={item.mod.stars}
@@ -657,6 +676,7 @@
             `${item.mod.source.url}\0${item.mod.id}\0${modVariantKey(release)}`,
           ),
         item.local,
+        chosenPlatform,
       )}
       versionValue={localSelected
         ? LOCAL_VERSION
