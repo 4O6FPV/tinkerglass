@@ -9,6 +9,7 @@
   import { loadModDetails, type ModDetails, type ModDetailsTarget } from "#web/mod-details.ts";
   import { listKnownMods, proxiedArchiveUrl, proxiedImageUrls } from "#web/mod-proxy.ts";
   import ImageCarousel from "#web/components/ImageCarousel.svelte";
+  import ErrorNote from "#web/components/ErrorNote.svelte";
   import ModFacts from "#web/components/ModFacts.svelte";
   import VersionSelect from "#web/components/VersionSelect.svelte";
   import ModAttestations from "#web/components/ModAttestations.svelte";
@@ -90,10 +91,7 @@
   {#if loading}
     <p role="status" class="muted">Loading mod details…</p>
   {:else if error}
-    <div class="card">
-      <p role="alert">{error}</p>
-      <div><button onclick={() => retry++}>Retry</button></div>
-    </div>
+    <ErrorNote title="Could not load the mod" text={error} onretry={() => retry++} />
   {:else if detail && manifest}
     <header class="card hero">
       {#if detail.source && detail.tag && detail.digest && manifest.images?.length}

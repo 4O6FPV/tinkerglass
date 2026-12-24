@@ -319,6 +319,7 @@
       {#if app.claimError !== null}<UsbClaimNote scroll />{/if}
       {#if app.error}<ErrorNote
           text={app.error}
+          report
           ondismiss={() => {
             app.error = null;
           }}
@@ -383,6 +384,7 @@
       {#if app.claimError !== null}<UsbClaimNote scroll />{/if}
       {#if app.error}<ErrorNote
           text={app.error}
+          report
           ondismiss={() => {
             app.error = null;
           }}

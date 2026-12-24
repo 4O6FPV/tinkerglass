@@ -13,6 +13,7 @@
   import SystemStats from "./SystemStats.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
+  import ErrorNote from "./ErrorNote.svelte";
   import type { Manifest } from "#core/mod/manifest.ts";
   import { readInstalledMods, type InstalledMods } from "#core/mod/installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
@@ -93,7 +94,7 @@
 </script>
 
 <div class="stack">
-  <div class="card status {phase}">
+  <div class="card toned status {phase}">
     <div class="row between">
       <div class="lead">
         <span class="state"><span class="dot" class:live={phase === "running"}></span></span>
@@ -164,18 +165,14 @@
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
 
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
-    <div class="note bad">
-      <Icon name="alert" />
-      <strong>The mods stopped after a crash.</strong>
-      <span class="small mono">{s.last_crash}</span>
+    <ErrorNote title="The mods stopped after a crash." text={s.last_crash} report ondismiss={dismissCrash}>
       {#if app.suspect && !app.suspect.startsWith("core") && app.suspect !== "loader"}
         <div class="row">
           <span>Most likely cause: <strong>{app.suspect}</strong>.</span>
-          <button onclick={() => without(app.suspect!)} disabled={!!app.busy}>Reinstall without it</button>
+          <button class="small" onclick={() => without(app.suspect!)} disabled={!!app.busy}><Icon name="refresh" size={16} /> Reinstall without it</button>
         </div>
       {/if}
-      <div><button class="ghost" onclick={dismissCrash}>Dismiss</button></div>
-    </div>
+    </ErrorNote>
   {/if}
 
   {#if upd}
@@ -205,7 +202,7 @@
         </div>
       {:else}
         <span>Everything is installed anew, as one piece. Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
-        <div><button class="primary" onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Update</button></div>
+        <div class="row"><button class="primary" onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Update</button></div>
       {/if}
     </div>
   {/if}
@@ -316,13 +313,11 @@
 
 <style>
   /* the phase's colour: a stripe on the left and a wash from the top left corner */
-  .status { --tone: var(--line-strong); padding: 24px 24px 24px 29px; gap: 18px; position: relative; overflow: hidden; box-shadow: var(--shadow-lg);
-    background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 55%), var(--surface); }
-  .status::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone); }
-  .status.running { --tone: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); }
-  .status.starting { --tone: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+  .status { gap: 18px; }
+  .status.running { --tone: var(--ok); }
+  .status.starting { --tone: var(--accent); }
   .status.starting::before { background: var(--grad); }
-  .status.paused, .status.lost { --tone: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
+  .status.paused, .status.lost { --tone: var(--warn); }
   .lost .state { background: var(--warn-soft); color: var(--warn); }
   .lead { display: flex; gap: 16px; align-items: center; min-width: 0; flex: 1 1 320px; }
   .state { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; flex: none; background: var(--surface-2); color: var(--muted); }
@@ -380,6 +375,5 @@
     .lead { gap: 12px; align-items: flex-start; }
     .acts { width: 100%; }
     .acts button { flex: 1; }
-    .status { padding: 18px 18px 18px 23px; }
   }
 </style>
