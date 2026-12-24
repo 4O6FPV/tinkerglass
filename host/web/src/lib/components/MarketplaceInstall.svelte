@@ -333,7 +333,6 @@
           Review the retained mods before installing.
         </p>
       {/if}
-      {#if !preview.localBuild}<InstallSpace plan={preview.prepared.plan} />{/if}
       <ModReview
         prepared={preview.prepared}
         localIds={selectedLocal}
@@ -342,6 +341,7 @@
         downgrade={!!preview.downgrade}
         endsTry={!!preview.snapshot?.ram}
       />
+      {#if !preview.localBuild}<InstallSpace plan={preview.prepared.plan} />{/if}
       <div class="row">
         {#if !preview.localBuild}<button
             class:primary={!preview.downgrade}

@@ -36,13 +36,21 @@
 </script>
 
 {#if bytes}
-  <section class="small" aria-label="Permanent install size">
-    <strong>Estimated permanent install · {formatKb(Math.ceil((bytes.vendor + bytes.data) / 1024))}</strong>
-    {#each rows as row (row.mount)}
-      <div><code>{row.mount}</code> · {formatKb(row.sizeKb)} in files · {row.freeKb === undefined ? "free space unknown" : formatKb(row.freeKb) + " free"}</div>
-    {/each}
-    <div class="muted">File sizes before replacing existing files. Temporary copies, backups and logs can need extra space.</div>
-  </section>
+  <p class="small space">
+    Install size <strong>{formatKb(Math.ceil((bytes.vendor + bytes.data) / 1024))}</strong>
+    {#if rows.length === 1}
+      {#if rows[0].freeKb !== undefined}<span class="muted">{formatKb(rows[0].freeKb)} free on the goggles</span>{/if}
+    {:else}
+      {#each rows as row (row.mount)}
+        <span class="muted">{formatKb(row.sizeKb)} on {row.mount}{row.freeKb === undefined ? "" : `, ${formatKb(row.freeKb)} free`}</span>
+      {/each}
+    {/if}
+  </p>
 {:else if failed}
   <p class="small muted">Install size unavailable for this selection.</p>
 {/if}
+
+<style>
+  .space { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  .space span::before { content: "· "; }
+</style>
