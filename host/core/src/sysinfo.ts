@@ -100,13 +100,12 @@ export function storagePurpose(mount: string): string {
   }
 }
 
+/** File sizes next to free space, without a verdict: an install needs room for more than its files,
+ *  and may remove old versions or replace files in place. */
 export function storageEstimate(bytes: { vendor: number; data: number }, disks: Disk[]) {
   return (["vendor", "data"] as const).filter((key) => bytes[key] > 0).map((key) => {
     const mount = "/" + key;
-    const freeKb = disks.find((d) => d.mount === mount)?.freeKb;
-    const sizeKb = Math.ceil(bytes[key] / 1024);
-    const remainingKb = freeKb === undefined ? undefined : freeKb - sizeKb;
-    return { mount, sizeKb, freeKb, remainingKb, exceedsFree: freeKb !== undefined && sizeKb > freeKb };
+    return { mount, sizeKb: Math.ceil(bytes[key] / 1024), freeKb: disks.find((d) => d.mount === mount)?.freeKb };
   });
 }
 

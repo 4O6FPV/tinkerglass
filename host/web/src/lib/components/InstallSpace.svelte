@@ -22,16 +22,14 @@
 
   $effect(() => {
     const fw = app.fw, bundle = app.bundle;
-    bytes = null;
-    failed = false;
-    if (!fw) return;
+    if (!fw) { bytes = null; return; }
     const selected = plan ? Promise.resolve(plan)
       : bundle && mods ? makePlan(bundle, { mods, bootStart: false }, fw.version, fw.platform) : null;
-    if (!selected) return;
+    if (!selected) { bytes = null; return; }
     let active = true;
     selected.then((p) => backendOf(fw).installBytes(p, fw)).then(
-      (result) => { if (active) bytes = result; },
-      () => { if (active) failed = true; },
+      (result) => { if (active) { bytes = result; failed = false; } },
+      () => { if (active) { bytes = null; failed = true; } },
     );
     return () => { active = false; };
   });
@@ -41,14 +39,7 @@
   <section class="small" aria-label="Permanent install size">
     <strong>Estimated permanent install · {formatKb(Math.ceil((bytes.vendor + bytes.data) / 1024))}</strong>
     {#each rows as row (row.mount)}
-      <div class:warn={row.exceedsFree || row.remainingKb === 0}>
-        <code>{row.mount}</code> · {formatKb(row.sizeKb)} in files · {row.freeKb === undefined ? "free space unknown" : formatKb(row.freeKb) + " free"}
-        {#if row.remainingKb !== undefined}
-          {#if row.remainingKb < 0} · Short by {formatKb(-row.remainingKb)}
-          {:else if row.remainingKb === 0} · No space left for temporary files
-          {:else} · {formatKb(row.remainingKb)} left before overhead{/if}
-        {/if}
-      </div>
+      <div><code>{row.mount}</code> · {formatKb(row.sizeKb)} in files · {row.freeKb === undefined ? "free space unknown" : formatKb(row.freeKb) + " free"}</div>
     {/each}
     <div class="muted">File sizes before replacing existing files. Temporary copies, backups and logs can need extra space.</div>
   </section>
