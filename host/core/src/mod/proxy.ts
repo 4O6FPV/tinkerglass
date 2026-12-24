@@ -99,9 +99,11 @@ class ModProxyHttpError extends Error {
 }
 
 async function request(url: string, method: "GET" | "POST" = "GET"): Promise<Response> {
+  // metadata is revalidated against its ETag; an archive is never cached (each download counts)
+  const cache = method === "GET" && !url.endsWith("/archive") ? "no-cache" : "no-store";
   let response: Response;
   try {
-    response = await fetch(url, { method, mode: "cors", credentials: "omit", cache: "no-store", redirect: "error" });
+    response = await fetch(url, { method, mode: "cors", credentials: "omit", cache, redirect: "error" });
   } catch (error) {
     throw new Error(`cannot reach the mod proxy at ${url}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }

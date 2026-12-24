@@ -506,6 +506,11 @@ test("cached release, mod and variant listings support GET and HEAD without cont
       assert.equal(head.body, null);
       assert.equal(head.headers.get("content-type"), get.headers.get("content-type"));
       assert.equal(head.headers.get("cache-control"), METADATA_CACHE_CONTROL);
+      const etag = get.headers.get("etag")!;
+      assert.match(etag, /^"sha256-[0-9a-f]{64}"$/);
+      const unchanged = await h.call(path, { headers: { "if-none-match": `W/${etag}` } });
+      assert.equal(unchanged.status, 304, path);
+      assert.equal(unchanged.body, null);
       assert.equal(head.headers.get("access-control-allow-origin"), "*");
       assert.equal((await h.call(path, { method: "POST" })).status, 405);
       assert.equal((await h.call(path, { method: "OPTIONS" })).status, 204);

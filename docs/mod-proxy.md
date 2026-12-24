@@ -43,9 +43,9 @@ node host/proxy/src/main.ts [--port=8787] [--host=127.0.0.1] [--dir=<dir>] [--co
 Proxy responses have CORS headers (origin `*`; methods `GET, HEAD, POST, DELETE, OPTIONS`; allowed request headers `accept`,
 `content-type`, `authorization`, `if-none-match`; exposed `content-length, etag, x-mod-tag, x-mod-sha256,
 x-mod-release-id, x-mod-asset-id, retry-after`); `OPTIONS` answers 204. Successful metadata GET/HEAD responses use
-`cache-control: public, max-age=0, s-maxage=60, must-revalidate`: browsers revalidate; shared caches may reuse for 60
-seconds. Health, errors, announcements, uploads and preflight responses use `cache-control: no-store`; errors are
-`{ "error": msg }`.
+`cache-control: public, max-age=0, s-maxage=60, must-revalidate` and an `etag` (`If-None-Match` gives 304):
+browsers revalidate; shared caches may reuse for 60 seconds. Health, errors, announcements, uploads and preflight
+responses use `cache-control: no-store`; errors are `{ "error": msg }`.
 
 `<forge>` is the host. `<path>` is owner plus repository. The literal segment `-` ends it, so any repository name is
 unambiguous. Routes remain host-keyed so other adapters can be added later; only `github.com` is supported now.
@@ -175,9 +175,10 @@ the proxy does not select variants or verify that the requesting device is compa
 ### CDN
 
 Successful metadata GET/HEAD responses are eligible for shared caching for 60 seconds. Repository, release, mod and
-variant listings can change when releases are added or yanks change through the admin API; stars, downloads and attestations
-also change. A CDN can therefore serve these values up to 60 seconds stale. Health, errors, announcements, uploads and
-preflights remain `no-store`. Metadata responses have no ETags; expiration triggers a full origin response.
+variant listings can change when releases are added or yanks change through the admin API; stars, downloads and
+attestations also change. A CDN can therefore serve these values up to 60 seconds stale. Health, errors, announcements,
+uploads and preflights remain `no-store`. Metadata responses carry an ETag, so revalidation of unchanged metadata is a
+304.
 
 Configure the CDN to cache GET/HEAD archive, image and metadata URLs and respect origin cache headers, including `s-maxage`
 and `no-store`; do not override error TTLs or cache POSTs. Configure Cloudflare cache eligibility for these routes if

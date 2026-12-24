@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { isStableTag, readModRelease } from "../../core/src/mod/release.ts";
@@ -76,8 +77,18 @@ function deletedResponse(): Response {
 const METADATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, must-revalidate";
 
 function metadataResponse(body: unknown): Response {
-  return jsonResponse(200, body, { "cache-control": METADATA_CACHE_CONTROL });
+  const text = JSON.stringify(body);
+  return new Response(text, { status: 200, headers: {
+    "content-type": "application/json", "cache-control": METADATA_CACHE_CONTROL,
+    etag: `"sha256-${createHash("sha256").update(text).digest("hex")}"`,
+  } });
 }
+
+/** Whether an If-None-Match header names this ETag (weak comparison: a CDN may weaken it). */
+const etagMatches = (header: string | null, etag: string): boolean => !!header && header.split(",").some((t) => {
+  const value = t.trim().replace(/^W\//, "");
+  return value === "*" || value === etag;
+});
 
 async function readLimited(request: Request, max: number): Promise<Uint8Array> {
   const length = request.headers.get("content-length");
@@ -495,8 +506,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         "x-mod-release-id": String(row.release_id), "x-mod-asset-id": String(row.asset_id),
         "cache-control": "public, max-age=0, s-maxage=300, must-revalidate",
       };
-      const match = request.headers.get("if-none-match");
-      if (match && match.split(",").some((t) => { const v = t.trim().replace(/^W\//, ""); return v === "*" || v === etag; }))
+      if (etagMatches(request.headers.get("if-none-match"), etag))
         return new Response(null, { status: 304, headers });
       headers["content-length"] = String(row.size);
       if (request.method === "HEAD") return new Response(null, { status: 200, headers });
@@ -531,11 +541,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         "content-type": row.media_type, "content-length": String(row.size), etag,
         "cache-control": "public, max-age=0, s-maxage=300, must-revalidate",
       };
-      const match = request.headers.get("if-none-match");
-      if (match && match.split(",").some((t) => {
-        const value = t.trim().replace(/^W\//, "");
-        return value === "*" || value === etag;
-      })) return new Response(null, { status: 304, headers });
+      if (etagMatches(request.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
       if (request.method === "HEAD") return new Response(null, { status: 200, headers });
       const stream = file.createReadStream({ start: 0 });
       const body = Readable.toWeb(stream, {
@@ -853,6 +859,10 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         response = jsonResponse(500, { error: "internal error" });
       }
     }
+    const etag = response.headers.get("etag");
+    if (etag && response.headers.get("cache-control") === METADATA_CACHE_CONTROL &&
+        etagMatches(request.headers.get("if-none-match"), etag))
+      response = new Response(null, { status: 304, headers: response.headers });
     if (request.method === "HEAD" && response.body)
       response = new Response(null, { status: response.status, headers: response.headers });
     for (const [k, v] of Object.entries(CORS)) response.headers.set(k, v);
