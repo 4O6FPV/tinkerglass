@@ -323,16 +323,15 @@ class App {
     return this.bundle = bundle;
   }
 
-  /** `guard` calls that have not ended yet */
-  private active = 0;
+  /** the operations (`guard` calls) that have not ended yet, the newest last */
+  private labels: string[] = [];
   /** Run one operation: `busy` names it (an update waits for it, see UpdateNotice), errors
-   *  end up in `error`. Nested calls keep the outer label; `busy` clears when the last of
-   *  several overlapping operations ends. */
+   *  end up in `error`. Of several nested or overlapping ones, `busy` names the newest that
+   *  still runs. */
   private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
-    const outer = this.busy;
-    if (!outer) { this.error = null; this.claimError = null; this.noneChosen = false; }
+    if (!this.busy) { this.error = null; this.claimError = null; this.noneChosen = false; }
+    this.labels.push(label);
     this.busy = label;
-    this.active++;
     // shared locks coexist: overlapping and nested calls each hold their own
     try { await holdBusyLock(fn); return true; } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -344,10 +343,11 @@ class App {
       this.log(`error: ${msg}`);
       return false;
     } finally {
-      this.busy = --this.active ? (outer ?? label) : null;
+      this.labels.splice(this.labels.lastIndexOf(label), 1);
+      this.busy = this.labels.at(-1) ?? null;
       // a link that could not be opened while an operation ran is tried again now; one that went
       // with a session this page stopped is not tried at all (ADB reads the stopped state)
-      if (!this.active && !this.g && !this.dev && this.usb) {
+      if (!this.busy && !this.g && !this.dev && this.usb) {
         const ended = this.ended;
         this.ended = false;
         if (ended) void this.fallBack(true);
