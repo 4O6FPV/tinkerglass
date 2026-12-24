@@ -44,7 +44,7 @@
       ...m, manifest: marketplace?.mods.find((item) => item.id === m.id)?.release?.manifest ??
         marketplace?.mods.find((item) => item.id === m.id)?.local?.meta.manifest ??
         app.bundle?.meta.mods.find((b) => b.manifest.id === m.id)?.manifest,
-    })),
+    })).sort((a, b) => (a.manifest?.name ?? a.id).localeCompare(b.manifest?.name ?? b.id)),
   );
   let selectedId = $state<string | null>(null);
   let dirtyMods = $state<Record<string, boolean>>({});
