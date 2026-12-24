@@ -87,6 +87,13 @@
     "web": {
       "type": "object",
       "properties": { "panel": { "$ref": "#/$defs/relativePath" } }
+    },
+    "host": {
+      "description": "The mod's program for the PC, a file of the same release for each system and processor, or one .mjs for all of them (`any`).",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^(any|(linux|win32|darwin)-(x64|arm64))$" },
+      "additionalProperties": { "$ref": "#/$defs/hostFile" }
     }
   },
   "allOf": [
@@ -141,6 +148,16 @@
     }
   ],
   "$defs": {
+    "hostFile": {
+      "type": "object",
+      "required": ["file"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$", "description": "Name of the release file: the program itself, or a .tar.gz with it." },
+        "run": { "$ref": "#/$defs/relativePath", "description": "The program in a .tar.gz." },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Written by `tg dev pack --host`; not in the mod's sources." }
+      }
+    },
     "strings": { "type": "array", "items": { "type": "string" } },
     "modId": { "type": "string", "pattern": "^(core\\.)?[a-z][a-z0-9_]{1,31}$" },
     "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },

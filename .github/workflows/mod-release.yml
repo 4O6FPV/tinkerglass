@@ -10,6 +10,10 @@ on:
         description: mod proxy base URL to announce the release to (POST /repos/github.com/<repository>/-/releases/<tag>)
         type: string
         default: "https://api.tinkerglass.org"
+      host-artifacts:
+        description: pattern of the artifacts of this run with the mod's programs for the PC (`host` in mod.json), built by jobs this one needs; an .mjs is built here
+        type: string
+        default: ""
 permissions:
   contents: write
   id-token: write
@@ -61,39 +65,61 @@ jobs:
           if (process.env.GITHUB_REF_NAME !== `v${mod.version}`)
             throw new Error(`tag ${process.env.GITHUB_REF_NAME} does not match version ${mod.version} in mod.json: ` +
               `tag the release v${mod.version}, or change "version" in mod.json to match the tag`);
-          appendFileSync(process.env.GITHUB_OUTPUT, `id=${mod.id}\npanel=${!!mod.web?.panel}\n`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `id=${mod.id}\npanel=${!!mod.web?.panel}\nhost=${mod.host?.any ? 'mjs' : mod.host ? 'files' : ''}\n`);
           NODE
         id: mod
+      - name: Install the mod's packages
+        if: hashFiles('mod/pnpm-lock.yaml') != ''
+        working-directory: mod
+        run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
       - name: Build panel
         if: steps.mod.outputs.panel == 'true'
         working-directory: platform
         run: pnpm tg dev panel --dir=../mod
+      - name: Build the program for the PC
+        if: steps.mod.outputs.host == 'mjs'
+        working-directory: platform
+        run: pnpm tg dev host --dir=../mod
+      - name: Get the programs for the PC
+        if: steps.mod.outputs.host == 'files'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ${{ inputs.host-artifacts }}
+          path: platform/out/host/${{ steps.mod.outputs.id }}
+          merge-multiple: true
       - name: Download generated assets
         if: inputs.assets-artifact != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ inputs.assets-artifact }}
           path: generated
+      # with the SHA-256 of the programs, which are released beside it
       - name: Build mod release
         working-directory: platform
         env:
           MOD_ID: ${{ steps.mod.outputs.id }}
           HAS_PANEL: ${{ steps.mod.outputs.panel }}
+          HOST: ${{ steps.mod.outputs.host }}
           HAS_ASSETS: ${{ inputs.assets-artifact != '' }}
         run: |
           args=(--dir=../mod)
           if [ "$HAS_PANEL" = true ]; then args+=(--panel="out/panels/$MOD_ID"); fi
+          if [ -n "$HOST" ]; then args+=(--host="out/host/$MOD_ID"); fi
           if [ "$HAS_ASSETS" = true ]; then args+=(--assets=../generated); fi
           pnpm tg dev pack "${args[@]}"
+          # exactly the files the manifest names
+          mkdir -p out/release && cp out/tinkerglass-mod*.zip out/release/
+          node -p 'Object.values(require("../mod/mod.json").host ?? {}).map((f) => f.file).join("\n")' |
+            while read -r f; do if [ -n "$f" ]; then cp "out/host/$MOD_ID/$f" out/release/; fi; done
       - name: Attest mod provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: platform/out/tinkerglass-mod*.zip
+          subject-path: platform/out/release/*
       - name: Publish release
         working-directory: platform
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/tinkerglass-mod*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/release/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
       - name: Announce release to the mod proxy
         if: inputs.mod-proxy != ''
         env:

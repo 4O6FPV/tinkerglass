@@ -7,12 +7,14 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { device } from "../../core/src/contract.ts";
-import type { DesktopBridge, NavigateRequest, PageStatus, UpdatePhase } from "../../core/src/desktop.ts";
+import type { DesktopBridge, DesktopPrograms, NavigateRequest, PageStatus, UpdatePhase } from "../../core/src/desktop.ts";
+import type { ModProgram } from "../../core/src/mod/installed.ts";
 import type { Usb0Ops } from "../../core/src/usb0.ts";
 import { stopAdb, usbHolders } from "./usb-holders.ts";
 import { windowsUsb0 } from "../../cli/src/libusb0.ts";
 import { DISCORD_URL, REPO_URL, SITE_URL } from "../../web/src/lib/links.ts";
 import { cliState, installCli, removeCli, type CliEnv } from "./cli-command.ts";
+import { Programs } from "./programs.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
 import { siteFile } from "./site.ts";
 import { checkUpdate, installUpdate, startUpdates, updateState } from "./updates.ts";
@@ -39,15 +41,32 @@ const cliEnv = (): CliEnv => ({
   exe: process.execPath, tgJs: join(ROOT, "dist/tg.js"), appImage: process.env.APPIMAGE, shell: process.env.SHELL,
 });
 
+/** A mod's panel wants to run the mod's program for the first time: the user decides, once per repository. */
+async function allowProgram(p: ModProgram): Promise<boolean> {
+  const from = p.release?.source ?? `local:${p.id}`, settings = loadSettings(settingsFile());
+  if (settings.programs.includes(from)) return true;
+  if (!win) return false;
+  const { response } = await dialog.showMessageBox(win, {
+    type: "question", buttons: ["Cancel", "Allow"], defaultId: 0, cancelId: 0,
+    message: `Let “${p.name}” run its program on this computer?`,
+    detail: `${p.release ? `It is downloaded from ${p.release.source}` : "It is a local build"} and can do what any program you start can do. Allow it only if you trust this mod. You are asked once.`,
+  });
+  if (response !== 1) return false;
+  const now = loadSettings(settingsFile());
+  saveSettings(settingsFile(), { ...now, programs: [...now.programs, from] });
+  return true;
+}
+const programs = new Programs(allowProgram, join(ROOT, "dist/tg.js"));
 const usb0 = windowsUsb0();
 usb0.catch(() => {});   // told by the calls
 
 /** The window's page is gone: nothing it had open stays. */
 function pageGone(): void {
+  void programs.killAll();
   void usb0.then((ops) => ops?.closeAll(), () => {});
 }
 
-/** Closing the window drops the connection: ask only while that would break off an install. */
+/** Closing the window drops the connection and ends the mods' programs: ask only while that would break off an install. */
 function mayClose(): boolean {
   if (!status.busy || !win) return true;
   return dialog.showMessageBoxSync(win, {
@@ -214,11 +233,12 @@ function permissions(): void {
 }
 
 function answerPage(): void {
-  const answers: { [K in Exclude<keyof DesktopBridge, "usb0" | "setStatus" | "showMenu" | "onNavigate" | "onUpdate">]: DesktopBridge[K] } = {
+  const answers: { [K in Exclude<keyof DesktopBridge, "usb0" | "programs" | "setStatus" | "showMenu" | "onNavigate" | "onUpdate">]: DesktopBridge[K] } = {
     getSettings: async () => loadSettings(settingsFile()),
     setSettings: async (patch) => {
       const now = loadSettings(settingsFile());
-      const next = { tray: patch.tray ?? now.tray, openOnStart: patch.openOnStart ?? now.openOnStart };
+      // a mod's program is allowed only by its question: here it can be forgotten
+      const next = { tray: patch.tray ?? now.tray, openOnStart: patch.openOnStart ?? now.openOnStart, programs: now.programs.filter((x) => !patch.programs || patch.programs.includes(x)) };
       saveSettings(settingsFile(), next);
       showTray(next.tray);
       return next;
@@ -237,6 +257,13 @@ function answerPage(): void {
     stopAdb: () => stopAdb(),
   };
   for (const [name, answer] of Object.entries(answers)) ipcMain.handle(name, (_, arg) => (answer as (arg: unknown) => unknown)(arg));
+  ipcMain.handle("program", (_, method: keyof DesktopPrograms, ...args: unknown[]) => {
+    const answers: Record<keyof DesktopPrograms, unknown> = {
+      launch: programs.launch, read: programs.read, write: programs.write, exited: programs.exited, kill: programs.kill,
+    };
+    if (!Object.hasOwn(answers, method)) throw new Error("unknown request");
+    return (answers[method] as (...args: unknown[]) => unknown).apply(programs, args);
+  });
   ipcMain.handle("usb0", async (_, method: keyof Usb0Ops, ...args: unknown[]) => {
     const ops = await usb0;
     if (!ops) throw new Error("no libusb0 on this system");
@@ -264,6 +291,11 @@ else {
   app.on("activate", () => openWindow());
   app.on("window-all-closed", () => { if (quitting || !tray) app.quit(); });
   app.on("before-quit", () => { quitting = true; });
+  app.on("will-quit", (e) => {
+    if (!programs.names().length) return;
+    e.preventDefault();
+    void programs.killAll().then(() => app.quit());
+  });
   void app.whenReady().then(() => {
     if (!existsSync(join(SITE, "index.html"))) throw new Error(`no site in ${SITE}`);
     serveSite();

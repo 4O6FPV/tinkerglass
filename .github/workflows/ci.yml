@@ -51,14 +51,6 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: echo "TG_VERSION_SUFFIX=pr-${PR}-${SHA::7}" >> "$GITHUB_ENV"
-      # the schema is eyepiece-pc's; this repository keeps a copy and the nanopb code generated from
-      # it (pnpm tg dev proto). The two repositories change one after the other: a difference is a warning
-      - name: The schema is the one of eyepiece-pc
-        run: |
-          if git clone --quiet --depth 1 https://github.com/tinkerglass-org/eyepiece-pc "$RUNNER_TEMP/eyepiece-pc"; then
-            diff -q "$RUNNER_TEMP/eyepiece-pc/contract/eyepiece-rpc.proto" mods/pcdisplay/eyepiece-rpc.proto ||
-              echo "::warning::mods/pcdisplay/eyepiece-rpc.proto differs from eyepiece-pc's: copy the schema and run pnpm tg dev proto-mod --dir=mods/pcdisplay"
-          else echo "::warning::could not clone eyepiece-pc to compare the schema"; fi
       - name: Typecheck (host)
         run: pnpm typecheck
       - name: Tests (tgd state machine, install flow, planner, DUML)

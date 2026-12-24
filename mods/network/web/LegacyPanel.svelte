@@ -174,7 +174,7 @@
   <p class="small muted">
     Switch it on at the top of More → tinkerglass → Mods → Network on the goggles (the same switch turns it off; the page says why when it does not connect); Screen Cast then streams over it. These settings apply at once: a link that is up comes up again with them.
     {#if n.mode === "hotspot"}The goggles' address on their hotspot is <span class="mono">{AP_ADDRESS}</span>.{:else}The goggles' address is given by your network (your router lists it).{/if}
-    Watch Screen Cast with <code>tg screencast --discover</code>; its stream has no password, so anyone on this network can watch it.
+    Watch Screen Cast with <code>tg run screencast --discover</code>; its stream has no password, so anyone on this network can watch it.
   </p>
 </section>
 

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { cliState, commandFile, installCli, removeCli, type CliEnv } from "../src/cli-command.ts";
+import { Programs } from "../src/programs.ts";
 import { loadSettings, saveSettings } from "../src/settings.ts";
 import { siteFile } from "../src/site.ts";
 
@@ -69,14 +70,15 @@ test("the Windows command keeps the user's name in the variable; the AppImage's 
 test("no tray icon unless it was switched on, and the window opens at start unless that was switched off; a broken file gives the defaults", async (t) => {
   const { home } = await setup(t);
   const file = join(home, "a/settings.json");
-  assert.deepEqual(loadSettings(file), { tray: false, openOnStart: true });
-  saveSettings(file, { tray: true, openOnStart: false });
+  assert.deepEqual(loadSettings(file), { tray: false, openOnStart: true, programs: [] });
+  saveSettings(file, { tray: true, openOnStart: false, programs: ["https://github.com/o/r"] });
+  assert.deepEqual(loadSettings(file).programs, ["https://github.com/o/r"]);
   assert.equal(loadSettings(file).openOnStart, false);
   assert.equal(loadSettings(file).tray, true);
   await writeFile(file, '{ "openOnStart": false }');   // from before there was the tray setting
   assert.equal(loadSettings(file).tray, false);
   await writeFile(file, "{");
-  assert.deepEqual(loadSettings(file), { tray: false, openOnStart: true });
+  assert.deepEqual(loadSettings(file), { tray: false, openOnStart: true, programs: [] });
 });
 
 test("the site's pages and files are found, nothing outside it and no service worker", async (t) => {
@@ -89,4 +91,67 @@ test("the site's pages and files are found, nothing outside it and no service wo
   assert.equal(siteFile(root, "/mods"), join(root, "mods.html"));
   assert.equal(siteFile(root, "/mod/github.com/a/b/"), join(root, "fallback.html"));
   for (const p of ["/service-worker.js", "/../secret", "/%2e%2e/secret", "/%", "/none"]) assert.equal(siteFile(root, p), null, p);
+});
+
+test("a mod's program runs with its streams once it is allowed, and ends with the window", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "tg-programs-")), file = join(dir, "p.mjs");
+  t.after(() => rm(dir, { recursive: true }));
+  await writeFile(file, `process.stderr.write(process.argv[2]);
+    process.stdin.on("data", (b) => process.stdout.write(b)).on("end", () => process.exit(4)); setInterval(() => {}, 1000);`);
+  const p = { id: "demo", name: "Demo", version: "1.0.0", host: { any: { file: "p.mjs" } } };
+  let allowed = false;
+  const programs = new Programs(async () => allowed, join(import.meta.dirname, "../../../bin/tg.js"), async () => file);
+  await assert.rejects(programs.launch(p, []), /not allowed/);
+  allowed = true;
+
+  const id = await programs.launch(p, ["hi there"]);
+  assert.deepEqual(programs.names(), ["Demo"]);
+  assert.equal(Buffer.from((await programs.read(id, "stderr"))!).toString(), "hi there");
+  await programs.write(id, new Uint8Array(1000).fill(7));
+  assert.equal((await programs.read(id, "stdout"))!.length, 1000);
+  await programs.write(id, null);
+  assert.equal(await programs.exited(id), 4);
+  assert.equal(await programs.read(id, "stdout"), null);
+  assert.deepEqual(programs.names(), []);
+
+  const second = await programs.launch(p, []), exited = programs.exited(second);
+  await programs.killAll();
+  await exited;
+  assert.deepEqual(programs.names(), []);
+  assert.equal(await programs.read(second, "stdout"), null);
+  // what it wrote last is there after it ended
+  const last = await programs.launch(p, ["last words"]);
+  await programs.write(last, null);
+  assert.equal(await programs.exited(last), 4);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(Buffer.from((await programs.read(last, "stderr"))!).toString(), "last words");
+  const starting = programs.launch(p, []);
+  await programs.killAll();
+  await assert.rejects(starting, /window was closed/);
+});
+
+test("a program that is still downloading when the window closes never starts; one that will not end is waited for", posix, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "tg-programs-")), file = join(dir, "p.mjs"), mark = join(dir, "started");
+  t.after(() => rm(dir, { recursive: true }));
+  await writeFile(file, `import { writeFileSync } from "node:fs"; writeFileSync(process.argv[2], ""); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); process.stdout.write("up");`);
+  const p = { id: "demo", name: "Demo", version: "1.0.0", host: { any: { file: "p.mjs" } } };
+  let downloaded = (_: string) => {};
+  const programs = new Programs(async () => true, join(import.meta.dirname, "../../../bin/tg.js"), () => new Promise((done) => { downloaded = done; }));
+  const early = programs.launch(p, [mark]);
+  await new Promise((r) => setImmediate(r));
+  await programs.killAll();
+  downloaded(file);
+  await assert.rejects(early, /window was closed/);
+  await assert.rejects(lstat(mark), { code: "ENOENT" });
+
+  const late = programs.launch(p, [mark]);
+  await new Promise((r) => setImmediate(r));
+  downloaded(file);
+  const id = await late, exited = programs.exited(id);
+  await programs.read(id, "stdout");
+  void programs.killAll();   // the window closes
+  assert.deepEqual(programs.names(), ["Demo"], "the app still sees it when it quits");
+  await programs.killAll();
+  assert.equal(await exited, null);
+  assert.deepEqual(programs.names(), []);
 });

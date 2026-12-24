@@ -78,17 +78,17 @@
 </script>
 
 <div class="stack tight">
-  <p class="small muted">A quick way to try it: streams a screen or window of this computer to the goggles. For daily use (lower latency, any GPU, opentrack output) use eyepiece-pc.</p>
-  <p class="small muted">eyepiece-pc's web UI is at <code>http://127.0.0.1:4174/</code> when it runs on this computer. Only one of the two can stream at a time.</p>
+  <p class="small muted">A quick way to try it: streams a screen or window of this computer to the goggles. For daily use (lower latency, any GPU, opentrack output) use the tinkerglass desktop app.</p>
+  <p class="small muted">Only one of the two can stream at a time.</p>
   {#if !capture && !handle}
     <div class="note warn small">
       <strong>Streaming needs a computer.</strong>
-      <span>This browser can't share a screen with a web page (phones can't). Open this page on a computer, or use eyepiece-pc.</span>
+      <span>This browser can't share a screen with a web page (phones can't). Open this page on a computer, or use the tinkerglass desktop app.</span>
     </div>
   {:else if !webcodecs && !handle}
     <div class="note warn small">
       <strong>This browser has no WebCodecs video encoder.</strong>
-      <span>Use Chrome or Edge, or eyepiece-pc.</span>
+      <span>Use Chrome or Edge, or the tinkerglass desktop app.</span>
     </div>
   {:else if !handle}
     <div class="row small">

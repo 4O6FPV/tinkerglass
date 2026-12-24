@@ -30,6 +30,13 @@ DJI Assistant 2 binds the goggles' DUML interface, over which ADB is turned on, 
 WebUSB opens only WinUSB, so there the main process makes the driver's calls (`host/cli/src/libusb0.ts`, which `tg adb` uses
 too) and the page gets them as `tgDesktop.usb0`; `host/core/src/usb0.ts` makes a WebUSB device of them for `enableAdb`.
 
+## Mods' programs
+
+A mod may have a program for the PC, which its panel starts ([mods.md](mods.md#programs-for-the-pc)). The page only passes the
+panel's requests on (`tgDesktop.programs`); `src/programs.ts` asks the user the first time a repository's program is to run,
+gets it (`host/cli/src/mod-program.ts`, shared with `tg run`, checks its SHA-256) and ends it when the page goes:
+minimize the window to keep one running. The settings list the allowed ones and forget them.
+
 ## The `tg` command
 
 The app's executable also runs as Node (`ELECTRON_RUN_AS_NODE`). **Settings** installs a small script that runs the

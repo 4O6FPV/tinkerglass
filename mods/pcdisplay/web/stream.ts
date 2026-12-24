@@ -167,7 +167,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     }
   }
   if (!opened)
-    throw new Error(failures.join("; ") + (want.codec === "auto" && want.accel === "auto" ? "; use eyepiece-pc" : "; choose Auto or another codec/encoder"));
+    throw new Error(failures.join("; ") + (want.codec === "auto" && want.accel === "auto" ? "; use the tinkerglass desktop app" : "; choose Auto or another codec/encoder"));
   const { enc: encoder, actual } = opened;
   const cand = actual.candidate;
   const encName = pairName(cand.codec, cand.accel);

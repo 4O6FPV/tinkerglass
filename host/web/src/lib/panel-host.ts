@@ -17,6 +17,16 @@ export interface PanelCaptureSource {
   stop(): void;
 }
 
+/** The mod's program on this computer (the desktop app runs it). */
+export interface PanelProgram {
+  /** what it wrote next; null at the end */
+  read(stream: "stdout" | "stderr"): Promise<Uint8Array | null>;
+  /** null closes its input */
+  write(bytes: Uint8Array | null): Promise<void>;
+  exited: Promise<number | null>;
+  kill(): Promise<void>;
+}
+
 export interface PanelOperations {
   readAsset(path: string): Promise<Uint8Array>;
   getStatus(): Promise<{ installed: boolean; version: string; running: boolean }>;
@@ -32,6 +42,8 @@ export interface PanelOperations {
   launch(index: number, args: string[]): Promise<{ pid: number }>;
   openStream(pid: number): Promise<PanelStream>;
   startCapture(opts: PanelCaptureOptions): Promise<PanelCaptureSource>;
+  /** only in the desktop app, for a mod with a program */
+  launchHost?(args: string[]): Promise<PanelProgram>;
 }
 
 type Emit = (message: Record<string, unknown>, transfer: Transferable[]) => void;
@@ -104,6 +116,9 @@ export class PanelSession {
   /** The capture whose start is waiting for the browser, and whether the panel stopped it meanwhile. */
   private captureOpening: number | null = null;
   private captureCancelled = false;
+  private program: { run: number; program: PanelProgram; ended: boolean; busy: Set<string> } | null = null;
+  private programStarting = false;
+  private runs = 0;
 
   constructor(
     private readonly manifest: Manifest,
@@ -262,10 +277,54 @@ export class PanelSession {
         // one still waiting for the browser is stopped as soon as it arrives
         else if (this.captureOpening !== null && this.captureOpening === params.capture) this.captureCancelled = true;
         return null;
+      case "host.launch": {
+        const { args } = params;
+        if (!Array.isArray(args) || args.length > 64 || args.some((a) => typeof a !== "string" || a.length > 4096 || a.includes("\0")))
+          throw new Error("invalid program arguments");
+        if (!this.ops.launchHost) throw new Error("a program for the PC runs only in the desktop app");
+        if (this.programStarting || this.program && !this.program.ended) throw new Error("the program is already running");
+        this.programStarting = true;
+        try {
+          await this.program?.program.kill();   // has ended; what it wrote is let go
+          const program = await this.ops.launchHost(args as string[]);
+          if (this.closed) { await program.kill(); throw new Error("panel closed"); }
+          const started: NonNullable<PanelSession["program"]> = { run: ++this.runs, program, ended: false, busy: new Set() };
+          this.program = started;
+          const end = () => { started.ended = true; };
+          program.exited.then(end, end);
+          return { run: started.run };
+        } finally { this.programStarting = false; }
+      }
+      case "host.read": {
+        const { stream } = params;
+        if (stream !== "stdout" && stream !== "stderr") throw new Error("invalid program stream");
+        return this.withProgram(params.run, stream, (p) => p.read(stream));
+      }
+      case "host.write": {
+        const bytes = params.bytes ?? null;
+        if (bytes !== null && (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_STREAM_BYTES)) throw new Error("invalid program input");
+        await this.withProgram(params.run, "stdin", (p) => p.write(bytes));
+        return null;
+      }
+      case "host.exited":
+        return this.withProgram(params.run, "exited", (p) => p.exited);
+      case "host.kill":
+        if (this.program?.run === params.run) await this.program!.program.kill();
+        return null;
       default:
         throw new Error("unknown panel operation");
     }
   }
+
+  /** One request at a time of each kind, to the program that is meant and not to its successor. */
+  private async withProgram<T>(run: unknown, kind: string, use: (program: PanelProgram) => Promise<T>): Promise<T> {
+    const current = this.program;
+    if (!current || current.run !== run) throw new Error("the program has ended");
+    if (current.busy.has(kind)) throw new Error(`a request for the program's ${kind} is pending`);
+    current.busy.add(kind);
+    try { return await use(current.program); } finally { current.busy.delete(kind); }
+  }
+
   private async pump(capture: NonNullable<PanelSession["capture"]>): Promise<void> {
     try {
       for (;;) {
@@ -324,7 +383,8 @@ export class PanelSession {
     if (this.closing) return this.closing;
     this.closed = true;
     this.stopCapture();
-    this.closing = this.stopStream();
+    const kill = this.program?.program.kill();
+    this.closing = Promise.all([this.stopStream(), kill]).then(() => {});
     return this.closing;
   }
 }
@@ -334,6 +394,7 @@ export class PanelHost {
   private closed = false;
   private closing: Promise<void> | null = null;
   private pending = new Set<number>();
+  private counted = 0;
   private readonly session: PanelSession;
 
   constructor(
@@ -365,11 +426,14 @@ export class PanelHost {
       return;
     }
     if (this.pending.has(id)) return;
-    if (this.pending.size >= MAX_PENDING && message.method !== "capture.stop") {
+    // a program's are bounded by the session, one of each kind, and some wait as long as it runs: they do not count
+    const counts = !message.method.startsWith("host.");
+    if (counts && this.counted >= MAX_PENDING && message.method !== "capture.stop") {
       this.port.postMessage({ version: 1, id, ok: false, error: "too many requests" });
       return;
     }
     this.pending.add(id);
+    if (counts) this.counted++;
     try {
       const result = await this.session.request(message.method, message.params);
       if (!this.closed) {
@@ -380,7 +444,10 @@ export class PanelHost {
       }
     } catch (error) {
       if (!this.closed) this.port.postMessage({ version: 1, id, ok: false, error: error instanceof Error ? error.message : String(error) });
-    } finally { this.pending.delete(id); }
+    } finally {
+      this.pending.delete(id);
+      if (counts) this.counted--;
+    }
   }
 
   close(): Promise<void> {

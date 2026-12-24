@@ -147,9 +147,9 @@ export function refusal(w: Want, refused: [Codec, Accel][]): string {
   const what = refused.map(([c, a]) => pairName(c, a)).join(", ");
   const size = `${w.width}x${w.height}`;
   if (w.codec === "auto" && w.accel === "auto")
-    return `this browser did not confirm any encoder for ${size} (tried ${what}); use eyepiece-pc`;
+    return `this browser did not confirm any encoder for ${size} (tried ${what}); use the tinkerglass desktop app`;
   return `this browser did not confirm ${what} encoding for ${size} (also tried lower frame-rate hints ` +
-    `and both rate-control modes); choose Auto or another codec/encoder, or use eyepiece-pc`;
+    `and both rate-control modes); choose Auto or another codec/encoder, or use the tinkerglass desktop app`;
 }
 
 /** One line for the panel: what will be (or is) used. */

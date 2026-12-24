@@ -1,6 +1,8 @@
 // Commands that build and generate from this checkout: tg dev build, pack, panel, proto, proto-mod, schema.
+import { join } from "node:path";
 import { Option } from "commander";
 import { build, packMod } from "./build.ts";
+import { buildHost } from "./host-build.ts";
 import { checkProtocolBump, generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
 import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
 import { act, csv, dev, ROOT } from "./registry.ts";
@@ -25,11 +27,12 @@ dev.command("build").description("regenerate generated code, compile runtime, co
 dev.command("pack").description("build a standalone mod release from an external directory and optional prebuilt panel: one archive for each goggles model in the mod's platforms, or for --platform only")
   .requiredOption("--dir <dir>", "the mod checkout")
   .option("--panel <dir>", "the built panel directory")
+  .option("--host <dir>", "the folder with the mod's programs for the PC, to release with it")
   .option("--assets <dir>", "files generated for the mod's assets/, in addition to the committed ones")
   .addOption(new Option("--platform <id>", "only this platform").env("TG_PLATFORM"))
-  .action(act<{ dir: string; panel?: string; assets?: string; platform?: string }>(async ({ opts, out, json }) => {
+  .action(act<{ dir: string; panel?: string; host?: string; assets?: string; platform?: string }>(async ({ opts, out, json }) => {
     const platform = opts.platform || undefined;
-    const result = await packMod(ROOT, opts.dir, opts.panel, json ? undefined : (s) => out(s), platform, opts.assets);
+    const result = await packMod(ROOT, opts.dir, opts.panel, json ? undefined : (s) => out(s), platform, opts.host, opts.assets);
     for (const warning of result.warnings) if (!json) out(`warning: ${warning}`);
     out(result.zips.join("\n"), { ok: true, ...result });
   }));
@@ -40,6 +43,14 @@ dev.command("panel").description("build a standalone mod panel into a self-conta
     const { buildPanel } = await import("./panel-build.ts");
     const panel = await buildPanel(ROOT, opts.dir);
     out(panel, { ok: true, panel });
+  }));
+
+dev.command("host").description("build a mod's program for the PC (host in its mod.json) and use it for the mod's local builds on this computer")
+  .requiredOption("--dir <dir>", "the mod checkout")
+  .option("--from <dir>", "the folder with the built program, unless it is an .mjs, which is built here from host/index.ts")
+  .action(act<{ dir: string; from?: string }>(async ({ opts, out }) => {
+    const built = await buildHost(ROOT, opts.dir, opts.from);
+    out(join(built.dir, built.file), { ok: true, ...built });
   }));
 
 dev.command("proto").description("regenerate the control link protobuf code; --check-bump: fail when the schema changed since the last release (v* tag) without a new protocol")

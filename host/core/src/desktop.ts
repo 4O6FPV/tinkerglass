@@ -1,6 +1,7 @@
 // What the desktop app (host/desktop) and the web app in its window say to each other: the types only, free of any
 // Electron import. The app's preload puts a DesktopBridge at `window.tgDesktop`; in a browser there is none.
 
+import type { ModProgram } from "./mod/installed.ts";
 import type { Usb0Ops } from "./usb0.ts";
 
 export interface DesktopSettings {
@@ -8,6 +9,8 @@ export interface DesktopSettings {
   tray: boolean;
   /** open the window when the app starts, not only the tray icon; without the tray it always opens */
   openOnStart: boolean;
+  /** the mods whose program for the PC may run: their repository, or `local:<id>` */
+  programs: string[];
 }
 
 /** The `tg` command in the user's shell: a small script that runs the CLI inside the app. */
@@ -61,6 +64,16 @@ export interface UsbHolders {
   programs: string[];
 }
 
+/** Mods' programs for the PC (panels' launchHost); a program is named by the number `launch` answers. */
+export interface DesktopPrograms {
+  /** gets it from the mod's release when it is not there yet, and asks the user the first time a mod wants to run one */
+  launch(program: ModProgram, args: string[]): Promise<number>;
+  read(id: number, stream: "stdout" | "stderr"): Promise<Uint8Array | null>;
+  write(id: number, bytes: Uint8Array | null): Promise<void>;
+  exited(id: number): Promise<number | null>;
+  kill(id: number): Promise<void>;
+}
+
 export interface DesktopBridge {
   getSettings(): Promise<DesktopSettings>;
   setSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>;
@@ -75,6 +88,7 @@ export interface DesktopBridge {
   stopAdb(): Promise<void>;
   /** the USB driver of DJI Assistant, which the page's WebUSB cannot use; only on Windows */
   usb0?: Usb0Ops;
+  programs: DesktopPrograms;
   setStatus(status: PageStatus): void;
   /** the menu of the header's ⋯ button, at this point of the page */
   showMenu(x: number, y: number): void;

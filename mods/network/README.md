@@ -1,6 +1,6 @@
 # Network
 
-The goggles on a network, for other mods: [Screen Cast](../screencast/README.md) streams over it.
+The goggles on a network, for other mods: [Screen Cast](https://github.com/tinkerglass-org/tinkerglass-mod-screencast) streams over it.
 Mods ask this one for a link instead of running radio code themselves.
 
 Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspot** and **Join**

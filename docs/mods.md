@@ -254,9 +254,12 @@ component that takes a `client: PanelClient` prop (`import type { PanelClient } 
 calls `connectPanel()` from `#tg/panel` in the iframe, mounts the component with the client, and
 may import shared styles from `#tg/panel.css`.
 
-The in-tree Network and Screen Cast panels are legacy site-bundled panels, not standalone
-release panels. They use `web/LegacyPanel.svelte` and their manifests do not declare
-`web.panel`; an app without those bundled panels shows generic settings instead.
+A panel or an `.mjs` program may use npm packages: list them in a `package.json` with its `pnpm-lock.yaml` in the root of the
+mod's repository. The workflows install them (without their install scripts) before building; locally run `pnpm install` there.
+
+The in-tree Network panel is a legacy site-bundled panel, not a standalone release panel. It uses
+`web/LegacyPanel.svelte` and its manifest does not declare `web.panel`; an app without that bundled
+panel shows generic settings instead.
 
 Build and pack a standalone panel with:
 
@@ -268,7 +271,8 @@ tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
 `restart()`, `requestRestart()`, `launch(menuIndex, args)` (answers the started app's `pid`) and
-`stream.open({ pid })/send/recv/close` and `capture.start({ fps, width, height })`. All operations are
+`stream.open({ pid })/send/recv/close`, `capture.start({ fps, width, height })` and, in the desktop app,
+[`launchHost(args)`](#programs-for-the-pc). All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
 Builds flatten source asset globs, so use `assets/<basename>` for installed assets;
 `restart()` and `requestRestart()` ask the host to confirm before reloading the goggles' UI;
@@ -432,6 +436,60 @@ The web app downloads releases for its review; its Install button installs them.
 hardware or with a real private repository.
 The review shows mod authors' declared behavior, not a sandbox or verified permissions list;
 device-native mod code runs with device privileges.
+
+## Programs for the PC
+
+A mod can bring a program that runs on the PC: a native one for each system, or one `.mjs` for all of them. Users start it with
+`tg run <mod> [args…]`, and in the [desktop app](desktop.md) the mod's panel starts it with `launchHost`. It needs SDK 1.7.0.
+
+```json
+"sdk": "^1.7.0",
+"host": {
+  "linux-x64": { "file": "my-mod-linux-x64.tar.gz", "run": "my-mod" },
+  "win32-x64": { "file": "my-mod-win32-x64.exe" }
+}
+```
+
+- The keys are Node's `platform` and `arch` (`linux`, `win32`, `darwin`; `x64`, `arm64`). `file` is a file of the mod's
+  GitHub release: the program itself, or a `.tar.gz` in which `run` names it. No installer and no npm package is involved.
+- `"host": { "any": { "file": "my-mod.mjs" } }` is a Node program for every system. `tg dev host` bundles it from
+  `host/index.ts`; it may import `#tg/core/…` (`host/core/src`) and `#tg/cli/…` (`host/cli/src`), which are not a stable API, and
+  the packages `usb` and `koffi`, which `tg` and the app provide (the app has `koffi` only on Windows). Arguments, stdin, stdout and the exit code are those of any program.
+- Packing (`tg dev pack --host=<dir>`, which `mod-release.yml` does) writes the SHA-256 of every file into the released
+  `mod.json`. The archive is attested and the goggles keep that manifest, so exactly those files run and need no check of their
+  own. They are downloaded on first use and kept until another version is used.
+- `tg run` takes the version installed on the goggles. Without goggles it takes the one that ran last, else, for the mods of
+  tinkerglass-org (`tinkerglass-mod-<id>`), the latest trusted release, so a program that works over the network needs no
+  USB. `tg run --serial=<serial>` reaches the program as `ANDROID_SERIAL`; `--adb` is only for reading the mod.
+
+The panel and its program decide themselves how they work together: over its stdin and stdout, a WebSocket on localhost, or
+the goggles. A program that listens on localhost must ask for a secret, for example a random token the panel passes to it:
+every website the user opens can connect to that port, too.
+
+```ts
+if (client.launchHost) {                       // undefined in a browser: only the desktop app can run programs
+  const program = await client.launchHost(["--serve", token]);
+  for await (const chunk of program.stdout) …  // also stdin, stderr, exited (the exit code) and kill()
+}
+```
+
+One program runs at a time for a panel, and it ends with the panel: by SIGTERM, on which it must end the processes it
+started, and after 3 s by SIGKILL; on Windows at once, together with those processes. Before a mod's first start the app asks the user, once
+per repository. Output waits in the program until the panel reads it: read what it writes, or it stops at a full pipe.
+
+To try it from a checkout, run `tg dev host --dir=<checkout>` (for native programs with `--from=<folder with the file>`): a local
+build's manifest has no SHA-256, and then this copy runs.
+
+In the release workflow, an `.mjs` is built by `mod-release.yml`. Native programs are built by the mod's own jobs, which
+upload them as artifacts that the release job takes:
+
+```yaml
+  release:
+    needs: [program-linux, program-windows]
+    uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@<commit>
+    with:
+      host-artifacts: program-*
+```
 
 ## Checking N3 compatibility
 

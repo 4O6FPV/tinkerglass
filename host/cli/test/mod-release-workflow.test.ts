@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -27,13 +27,13 @@ test("release workflow validates a mod and announces its tag on the proxy route"
       schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test",
       platforms: { zv902: "1.0.1600" }, sdk: "^1.0.0", build: { preload: { src: ["main.c"] } },
     }));
-    for (const publishes of [/subject-path: platform\/out\/tinkerglass-mod\*\.zip/, /gh release create "\$GITHUB_REF_NAME" out\/tinkerglass-mod\*\.zip /])
+    for (const publishes of [/subject-path: platform\/out\/release\/\*/, /gh release create "\$GITHUB_REF_NAME" out\/release\/\* /])
       assert.match(workflow, publishes, "every goggles model's archive is attested and published");
     const output = join(dir, "output"), calls = join(dir, "calls");
     const env = { ...process.env, GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.0.0", GITHUB_OUTPUT: output,
       GITHUB_REPOSITORY: "owner/example", MOD_PROXY: "https://proxy.example/", CALLS: calls, PATH: `${bin}:${process.env.PATH}` };
     execFileSync("sh", ["-c", step("Verify mod and release tag")], { cwd: platform, env });
-    assert.match(readFileSync(output, "utf8"), /id=alpha\npanel=false/);
+    assert.match(readFileSync(output, "utf8"), /id=alpha\npanel=false\nhost=\n/);
     for (const tag of ["v2.0.0", "1.0.0"]) {
       const invalid = spawnSync("sh", ["-c", step("Verify mod and release tag")], {
         cwd: platform, env: { ...env, GITHUB_REF_NAME: tag }, encoding: "utf8",
@@ -76,5 +76,28 @@ test("release workflow validates a mod and announces its tag on the proxy route"
     const transport = announce({ STUB_EXIT: "7", STUB_BODY: "partial" });
     assert.equal(transport.status, 7);
     assert.match(transport.stdout, /partial\nmod proxy: HTTP \n/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the release holds every goggles model's archive and exactly the programs the manifest names", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-release-files-"));
+  try {
+    const platform = join(dir, "platform"), files = join(platform, "out/host/alpha");
+    mkdirSync(files, { recursive: true }); mkdirSync(join(dir, "mod")); mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "mod/mod.json"), JSON.stringify({ host: { "linux-x64": { file: "alpha-linux" }, "win32-x64": { file: "alpha.exe" } } }));
+    for (const f of ["alpha-linux", "alpha.exe", "debug.log"]) writeFileSync(join(files, f), f);
+    writeFileSync(join(dir, "bin/pnpm"), '#!/bin/sh\necho "$@" > calls\ntouch out/tinkerglass-mod.zip out/tinkerglass-mod-zv300.zip\n');
+    chmodSync(join(dir, "bin/pnpm"), 0o755);
+    const run = (host: string, panel: string) => execFileSync("bash", ["-e", "-c", step("Build mod release")], {
+      cwd: platform, env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, MOD_ID: "alpha", HAS_PANEL: panel, HOST: host },
+    });
+    run("files", "true");
+    assert.equal(readFileSync(join(platform, "calls"), "utf8"), "tg dev pack --dir=../mod --panel=out/panels/alpha --host=out/host/alpha\n");
+    assert.deepEqual(readdirSync(join(platform, "out/release")).sort(), ["alpha-linux", "alpha.exe", "tinkerglass-mod-zv300.zip", "tinkerglass-mod.zip"]);
+    rmSync(join(platform, "out/release"), { recursive: true });
+    writeFileSync(join(dir, "mod/mod.json"), "{}");
+    run("", "false");
+    assert.equal(readFileSync(join(platform, "calls"), "utf8"), "tg dev pack --dir=../mod\n");
+    assert.deepEqual(readdirSync(join(platform, "out/release")).sort(), ["tinkerglass-mod-zv300.zip", "tinkerglass-mod.zip"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
