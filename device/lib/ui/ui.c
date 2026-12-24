@@ -860,7 +860,9 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
     if (screen_open(ui) < 0) goto fail;
     /* our first frame goes under the GUI before the GUI hides: no flash of the video plane */
     first_frame(ui, draw, ctx);
-    if (!ui->pushed || lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
+    /* a drawn first frame is the content: without it there is nothing to show. The empty one may fail, the app
+     * draws its own next (Analog's channel list must open: it ends the search that was started for it) */
+    if ((draw && !ui->pushed) || lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
     ui_log(ui, 'I', "in front");
     ui->st_live = 1;
     ui_state_flush(ui);
