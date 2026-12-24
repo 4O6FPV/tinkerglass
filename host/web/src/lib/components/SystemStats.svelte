@@ -3,8 +3,7 @@
   // part of its own; read-only (/proc/meminfo, df, du), by the overview.
   import { formatKb, sdCard, storagePurpose, type SystemInfo } from "#core/sysinfo.ts";
 
-  /** `ram`: a try runs, so what is mounted below /vendor is in RAM */
-  let { info, ram }: { info: SystemInfo | null; ram: boolean } = $props();
+  let { info }: { info: SystemInfo | null } = $props();
 
   interface Row { label: string; used: number; total: number; detail: string; own: number; purpose: string; fixed?: boolean }
   const rows = $derived.by(() => {
@@ -12,11 +11,11 @@
     const out: Row[] = [];
     const m = info.memory, own = info.own ?? {};
     if (m)
-      out.push({ label: "RAM", used: m.totalKb - m.availableKb, total: m.totalKb, own: ram ? own["/vendor"] ?? 0 : 0, purpose: "",
+      out.push({ label: "RAM", used: m.totalKb - m.availableKb, total: m.totalKb, own: 0, purpose: "",
         detail: `${formatKb(m.availableKb)} available of ${formatKb(m.totalKb)}` });
     const sd = sdCard(info.disks);
     for (const d of info.disks)
-      out.push({ label: d === sd ? "SD card" : d.mount, used: d.usedKb, total: d.totalKb, own: ram && d.mount === "/vendor" ? 0 : own[d.mount] ?? 0,
+      out.push({ label: d === sd ? "SD card" : d.mount, used: d.usedKb, total: d.totalKb, own: own[d.mount] ?? 0,
         purpose: d === sd ? "Recordings and media" : storagePurpose(d.mount), fixed: d.mount === "/system",
         detail: `${formatKb(d.freeKb)} free of ${formatKb(d.totalKb)}` });
     return out;
