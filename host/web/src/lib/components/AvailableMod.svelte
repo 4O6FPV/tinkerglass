@@ -73,7 +73,7 @@
     <VersionSelect options={versions} value={versionValue} onchange={onversion} {disabled}>
       {#snippet note()}{#if update}<span class="badge">{update.chosen ? `updating to ${update.version}` : `${update.version} available`}</span>{/if}{/snippet}
     </VersionSelect>
-    <ModFacts {manifest} {source} {tag} {stars} {downloads} {attestations} {trust} />
+    <ModFacts {manifest} {source} {tag} {stars} {downloads} {attestations} {trust} {local} />
     </div>
   {:else}
     <p class="small muted">Mod details unavailable in the current bundle.</p>

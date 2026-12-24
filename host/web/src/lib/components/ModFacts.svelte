@@ -7,8 +7,9 @@
   import { isTrusted, trustReason, type ModTrust } from "#core/mod/trust.ts";
   import ModStats from "./ModStats.svelte";
 
-  let { manifest, source, tag, stars = null, downloads = null, attestations = null, trust }: {
+  let { manifest, source, tag, stars = null, downloads = null, attestations = null, trust, local = false }: {
     manifest: Manifest;
+    local?: boolean;
     source?: ModSource;
     tag?: string;
     stars?: number | null;
@@ -25,6 +26,7 @@
 <div class="facts">
   <ModStats {stars} {downloads} {attestations} {trust} />
   {#if sourceUrl}<a class="fact link" href={source && tag ? modReleaseUrl(source, tag) : sourceUrl}>{#if github}<Icon name="github" size={14} />{/if} {github ? "GitHub" : "Source"} ↗</a>{/if}
+  {#if local}<span class="fact" title="Installed from a local build">Local</span>{/if}
   {#if maturity !== "stable"}<span class="fact warn">{maturityLabel(maturity)}</span>{/if}
   {#if trust && !isTrusted(trust)}<span class="fact bad" title={trustReason(trust, attestations)}>Untrusted</span>{/if}
 </div>

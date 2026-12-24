@@ -18,6 +18,7 @@ export type ModDetails = {
   versions?: { tag: string; version: string; sha256: string }[];
   /** variant keys of the releases of this mod that are installed on the connected goggles */
   installedVariants?: string[];
+  local?: boolean;
 };
 
 export async function loadModDetails(target: ModDetailsTarget, deps: {
@@ -50,7 +51,7 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
     const bundle = await deps.loadBundle();
     const mod = bundle.meta.mods.find((item) => item.manifest.id === local.id);
     if (!mod) throw new Error("Local mod details are missing from the current bundle.");
-    return { manifest: mod.manifest, origin: "Local checkout" };
+    return { manifest: mod.manifest, origin: "Local checkout", local: true };
   }
   const snapshot = await deps.installedSnapshot();
   const mod = snapshot?.mods.find((item) => item.id === target.id);
@@ -58,7 +59,7 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
   const fallback = deps.currentBundle()?.meta.mods.find((item) => item.manifest.id === mod.id && item.manifest.version === mod.version)?.manifest;
   const manifest = mod.release?.manifest ?? mod.local?.meta.manifest ?? fallback;
   if (!manifest) throw new Error("No metadata is available for this installed mod.");
-  return { manifest, origin: "Installed", ...(mod.release ? {
+  return { manifest, origin: "Installed", local: !!mod.local, ...(mod.release ? {
     source: modSource(mod.release.identity.source), tag: mod.release.identity.tag, digest: mod.release.identity.sha256,
   } : {}) };
 }
