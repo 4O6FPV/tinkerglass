@@ -38,7 +38,6 @@ const knownSource = (value: unknown): string | undefined => {
 };
 
 export interface InstalledMods {
-  indexedBytes?: number;
   dir: string;
   version: string;
   ram?: boolean;
@@ -283,9 +282,7 @@ export async function readInstalledModsFrom(
     }
   }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
-  const size = (flatFiles?.all ?? [...files.values()]).reduce((total, file) => total + file.size, 0);
-  const indexedBytes = Number.isSafeInteger(size) ? size : undefined;
-  return { indexedBytes, dir: current.dir, version: current.version, ram: !!current.ram, mods, ...(flat ? { flat: flatPaths } : {}) };
+  return { dir: current.dir, version: current.version, ram: !!current.ram, mods, ...(flat ? { flat: flatPaths } : {}) };
 }
 
 /** Read only the indexed panel files, without downloading the release or device binaries. */

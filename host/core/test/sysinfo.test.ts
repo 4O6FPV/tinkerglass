@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { storageEstimate, storagePurpose, formatKb, parseDf, parseMeminfo, parseSystemInfo, sdCard } from "../src/sysinfo.ts";
+import { storageEstimate, storagePurpose, formatKb, parseDf, parseDu, parseMeminfo, parseSystemInfo, sdCard } from "../src/sysinfo.ts";
 
 const MEMINFO = `MemTotal:        3912664 kB
 MemFree:          212480 kB
@@ -79,9 +79,14 @@ test("estimates use available blocks on the exact mount and round partial KB up"
   assert.deepEqual(storageEstimate({ vendor: 2048, data: 0 }, [vendor]), [{ mount: "/vendor", sizeKb: 2, freeKb: 2 }]);
 });
 
-test("partition descriptions distinguish app data from binaries and omit unknown mounts", () => {
-  assert.match(storagePurpose("/data"), /settings/);
-  assert.match(storagePurpose("/vendor"), /binaries/);
+test("du: the flat files of a partition add up, messages are skipped", () => {
+  assert.deepEqual(parseDu("120\t/vendor/tg_a.so\n8\t/vendor/tg_boot.rc\ndu: /x: No such file\n300\t/data/tinkerglass\n"), { "/vendor": 128, "/data": 300 });
+  assert.deepEqual(parseDu(""), {});
+});
+
+test("partition descriptions omit unknown mounts", () => {
+  assert.match(storagePurpose("/data"), /^Settings/);
+  assert.match(storagePurpose("/vendor"), /mods/);
   assert.equal(storagePurpose("/other"), "");
 });
 

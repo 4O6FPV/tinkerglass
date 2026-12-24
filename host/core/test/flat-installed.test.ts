@@ -63,10 +63,9 @@ async function installed(): Promise<{ platform: Bundle; mod: LocalModRelease; fl
 }
 
 test("the installed mods, a panel and a whole local mod are read back from the flat layout", async () => {
-  const { mod, flat, files, dev } = await installed();
+  const { mod, files, dev } = await installed();
   const snapshot = await readInstalledMods(dev);
   assert.ok(snapshot);
-  assert.equal(snapshot.indexedBytes, flat.files.filter(f => !f.dest.endsWith("/flat.index")).reduce((n, f) => n + f.data.length, 0));
   assert.equal(snapshot.dir, "/data/tinkerglass/current");
   assert.deepEqual(snapshot.mods.map((m) => [m.id, m.version, m.local?.sha256]), [["alpha", "1.0.0", mod.sha256]]);
   assert.equal(installedPath(snapshot, "mods/alpha/alpha.so"), "/vendor/tg_alpha.so");

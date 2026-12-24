@@ -85,7 +85,7 @@
     const g = app.g;
     if (!g) { info = null; return; }
     let live = true;
-    g.systemInfo().then((i) => { if (live) info = i; }, () => {});
+    g.systemInfo(app.backend.ownPaths).then((i) => { if (live) info = i; }, () => {});
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
@@ -296,7 +296,7 @@
         </div>
       </div>
       {#if app.devMode}<Developer />{/if}
-      <SystemStats {info} indexedBytes={marketplace?.indexedBytes} ram={!!s?.ram} />
+      <SystemStats {info} ram={!!s?.ram} />
       <div class="card danger-zone">
         <h3>Uninstall</h3>
         <p class="muted small">Removes tinkerglass from the goggles and brings back their normal menu. Settings and pictures stay unless you remove them too.</p>

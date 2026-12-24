@@ -21,6 +21,8 @@ export interface Disk {
 export interface SystemInfo {
   memory: Memory | null;
   disks: Disk[];
+  /** KB tinkerglass takes, by partition; empty when not asked for or unknown */
+  own?: Record<string, number>;
 }
 
 const MARK = "@@df";
@@ -88,16 +90,27 @@ export function parseSystemInfo(out: string): SystemInfo {
   return { memory: parseMeminfo(mem), disks: storageDisks(at < 0 ? [] : parseDf(out.slice(at + MARK.length))) };
 }
 
-/** Show a mount's purpose without guessing what an unfamiliar volume contains. */
+/** What a partition holds, "" for one we do not know. Seen on a Goggles 3; /vendor and /data are worded for the N3 too. */
 export function storagePurpose(mount: string): string {
   switch (mount) {
-    case "/data": return "App data, settings, logs and temporary uploads";
-    case "/vendor": return "Device software and installed mod binaries";
-    case "/system": return "Android system files";
-    case "/cache": return "System cache and update files";
-    case "/blackbox": return "Device diagnostics";
+    case "/data": return "Settings and data of DJI and the mods";
+    case "/vendor": return "Radio firmware, drivers and mods";
+    case "/system": return "DJI's software, read-only and always nearly full";
+    case "/cache": return "Scratch space for firmware updates";
+    case "/blackbox": return "DJI's flight and system logs";
+    case "/blackbox/upgrade": return "Staged firmware updates";
+    case "/cali": return "Radio calibration";
+    case "/factory_data": return "Factory data of these goggles";
+    case "/mnt/media_rw/emulated": return "Internal recordings";
     default: return "";
   }
+}
+
+/** `du -k` lines as KB per partition, by the first part of the path */
+export function parseDu(out: string): Record<string, number> {
+  const kb: Record<string, number> = {};
+  for (const m of out.matchAll(/^(\d+)\s+(\/[^/\s]+)/gm)) kb[m[2]] = (kb[m[2]] ?? 0) + Number(m[1]);
+  return kb;
 }
 
 /** File sizes next to free space, without a verdict: an install needs room for more than its files,

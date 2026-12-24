@@ -86,6 +86,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
   };
 
   return {
+    ownPaths: [`${fw.flat!.vendor_prefix}*`, device.paths.data_root],
     async installBytes(plan) {
       const bytes = { vendor: 0, data: 0 };
       for (const file of (await makeFlatPlan(plan, fw)).files) bytes[file.kind] += file.data.length;

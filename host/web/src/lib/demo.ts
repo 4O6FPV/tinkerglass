@@ -44,6 +44,7 @@ const fakeLink = {
     return { device, path, totalKb: Number(total), usedKb: Number(used), availKb: Number(avail) };
   }),
   getConfig: async () => ({ mods: [] }),
+  shellExec: async (command: string) => ({ out: command.startsWith("du ") ? "18544\t/vendor/tinkerglass\n300\t/data/tinkerglass\n" : "", code: 0 }),
   close: async () => {},
 } as unknown as ControlLink;
 
