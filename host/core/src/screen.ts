@@ -64,9 +64,10 @@ export async function screenshot(dev: Device, opts: { scale?: number; opaque?: b
 // so, and names what that blend cannot reproduce (dimming, peaking, zebra, false colour,
 // clipping, other blend algorithms).
 
-/** Frames the write-back has buffers for: it writes them in turn, ~30 a second, so a finished
+/** Frames the write-back has buffers for: it writes them in turn, 30 to 50 a second, so a finished
  *  one stays untouched while the next RING - 1 are written. */
 const RING = 5;
+const BLOCK = 65536;   // the fastest to copy; the picture starts somewhere in the first one
 const OUTPUT_TMP = "/tmp/tg-panel.raw";   // RAM: on flash the copy can stall for longer than a round
 
 /** Copy one finished write-back frame to OUTPUT_TMP and print its line of /proc/display/plane, or
@@ -85,7 +86,7 @@ while [ $n -lt 300 ]; do
   s; n=$((n+1)); [ "$a" ] || continue
   A=$((a)); C=$c; F=$f; w=\${f#*res: }; h=\${w#*x}; w=\${w%%x*}; h=\${h%%,*}
   while [ "$c" = "$C" ] && [ $n -lt 300 ]; do s; n=$((n+1)); done
-  dd if=/dev/mem bs=4096 skip=$((A/4096)) count=$(((w*h*4+4095)/4096)) of=${OUTPUT_TMP} 2>/dev/null
+  dd if=/dev/mem bs=${BLOCK} skip=$((A/${BLOCK})) count=$(((A%${BLOCK}+w*h*4+${BLOCK}-1)/${BLOCK})) of=${OUTPUT_TMP} 2>/dev/null
   s; d=$((c-C)); [ $d -gt 0 ] && [ $d -lt ${RING} ] && { echo "$F"; exit; }
   n=$((n+15))
 done
@@ -96,10 +97,10 @@ async function readOutput(dev: Device): Promise<{ w: number; h: number; rgba: Ui
   try {
     const line = (await dev.sh(OUTPUT_SCRIPT)).out.trim();
     if (line === "off") return "the display does not write its output back in this mode";
-    const m = /res: (\d+)x(\d+), fmt: ([\w-]+)/.exec(line);
+    const m = /res: (\d+)x(\d+), fmt: ([\w-]+).*phy: (0x[0-9a-f]+)/.exec(line);
     if (!m) return "no finished frame of the display's output could be read";
     if (m[3] !== "rgb888-i32") return `the display's output has the format ${m[3]}`;
-    const w = Number(m[1]), h = Number(m[2]), px = await dev.pull(OUTPUT_TMP);
+    const w = Number(m[1]), h = Number(m[2]), px = (await dev.pull(OUTPUT_TMP)).subarray(Number(m[4]) % BLOCK);
     if (px.length < w * h * 4) return "short read of the display's output";
     const rgba = new Uint8Array(w * h * 4);
     for (let i = 0; i < rgba.length; i += 4) {   // B G R x in memory
