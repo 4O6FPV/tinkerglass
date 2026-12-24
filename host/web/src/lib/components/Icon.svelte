@@ -36,6 +36,8 @@
     trash: "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13",
     pause: "M8 5.5h3v13H8zM13 5.5h3v13h-3z",
     chevron: "M9 6l6 6-6 6",
+    copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+    stethoscope: "M6 3H4v6a5 5 0 0 0 10 0V3h-2M9 14v2a5 5 0 0 0 10 0v-2M19 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
     key: "M15.5 4.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM12.7 11.3L4 20v-3M7.5 16.5l2 2",
     bolt: "M13 3L5 13.5h6L10 21l8-10.5h-6z",
     lock: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
