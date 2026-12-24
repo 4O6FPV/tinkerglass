@@ -86,6 +86,10 @@ test("formatting", () => {
 test("firmware warning: whenever connected goggles run anything but the tested firmware", () => {
   assert.equal(firmwareWarning(firmwareInfo("01.00.1600"), true), null);
   assert.match(firmwareWarning(firmwareInfo("01.00.1500"), true)!.title, /Untested firmware 01\.00\.1500/);
+  const w1700 = firmwareWarning(firmwareInfo("01.00.1700"), true)!;
+  assert.match(w1700.title, /Untested firmware 01\.00\.1700/);
+  assert.match(w1700.body, /Do not update to 01\.00\.1700 yet/);
+  assert.doesNotMatch(w1700.body, /DJI Fly/);
   assert.match(firmwareWarning(firmwareInfo(null), true)!.title, /Unknown firmware/);
   assert.equal(firmwareWarning(firmwareInfo("01.00.1500"), false), null, "not connected: no warning");
   assert.equal(firmwareWarning(null, true), null, "not read yet");

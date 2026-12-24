@@ -13,6 +13,7 @@
   import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
   import { theme } from "#web/theme.svelte.ts";
   import { updates } from "#web/update.svelte.ts";
+  import firmware from "../../../../contract/firmware.json";
   let { children } = $props();
 
   onMount(() => {
@@ -34,6 +35,7 @@
   });
   // phones: the firmware warning stays on screen, its explanation opens on a tap
   let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
+  let fwNoticeOpen = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
   const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected));
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
@@ -74,6 +76,13 @@
       </div>
     </div>
   {/if}
+  <!-- Temporary notice until firmware 01.00.1700 is supported; remove once verified. -->
+  <div class="fw-advisory" role="alert" data-testid="fw-1700-warning">
+    <details class="wrap fw-advisory-in" bind:open={fwNoticeOpen}>
+      <summary><Icon name="alert" size={20} /><strong>Do not update DJI Goggles 3 to firmware 01.00.1700 yet</strong><span class="why">Why?</span></summary>
+      <span class="fw-advisory-body">tinkerglass is tested on firmware {firmware.platforms.zv902.latest} only. Firmware 01.00.1700 is not supported yet — stay on {firmware.platforms.zv902.latest} and do not update with DJI Fly or DJI Assistant 2 until support is announced.</span>
+    </details>
+  </div>
   {#if fwWarn}
     <div class="fw" role="alert" data-testid="fw-warning">
       <details class="wrap fw-in" bind:open={explain}>
@@ -178,6 +187,14 @@
   .fw details[open] .why { display: none; }
   .fw strong { font-size: 16.5px; }
   .fw span { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 36px; }
+  .fw-advisory { background: var(--bad-soft); color: var(--ink); font-size: 14.5px; padding-block: 10px; border-bottom: 3px solid var(--bad); }
+  .fw-advisory summary { display: flex; gap: 10px; align-items: center; font-weight: inherit; list-style: none; }
+  .fw-advisory summary::-webkit-details-marker { display: none; }
+  .fw-advisory summary :global(svg) { color: var(--bad); flex: none; }
+  .fw-advisory .why { margin-left: auto; padding: 0 0 0 8px; font-size: 13.5px; text-decoration: underline; color: var(--bad); }
+  .fw-advisory details[open] .why { display: none; }
+  .fw-advisory strong { font-size: 15.5px; }
+  .fw-advisory-body { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 30px; }
   .top { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px) saturate(1.4); }
   /* brand left, the app in the middle, the rest right: three columns, so nothing moves between pages */
   .top-in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding-block: 12px; }
@@ -218,6 +235,10 @@
     .fw strong { font-size: 15px; }
     .fw span { font-size: 13.5px; }
     .fw summary { min-height: 44px; }
+    .fw-advisory { padding-block: 6px; }
+    .fw-advisory strong { font-size: 14.5px; }
+    .fw-advisory-body { font-size: 13.5px; }
+    .fw-advisory summary { min-height: 44px; }
     .top-in { padding-block: 8px; gap: 8px; }
     /* touch targets: the brand and the nav links get the full 44 px row; the brand shrinks to its mark */
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }

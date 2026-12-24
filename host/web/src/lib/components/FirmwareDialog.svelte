@@ -17,7 +17,11 @@
           tinkerglass is tested on firmware <strong>{q.fw.latest}</strong> only. On other versions the mods can crash the
           goggles' menu (it comes back by itself), and parts may not work.
         </p>
-        <p><strong>The safe choice:</strong> update the goggles to {q.fw.latest} with DJI Fly, then come back.</p>
+        {#if q.fw.platform === "zv902"}
+          <p><strong>Note:</strong> do not update to firmware 01.00.1700 with DJI Fly or DJI Assistant 2 — it is not supported yet.</p>
+        {:else}
+          <p><strong>The safe choice:</strong> use firmware {q.fw.latest}, then come back.</p>
+        {/if}
       {:else}
         <p>
           tinkerglass has no fully tested firmware for the <strong>{platformName(q.fw.platform)}</strong> yet. Mods can crash the
