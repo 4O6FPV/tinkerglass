@@ -58,6 +58,8 @@ export class Store {
           path TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, media_type TEXT NOT NULL,
           PRIMARY KEY (mod, tag, mod_id, variant_sha256, image_index),
           UNIQUE (mod, tag, mod_id, variant_sha256, path));
+        CREATE TABLE IF NOT EXISTS thumbnails (
+          source TEXT NOT NULL, width INTEGER NOT NULL, sha256 TEXT, size INTEGER NOT NULL, PRIMARY KEY (source, width));
         CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
         CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
         CREATE TABLE IF NOT EXISTS lookup_generations (digest TEXT PRIMARY KEY, generation INTEGER NOT NULL);
@@ -211,6 +213,37 @@ export class Store {
       AND EXISTS (SELECT 1 FROM releases WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?)`)
       .get(key, tag, modId, variantSha256, index, key, tag, modId, variantSha256) as unknown as ReleaseImageRow | undefined;
   }
+  /** A screenshot scaled to `width`; `sha256` null: it cannot be scaled, the original serves. */
+  thumbnail(source: string, width: number): { sha256: string | null; size: number } | undefined {
+    return this.db.prepare("SELECT sha256, size FROM thumbnails WHERE source = ? AND width = ?")
+      .get(source, width) as unknown as { sha256: string | null; size: number } | undefined;
+  }
+  /** Keeps it only while the screenshot is still cached: one deleted while it was scaled leaves nothing behind. */
+  saveThumbnail(source: string, width: number, bytes: Uint8Array | null) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.db.prepare("SELECT 1 FROM release_images WHERE sha256 = ? LIMIT 1").get(source)) {
+        const digest = bytes && sha256(bytes);
+        if (digest) this.writeBlob(digest, bytes);
+        this.db.prepare("INSERT OR REPLACE INTO thumbnails (source, width, sha256, size) VALUES (?, ?, ?, ?)")
+          .run(source, width, digest, bytes?.length ?? 0);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+  private removeThumbnails(source: string) {
+    const rows = this.db.prepare("SELECT sha256 FROM thumbnails WHERE source = ?").all(source) as unknown as
+      { sha256: string | null }[];
+    this.db.prepare("DELETE FROM thumbnails WHERE source = ?").run(source);
+    for (const { sha256: digest } of rows) {
+      if (digest && !this.db.prepare(`SELECT 1 FROM releases WHERE sha256 = ? UNION SELECT 1 FROM release_images WHERE sha256 = ?
+          UNION SELECT 1 FROM thumbnails WHERE sha256 = ?`).get(digest, digest, digest)) {
+        rmSync(join(this.dir, "sha256", digest), { force: true });
+        this.verifiedBlobs.delete(digest);
+      }
+    }
+  }
+
   variant(key: string, tag: string, modId: string, digest: string): ReleaseRow | undefined {
     return this.db.prepare("SELECT * FROM releases WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?")
       .get(key, tag, modId, digest) as unknown as ReleaseRow | undefined;
@@ -414,7 +447,12 @@ export class Store {
           if (!this.db.prepare("SELECT 1 FROM bundles WHERE id = ? LIMIT 1").get(id))
             rmSync(join(this.dir, "bundles", id), { force: true });
         }
-        if (!imageExists) rmSync(join(this.dir, "sha256", item.sha256), { force: true });
+        if (!imageExists) {
+          this.removeThumbnails(item.sha256);
+          // the same bytes may be another screenshot's thumbnail
+          if (!this.db.prepare("SELECT 1 FROM thumbnails WHERE sha256 = ? LIMIT 1").get(item.sha256))
+            rmSync(join(this.dir, "sha256", item.sha256), { force: true });
+        }
         this.db.prepare(`DELETE FROM pending_blob_cleanup
           WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?`)
           .run(item.mod, item.tag, item.mod_id, item.sha256);

@@ -75,8 +75,9 @@ export const listKnownMods = async (): Promise<CatalogMod[]> => {
 };
 export const proxiedArchiveUrl = (source: ModSource, tag: string, id: string, digest: string) =>
   modProxyArchiveUrl(proxyUrl(), source, tag, id, digest);
-export const proxiedImageUrls = (source: ModSource, tag: string, id: string, digest: string, images: string[] = []) =>
-  images.map((_, index) => modProxyImageUrl(proxyUrl(), source, tag, id, digest, index));
+export const proxiedImageUrls = (source: ModSource, tag: string, id: string, digest: string, images: string[] = [], width?: number) =>
+  // a proxy without thumbnails ignores the query and serves the original
+  images.map((_, index) => modProxyImageUrl(proxyUrl(), source, tag, id, digest, index) + (width ? `?width=${width}` : ""));
 export const loadAttestations = (source: ModSource, tag: string, id: string, digest: string) =>
   marketplaceRequest(() => fetchProxiedAttestations(proxyUrl(), source, tag, id, digest));
 export const downloadBrowserMod = async (

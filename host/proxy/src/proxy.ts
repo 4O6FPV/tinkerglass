@@ -15,6 +15,7 @@ import { attestationsOf, GITHUB_HOST, makeForge, type Forge, type ForgeAsset, ty
 import { ProxyError } from "./http.ts";
 import { discordNotifier, type AnnouncementKind } from "./notify.ts";
 import { RateLimitError, RateLimiter } from "./rate-limit.ts";
+import { THUMBNAIL_WIDTH, thumbnails } from "./thumbnail.ts";
 import {
   ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE, YANKS_WRITE_SCOPE, readAdminPublicKey, verifyAdminToken,
   type AdminTokenScope,
@@ -120,6 +121,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   if (prefix && !/^\/[^?#]*$/.test(prefix)) throw new Error("--prefix must be an absolute path");
   const dir = options.dir ?? defaultDir(env);
   const store = new Store(dir);
+  const thumbnail = thumbnails(store);
   const maintainers = options.maintainers ?? githubMaintainers(TRUST_POLICY);
   const verifyUpload = options.verifyUpload ?? verifyAttestation;
   const master = new AbortController();
@@ -532,13 +534,15 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (!Number.isSafeInteger(index)) throw new ProxyError(400, "invalid mod id or image index");
     const row = store.releaseImage(ref.key, tag, modId, variantSha256, index);
     if (!row) throw new ProxyError(404, "mod image not found");
-    const file = await store.openBlob(row.sha256);
-    if (!file) throw new Error(`image blob ${row.sha256} missing or corrupt`);
+    const served = (new URL(request.url).searchParams.get("width") === String(THUMBNAIL_WIDTH)
+      ? await thumbnail(row) : undefined) ?? row;
+    const file = await store.openBlob(served.sha256);
+    if (!file) throw new Error(`image blob ${served.sha256} missing or corrupt`);
     let streaming = false;
     try {
-      const etag = `"sha256-${row.sha256}"`;
+      const etag = `"sha256-${served.sha256}"`;
       const headers = {
-        "content-type": row.media_type, "content-length": String(row.size), etag,
+        "content-type": served.media_type, "content-length": String(served.size), etag,
         "cache-control": "public, max-age=0, s-maxage=300, must-revalidate",
       };
       if (etagMatches(request.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });

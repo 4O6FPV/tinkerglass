@@ -459,6 +459,7 @@
         { "$ref": "#/components/parameters/ModId" },
         { "name": "sha256", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Digest" } },
         { "name": "index", "in": "path", "required": true, "description": "Zero-based image order from manifest.images.", "schema": { "type": "integer", "minimum": 0 } },
+        { "name": "width", "in": "query", "description": "640 asks for a WebP scaled down to that width; the original is served when it cannot be scaled (or the proxy lacks the image library). Other values are ignored.", "schema": { "type": "integer" } },
         { "name": "If-None-Match", "in": "header", "description": "Matching image ETags return 304.", "schema": { "type": "string" } }
       ],
       "get": {

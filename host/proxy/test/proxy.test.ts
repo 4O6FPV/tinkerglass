@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, randomFillSync, sign } from "node:crypto";
 import fs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -28,6 +28,7 @@ import { discordNotifier, MAX_AGE_MS, MAX_PENDING } from "../src/notify.ts";
 import { RateLimiter } from "../src/rate-limit.ts";
 import { serveProxy } from "../src/server.ts";
 import { Store } from "../src/store.ts";
+import { thumbnails } from "../src/thumbnail.ts";
 
 const BASE = "http://proxy.test";
 const METADATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, must-revalidate";
@@ -654,6 +655,57 @@ test("release images are stored per variant and fetched by ordered index", async
     assert.equal((await h.call(imageRoute(secondDigest))).status, 404);
     assert.equal(existsSync(join(h.dir, "sha256", firstImageDigest)), false);
     assert.equal(existsSync(join(h.dir, "sha256", secondImageDigest)), false);
+  } finally { await h.done(); }
+});
+
+test("screenshots are scaled down on request, and served as they are when that cannot be done", async (t) => {
+  const sharp = await import("sharp").then((module) => module.default, () => undefined);
+  if (!sharp) return t.skip("the optional sharp is not installed");
+  const noise = randomFillSync(Buffer.alloc(1280 * 720 * 3));
+  const turned = new Uint8Array(await sharp(noise, { raw: { width: 1280, height: 720, channels: 3 } })
+    .jpeg({ quality: 100 }).withMetadata({ orientation: 6 }).toBuffer());
+  const large = new Uint8Array(await sharp(noise, { raw: { width: 1280, height: 720, channels: 3 } }).png().toBuffer());
+  const broken = new TextEncoder().encode("not an image");
+  const zip = await archive("1.0.0", "alpha", { zv902: "1.0.1600" },
+    [{ path: "screenshots/large.png", bytes: large }, { path: "screenshots/broken.png", bytes: broken },
+      { path: "screenshots/turned.jpg", bytes: turned }]);
+  const releases: Release[] = [{ tag: "v1.0.0", id: 1, assetId: 11, zip }];
+  const h = await harness({ "owner/any-name": releases }, {
+    env: { TG_PROXY_ADMIN_PUBLIC_KEY: ADMIN_PUBLIC_KEY },
+  });
+  const route = `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${await sha256Hex(zip)}/images`;
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    const small = await h.call(`${route}/0?width=640`);
+    assert.equal(small.headers.get("content-type"), "image/webp");
+    const bytes = new Uint8Array(await small.arrayBuffer());
+    assert.equal((await sharp(bytes).metadata()).width, 640);
+    assert.equal(small.headers.get("content-length"), String(bytes.length));
+    assert.equal((await h.call(`${route}/0?width=640`, { headers: { "if-none-match": small.headers.get("etag")! } })).status, 304);
+    assert.deepEqual(new Uint8Array(await (await h.call(`${route}/0`)).arrayBuffer()), large);
+    assert.deepEqual(new Uint8Array(await (await h.call(`${route}/1?width=640`)).arrayBuffer()), broken);
+    // kept in the store under its own digest: served by the next process, and gone with its screenshot
+    const blob = join(h.dir, "sha256", await sha256Hex(bytes));
+    assert.equal(existsSync(blob), true);
+    const reopened = h.open();
+    const again = await reopened.handle(new Request(`${BASE}${route}/0?width=640`));
+    assert.deepEqual(new Uint8Array(await again.arrayBuffer()), bytes);
+    await reopened.close();
+    const upright = new Uint8Array(await (await h.call(`${route}/2?width=640`)).arrayBuffer());
+    const { width, height } = await sharp(upright).metadata();
+    assert.deepEqual([width, height], [640, 1138], "turned as the camera held it");
+    // another screenshot with the thumbnail's very bytes: deleting it must leave the thumbnail
+    releases.push({ tag: "v1.0.1", id: 2, assetId: 12, zip: await archive("1.0.1", "alpha", { zv902: "1.0.1600" },
+      [{ path: "screenshots/same.webp", bytes }]) });
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.1`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.1`, {
+      method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` },
+    })).status, 204);
+    assert.equal(existsSync(blob), true);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, {
+      method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` },
+    })).status, 204);
+    assert.equal(existsSync(blob), false);
   } finally { await h.done(); }
 });
 
@@ -2880,6 +2932,20 @@ test("failed server bind closes the proxy store", async (t) => {
     rmSync(firstDir, { recursive: true, force: true });
     rmSync(secondDir, { recursive: true, force: true });
   }
+});
+
+test("a thumbnail that cannot be saved leaves the original to serve and is tried again", async () => {
+  let saves = 0;
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64");
+  const serve = thumbnails({
+    thumbnail: () => undefined,
+    openBlob: async () => ({ read: async (target: Buffer) => { png.copy(target); return { buffer: target }; }, close: async () => {} }),
+    saveThumbnail: () => { saves++; throw new Error("EFBIG"); },
+  } as unknown as Store);
+  const row = { sha256: "a".repeat(64), size: png.length, media_type: "image/png" } as Parameters<typeof serve>[0];
+  assert.equal(await serve(row), undefined);
+  assert.equal(await serve(row), undefined);
+  if (await import("sharp").then(() => true, () => false)) assert.equal(saves, 2);
 });
 
 test("store repin is idempotent and rejects stale mappings without leaving negative asset ids", () => {

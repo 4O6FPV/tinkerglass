@@ -46,7 +46,7 @@ test("the package holds the compiled CLI, the site and the notices, at the bundl
   assert.equal(pkg.version, `${version}-dev-abc12345`);
   assert.deepEqual(pkg.bin, { tg: "dist/tg.js" });
   assert.equal(pkg.publishConfig.provenance, true);
-  assert.deepEqual(Object.keys(pkg.optionalDependencies).sort(), ["koffi", "usb"]);
+  assert.deepEqual(Object.keys(pkg.optionalDependencies).sort(), ["koffi", "sharp", "usb"]);
   assert.equal(pkg.dependencies, undefined);
   for (const f of ["dist/tg.js", "site/index.html", "site/bundle/tinkerglass.zip", "LICENSE", "NOTICE", "THIRD-PARTY-NOTICES", "README.md"])
     assert.ok(existsSync(join(r.out, f)), f);
