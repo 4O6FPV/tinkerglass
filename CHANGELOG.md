@@ -91,6 +91,7 @@ Newest first.
 - `tg dev build` refuses a preloaded mod library that does not export `tg_mod_init` or `TG_MOD`'s
   symbols; the loader would skip it on the goggles.
 - Web app: the browser asks for confirmation before the tab is closed or left while an operation runs on the goggles.
+- `tg dev latency`: time from a button to the screen in the console, by stage.
 
 ### Changed
 
@@ -129,10 +130,15 @@ Newest first.
 
 - `tg_ui_open_popup_drawn` in [tg_ui.h](device/lib/ui/tg_ui.h): opens a popup with a first frame the
   app draws, so it comes up with its content instead of an empty card. `tg_ui_open_popup` is unchanged.
+- `tg_ui_hide`: takes the popup off the screen before `tg_ui_close`, for an app that writes files when it closes.
+- `tg_popup_write_areas` in [tg_popup.h](device/sdk/tg_popup.h): publishes a card whose writer knows what can differ.
+- `tg_ui_pane` draws, and a popup publishes, only the parts that changed, with the same pixels. An app
+  that takes `tg_ui_pixels` still gets whole panes and frames.
+- A popup's frames are in RAM (`/tmp`) and no longer on the flash, where a write could stall for 0.3 s.
 - Fixed in `tg_ui`, for a mod once it is built with this SDK: a popup could come up full screen after a
   second, or not at all, when core.display checked its lock file while the app was taking it. Popups also
-  draw with less CPU, are gone as soon as they are closed, and give all buttons back at once: a press
-  right after closing reaches DJI's UI and the mods.
+  draw with less CPU, are gone as soon as they are closed (before the buttons are given back), and give
+  all buttons back at once: a press right after closing reaches DJI's UI and the mods.
 
 ### SDK 1.7.0
 
@@ -214,16 +220,19 @@ Newest first.
 
 ### core.display 1.1.2
 
-- A popup slides in faster (160 ms), and a busy UI makes the slide longer instead of making it jump.
+- A popup slides in faster (160 ms) and smoothly, 60 pictures per second instead of about 15, and a busy UI makes the slide longer instead of making it jump.
 - The console key works again right after the console was opened with the joystick held to the left; the
   next press was ignored before.
 - The console, popups and DJI's own UI no longer vanish over an app's picture (analog, PC Display with the UI
   over it) once PC Display has run: the UI's layer was asked onto the place another layer had taken meanwhile,
   and the display dropped it. The place is looked up now, and again while the picture shows.
+- The console key and a new popup frame wake the worker instead of waiting for its next look (up to 20 ms).
+- While a popup shows, DJI's views that its opaque pixels hide completely are not painted: the status
+  icons and notices under the console cost up to 100 ms per repaint.
 
 ### core.menu 1.1.2
 
-- Launch requests are picked up every 30 ms (100 ms before).
+- A launch request is picked up at once (up to 100 ms before).
 
 ### core.settings 1.8.1
 

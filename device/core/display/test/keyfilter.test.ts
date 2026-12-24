@@ -85,6 +85,14 @@ test("a trigger press stays ours after the trigger is disarmed (the home screen 
   assert.deepEqual(rest, [], "neither the repeat nor the release reaches the UI");
 });
 
+test("the app the trigger started got its release: the next press is a trigger again, or the UI's when disarmed", () => {
+  const [first, again, ui] = run([`trigger ${LEFT}`, key(LEFT, 1), "read", key(LEFT, 1), key(LEFT, 2), "read",
+    "trigger 0", key(LEFT, 1), key(LEFT, 2), key(LEFT, 0), "read"]);
+  assert.deepEqual(first, ["fired 1"]);
+  assert.deepEqual(again, ["fired 1"], "its repeat is still dropped");
+  assert.deepEqual(ui, [`1 ${LEFT} 1`, `1 ${LEFT} 2`, `1 ${LEFT} 0`]);
+});
+
 test("disarmed: the key goes to the UI; a press the UI got keeps its repeats and release when armed later", () => {
   const [ui, later] = run([key(LEFT, 1), "read", `trigger ${LEFT}`, key(LEFT, 2), key(LEFT, 0), key(LEFT, 1), "read"]);
   assert.deepEqual(ui, [`1 ${LEFT} 1`]);

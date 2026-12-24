@@ -28,6 +28,7 @@
 #define TG_PATH_RUN_UI "/data/tinkerglass/run/ui"
 #define TG_PATH_TMP "/data/tinkerglass/tmp"
 #define TG_PATH_SHELL_TMP "/data/local/tmp"
+#define TG_PATH_RAM_TMP "/tmp"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
 #define TG_PATH_STOCK_BACKGROUND "/system/etc/extern_bitmap/background_disconnect.jpg"
 #define TG_PATH_DJI_LIB_DIR "/system/lib64"
@@ -90,6 +91,7 @@
 #define TG_FILE_BRIDGE_LOG "bridge.log"
 #define TG_FILE_SCREENCAST_LOCK "bridge.lock"
 #define TG_FILE_POPUP "display/popup"
+#define TG_FILE_POPUP_FRAME "tinkerglass-popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
 #define TG_FILE_OVERLAY "display/overlay"
 #define TG_FILE_OVERLAY_LOCK "display/overlay.lock"
@@ -97,6 +99,7 @@
 #define TG_FILE_UI_STATE "ui.state"
 #define TG_FILE_UI_STATE_REQ "ui.state.req"
 #define TG_FILE_UI_PALETTE "ui/palette"
+#define TG_FILE_UI_TRACE "ui.trace"
 #define TG_FILE_HUB "core/bin/tinkerglass_hub"
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
@@ -138,6 +141,7 @@
 #define TG_LIMIT_LOG_BYTES 262144
 #define TG_LIMIT_LOG_LINE 512
 #define TG_LIMIT_UI_STATE_REQ_S 120
+#define TG_LIMIT_UI_TRACE_BYTES 524288
 #define TG_LIMIT_UI_SOUND_BATCH 32
 #define TG_LIMIT_HEALTH_REPORTS_S_COUNT 3
 #define TG_LIMIT_HEALTH_REPORTS_S { 10, 20, 30 }

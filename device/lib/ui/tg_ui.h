@@ -65,6 +65,9 @@ tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h);
 tg_ui *tg_ui_open_canvas(const char *app);
 /* Give everything back; the stock GUI shows again. */
 void tg_ui_close(tg_ui *ui);
+/* Take a popup's card off the screen before tg_ui_close, so that what the app still has to write is
+ * not waited for. The buttons stay the app's until tg_ui_close. Nothing for a full-screen app. */
+void tg_ui_hide(tg_ui *ui);
 /* Palette must outlive ui; NULL restores the toolkit's original colors. */
 void tg_ui_set_palette(tg_ui *ui, const tg_palette *palette);
 /* Style must outlive ui; NULL restores the toolkit's own shapes. */

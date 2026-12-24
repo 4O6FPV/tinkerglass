@@ -10,6 +10,7 @@
 #ifndef SLIDE_H
 #define SLIDE_H
 
+#define SLIDE_FRAME_MS 17
 #define SLIDE_STEP_MS 34    /* two frames of the 60 Hz panel */
 
 static inline long slide_time(long t, long round) {

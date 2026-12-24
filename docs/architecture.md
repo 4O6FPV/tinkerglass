@@ -214,6 +214,13 @@ Result:
   background layer's opacity, set to 0 and back: never its visibility, which the UI reads back as
   state; hiding the layer moved the UI's key focus to it and could leave the UI blank), and
   screenshots on request (`run/display/screencap.req`).
+  While a popup is the topmost view, `CoreGroup_Draw` and the image, frame and text views' `Draw`
+  return at once for a view that lies completely under opaque pixels of its card (`cull.h`). The UI
+  paints in software, and after a large change its next two updates repaint that area too.
+  The frame file `run/display/popup` is a link to a file in `/tmp` (RAM, 4.6 MB for the console, only
+  while it is open); `tg_ui` reserves the room first and uses a plain file on `/data` when there is
+  none. `core.display` empties the file of an app that crashed. When a popup closes, its card goes
+  first; the console then saves its place aside while it gives the buttons back.
   The console key: LEFT on the home screen opens the console. The gate is DJI's own: the root's
   cursor-key handler acts only while the root's focus is its `DuOSDView` child (with the menu, a
   drawer, the quick bar or a dialog open the focus is elsewhere), and on the home screen it does
@@ -226,8 +233,14 @@ Result:
   setting off (it is on by default), LEFT reaches the UI untouched. Every new popup slides in
   from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread. A slow
   round of the UI makes the slide longer, not its steps bigger (`slide.h`); the console draws its
-  content as the first frame (`tg_ui_open_popup_drawn`), so none has to be copied meanwhile. Frames copied meanwhile are invalidated in
-  the popup's own coordinates.
+  content as the first frame (`tg_ui_open_popup_drawn`), so none has to be copied meanwhile. Frames
+  copied meanwhile are invalidated in the popup's own coordinates. A step has to fit the panel's 17 ms:
+  the card's opaque lines are copied, not blended, and until the slide ends a still picture of the
+  screen before it, taken from the last framebuffer while the app draws, stands in for the UI's views
+  below the card, whose icons the UI unpacks at every paint.
+  The worker looks at files and locks every 20 ms; the console key, a button sound and a new popup
+  frame wake it at once (an eventfd, and `tg_ui`'s datagrams on `run/display/ui-sound.sock`: a sound,
+  or `f` for a frame). A frame whose datagram is lost, or from an app with an older `tg_ui`, waits for the 20 ms.
   It also draws the status pills (`badge.h`): a card left of DJI's bottom readouts, as tall as
   their icons (`contract/device.json` `status_badge`), with the pills the mods declare
   (`home.pills` in mod.json, [mods.md](mods.md#home)) in Home order. Each pill is a `pill=` line
@@ -323,7 +336,8 @@ PC Display panel, eyepiece-pc) and `tg dev open` write them; an app started from
 as `su` instead, with the shell's environment. One protocol for every writer
 (`device/sdk/tg_request.h`): a request has a name of its own, so none replaces another; it is
 written as `.<name>` and renamed into place, so `core.menu` never reads half of one; `core.menu`
-claims it by renaming exactly that file away before reading it (every 30 ms); a writer that waits
+claims it by renaming exactly that file away before reading it (woken by inotify, and every 100 ms in any
+case); a writer that waits
 for its request to be taken and gives up removes its own file, never another's. The requests need
 the mods running; a new UI drops the ones from before it unread.
 
