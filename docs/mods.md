@@ -126,9 +126,11 @@ The reusable workflow signs build provenance before publication; failure blocks 
 Its calling job must grant `contents: write`, `id-token: write` and `attestations: write`.
 Pin the reusable workflow to a platform commit SHA: it checks out that same commit for the
 toolchain and pins its actions. GitHub Enterprise Server does not provide the required reusable
-workflow identity context. Define supported SDK/app versions before publishing: archive readers require
-an exact SDK match, so an SDK bump can make existing mod releases incompatible with newer apps and
-new mod releases incompatible with older apps.
+workflow identity context.
+
+Before publishing, check [version compatibility](#version-compatibility). The app can read
+an archive built with its own SDK version or an earlier version in the same major series.
+
 For example, add `.github/workflows/ci.yml` to the mod repository:
 
 ```yaml
@@ -555,7 +557,9 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   back to the build target (`TG_PLATFORM`, default `contract/device.json`'s `platform`).
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
-  by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
+  by default, with a warning label; Developer mode controls alpha mods only: the web app
+  lists and offers them (marketplace and bundled mods) only with it on, except
+  installed ones and, for a mod installed as alpha, the other alpha releases of its repository. End-of-life
   mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.
