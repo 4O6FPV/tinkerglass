@@ -1264,16 +1264,17 @@ static void *worker(void *arg) {
         if (plane < 0 || !h) continue;          /* GUI has not pushed a frame yet */
         if (!bset) bset = (blending_set_fn)tg_sym("duss_hal_display_plane_blending_set");
         if (!bset) { TG_LOG(H, TG_ERROR, "gui_hide: no blending_set"); ts.tv_sec = 1; continue; }
-        place = gui_place(plane);
+        int want = gui_place(plane);
         /* stock GUI blending: per-pixel alpha, its order from layers.h. A lease below 255 sets
          * a global alpha instead; at 255 the plane keeps per-pixel alpha, because with the global
          * alpha enabled the VOP draws the whole GUI plane at that alpha and ignores its
          * transparent pixels: at 255 it covered the app's video completely (seen 2026-12-08). */
         int glb = held && alpha < 255;
         gui_blend_t b = { 1, (unsigned char)glb, 0, 0, glb ? (unsigned)alpha : 255u, 0,
-                          (unsigned char)place, { 0, 0 }, 0, 0, 0 };
+                          (unsigned char)want, { 0, 0 }, 0, 0, 0 };
         int r = bset(h, (signed char)plane, &b);
-        if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }
+        if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }   /* tried again */
+        place = want;
         if (moved) { TG_LOG(H, TG_INFO, "GUI plane at place %d: another layer has its own", place); continue; }
         __atomic_store_n(&g_alpha_now, held ? alpha : 0, __ATOMIC_RELAXED);
         __atomic_store_n(&g_hidden_now, held, __ATOMIC_RELAXED);
