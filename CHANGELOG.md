@@ -11,7 +11,7 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
-### SDK 1.7.0
+### SDK 1.9.0
 
 - The RC Motion 3 drives every app built on `tg_ui`: Back, joystick, wheel and trigger. Its input
   is read once the controller's `wheel_keys` device exists and grabbed while such an app is open,
@@ -21,7 +21,7 @@ Newest first.
 - `tg_ui_pointer` and `tg_ui_hit` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer as
   `TG_UI_POINT` and `TG_UI_CLICK` with the `tg_ui_pane` target under it.
 
-### core.settings 1.8.0
+### core.settings 1.9.0
 
 - Point at a category or row with the RC Motion 3 and click it with the trigger. A click on a
   slider's bar sets that value; a click beside the console closes it.

@@ -5,9 +5,9 @@
 #define TG_NAME "tinkerglass"
 #define TG_PLATFORM "zv902"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 8
+#define TG_SDK_MINOR 9
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.8.0"
+#define TG_SDK_VERSION "1.9.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
