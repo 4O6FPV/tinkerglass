@@ -3,6 +3,9 @@
 #define TG_UI_INTERNAL_H
 
 #include "tg_popup.h"
+#ifndef TG_HOST
+#include "motion.h"
+#endif
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,6 +21,13 @@ typedef struct {
 } ui_font;
 
 #define UI_FRAMES 3
+#define UI_HITS 64
+/* pointer travel after a button before hovering takes the selection again */
+#define UI_HOVER_SLACK 40
+
+enum { UI_MOTION_TOUCH, UI_MOTION_BACK, UI_MOTION_WHEEL, UI_MOTION_DEVS };
+
+typedef struct { int x, y, w, h; tg_ui_target t; } ui_hit;
 
 /* popup mode: the card the UI shows over itself (core.display), most of the screen */
 #define POP_X 340
@@ -53,8 +63,21 @@ struct tg_ui {
     ui_font font[TG_FONT_COUNT];
     /* buttons */
     int key_fd[2];
-    int64_t opened_ms, back_down_ms;
+    int64_t opened_ms, back_down_ms[2];  /* the goggles' Back, the controller's */
     int key_sounds, sound_fd, sound_warned;
+    /* Motion 3 */
+#ifndef TG_HOST
+    int motion, motion_fd[UI_MOTION_DEVS], motion_watch, grab_warned;   /* watch: inotify on the input nodes */
+    int64_t served_ms;
+    tgm_touch touch;
+#endif
+    int pointer;                     /* the pointer is reported, not the trigger's OK */
+    int pointing;                    /* the pointer, not a button, moved the selection last */
+    int ptr_x, ptr_y, anchored, anchor_x, anchor_y;
+    tg_ui_target hover, hit;
+    ui_hit hits[UI_HITS];            /* the targets on screen, later ones on top */
+    int nhits, scroll_first;
+    ui_hit ctl;                      /* the control of the row just drawn (w 0: none) */
     /* GUI-hide lease */
     int lease_fd;
     /* popup mode: shared frame file and its lock (core.display shows it) */
@@ -85,6 +108,12 @@ struct tg_ui {
 };
 
 void ui_log(tg_ui *ui, char level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+void ui_hit_add(tg_ui *ui, int x, int y, int w, int h, int zone, int index);
+tg_ui_target ui_hit_at(const tg_ui *ui, int x, int y);
+void ui_row_box(tg_ui *ui, int index);
+/* a held or still queued trigger pull is no click any more */
+void ui_touch_cancel(tg_ui *ui);
+void ui_pointer_anchor(tg_ui *ui);
 void ui_state_pane(tg_ui *ui, const tg_ui_screen *s);
 void ui_state_message(tg_ui *ui, const char *title, const char *text);
 void ui_state_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current, int sel);

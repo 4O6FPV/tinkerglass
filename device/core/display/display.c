@@ -266,12 +266,25 @@ static kf_state g_kf;
 static unsigned long g_kf_dropped;   /* button events kept from the UI, logged per app */
 static const unsigned g_kf_codes[] = {
     TG_KEY_BACK_CODE, TG_KEY_OK_CODE, TG_KEY_UP_CODE, TG_KEY_DOWN_CODE, TG_KEY_LEFT_CODE, TG_KEY_RIGHT_CODE,
+    TG_MOTION_BACK_CODE, TG_MOTION_UP_CODE, TG_MOTION_DOWN_CODE, TG_MOTION_LEFT_CODE, TG_MOTION_RIGHT_CODE,
+    TG_MOTION_CLICK_CODE, TG_MOTION_CCW_CODE, TG_MOTION_CW_CODE,
 };
 
 static int is_evdev(int fd) {
     struct stat st;
     return fstat(fd, &st) == 0 && S_ISCHR(st.st_mode) && major(st.st_rdev) == INPUT_MAJOR &&
            minor(st.st_rdev) >= 64;   /* event0.. ; mice/js have lower minors */
+}
+
+static int is_motion_touch(int fd) {
+    char name[80] = "";
+    return syscall(__NR_ioctl, fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && !strcmp(name, TG_MOTION_TOUCH_DEV);
+}
+
+static int has_contact(const struct input_event *ev, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (ev[i].type == EV_ABS && ev[i].code == ABS_MT_TRACKING_ID) return 1;
+    return 0;
 }
 
 static ssize_t ui_read(int fd, void *buf, size_t count) {
@@ -293,14 +306,21 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
             drop = g_claim;
             ndrop = __atomic_load_n(&g_nclaim, __ATOMIC_ACQUIRE);
         }
-        /* the console key, only where the UI itself would ignore it (see ui_tick) and LEFT is nobody's
+        /* the console key, only where the UI itself would ignore it (see ui_tick) and it is nobody's
          * else: not behind a popup or a hidden GUI, not among a shown GUI's claimed keys (analog's
          * lease shows the GUI and claims only UP) */
-        unsigned trigger = __atomic_load_n(&g_console_key, __ATOMIC_RELAXED) &&
-                           !kf_watched(TG_KEY_LEFT_CODE, drop, ndrop) &&
-                           __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED) ? TG_KEY_LEFT_CODE : 0;
+        int console = __atomic_load_n(&g_console_key, __ATOMIC_RELAXED) && __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED);
+        unsigned triggers[2];
+        int ntriggers = 0;
+        if (console && !kf_watched(TG_KEY_LEFT_CODE, drop, ndrop)) {
+            triggers[ntriggers++] = TG_KEY_LEFT_CODE;
+            triggers[ntriggers++] = TG_MOTION_LEFT_CODE;
+        }
         int fired = 0;
-        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger, &fired);
+        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, triggers,
+                             ntriggers, &fired);
+        if (has_contact((struct input_event *)buf, n) && is_motion_touch(fd))
+            n = kf_touch(&g_kf, (struct input_event *)buf, n, ndrop == ncodes);
         if (fired) {
             __atomic_store_n(&g_console_want, 1, __ATOMIC_RELEASE);
             worker_wake();

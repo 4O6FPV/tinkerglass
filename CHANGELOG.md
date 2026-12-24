@@ -11,6 +11,26 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### SDK 1.9.0
+
+- The RC Motion 3 drives every app built on `tg_ui`: Back, joystick, wheel and trigger. Its input
+  is read once the controller's `wheel_keys` device exists and grabbed while such an app is open,
+  so DJI's UI does not get it (under SELinux enforcing the grab is refused and `core.display`
+  filters it from DJI's UI instead, untested). An app that reads the controller itself turns
+  this off with `tg_ui_motion(ui, 0)`.
+- `tg_ui_pointer` and `tg_ui_hit` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer as
+  `TG_UI_POINT` and `TG_UI_CLICK` with the `tg_ui_pane` target under it.
+
+### core.settings 1.9.0
+
+- Point at a category or row with the RC Motion 3 and click it with the trigger. A click on a
+  slider's bar sets that value; a click beside the console closes it.
+
+### core.display 1.2.0
+
+- The RC Motion 3's joystick pushed left on the home screen opens the console, like the goggles'.
+- Behind a popup or a hidden GUI, the RC Motion 3's buttons and trigger are kept from DJI's UI.
+
 ### Tooling
 
 - `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK

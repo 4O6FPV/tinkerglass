@@ -2,7 +2,7 @@
   "$comment": "Single source of truth for device paths, labels, keys and limits. C: generated device/sdk/tg_contract.h (written by tg dev build). TS: import this file.",
   "name": "tinkerglass",
   "platform": "zv902",
-  "sdk": "1.8.0",
+  "sdk": "1.9.0",
   "index_format": 1,
   "paths": {
     "vendor_mount": "/vendor",
@@ -207,6 +207,20 @@
     "RIGHT": { "dev": "event3", "type": 1, "code": 105 }
   },
   "key_hold_ms": 100,
+  "motion_note": "RC Motion 3 as DJI's software offers it (getevent): uinput devices found by name. ext_touch: the AR cursor in screen pixels (may lie far off screen), the trigger as a contact. The joystick codes are not mirrored.",
+  "motion": {
+    "touch_dev": "ext_touch",
+    "back_dev": "ext_key",
+    "wheel_dev": "wheel_keys",
+    "back_code": 158,
+    "up_code": 104,
+    "down_code": 109,
+    "left_code": 102,
+    "right_code": 107,
+    "click_code": 333,
+    "ccw_code": 335,
+    "cw_code": 336
+  },
   "bypass_key": "BACK",
   "usb": {
     "vid": 11427,

@@ -34,7 +34,27 @@ enum tg_ui_key {
     TG_UI_OK,         /* joystick press */
     TG_UI_BACK,       /* back button click */
     TG_UI_EXIT,       /* back held 1.5 s, or a stop signal: leave the app */
+    TG_UI_POINT,      /* tg_ui_pointer only: the pointer moved onto another target */
+    TG_UI_CLICK,      /* tg_ui_pointer only: the trigger clicked; see tg_ui_hit */
 };
+
+enum tg_ui_zone {
+    TG_UI_NOWHERE,
+    TG_UI_TAB,        /* a category in the rail */
+    TG_UI_ITEM,       /* a selectable item */
+    TG_UI_CARD,       /* the screen's card, a dialog or a list, but none of its targets */
+};
+enum tg_ui_part {
+    TG_UI_WHOLE,      /* the tab or item, outside its controls */
+    TG_UI_PREV,       /* a choice's left arrow */
+    TG_UI_TRACK,      /* a slider's bar; see at */
+};
+typedef struct {
+    int zone;
+    int index;        /* tab or item index */
+    int part;
+    int at;           /* TG_UI_TRACK: 0 at the bar's left end .. 1000 at its right */
+} tg_ui_target;
 
 enum tg_ui_font { TG_FONT_BODY, TG_FONT_STRONG, TG_FONT_SMALL, TG_FONT_TITLE, TG_FONT_MONO, TG_FONT_COUNT };
 
@@ -89,6 +109,16 @@ uint32_t *tg_ui_pixels(tg_ui *ui);                /* canvas, TG_UI_W x TG_UI_H *
 int tg_ui_present(tg_ui *ui);                     /* 0 ok */
 /* Next key, waiting up to timeout_ms (-1 = forever). TG_UI_NONE on timeout. */
 int tg_ui_key(tg_ui *ui, int timeout_ms);
+/* The RC Motion 3 works in every app: Back, joystick, wheel (turn: up and down, click: OK) and
+ * the trigger (OK); its input is grabbed, so the hidden stock UI does not get it (under SELinux
+ * enforcing the grab is refused and core.display filters it). 0 turns that
+ * off, for an app that reads the controller itself. */
+void tg_ui_motion(tg_ui *ui, int on);
+/* For apps that draw with tg_ui_pane: report the pointer as TG_UI_POINT and TG_UI_CLICK (instead
+ * of the trigger's OK). The dialogs and lists here take the pointer either way. */
+void tg_ui_pointer(tg_ui *ui, int on);
+/* The target of the last TG_UI_POINT or TG_UI_CLICK on the last screen drawn. */
+tg_ui_target tg_ui_hit(const tg_ui *ui);
 /* Enable key sounds through the stock UI, including any installed sounds mod. */
 void tg_ui_key_sounds(tg_ui *ui);
 /* Play the opening key sound when the key was handled before opening the UI. */

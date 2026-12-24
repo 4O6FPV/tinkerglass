@@ -1354,6 +1354,20 @@ static int apply_page(console_t *c, modset_t *m) {
     return 0;
 }
 
+static void field_changed(console_t *c, modset_t *m, int i) {
+    field_t *fd = &m->f[i];
+    if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
+    c->follow = i;   /* rows above it may come or go */
+}
+
+/* the step nearest to `at` thousandths of the slider's bar */
+static void slide_to(field_t *f, int at) {
+    int64_t offset = ((int64_t)f->max - f->min) * at;   /* in thousandths */
+    int64_t v = f->min + (offset + 500ll * f->step) / (1000ll * f->step) * f->step;
+    if (at >= 1000 || v > f->max) v = f->max;
+    snprintf(f->value, sizeof f->value, "%d", (int)v);
+}
+
 static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) {
     field_t *fd = &m->f[i];
     int picker = key == TG_UI_OK && fd->kind == TG_ITEM_PICKER;
@@ -1364,8 +1378,7 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
         if (to < 0) return to == -2;
         snprintf(fd->value, sizeof fd->value, "%s", fd->opt[to]);
     } else if (key == TG_UI_LEFT || key == TG_UI_RIGHT || key == TG_UI_OK) change(fd, key == TG_UI_LEFT ? -1 : 1);
-    if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
-    c->follow = i;   /* rows above it may come or go */
+    field_changed(c, m, i);
     return 0;
 }
 
@@ -1476,14 +1489,53 @@ static int system_key(tg_ui *ui, console_t *c, int i) {
     return c->action != ACT_NONE;
 }
 
+static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key);
+
+static void switch_tab(console_t *c, int tab) {
+    if (tab == c->tab) return;
+    c->tab = tab;
+    if (g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
+    if (scrolls(c)) enter_info();
+}
+
+/* The pointer selects what it is over; a click on it is OK, on a choice's left arrow Left, on a
+ * slider's bar that value. A category is chosen by clicking it. */
+static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
+    tg_ui_target t = tg_ui_hit(ui);
+    if (t.zone == TG_UI_TAB && key == TG_UI_CLICK) {
+        if (c->page >= 0) {                  /* leaving the page saves it, as Back does */
+            if (apply_page(c, &g_mods[c->page]) < 0) return 0;
+            c->page = -1;
+        }
+        switch_tab(c, t.index);
+        c->content = 0;
+        return 0;
+    }
+    if (t.zone == TG_UI_NOWHERE && key == TG_UI_CLICK)   /* beside the card: close, as Back would */
+        return c->page < 0 || apply_page(c, &g_mods[c->page]) == 0;
+    if (t.zone != TG_UI_ITEM || t.index >= f->n) return 0;
+    c->content = 1;
+    *selection(c) = t.index;
+    anchor_selection(c, f);
+    if (key != TG_UI_CLICK) return 0;
+    int kind = f->it[t.index].kind;
+    if (kind == TG_ITEM_SLIDER) {            /* only its bar sets it */
+        if (c->page >= 0 && t.part == TG_UI_TRACK && g_rows[t.index].what == ROW_FIELD) {
+            modset_t *m = &g_mods[c->page];
+            slide_to(&m->f[g_rows[t.index].i], t.at);
+            field_changed(c, m, g_rows[t.index].i);
+        }
+        return 0;
+    }
+    return handle_key(ui, c, f, kind == TG_ITEM_CHOICE && t.part == TG_UI_PREV ? TG_UI_LEFT : TG_UI_OK);
+}
+
 static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     if (key == TG_UI_EXIT) return 1;
+    if (key == TG_UI_POINT || key == TG_UI_CLICK) return pointer_key(ui, c, f, key);
     if (!c->content) {
-        int was = c->tab;
-        if (key == TG_UI_UP) c->tab = (c->tab - 1 + NTABS) % NTABS;
-        if (key == TG_UI_DOWN) c->tab = (c->tab + 1) % NTABS;
-        if (c->tab != was && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
-        if (c->tab != was && scrolls(c)) enter_info();
+        if (key == TG_UI_UP) switch_tab(c, (c->tab - 1 + NTABS) % NTABS);
+        if (key == TG_UI_DOWN) switch_tab(c, (c->tab + 1) % NTABS);
         int enter = scrolls(c) ? tg_ui_pane_more(ui) > 0 : tg_ui_move(f->it, f->n, 0, 0) >= 0;
         if ((key == TG_UI_RIGHT || key == TG_UI_OK) && enter) {
             c->content = 1;
@@ -1604,6 +1656,7 @@ int main(int argc, char **argv) {
     console_t c = s.c;
     frame_t frame = s.f;
     tg_ui_key_sounds(ui);
+    tg_ui_pointer(ui, 1);
     if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
     int draw = 0;
     int64_t polled = s.polled;
@@ -1620,7 +1673,7 @@ int main(int argc, char **argv) {
                 break;
             }
             draw = 1;
-            g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas */
+            g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas; a hover */
         }
         if (key == TG_UI_NONE || tgc_mono_ms() - polled >= interval) {
             draw |= refresh(ui, &c);

@@ -79,6 +79,30 @@ test("the console's key with a shown GUI whose lease claims other keys: it fires
   assert.deepEqual(r, ["0 0 0", "fired 1"]);
 });
 
+test("the Motion 3's joystick left fires the console too", () => {
+  const MOTION_LEFT = 102;
+  const [r] = run([`trigger ${LEFT} ${MOTION_LEFT}`, key(MOTION_LEFT, 1), key(MOTION_LEFT, 0), SYN, "read"]);
+  assert.deepEqual(r, ["0 0 0", "fired 1"]);
+});
+
+test("the Motion 3's trigger behind an app: no new contact, positions pass, a contact the UI got ends", () => {
+  const EV_ABS = 3, X = 53, ID = 57;
+  const abs = (code: number, value: number) => `ev ${EV_ABS} ${code} ${value}`;
+  const id = (value: number) => `${EV_ABS} ${ID} ${value}`;
+  const [got, ends, blocked, held, next] = run([
+    "touch 0", abs(ID, 1), "read",
+    "touch 1", abs(ID, -1), "read",
+    abs(ID, 2), abs(X, 5), "read",
+    "touch 0", abs(ID, -1), "read",
+    abs(ID, 3), "read",
+  ]);
+  assert.deepEqual(got, [id(1)]);
+  assert.deepEqual(ends, [id(-1)]);
+  assert.deepEqual(blocked, [`${EV_ABS} ${X} 5`]);
+  assert.deepEqual(held, [], "its start was dropped, so its end is too");
+  assert.deepEqual(next, [id(3)]);
+});
+
 test("a trigger press stays ours after the trigger is disarmed (the home screen left meanwhile)", () => {
   const [first, rest] = run([`trigger ${LEFT}`, key(LEFT, 1), "read", "trigger 0", key(LEFT, 2), key(LEFT, 0), "read"]);
   assert.deepEqual(first, ["fired 1"]);
