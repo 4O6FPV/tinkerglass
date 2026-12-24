@@ -1183,7 +1183,8 @@ static void screencap(int scale) {
 }
 
 /* The GUI layer's place now. Without the display's own word (N3's policy may refuse it) the one from power-on. */
-static unsigned char gui_place(int plane) {
+#define PLACE_TICKS 10      /* of the worker: every 200 ms */
+static int gui_place(int plane) {
     char text[4096];
     size_t got = 0;
     ssize_t r;
@@ -1191,7 +1192,7 @@ static unsigned char gui_place(int plane) {
     while (fd >= 0 && got < sizeof text - 1 && (r = read(fd, text + got, sizeof text - 1 - got)) > 0) got += (size_t)r;
     if (fd >= 0) close(fd);
     text[got] = 0;
-    return (unsigned char)gui_order(text, plane);
+    return gui_order(text, plane);
 }
 
 /* ---- worker thread: lease + requests, every 20 ms ------------------------- */
@@ -1200,8 +1201,8 @@ static void *worker(void *arg) {
     (void)arg;
     struct timespec ts = { 0, 20 * 1000 * 1000 };
     blending_set_fn bset = NULL;
-    int busy_published = 0;
-    unsigned badge_ticks = 0;
+    int busy_published = 0, place = 0;      /* place: the GUI layer's, as last set */
+    unsigned badge_ticks = 0, place_ticks = 0;
     char sound_path[256];
     snprintf(sound_path, sizeof sound_path, "%s/%s", TG_PATH_RUN, TG_FILE_UI_SOUND_SOCKET);
     int sound_fd = ui_sound_open(sound_path);
@@ -1254,21 +1255,26 @@ static void *worker(void *arg) {
             else unlink(g_busy_path);
             busy_published = busy;
         }
-        if (held == g_hidden_now && (!held || alpha == g_alpha_now)) continue;
+        /* over an app's picture, look again: that app's layer (PC Display's) or dji_arhome's can come onto the
+         * GUI's place after it was set */
         int plane = g_gui_plane;
+        int moved = held && alpha && place && ++place_ticks % PLACE_TICKS == 0 && gui_place(plane) != place;
+        if (held == g_hidden_now && (!held || alpha == g_alpha_now) && !moved) continue;
         void *h = g_gui_handle;
         if (plane < 0 || !h) continue;          /* GUI has not pushed a frame yet */
         if (!bset) bset = (blending_set_fn)tg_sym("duss_hal_display_plane_blending_set");
         if (!bset) { TG_LOG(H, TG_ERROR, "gui_hide: no blending_set"); ts.tv_sec = 1; continue; }
+        place = gui_place(plane);
         /* stock GUI blending: per-pixel alpha, its order from layers.h. A lease below 255 sets
          * a global alpha instead; at 255 the plane keeps per-pixel alpha, because with the global
          * alpha enabled the VOP draws the whole GUI plane at that alpha and ignores its
          * transparent pixels: at 255 it covered the app's video completely (seen 2026-12-08). */
         int glb = held && alpha < 255;
         gui_blend_t b = { 1, (unsigned char)glb, 0, 0, glb ? (unsigned)alpha : 255u, 0,
-                          gui_place(plane), { 0, 0 }, 0, 0, 0 };
+                          (unsigned char)place, { 0, 0 }, 0, 0, 0 };
         int r = bset(h, (signed char)plane, &b);
         if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }
+        if (moved) { TG_LOG(H, TG_INFO, "GUI plane at place %d: another layer has its own", place); continue; }
         __atomic_store_n(&g_alpha_now, held ? alpha : 0, __ATOMIC_RELAXED);
         __atomic_store_n(&g_hidden_now, held, __ATOMIC_RELAXED);
         __atomic_store_n(&g_bg_want, held && alpha > 0, __ATOMIC_RELAXED);
