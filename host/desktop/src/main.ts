@@ -78,6 +78,8 @@ function openWindow(page: Page = "app"): void {
     if (/^https?:/.test(e.url)) void shell.openExternal(e.url);
   });
   w.on("close", (e) => { if (!mayClose()) { e.preventDefault(); quitting = false; } });
+  // the page's own guard (+layout.svelte) is for browser tabs; here it would silently keep the window, whatever mayClose() decided
+  w.webContents.on("will-prevent-unload", (e) => e.preventDefault());
   w.webContents.on("did-navigate", pageGone);   // a new page (Reload) knows nothing of the last one's
   w.webContents.on("render-process-gone", pageGone);
   w.on("closed", () => { win = null; pageGone(); setStatus({ lines: [], busy: null }); });
