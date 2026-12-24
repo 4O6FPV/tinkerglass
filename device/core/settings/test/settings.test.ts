@@ -1383,6 +1383,17 @@ test("the last category and its row come back on the next open", () => {
   assert.equal(screens(r, "", true)[0].title, "Info", "Info, the fifth tab, comes back");
 });
 
+test("a console still saving its category does not overwrite that of the next one", async () => {
+  const r = withMenu(), dir = dirname(remember(r));
+  // the older console, held up by the storage in its save: Info
+  const old = spawn("flock", [dir, "sh", "-c", 'echo; sleep 0.7; echo "4 2 0 0 0 0 0" > "$0"', remember(r)], { stdio: ["ignore", "pipe", "inherit"] });
+  const gone = new Promise((done) => old.once("exit", done));
+  await new Promise((has) => old.stdout.once("data", has));
+  run(r, `${RAIL},BACK,BACK`, undefined, true);
+  await gone;
+  assert.match(readFileSync(remember(r), "utf8"), /^1 2 /, "Mods, the newer choice");
+});
+
 const INFO = "DOWN,DOWN,DOWN,DOWN";   // Home -> Info, on the rail
 const uptime = (r: string, s: number) => {
   mkdirSync(join(r, "proc"), { recursive: true });

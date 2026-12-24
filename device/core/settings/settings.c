@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -1172,16 +1173,22 @@ static void remember_load(console_t *c) {
 }
 
 /* Aside, while the popup goes: a console opened again at once reads it, and the storage holds even an unsynced
- * write for up to 1 s now and then. What a power cut leaves of the file, remember_load takes or skips. */
+ * write for up to 1 s now and then. That console's own save waits for this one (the lock, on the folder), so
+ * the newer choice stays. What a power cut leaves of the file, remember_load takes or skips. */
 static void *remember_save(void *console) {
     const console_t *c = console;
     char p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_SETTINGS_REMEMBER);
     snprintf(tmp, sizeof tmp, "%s.tmp.%d", p, (int)getpid());
+    char dir[TGC_PATH_MAX];
+    int turn = open(tgc_path(dir, sizeof dir, TG_PATH_RUN), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    while (turn >= 0 && flock(turn, LOCK_EX) < 0 && errno == EINTR) {}
     FILE *f = fopen(tmp, "we");
-    if (!f) return NULL;
+    if (!f) goto out;
     fprintf(f, "%d 2 %d %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3], c->sel[4]);
     if (fclose(f) != 0 || rename(tmp, p) < 0) unlink(tmp);
+out:
+    if (turn >= 0) close(turn);
     return NULL;
 }
 
