@@ -139,6 +139,28 @@ test("panel shot: one finished frame of the display's own output, never a half-w
   } finally { clearInterval(timer); closeSync(mem); rmSync(d.dir, { recursive: true, force: true }); }
 });
 
+/** One plane to blend, gfx0: 2x2, one colour (the video lost its place). */
+const blendable = (d: FakeDisplay) => {
+  d.file("regcfg", REG({ frame_fmt0_vactive: "2", frame_fmt0_hactive: "2", gfx_res_vsize: "[ 2,2]", gfx_res_hsize: "[ 2,2]", gfx_crop_en: "[ 0,0]",
+    gfx_rd_y_y_addr_addr: "[ 256,256]", gfx_y_stride_stride: "[ 8,8]" }));
+  d.file("status", "VOP 0 - vop_lcdc0:\n\tplane 4 - video: order -1, used by pid 1\n\tplane 5 -  gfx0: order  0, used by pid 2\nVOP 1 - vop_lcdc1:\n");
+  const mem = new Uint8Array(8192);
+  for (let i = 4096; i < 4096 + 16; i += 4) mem.set([10, 20, 30, 255], i);
+  d.file("mem", mem);
+};
+
+test("panel shot: the layers are blended without /proc/display/status too, and that is noted", POSIX, async () => {
+  const d = new FakeDisplay();
+  try {
+    blendable(d);
+    rmSync(join(d.dir, "status"));
+    d.file("plane", PLANE.replace("user enabled, actually enabled", "user disabled, actually disabled"));   // the video, the first one
+    const s = await panelShot(d);
+    assert.deepEqual([s.w, s.h, ...s.rgba.subarray(0, 4)], [2, 2, 30, 20, 10, 255]);
+    assert.match(s.notes.at(-1)!, /^whether every plane is on the panel is not known/);
+  } finally { rmSync(d.dir, { recursive: true, force: true }); }
+});
+
 for (const [why, plane, tmp, note] of [
   ["the display writes none", PLANE, true, "the display does not write its output back in this mode"],
   ["a frame never finishes", writeBack(7, "res: 2x2, fmt: rgb888-i32, idx: 2, phy: 0x1000"), true, "no finished frame of the display's output could be read"],
@@ -148,12 +170,7 @@ for (const [why, plane, tmp, note] of [
   let n = 0;
   const next = () => d.file("plane", plane ?? writeBack(++n, "res: 2x2, fmt: rgb888-i32, idx: 2, phy: 0x1000"));
   if (!tmp) d.tmp = join(d.dir, "missing");
-  d.file("regcfg", REG({ frame_fmt0_vactive: "2", frame_fmt0_hactive: "2", gfx_res_vsize: "[ 2,2]", gfx_res_hsize: "[ 2,2]", gfx_crop_en: "[ 0,0]",
-    gfx_rd_y_y_addr_addr: "[ 256,256]", gfx_y_stride_stride: "[ 8,8]" }));
-  d.file("status", "VOP 0 - vop_lcdc0:\n\tplane 4 - video: order -1, used by pid 1\n\tplane 5 -  gfx0: order  0, used by pid 2\nVOP 1 - vop_lcdc1:\n");
-  const mem = new Uint8Array(8192);
-  for (let i = 4096; i < 4096 + 16; i += 4) mem.set([10, 20, 30, 255], i);
-  d.file("mem", mem);
+  blendable(d);
   next();
   const timer = setInterval(next, 20);
   try {

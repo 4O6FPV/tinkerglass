@@ -304,10 +304,11 @@ export async function panelShot(dev: Device, opts: { scale?: number } = {}): Pro
   const scale = SCALES.includes(opts.scale ?? 1) ? (opts.scale ?? 1) : 1;
   const out = await readOutput(dev);
   if (typeof out !== "string") return { ...downscale(out.w, out.h, out.rgba, scale), scale, notes: [] };
-  const st = await dev.sh("cat /proc/display/regcfg; echo __tg_part__; cat /proc/display/plane; echo __tg_part__; cat /proc/display/status");
+  const st = await dev.sh("cat /proc/display/status 2>/dev/null; echo __tg_part__; cat /proc/display/regcfg; echo __tg_part__; cat /proc/display/plane");
   if (st.code !== 0) throw new Error(`no panel shot: cannot read /proc/display (${st.out.trim()})`);
-  const [regcfg, plane, status] = st.out.split("__tg_part__");
+  const [status, regcfg, plane] = st.out.split("__tg_part__");
   const layout = parsePanelLayout(regcfg, plane, status);
+  if (!/^VOP 0\b/m.test(status)) layout.notes.push("whether every plane is on the panel is not known: /proc/display/status cannot be read");
   if (!layout.planes.length) throw new Error("no panel shot: VOP 0 has no enabled plane with a readable buffer");
   const ranges = layout.planes.map(planeRanges);
   const flat = await readPhys(dev, ranges.flat());
