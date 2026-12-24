@@ -342,17 +342,31 @@ void ui_state_poll(tg_ui *ui) {
     if (*token && strcmp(token, ui->st_written)) st_write(ui, 1);
 }
 
+/* An app's lock file, which core.display checks every round and removes when nobody holds it. That
+ * can fall between our open and our lock: the lock counts only while the path still names the locked
+ * file. Its check also takes the lock for a moment, so one refusal does not mean another app. */
+static int lock_file(const char *path) {
+    for (int tries = 0; tries < 20; tries++) {
+        if (tries) usleep(2000);
+        int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd < 0) return -1;
+        struct stat locked, named;
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0 && fstat(fd, &locked) == 0 && stat(path, &named) == 0 &&
+            locked.st_dev == named.st_dev && locked.st_ino == named.st_ino) return fd;
+        close(fd);
+    }
+    return -1;
+}
+
 /* ---- popup mode: frames for core.display ---------------------------------- */
 
 static int popup_open(tg_ui *ui) {
     char p[TGC_PATH_MAX], l[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POPUP);
     tgc_join(l, sizeof l, TG_PATH_RUN, TG_FILE_POPUP_LOCK);
-    ui->popup_lock = open(l, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    if (ui->popup_lock < 0 || flock(ui->popup_lock, LOCK_EX | LOCK_NB) < 0) {
+    ui->popup_lock = lock_file(l);
+    if (ui->popup_lock < 0) {
         ui_log(ui, 'W', "popup: another app has one open");
-        if (ui->popup_lock >= 0) close(ui->popup_lock);
-        ui->popup_lock = -1;
         return -2;
     }
     ui->popup_len = sizeof(tg_popup_hdr) + (size_t)ui->pop_w * ui->pop_h * 4;
@@ -569,26 +583,9 @@ static int lease_take(tg_ui *ui) {
     char p[TGC_PATH_MAX], ack[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_GUI_HIDE);
     tgc_join(ack, sizeof ack, TG_PATH_RUN, TG_FILE_GUI_HIDDEN);
-    /* core.display removes a lease file nobody holds, possibly between our open and our lock
-     * (right after the previous holder let go): the lock counts only while the path still names
-     * the locked file */
-    int fd = -1;
-    for (int tries = 0; tries < 10 && fd < 0; tries++) {
-        fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) < 0) {
-            ui_log(ui, 'E', "GUI-hide lease unavailable (another app in front?)");
-            if (fd >= 0) close(fd);
-            return -1;
-        }
-        struct stat locked, named;
-        if (fstat(fd, &locked) != 0 || stat(p, &named) != 0 ||
-            locked.st_dev != named.st_dev || locked.st_ino != named.st_ino) {
-            close(fd);
-            fd = -1;
-        }
-    }
+    int fd = lock_file(p);
     if (fd < 0) {
-        ui_log(ui, 'E', "GUI-hide lease file keeps disappearing");
+        ui_log(ui, 'E', "GUI-hide lease unavailable (another app in front?)");
         return -1;
     }
     char b[16];
@@ -637,8 +634,16 @@ static int keys_open(tg_ui *ui) {
     return 0;
 }
 
+static void *key_close(void *fd) { close(*(int *)fd); return NULL; }
+
+/* A grabbed device's keys go to everyone again as soon as its close starts, but the close takes the kernel
+ * ~0.2 s: both at once, or a press just after the popup went is lost while the other one closes. */
 static void keys_close(tg_ui *ui) {
-    for (int i = 0; i < 2; i++) if (ui->key_fd[i] >= 0) { close(ui->key_fd[i]); ui->key_fd[i] = -1; }
+    pthread_t t;
+    int aside = ui->key_fd[0] >= 0 && pthread_create(&t, NULL, key_close, &ui->key_fd[0]) == 0;
+    for (int i = aside; i < 2; i++) if (ui->key_fd[i] >= 0) close(ui->key_fd[i]);
+    if (aside) pthread_join(t, NULL);
+    ui->key_fd[0] = ui->key_fd[1] = -1;
 }
 
 static int key_next(tg_ui *ui, int timeout_ms) {
@@ -796,7 +801,13 @@ void tg_ui_key_sounds(tg_ui *ui) { ui->key_sounds = 1; }
 
 /* ---- open / close -------------------------------------------------------- */
 
-static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h) {
+static void first_frame(tg_ui *ui, tg_ui_draw draw, void *ctx) {
+    if (draw) { draw(ui, ctx); return; }
+    tg_ui_message(ui, "", NULL);
+    tg_ui_present(ui);
+}
+
+static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h, tg_ui_draw draw, void *ctx) {
     tg_ui *ui = calloc(1, sizeof *ui);
     if (!ui) return NULL;
     ui->pop_x = x; ui->pop_y = y; ui->pop_w = w; ui->pop_h = h;
@@ -820,14 +831,14 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
         int rc = popup_open(ui);
         if (rc == -2) goto fail;
         if (rc == 0) {
-            if (popup == 2) memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);   /* a bar: nothing yet */
-            else tg_ui_message(ui, "", NULL);
-            tg_ui_present(ui);
+            if (popup == 2) tg_ui_present(ui);   /* a bar: nothing yet */
+            else first_frame(ui, draw, ctx);
 #ifdef TG_HOST
             int ok = 1;
 #else
             int ok = 0;
-            for (int i = 0; i < 50 && !(ok = popup_shown()); i++) usleep(20000);
+            /* its answer is a file, and creating one has taken over 1 s with the storage busy (after an install) */
+            for (int i = 0; i < 150 && !(ok = popup_shown()); i++) usleep(20000);
 #endif
             if (ok && keys_open(ui) == 0) {
                 ui_log(ui, 'I', "popup in front");
@@ -848,9 +859,10 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
 #endif
     if (screen_open(ui) < 0) goto fail;
     /* our first frame goes under the GUI before the GUI hides: no flash of the video plane */
-    tg_ui_message(ui, "", NULL);
-    tg_ui_present(ui);
-    if (lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
+    first_frame(ui, draw, ctx);
+    /* a drawn first frame is the content: without it there is nothing to show. The empty one may fail, the app
+     * draws its own next (Analog's channel list must open: it ends the search that was started for it) */
+    if ((draw && !ui->pushed) || lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
     ui_log(ui, 'I', "in front");
     ui->st_live = 1;
     ui_state_flush(ui);
@@ -878,20 +890,23 @@ tg_ui *tg_ui_open_canvas(const char *app) {
     return NULL;
 }
 
-tg_ui *tg_ui_open(const char *app) { return open_common(app, 0, POP_X, POP_Y, POP_W, POP_H); }
-tg_ui *tg_ui_open_popup(const char *app) { return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H); }
+tg_ui *tg_ui_open(const char *app) { return open_common(app, 0, POP_X, POP_Y, POP_W, POP_H, NULL, NULL); }
+tg_ui *tg_ui_open_popup(const char *app) { return tg_ui_open_popup_drawn(app, NULL, NULL); }
+tg_ui *tg_ui_open_popup_drawn(const char *app, tg_ui_draw draw, void *ctx) {
+    return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H, draw, ctx);
+}
 
 tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h) {
     if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > TG_UI_W - w || y > TG_UI_H - h) return NULL;
-    return open_common(app, 2, x, y, w, h);
+    return open_common(app, 2, x, y, w, h, NULL, NULL);
 }
 
 void tg_ui_close(tg_ui *ui) {
     if (!ui) return;
     st_write(ui, 0);
     if (ui->sound_fd >= 0) close(ui->sound_fd);
+    popup_close(ui);             /* before the buttons: the kernel takes long to give those back */
     keys_close(ui);
-    popup_close(ui);
     lease_give(ui);              /* the GUI comes back on top first */
     screen_close(ui);
     ui_log(ui, 'I', "closed");

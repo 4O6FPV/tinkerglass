@@ -84,6 +84,7 @@
 #include "tg.h"
 #include "tgc.h"
 #include "keyfilter.h"
+#include "layers.h"
 #include "slide.h"
 #include "tutorial.h"
 #include "bgsupp.h"
@@ -397,7 +398,7 @@ static volatile uint32_t g_pop_have;         /* the frame the bitmap holds (0: n
 static void *g_pop_view, *g_pop_raw, *g_pop_group, *g_pop_parent;
 static popmap *g_pop_pm;                     /* the popup the view shows */
 static XRect g_pop_at;                       /* where the group is now (root coordinates) */
-static long g_slide_t0 = -1;                 /* monotonic ms the slide-in started; -1: none */
+static long g_slide_at = -1, g_slide_t;      /* the slide-in: monotonic ms of its last round (-1: none), its time so far */
 static void *g_pop_spare;                    /* a bitmap a failed popup left, for the next of its size */
 static XPoint g_pop_spare_sz;
 
@@ -458,7 +459,7 @@ static void popup_remove(void *arg) {
             E.remove(g_pop_parent, g_pop_group);
             E.invalidate(g_pop_parent, g_pop_at);
         }
-        g_slide_t0 = -1;
+        g_slide_at = -1;
         /* the group, the view, its ResourcesBitmap and the bitmap are the UI's garbage now */
         g_pop_group = g_pop_view = g_pop_raw = NULL;
         g_pop_pm = NULL;
@@ -517,7 +518,8 @@ static void popup_apply(void *arg) {
         XRect r = { TG_SCREEN_W, hd->y, TG_SCREEN_W + hd->w, hd->y + hd->h }, local = { 0, 0, hd->w, hd->h };
         E.set_bounds(group, r);
         g_pop_at = r;
-        g_slide_t0 = mono_ms();
+        g_slide_at = mono_ms();
+        g_slide_t = 0;
         E.set_bounds(view, local);
         E.set_bitmap(view, res);
         E.add(group, view, 0);
@@ -550,10 +552,12 @@ out:
 /* UI thread, every round: move a sliding popup; 1 while it moves. Frames copied meanwhile are
  * invalidated in the group's own coordinates, so they stay right wherever the group is. */
 static int slide_step(void) {
-    if (g_slide_t0 < 0 || !g_pop_group || !g_pop_pm) return 0;
+    if (g_slide_at < 0 || !g_pop_group || !g_pop_pm) return 0;
+    long now = mono_ms();
     const tg_popup_hdr *hd = g_pop_pm->map;
-    long t = mono_ms() - g_slide_t0;
-    int x = slide_x(TG_SCREEN_W, hd->x, t, TG_LIMIT_POPUP_SLIDE_MS);
+    g_slide_t = slide_time(g_slide_t, now - g_slide_at);
+    g_slide_at = now;
+    int x = slide_x(TG_SCREEN_W, hd->x, g_slide_t, TG_LIMIT_POPUP_SLIDE_MS);
     if (x != g_pop_at.x1) {
         XRect was = g_pop_at, r = { x, hd->y, x + hd->w, hd->y + hd->h };
         E.set_bounds(g_pop_group, r);
@@ -563,7 +567,7 @@ static int slide_step(void) {
         if (gone.x1 < gone.x2) E.invalidate(g_pop_parent, gone);
         E.invalidate(g_pop_group, (XRect){ 0, 0, hd->w, hd->h });
     }
-    if (x == hd->x) g_slide_t0 = -1;
+    if (x == hd->x) g_slide_at = -1;
     return 1;
 }
 
@@ -1178,14 +1182,27 @@ static void screencap(int scale) {
     }
 }
 
+/* The GUI layer's place now. Without the display's own word (N3's policy may refuse it) the one from power-on. */
+#define PLACE_TICKS 10      /* of the worker: every 200 ms */
+static int gui_place(int plane) {
+    char text[4096];
+    size_t got = 0;
+    ssize_t r;
+    int fd = open("/proc/display/plane", O_RDONLY | O_CLOEXEC);
+    while (fd >= 0 && got < sizeof text - 1 && (r = read(fd, text + got, sizeof text - 1 - got)) > 0) got += (size_t)r;
+    if (fd >= 0) close(fd);
+    text[got] = 0;
+    return gui_order(text, plane);
+}
+
 /* ---- worker thread: lease + requests, every 20 ms ------------------------- */
 
 static void *worker(void *arg) {
     (void)arg;
     struct timespec ts = { 0, 20 * 1000 * 1000 };
     blending_set_fn bset = NULL;
-    int busy_published = 0;
-    unsigned badge_ticks = 0;
+    int busy_published = 0, place = 0;      /* place: the GUI layer's, as last set */
+    unsigned badge_ticks = 0, place_ticks = 0;
     char sound_path[256];
     snprintf(sound_path, sizeof sound_path, "%s/%s", TG_PATH_RUN, TG_FILE_UI_SOUND_SOCKET);
     int sound_fd = ui_sound_open(sound_path);
@@ -1238,21 +1255,27 @@ static void *worker(void *arg) {
             else unlink(g_busy_path);
             busy_published = busy;
         }
-        if (held == g_hidden_now && (!held || alpha == g_alpha_now)) continue;
+        /* over an app's picture, look again: that app's layer (PC Display's) or dji_arhome's can come onto the
+         * GUI's place after it was set */
         int plane = g_gui_plane;
+        int moved = held && alpha && place && ++place_ticks % PLACE_TICKS == 0 && gui_place(plane) != place;
+        if (held == g_hidden_now && (!held || alpha == g_alpha_now) && !moved) continue;
         void *h = g_gui_handle;
         if (plane < 0 || !h) continue;          /* GUI has not pushed a frame yet */
         if (!bset) bset = (blending_set_fn)tg_sym("duss_hal_display_plane_blending_set");
         if (!bset) { TG_LOG(H, TG_ERROR, "gui_hide: no blending_set"); ts.tv_sec = 1; continue; }
-        /* stock GUI blending: per-pixel alpha, gfx0 order 2, gfx1 order 1. A lease below 255 sets
+        int want = gui_place(plane);
+        /* stock GUI blending: per-pixel alpha, its order from layers.h. A lease below 255 sets
          * a global alpha instead; at 255 the plane keeps per-pixel alpha, because with the global
          * alpha enabled the VOP draws the whole GUI plane at that alpha and ignores its
          * transparent pixels: at 255 it covered the app's video completely (seen 2026-12-08). */
         int glb = held && alpha < 255;
         gui_blend_t b = { 1, (unsigned char)glb, 0, 0, glb ? (unsigned)alpha : 255u, 0,
-                          (unsigned char)(plane == 6 ? 1 : 2), { 0, 0 }, 0, 0, 0 };
+                          (unsigned char)want, { 0, 0 }, 0, 0, 0 };
         int r = bset(h, (signed char)plane, &b);
-        if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }
+        if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }   /* tried again */
+        place = want;
+        if (moved) { TG_LOG(H, TG_INFO, "GUI plane at place %d: another layer has its own", place); continue; }
         __atomic_store_n(&g_alpha_now, held ? alpha : 0, __ATOMIC_RELAXED);
         __atomic_store_n(&g_hidden_now, held, __ATOMIC_RELAXED);
         __atomic_store_n(&g_bg_want, held && alpha > 0, __ATOMIC_RELAXED);

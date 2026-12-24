@@ -2,11 +2,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -1170,11 +1172,24 @@ static void remember_load(console_t *c) {
     memcpy(c->sel, sel, sizeof sel);
 }
 
-static void remember_save(const console_t *c) {
-    char p[TGC_PATH_MAX], b[128];
+/* Aside, while the popup goes: a console opened again at once reads it, and the storage holds even an unsynced
+ * write for up to 1 s now and then. That console's own save waits for this one (the lock, on the folder), so
+ * the newer choice stays. What a power cut leaves of the file, remember_load takes or skips. */
+static void *remember_save(void *console) {
+    const console_t *c = console;
+    char p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_SETTINGS_REMEMBER);
-    snprintf(b, sizeof b, "%d 2 %d %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3], c->sel[4]);
-    tgc_write_str(p, b);
+    snprintf(tmp, sizeof tmp, "%s.tmp.%d", p, (int)getpid());
+    char dir[TGC_PATH_MAX];
+    int turn = open(tgc_path(dir, sizeof dir, TG_PATH_RUN), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    while (turn >= 0 && flock(turn, LOCK_EX) < 0 && errno == EINTR) {}
+    FILE *f = fopen(tmp, "we");
+    if (!f) goto out;
+    fprintf(f, "%d 2 %d %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3], c->sel[4]);
+    if (fclose(f) != 0 || rename(tmp, p) < 0) unlink(tmp);
+out:
+    if (turn >= 0) close(turn);
+    return NULL;
 }
 
 static int save_live(modset_t *m, field_t *fd) {
@@ -1561,6 +1576,16 @@ static void publish_close(const console_t *c) {
     if (*c->launch && tg_request_publish(c->launch) < 0) tgc_log('E', "settings", "cannot start the app: %s", strerror(errno));
 }
 
+typedef struct { console_t c; frame_t f; int64_t polled; } first_t;
+
+static void draw_first(tg_ui *ui, void *ctx) {
+    first_t *s = ctx;
+    refresh(ui, &s->c);
+    s->polled = tgc_mono_ms();
+    g_drawn = 0;
+    render(ui, &s->c, &s->f);
+}
+
 int main(int argc, char **argv) {
     tgc_log('I', "settings", "start");
     g_sources[0].label = "tinkerglass";
@@ -1572,16 +1597,16 @@ int main(int argc, char **argv) {
     link_apps();
     sort_mods();
     sort_home();
-    tg_ui *ui = tg_ui_open_popup("settings");
+    static first_t s = { .c = { .page = -1, .follow = -1, .action = ACT_NONE } };
+    remember_load(&s.c);
+    tg_ui *ui = tg_ui_open_popup_drawn("settings", draw_first, &s);
     if (!ui) return 1;
-    console_t c = { .page = -1, .follow = -1, .action = ACT_NONE };
+    console_t c = s.c;
+    frame_t frame = s.f;
     tg_ui_key_sounds(ui);
     if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
-    remember_load(&c);
-    frame_t frame;
-    int draw = 1;
-    refresh(ui, &c);
-    int64_t polled = tgc_mono_ms();
+    int draw = 0;
+    int64_t polled = s.polled;
     for (;;) {
         if (draw) render(ui, &c, &frame);
         int interval = refresh_interval();
@@ -1628,8 +1653,11 @@ int main(int argc, char **argv) {
         tg_ui_present(ui);
         usleep(600000);
     }
-    remember_save(&c);
+    pthread_t save;
+    int aside = pthread_create(&save, NULL, remember_save, &c) == 0;
     tg_ui_close(ui);
     publish_close(&c);
+    if (aside) pthread_join(save, NULL);
+    else remember_save(&c);
     return 0;
 }

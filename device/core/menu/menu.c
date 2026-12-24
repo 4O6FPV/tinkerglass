@@ -307,7 +307,7 @@ static void take_requests(void) {
 static void *launch_worker(void *arg) {
     (void)arg;
     for (;;) {
-        usleep(100 * 1000);
+        usleep(30 * 1000);   /* part of the wait between a press and its app */
         take_requests();
     }
     return NULL;
