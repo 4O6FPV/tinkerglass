@@ -113,11 +113,11 @@ int main(int argc, char **argv) {
         } else if (!strncmp(line, "race ", 5)) snprintf(g_race, sizeof g_race, "%s", line + 5);
         else if (!strncmp(line, "wake ", 5)) {
             int watch = tg_request_watch(g_launch);
-            int64_t t0 = tg_trace_us();
+            int64_t t0 = tgc_mono_ms();
             pthread_t t;
             if (watch < 0 || pthread_create(&t, NULL, late_put, line + 5) != 0) { printf("no watch\n"); continue; }
             tg_request_wait(watch, 5000);
-            int woken = tg_trace_us() - t0 < 2000000;
+            int woken = tgc_mono_ms() - t0 < 2000;
             pthread_join(t, NULL);
             close(watch);
             take_requests();

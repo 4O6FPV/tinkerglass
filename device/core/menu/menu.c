@@ -50,7 +50,6 @@
 #include "tgc.h"
 #include "tg_request.h"
 #include "tg_sym.h"
-#include "tg_trace.h"
 
 TG_MOD("core.menu");
 
@@ -245,7 +244,6 @@ static void launch(const slot_t *s, const char *by) {
     for (int i = 0; i < s->nargs; i++) argv[i + 1] = (char *)s->args[i];
     argv[s->nargs + 1] = NULL;
 
-    tg_trace(TG_PATH_RUN "/" TG_FILE_UI_TRACE, "launch %s", s->id);
     TG_LOG(H, TG_INFO, "starting %s", s->run);
     pid_t pid = fork();
     if (pid == 0) {

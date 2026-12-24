@@ -100,8 +100,6 @@
     "ui_state_req": "ui.state.req",
     "ui_palette": "ui/palette",
     "$ui_state": "What an open tg_ui app shows, as tab-separated lines (docs/dev.md \"Driving the UI\"), for tg ui. Written only while ui_state_req exists and was touched within limits.ui_state_req_s (the host writes a token into it, refreshes it while it drives and removes it at the end), and then only when the content changes: nothing reaches flash without a host.",
-    "$ui_trace": "Timestamps from a button to the screen (tg_trace.h), for tg dev latency. Only the host creates the file, and the programs write only while it exists, at most limits.ui_trace_bytes.",
-    "ui_trace": "ui.trace",
     "hub": "core/bin/tinkerglass_hub",
     "hub_socket": "hub/hub.sock",
     "hub_lock": "hub/hub.lock",
@@ -146,7 +144,6 @@
     "log_bytes": 262144,
     "log_line": 512,
     "ui_state_req_s": 120,
-    "ui_trace_bytes": 524288,
     "ui_sound_batch": 32,
     "health_reports_s": [
       10,

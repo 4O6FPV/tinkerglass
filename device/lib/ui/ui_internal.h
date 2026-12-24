@@ -54,8 +54,6 @@ struct tg_ui {
     /* buttons */
     int key_fd[2];
     int64_t opened_ms, back_down_ms;
-    int64_t ev_us;                   /* the last key's event time on tg_trace.h's clock (0: unknown) */
-    int ev_mono;
     int key_sounds, sound_fd, sound_warned;
     /* GUI-hide lease */
     int lease_fd;

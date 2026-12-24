@@ -31,7 +31,6 @@
 #endif
 
 #include "tgc.h"
-#include "tg_trace.h"
 #include "ui_internal.h"
 
 static volatile sig_atomic_t g_stop;
@@ -359,9 +358,7 @@ static int lock_file(const char *path) {
     return -1;
 }
 
-/* ---- timestamps (tg_trace.h) and core.display's socket --------------------- */
-
-#define TRACE(...) do { char tp_[TGC_PATH_MAX]; tg_trace(tgc_join(tp_, sizeof tp_, TG_PATH_RUN, TG_FILE_UI_TRACE), __VA_ARGS__); } while (0)
+/* ---- core.display's socket ------------------------------------------------ */
 
 /* One datagram to core.display's worker: a button sound, or 'f' (popup frame). 1 sent, else 0 with errno. */
 static int display_send(tg_ui *ui, unsigned char what) {
@@ -452,7 +449,6 @@ static void popup_close(tg_ui *ui) {
     }
     if (ui->popup_lock >= 0) {
         close(ui->popup_lock);
-        TRACE("closed");               /* before core.display is woken: its "gone" comes after */
         (void)display_send(ui, 'f');   /* the card goes now */
     }
     ui->popup_fd = ui->popup_lock = -1;
@@ -462,7 +458,6 @@ static void popup_close(tg_ui *ui) {
 /* the card's changed pixels, premultiplied (the UI's bitmaps are), published with the changed
  * area so core.display copies and redraws only that (tg_popup.h) */
 static int popup_present(tg_ui *ui) {
-    TRACE("drawn");
     tg_popup_hdr *h = ui->popup_map;
     tg_popup_rect a[UI_DAMAGE] = { { 0, 0, h->w, h->h } };
     int n = 1;
@@ -471,7 +466,6 @@ static int popup_present(tg_ui *ui) {
             a[n] = (tg_popup_rect){ ui->damage[n].x0 - h->x, ui->damage[n].y0 - h->y, ui->damage[n].x1 - h->x, ui->damage[n].y1 - h->y };
     ui->ndamage = 0;
     if (!tg_popup_write_areas(h, ui->px + (size_t)h->y * TG_UI_W + h->x, TG_UI_W, 0, a, n)) return 0;
-    TRACE("published %u", ui->popup_map->seq);
     (void)display_send(ui, 'f');   /* not taken: core.display looks every 20 ms anyway */
     if (!ui->pushed++) ui_log(ui, 'I', "first popup frame");
     return 0;
@@ -698,8 +692,6 @@ static int keys_open(tg_ui *ui) {
         snprintf(p, sizeof p, "%s/%s", TG_PATH_INPUT_DIR, devs[i]);
         ui->key_fd[i] = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
         if (ui->key_fd[i] < 0) { ui_log(ui, 'E', "cannot open %s: %s", p, strerror(errno)); return -1; }
-        int clock = CLOCK_MONOTONIC;
-        ui->ev_mono = ioctl(ui->key_fd[i], EVIOCSCLOCKID, &clock) == 0;
         /* exclusive where the policy allows it (permissive, as sessions are); under
          * enforcing the grab is refused and core.display keeps the keys from the hidden UI */
         if (ioctl(ui->key_fd[i], EVIOCGRAB, 1) < 0) ui_log(ui, 'I', "no grab on %s (%s): core.display filters the UI's keys", p, strerror(errno));
@@ -739,7 +731,6 @@ static int key_next(tg_ui *ui, int timeout_ms) {
             struct input_event ev;
             while (read(ui->key_fd[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
                 if (ev.type != EV_KEY) continue;
-                ui->ev_us = ui->ev_mono ? (int64_t)ev.time.tv_sec * 1000000 + ev.time.tv_usec : 0;
                 if (tgc_mono_ms() - ui->opened_ms < 400) {   /* the press that opened us */
                     ui->st_dropped++;
                     ui_state_flush(ui);
@@ -838,7 +829,6 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
     } else tg_ui_key_sound(ui, k);
     if (k != TG_UI_NONE) {
         ui->st_keys++;
-        TRACE("key %d %lld", k, (long long)ui->ev_us);
     }
     return k;
 }
@@ -876,7 +866,6 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
     ui->lease_fd = ui->key_fd[0] = ui->key_fd[1] = ui->popup_fd = ui->popup_lock = ui->sound_fd = -1;
     pthread_mutex_init(&ui->mu, NULL);
     ui->opened_ms = tgc_mono_ms();
-    TRACE("open %s", ui->app);
     signal(SIGTERM, on_stop);
     signal(SIGINT, on_stop);
     signal(SIGHUP, SIG_IGN);
@@ -890,7 +879,6 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
     if (!ui->px || ui_fonts_load(ui, fonts) < 0) goto fail;
     tg_ui_load_palette(ui);   /* the theme in force, for programs that never poll the file */
     if (popup) {
-        TRACE("fonts");
         /* the UI shows the card over itself; wait for core.display to say so */
         int rc = popup_open(ui);
         if (rc == -2) goto fail;
@@ -905,7 +893,6 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
             for (int i = 0; i < 1500 && !(ok = popup_shown()); i++) usleep(2000);
 #endif
             if (ok && keys_open(ui) == 0) {
-                TRACE("front");
                 ui_log(ui, 'I', "popup in front");
                 ui->st_live = 1;
                 ui_state_flush(ui);

@@ -83,7 +83,6 @@
 #include "tg_popup.h"
 #include "tg_request.h"
 #include "tg_sym.h"
-#include "tg_trace.h"
 #include "tg.h"
 #include "tgc.h"
 #include "keyfilter.h"
@@ -116,7 +115,6 @@ static volatile int g_popup_now;     /* an app's popup is shown (keys kept from 
 static volatile int g_ui_busy;       /* the UI shows something that takes the buttons (UI thread) */
 static volatile int g_ui_home;       /* the UI's focus is on its OSD view: the home screen (UI thread) */
 static volatile int g_console_want;  /* the console key was pressed on the home screen; the worker asks */
-static volatile int64_t g_console_us; /* when (tg_trace.h) */
 static volatile int g_console_key;   /* setting "console_key" */
 #define MAX_CLAIM 6
 static unsigned g_claim[MAX_CLAIM];  /* the lease's keys, kept from a shown UI while it is not busy */
@@ -124,17 +122,11 @@ static volatile int g_nclaim;
 static volatile int g_active;        /* tg_mod_init ran: this is the modded dji_glasses */
 
 static int g_wake = -1;               /* eventfd: the worker looks now, not at its next 20 ms round */
-static volatile uint32_t g_trace_seq; /* the popup frame the GUI's next push shows first */
-static volatile int g_trace_gone;     /* the GUI's next push is the first without the popup */
-static volatile int g_trace_step;     /* the GUI's next push shows a step of the slide */
-static volatile int g_trace_still;    /* the GUI's next push shows the popup where its slide ends */
 
 static void worker_wake(void) {
     uint64_t one = 1;
     if (g_wake >= 0) (void)!write(g_wake, &one, sizeof one);
 }
-
-#define TRACE(...) tg_trace(TG_PATH_RUN "/" TG_FILE_UI_TRACE, __VA_ARGS__)
 
 static long mono_ms(void) {
     struct timespec ts;
@@ -248,13 +240,6 @@ int duss_hal_display_push_frame(void *handle, int plane, void *frame) {
     if (!g_real_push_frame)   /* preloaded into a process where we were never initialised */
         g_real_push_frame = (push_frame_fn)tg_sym_next("duss_hal_display_push_frame", (const void *)duss_hal_display_push_frame);
     int r = g_real_push_frame ? g_real_push_frame(handle, plane, frame) : 0;
-    if (plane == g_gui_plane && __atomic_exchange_n(&g_trace_gone, 0, __ATOMIC_ACQUIRE)) TRACE("gone");
-    if (plane == g_gui_plane && __atomic_exchange_n(&g_trace_still, 0, __ATOMIC_ACQUIRE)) TRACE("still");
-    if (plane == g_gui_plane && __atomic_exchange_n(&g_trace_step, 0, __ATOMIC_ACQUIRE)) TRACE("step");
-    if (plane == g_gui_plane && __atomic_load_n(&g_trace_seq, __ATOMIC_RELAXED)) {
-        uint32_t seq = __atomic_exchange_n(&g_trace_seq, 0, __ATOMIC_ACQUIRE);
-        if (seq) TRACE("pushed %u", seq);
-    }
     return r;
 }
 
@@ -317,7 +302,6 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
         int fired = 0;
         size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger, &fired);
         if (fired) {
-            __atomic_store_n(&g_console_us, tg_trace_us(), __ATOMIC_RELAXED);
             __atomic_store_n(&g_console_want, 1, __ATOMIC_RELEASE);
             worker_wake();
         }
@@ -547,7 +531,6 @@ static void popup_remove(void *arg) {
             E.invalidate(g_pop_parent, g_pop_at);
         }
         g_slide_at = -1;
-        __atomic_store_n(&g_trace_gone, 1, __ATOMIC_RELEASE);
         /* the group, the view, its ResourcesBitmap and the bitmap are the UI's garbage now */
         g_pop_group = g_pop_view = g_pop_raw = NULL;
         g_pop_pm = NULL;
@@ -644,8 +627,6 @@ static void popup_apply(void *arg) {
       if (top) top(g_pop_parent, g_pop_group); }
     XRect dirty = { a.x0, a.y0, a.x1, a.y1 };
     E.invalidate(g_pop_group, dirty);
-    TRACE("applied %u", seq);
-    __atomic_store_n(&g_trace_seq, seq, __ATOMIC_RELEASE);
     goto out;
 failed:
     __atomic_store_n(&g_pop_have, seq, __ATOMIC_RELAXED);
@@ -675,12 +656,10 @@ static int slide_step(void) {
         XRect gone = { r.x2 < was.x1 ? was.x1 : r.x2, r.y1, was.x2, r.y2 };
         if (gone.x1 < gone.x2) E.invalidate(g_pop_parent, gone);
         E.invalidate(g_pop_group, (XRect){ 0, 0, hd->w, hd->h });
-        __atomic_store_n(&g_trace_step, 1, __ATOMIC_RELEASE);
     }
     if (x == hd->x) {
         g_slide_at = -1;
         g_still_frames = __atomic_load_n(&g_frames, __ATOMIC_RELAXED);
-        __atomic_store_n(&g_trace_still, 1, __ATOMIC_RELEASE);
     }
     return 1;
 }
@@ -748,7 +727,6 @@ static void popup_poll(void) {
     if (!seq || seq == __atomic_load_n(&g_pop_have, __ATOMIC_RELAXED) ||
         __atomic_load_n(&g_pop_pending, __ATOMIC_ACQUIRE)) return;
     __atomic_store_n(&g_pop_pending, 1, __ATOMIC_RELAXED);
-    TRACE("seen %u", seq);
     if (api_ui_post(popup_apply, g_pm) < 0) __atomic_store_n(&g_pop_pending, 0, __ATOMIC_RELAXED);
 }
 
@@ -1463,7 +1441,6 @@ static void *worker(void *arg) {
         badge_sync(sample);
         if (__atomic_exchange_n(&g_console_want, 0, __ATOMIC_ACQUIRE)) {
             /* a press on the goggles: core.menu starts it with TG_LAUNCHED_BY=menu, as a tap */
-            TRACE("console %lld", (long long)__atomic_load_n(&g_console_us, __ATOMIC_RELAXED));
             static const char line[] = "core.settings --console-key\n";
             char prefix[300], path[TG_REQUEST_PATH];
             snprintf(prefix, sizeof prefix, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH);

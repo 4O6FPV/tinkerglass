@@ -18,7 +18,6 @@ import { backendOf, requirePart, type ServiceChannel } from "../../core/src/back
 import { installsEnforcing } from "../../core/src/selinux.ts";
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
-import { latencyText, measureLatency } from "../../core/src/latency.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
 import { readInstalledLocalMod, readInstalledMods } from "../../core/src/mod/installed.ts";
 import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../../core/src/mod/plan.ts";
@@ -888,25 +887,6 @@ snapOptions(deviceOptions(dev.command("key").description(`press goggle buttons (
       return 0;
     });
   }));
-
-deviceOptions(dev.command("latency").description("time from a button to the screen in the console, by stage: opens it with LEFT on the home screen, presses UP and DOWN, closes it (needs a session, the home screen and nobody on the buttons)"))
-  .option("--rounds <n>", "how often the console is opened", int(1, 50), 5)
-  .option("--keys <n>", "keys pressed each time", int(1, 100), 20)
-  .option("--rows", "move between the rows of the page (default: between the categories, each key another page)")
-  .action(act<DeviceOpts & { rounds: number; keys: number; rows?: boolean }>((r) => withGoggles(r, async ({ dev }) => {
-    const { rounds, keys, rows } = r.opts;
-    // Ctrl+C: stop the keys and remove the trace before leaving; a second one ends at once
-    const stop = new AbortController(), onSignal = () => stop.abort(new Error("interrupted"));
-    process.once("SIGINT", onSignal).once("SIGTERM", onSignal);
-    try {
-      const l = await measureLatency(dev, { rounds, keys, rows, signal: stop.signal, log: r.json ? undefined : (s) => r.out(s) });
-      const ok = !l.missing?.open && !l.missing?.close;
-      r.out(latencyText(l), { ok, rounds, keys, ...l });
-      return ok ? 0 : 1;
-    } finally {
-      process.off("SIGINT", onSignal).off("SIGTERM", onSignal);
-    }
-  })));
 
 readingOptions(program.command("doctor").description("read-only check of this machine's tools (what is missing, how to get it) and of the goggles"))
   .action(act<DeviceOpts & BundleOpts>(reading(async (a) => {
