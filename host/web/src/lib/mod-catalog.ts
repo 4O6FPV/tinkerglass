@@ -21,6 +21,19 @@ export const releasePlatforms = (manifest: Manifest | undefined): string[] =>
 
 const goggles = ({ manifest }: { manifest?: Manifest }): string => releasePlatforms(manifest).map(platformName).join(", ");
 
+/** A manifest that names no goggles fits any filter: nothing says where it does not run. */
+export function fitsPlatforms(manifest: Manifest | undefined, wanted: readonly string[]): boolean {
+  const named = releasePlatforms(manifest);
+  return !wanted.length || !named.length || named.some((id) => wanted.includes(id));
+}
+
+/** The releases fitting the platform filter, per mod ID; all of a mod none of whose releases fit, so that it still
+ *  counts as listed (the card is hidden by fitsPlatforms). */
+export function onPlatforms<T extends { id: string; manifest?: Manifest }>(releases: T[], wanted: readonly string[]): T[] {
+  const fitting = new Set(releases.filter((release) => fitsPlatforms(release.manifest, wanted)).map((release) => release.id));
+  return releases.filter((release) => !fitting.has(release.id) || fitsPlatforms(release.manifest, wanted));
+}
+
 export function platformOptions(releases: { manifest?: Manifest }[]): VersionOption[] {
   const listed = new Set(releases.flatMap((release) => releasePlatforms(release.manifest)));
   return KNOWN_PLATFORMS.filter((id) => listed.has(id)).map((id) => ({ value: id, label: platformName(id) }));

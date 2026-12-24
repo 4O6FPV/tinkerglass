@@ -3,7 +3,7 @@
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { PREVIEW_PR } from "#web/site.ts";
-  import { device, targetPlatform } from "#core/contract.ts";
+  import { device, KNOWN_PLATFORMS, platformName, targetPlatform } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import type { InstalledMod } from "#core/mod/installed.ts";
   import {
@@ -17,6 +17,8 @@
     catalogReleases,
     compatibleManifest,
     filterMods,
+    fitsPlatforms,
+    onPlatforms,
     isInstalledRelease,
     platformOptions,
     releaseForPlatform,
@@ -92,6 +94,7 @@
   let origin = $state<("local" | "remote" | "installed" | "updates")[]>([]);
   let status = $state<ModMaturity[]>([]);
   let trust = $state<TrustRole[]>([]);
+  let platformFilter = $state<string[]>([]);
   let sort = $state<"name" | "stars" | "downloads" | "attestations" | "author">(
     "name",
   );
@@ -111,9 +114,12 @@
       app.devMode || PREVIEW_PR !== undefined,
     ),
   );
+  // the platform filter narrows each card's releases, not just the cards
+  const wantedPlatforms = $derived(offline ? platformFilter : []);
+  const listed = $derived(onPlatforms(choices, wantedPlatforms));
   const choicesByMod = $derived.by(() => {
     const map = new Map<string, CatalogMod[]>();
-    for (const choice of choices) {
+    for (const choice of listed) {
       const key = modSelectionKey(choice);
       const list = map.get(key);
       if (list) list.push(choice);
@@ -194,7 +200,7 @@
   // one release per repository and mod ID
   const releases = $derived(
     loaded && !error
-      ? catalogReleases(choices, {
+      ? catalogReleases(listed, {
           ...variants,
           ...installedVariants,
           ...selectedVariants,
@@ -308,7 +314,8 @@
   const shownUntrusted = (item: ListedMod) =>
     isUntrustedItem(item) && !(item.kind === "remote" && item.local && localActive(item.mod.id));
   const visible = $derived(
-    filterMods(stateFiltered, query, "all", status, sort, "all", trust, shownUntrusted),
+    filterMods(stateFiltered, query, "all", status, sort, "all", trust, shownUntrusted).filter((item) =>
+      fitsPlatforms(item.kind === "installed" ? item.mod.release?.manifest ?? item.mod.local?.meta.manifest : item.mod.manifest, wantedPlatforms)),
   );
   const trustedVisible = $derived(visible.filter((item) => !shownUntrusted(item)));
   const untrustedVisible = $derived(visible.filter(shownUntrusted));
@@ -339,7 +346,8 @@
     !!query.trim() ||
       origin.length > 0 ||
       status.length > 0 ||
-      trust.length > 0,
+      trust.length > 0 ||
+      wantedPlatforms.length > 0,
   );
   // a legacy, incompatible or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
   const preselected = new Set<string>();
@@ -447,6 +455,7 @@
     origin = [];
     status = [];
     trust = [];
+    platformFilter = [];
   }
 
   async function load() {
@@ -512,6 +521,14 @@
       { value: "eol", label: "End of life" },
     ]}
   />
+  {#if offline}
+    <MultiSelect
+      label="Platform"
+      placeholder="All platforms"
+      bind:selected={platformFilter}
+      options={KNOWN_PLATFORMS.map((id) => ({ value: id, label: platformName(id) }))}
+    />
+  {/if}
   <MultiSelect
     label="Trust"
     placeholder="Any"
@@ -645,9 +662,12 @@
     {@const localSelected = !!item.local && localActive(item.mod.id)}
     {@const isSelected = itemSelected(item)}
     {@const shownPlatforms = releasePlatforms(item.mod.manifest)}
+    {@const fittingPlatforms = shownPlatforms.filter((id) => wantedPlatforms.includes(id))}
     {@const chosenPlatform = !offline ? undefined
-      : shownPlatforms.includes(chosenPlatforms[key]) ? chosenPlatforms[key] : shownPlatforms[0]}
-    {@const offered = offline ? platformOptions(versions) : []}
+      : shownPlatforms.includes(chosenPlatforms[key]) && (!wantedPlatforms.length || wantedPlatforms.includes(chosenPlatforms[key]))
+        ? chosenPlatforms[key] : fittingPlatforms[0] ?? shownPlatforms[0]}
+    {@const offered = (offline ? platformOptions(versions) : [])
+      .filter(({ value }) => !wantedPlatforms.length || wantedPlatforms.includes(value))}
     <AvailableMod
       id={item.mod.id}
       manifest={item.mod.manifest}
@@ -783,7 +803,10 @@
 <style>
   .catalog-controls {
     display: grid;
-    grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(135px, 1fr));
+    /* one row however many filters are shown */
+    grid-auto-flow: column;
+    grid-template-columns: minmax(150px, 2fr);
+    grid-auto-columns: minmax(0, 1fr);
     gap: 12px;
   }
   .catalog-controls label {
@@ -852,6 +875,7 @@
   }
   @media (max-width: 700px) {
     .catalog-controls {
+      grid-auto-flow: row;
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .catalog-controls label:first-child {
