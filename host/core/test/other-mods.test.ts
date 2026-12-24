@@ -181,6 +181,11 @@ test("detectOtherMods and assertNoOtherMods work against a real filesystem root"
 
     await assertNoOtherMods(fake);
 
+    fake.procs = ["root 400 1 pluginloaderd"];
+    const conflict = await detectOtherMods(fake);
+    assert.deepEqual(conflict.blocking.map((f) => f.path), ["proc:pluginloaderd"]);
+    fake.procs = [];
+
     mkdirSync(join(root, "data/helmi/releases"), { recursive: true });
     await assert.rejects(
       () => assertNoOtherMods(fake),
