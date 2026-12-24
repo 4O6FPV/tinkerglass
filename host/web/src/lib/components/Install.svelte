@@ -11,6 +11,7 @@
   import { IS_DEV, PREVIEW_PR, SOURCE } from "#web/site.ts";
   import Icon from "./Icon.svelte";
   import { modIcon } from "#web/mod-icons.ts";
+  import InstallSpace from "./InstallSpace.svelte";
   import MarketplaceInstall from "./MarketplaceInstall.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
 
@@ -46,7 +47,8 @@
   function toggle(id: string, on: boolean) {
     chosen = on ? [...new Set([...chosen, id])] : chosen.filter((x) => x !== id);
   }
-  const go = (ram: boolean) => app.install([...new Set([...chosen, ...required.keys()])], { ram });
+  const selection = $derived([...new Set([...chosen, ...required.keys()])]);
+  const go = (ram: boolean) => app.install(selection, { ram });
 </script>
 
 {#if localModIds.length || app.status?.mods?.some((mod) => mod.kind !== "core") ||
@@ -117,6 +119,7 @@
       </p>
     {/if}
 
+    <InstallSpace mods={selection} />
     <div class="row actions">
       <button class="primary big" onclick={() => go(false)} disabled={blocked}>
         <Icon name="download" /> {reinstall ? `Install ${selected} mod${selected === 1 ? "" : "s"}` : "Install"}

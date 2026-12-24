@@ -17,6 +17,7 @@
   import ModCatalog from "./ModCatalog.svelte";
   import ErrorNote from "./ErrorNote.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
+  import InstallSpace from "./InstallSpace.svelte";
   import ModReview from "./ModReview.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
@@ -340,6 +341,7 @@
         downgrade={!!preview.downgrade}
         endsTry={!!preview.snapshot?.ram}
       />
+      {#if !preview.localBuild}<InstallSpace plan={preview.prepared.plan} />{/if}
       <div class="row">
         {#if !preview.localBuild}<button
             class:primary={!preview.downgrade}
