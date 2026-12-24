@@ -98,7 +98,7 @@
   let trust = $state<TrustRole[]>([]);
   let platformFilter = $state<string[]>([]);
   let sort = $state<"name" | "stars" | "downloads" | "attestations" | "author">(
-    "name",
+    "stars",
   );
   let loadRevision = 0;
   const permitted = $derived(
