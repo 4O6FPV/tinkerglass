@@ -8,9 +8,11 @@
   import type { InstalledMod } from "#core/mod/installed.ts";
   import {
     listKnownMods,
+    proxiedImageUrls,
     type CatalogMod,
     type KnownMod,
   } from "#web/mod-proxy.ts";
+  import { modSource } from "#core/mod/source.ts";
   import {
     availableUpdates,
     catalogChoices,
@@ -152,6 +154,11 @@
   );
   function versionsFor(mod: KnownMod) {
     return choicesByMod.get(modSelectionKey(mod)) ?? [];
+  }
+  function installedImages({ id, release }: InstalledMod): string[] {
+    if (!release) return [];
+    const { source, tag, sha256 } = release.identity;
+    return proxiedImageUrls(modSource(source), tag, id, sha256, release.manifest.images);
   }
   // a local build counts as chosen when picked, or when it is installed and nothing else replaces it
   function localActive(id: string): boolean {
@@ -626,7 +633,9 @@
       id={item.mod.id}
       manifest={item.mod.manifest}
       local
-      platformBadges={offline}      selected={localActive(item.mod.id)}
+      platformBadges={offline}
+      images={[]}
+      selected={localActive(item.mod.id)}
       versions={versionOptions([], () => false, item.mod)}
       versionValue={LOCAL_VERSION}
       migration={migration(item, localActive(item.mod.id))}
@@ -649,6 +658,7 @@
       manifest={item.mod.release?.manifest ??
         item.mod.local?.meta.manifest}
       local={!!item.mod.local}
+      images={installedImages(item.mod)}
       selected={isSelected}
       {disabled}
       migration={migration(item, isSelected)}
@@ -671,6 +681,7 @@
     <AvailableMod
       id={item.mod.id}
       manifest={item.mod.manifest}
+      images={proxiedImageUrls(item.mod.source, item.mod.tag, item.mod.id, item.mod.sha256, item.mod.manifest.images)}
       platformBadges={offline}
       platforms={offered.length > 1 ? offered : []}
       platform={chosenPlatform}

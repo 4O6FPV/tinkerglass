@@ -8,9 +8,12 @@
   import Icon from "./Icon.svelte";
   import { modIcon } from "#web/mod-icons.ts";
   import ModFacts from "./ModFacts.svelte";
+  import ImageCarousel from "./ImageCarousel.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, children, platforms = [], platform = "", onplatform, platformBadges = false }: {
+  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
+    /** screenshot URLs: a catalogue card, its title over a carousel of them */
+    images?: string[];
     platforms?: VersionOption[];
     platform?: string;
     onplatform?: (id: string) => void;
@@ -53,6 +56,8 @@
 </script>
 
 <article class="available" class:selected class:update={!!update}>
+  <div class:hero={!!images}>
+  {#if images}<ImageCarousel {images} {name} />{/if}
   <div class="top">
     <span class="mod-icon"><Icon name={icon} size={22} /></span>
     <div class="heading">
@@ -68,6 +73,7 @@
           aria-label={`Select ${local ? "local" : "remote"} ${name}${manifest ? "" : ` (${id})`}`} />
       </label>
     {/if}
+  </div>
   </div>
 
   {#if manifest}
@@ -117,6 +123,16 @@
   .available.selected { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); }
   .available.update { border-color: color-mix(in srgb, var(--update) 70%, var(--line)); background: color-mix(in srgb, var(--update) 7%, var(--surface)); }
   .top { display: flex; align-items: flex-start; gap: 12px; }
+  /* title and carousel share a grid cell. Neither is positioned: .select::after has to cover the whole card. */
+  .hero { display: grid; margin: -20px -20px 0; overflow: hidden; border-radius: calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0; }
+  .hero > :global(*) { grid-area: 1 / 1; }
+  .hero .top { z-index: 1; align-self: end; align-items: flex-end; padding: 48px 20px 12px; color: #fff;
+    background: linear-gradient(transparent, rgb(0 0 0 / 0.7) 40%, rgb(0 0 0 / 0.95)); text-shadow: 0 1px 2px rgb(0 0 0 / 0.8); }
+  .hero .byline, .hero .origin, .hero .origin.untrusted { color: rgb(255 255 255 / 0.85); }
+  .hero .origin.untrusted { color: #ff9c9c; }
+  .hero .byline :global(.author-link) { color: inherit; }
+  .hero h3 a:hover { color: #fff; }
+  .hero .select { margin: 0 -12px -8px 0; }
   .mod-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
     color: var(--accent); background: var(--accent-soft); }
   .heading { display: grid; gap: 4px; flex: 1; min-width: 0; }
@@ -155,5 +171,7 @@
   .yanked { padding: 10px 12px; border-radius: var(--r-sm); background: var(--bad-soft); color: var(--bad); font-size: 13px; }
   @media (max-width: 600px) {
     .available { padding: 16px; }
+    .hero { margin: -16px -16px 0; }
+    .hero .top { padding-inline: 16px; }
   }
 </style>

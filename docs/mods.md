@@ -359,7 +359,7 @@ again before use. The catalogue supports metadata search, source, maturity and t
 without goggles, a platform filter; each card then chooses platform and version apart), and
 sorting by name, downloads, stars, attestations or author. Download counts cover only archives
 served by that proxy, not GitHub or other proxies. Missing star counts are omitted. Remote cards link to
-the repository and listed release; select a mod's title for its full metadata and highlighted manifest.
+the repository and listed release; each card shows the release's screenshots as the proxy cached them; select a mod's title for its full metadata and highlighted manifest.
 Entries removed while the catalog loads are omitted and logged; refresh to load the current catalog.
 The catalog groups cached releases by repository and offers non-yanked versions compatible with the connected
 firmware and selected platform SDK. Without connected goggles, the public catalog shows trusted non-yanked versions and cannot check compatibility.
