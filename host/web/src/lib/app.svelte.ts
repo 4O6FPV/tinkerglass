@@ -323,25 +323,31 @@ class App {
     return this.bundle = bundle;
   }
 
+  /** the operations (`guard` calls) that have not ended yet, the newest last */
+  private labels: string[] = [];
   /** Run one operation: `busy` names it (an update waits for it, see UpdateNotice), errors
-   *  end up in `error`. Nested calls keep the outer label. */
-  private async guard(label: string, fn: () => Promise<void>) {
-    const outer = this.busy;
-    if (!outer) { this.error = null; this.claimError = null; this.noneChosen = false; }
+   *  end up in `error`. Of several nested or overlapping ones, `busy` names the newest that
+   *  still runs. */
+  private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
+    if (!this.busy) { this.error = null; this.claimError = null; this.noneChosen = false; }
+    this.labels.push(label);
     this.busy = label;
-    try { await (outer ? fn() : holdBusyLock(fn)); } catch (e) {
+    // shared locks coexist: overlapping and nested calls each hold their own
+    try { await holdBusyLock(fn); return true; } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (e instanceof NoDeviceChosenError) { this.noneChosen = true; this.log(msg); return; }
+      if (e instanceof NoDeviceChosenError) { this.noneChosen = true; this.log(msg); return false; }
       // disconnect() answered the device question: the refusal is the user's own, not an error
-      if (e instanceof UnknownDeviceError && this.disconnected) { this.log(msg); return; }
+      if (e instanceof UnknownDeviceError && this.disconnected) { this.log(msg); return false; }
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
       else this.error = msg;   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
+      return false;
     } finally {
-      this.busy = outer;
+      this.labels.splice(this.labels.lastIndexOf(label), 1);
+      this.busy = this.labels.at(-1) ?? null;
       // a link that could not be opened while an operation ran is tried again now; one that went
       // with a session this page stopped is not tried at all (ADB reads the stopped state)
-      if (!outer && !this.g && !this.dev && this.usb) {
+      if (!this.busy && !this.g && !this.dev && this.usb) {
         const ended = this.ended;
         this.ended = false;
         if (ended) void this.fallBack(true);
@@ -1214,12 +1220,12 @@ class App {
     if (!r.reload || !this.status?.session.running) return;
     if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
-  }).then(() => { if (!this.error) this.flashSaved(mod); });
+  }).then((ok) => { if (ok) this.flashSaved(mod); });
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
   setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {
     await this.g!.writeFile(dataPath(mod, file), data);
-  }).then(() => { if (!this.error) this.flashSaved(mod); });
+  }).then((ok) => { if (ok) this.flashSaved(mod); });
 
   /** Say "Saved" in the mod card's pill for a moment. The card swaps the text in place, so no
    *  layout changes; there is no "saving…" line that appears and moves the page. */
@@ -1260,7 +1266,7 @@ class App {
    *  boot start off (it does not arm). Turning it on waits for the check. */
   private bootOffRequested = false;
 
-  bootStart = (on: boolean): Promise<void> => {
+  bootStart = (on: boolean): Promise<unknown> => {
     if (!on && this.finalCheck && this.busy) {
       this.bootOffRequested = true;
       if (this.status) this.status = { ...this.status, armed: false };

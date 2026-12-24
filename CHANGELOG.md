@@ -88,6 +88,7 @@ Newest first.
   trusted publishing and provenance.
 - `tg dev build` refuses a preloaded mod library that does not export `tg_mod_init` or `TG_MOD`'s
   symbols; the loader would skip it on the goggles.
+- Web app: the browser asks for confirmation before the tab is closed or left while an operation runs on the goggles.
 
 ### Changed
 
