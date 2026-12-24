@@ -68,14 +68,16 @@ export async function screenshot(dev: Device, opts: { scale?: number; opaque?: b
  *  one stays untouched while the next RING - 1 are written. */
 const RING = 5;
 const BLOCK = 65536;   // the fastest to copy; the picture starts somewhere in the first one
-const OUTPUT_TMP = "/tmp/tg-panel.raw";   // RAM: on flash the copy can stall for longer than a round
+/** A file of its own per shot, so that two at once do not take each other's. */
+const shotFile = (dir: string) => `${dir}/tg-panel-${crypto.randomUUID()}.raw`;
+const OUTPUT_DIR = "/tmp";   // RAM: on flash the copy can stall for longer than a round
 
-/** Copy one finished write-back frame to OUTPUT_TMP and print its line of /proc/display/plane, or
+/** Copy one finished write-back frame to `file` and print its line of /proc/display/plane, or
  *  why there is none. The driver shows the buffer only while it is written, with a frame count:
  *  the count moving on means finished, and moving less than RING until the copy is done means
  *  not overwritten meanwhile. Polls with shell builtins and at a high priority: with the CPU busy
  *  every process start costs a frame or two. */
-const OUTPUT_SCRIPT = `renice -n -20 -p $$ >/dev/null 2>&1
+const outputScript = (file: string) => `renice -n -20 -p $$ >/dev/null 2>&1
 s() { o=; a=; while read -r x y; do
   case "$x $y" in "plane 7"*) o=1;; "VOP 1"*) break;; esac
   [ "$o" ] || continue
@@ -86,7 +88,8 @@ while [ $n -lt 300 ]; do
   s; n=$((n+1)); [ "$a" ] || continue
   A=$((a)); C=$c; F=$f; w=\${f#*res: }; h=\${w#*x}; w=\${w%%x*}; h=\${h%%,*}
   while [ "$c" = "$C" ] && [ $n -lt 300 ]; do s; n=$((n+1)); done
-  dd if=/dev/mem bs=${BLOCK} skip=$((A/${BLOCK})) count=$(((A%${BLOCK}+w*h*4+${BLOCK}-1)/${BLOCK})) of=${OUTPUT_TMP} 2>/dev/null
+  [ "$c" = "$C" ] && break
+  dd if=/dev/mem bs=${BLOCK} skip=$((A/${BLOCK})) count=$(((A%${BLOCK}+w*h*4+${BLOCK}-1)/${BLOCK})) of=${file} 2>/dev/null || { echo nocopy; exit; }
   s; d=$((c-C)); [ $d -gt 0 ] && [ $d -lt ${RING} ] && { echo "$F"; exit; }
   n=$((n+15))
 done
@@ -94,20 +97,24 @@ echo none`;
 
 /** The VOP's finished picture (RGBA), or why it cannot be had. */
 async function readOutput(dev: Device): Promise<{ w: number; h: number; rgba: Uint8Array } | string> {
+  const file = shotFile(OUTPUT_DIR);
   try {
-    const line = (await dev.sh(OUTPUT_SCRIPT)).out.trim();
+    const line = (await dev.sh(outputScript(file))).out.trim();
     if (line === "off") return "the display does not write its output back in this mode";
+    if (line === "nocopy") return `the display's output could not be copied to ${OUTPUT_DIR}`;
     const m = /res: (\d+)x(\d+), fmt: ([\w-]+).*phy: (0x[0-9a-f]+)/.exec(line);
     if (!m) return "no finished frame of the display's output could be read";
     if (m[3] !== "rgb888-i32") return `the display's output has the format ${m[3]}`;
-    const w = Number(m[1]), h = Number(m[2]), px = (await dev.pull(OUTPUT_TMP)).subarray(Number(m[4]) % BLOCK);
+    const w = Number(m[1]), h = Number(m[2]), blocks = await dev.pull(file).catch(() => null);
+    if (!blocks) return "the copy of the display's output could not be read";
+    const px = blocks.subarray(Number(m[4]) % BLOCK);
     if (px.length < w * h * 4) return "short read of the display's output";
     const rgba = new Uint8Array(w * h * 4);
     for (let i = 0; i < rgba.length; i += 4) {   // B G R x in memory
       rgba[i] = px[i + 2]; rgba[i + 1] = px[i + 1]; rgba[i + 2] = px[i]; rgba[i + 3] = 255;
     }
     return { w, h, rgba };
-  } finally { await dev.sh(`rm -f ${OUTPUT_TMP}`); }
+  } finally { await dev.sh(`rm -f ${file}`); }
 }
 
 /** One VOP's registers from /proc/display/regcfg (`"name" : 12 ,` or `"name" : [ 1,2] ,`). */
@@ -269,18 +276,19 @@ export function downscale(w: number, h: number, rgba: Uint8Array, s: number): { 
   return { w: ow, h: oh, rgba: out };
 }
 
-const PANEL_TMP = "/data/local/tmp/tg-panel.raw";
-
 /** Read physical memory ranges in one shell call (whole pages, trimmed here). */
 async function readPhys(dev: Device, ranges: { addr: number; len: number }[]): Promise<Uint8Array[]> {
   const reads = ranges.map((r) => {
     const off = r.addr % 4096, pages = Math.ceil((off + r.len) / 4096);
     return { off, pages, len: r.len, cmd: `dd if=/dev/mem bs=4096 skip=${Math.floor(r.addr / 4096)} count=${pages} 2>/dev/null` };
   });
-  const dd = await dev.sh(`{ ${reads.map((r) => r.cmd).join("; ")}; } > ${PANEL_TMP}`);
-  if (dd.code !== 0) throw new Error(`no panel shot: reading /dev/mem failed (${dd.out.trim()})`);
+  const file = shotFile("/data/local/tmp");
   let raw: Uint8Array;
-  try { raw = await dev.pull(PANEL_TMP); } finally { await dev.sh(`rm -f ${PANEL_TMP}`); }
+  try {
+    const dd = await dev.sh(`{ ${reads.map((r) => r.cmd).join("; ")}; } > ${file}`);
+    if (dd.code !== 0) throw new Error(`no panel shot: reading /dev/mem failed (${dd.out.trim()})`);
+    raw = await dev.pull(file);
+  } finally { await dev.sh(`rm -f ${file}`); }
   let at = 0;
   return reads.map((r) => {
     if (raw.length < at + r.off + r.len) throw new Error("no panel shot: short read from /dev/mem");

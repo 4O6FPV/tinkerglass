@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, openSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { mkdtempSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -84,15 +84,18 @@ test("panel layout: a plane without a place is left out and noted", () => {
 });
 
 /** The shell part runs for real, on a stand-in for /proc/display and /dev/mem. */
+const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell" };
 class FakeDisplay implements Device {
   readonly label = "fake display";
   readonly dir = mkdtempSync(join(tmpdir(), "tg-screen-"));
+  /** what stands for the goggles' /tmp */
+  tmp = this.dir;
   file(name: string, data: string | Uint8Array): void {
     writeFileSync(join(this.dir, "new"), data);
     renameSync(join(this.dir, "new"), join(this.dir, name));   // whole or not at all, as a /proc read
   }
   sh(cmd: string): Promise<{ out: string; code: number }> {
-    const local = cmd.replace(/\/proc\/display\/|\/dev\/(?=mem)|\/data\/local\/tmp\/|\/tmp\//g, `${this.dir}/`);
+    const local = cmd.replace(/\/proc\/display\/|\/dev\/(?=mem)|\/data\/local\/tmp\/|\/tmp\//g, (p) => `${p === "/tmp/" ? this.tmp : this.dir}/`);
     return new Promise((done) => {
       const p = spawn("sh", ["-c", local], { stdio: ["ignore", "pipe", "ignore"] });
       let out = "";
@@ -104,7 +107,12 @@ class FakeDisplay implements Device {
   async pull(path: string): Promise<Uint8Array> { return new Uint8Array(readFileSync(join(this.dir, path.split("/").pop()!))); }
 }
 
-test("panel shot: one finished frame of the display's own output, never a half-written one", async () => {
+/** PLANE with the write-back on, at frame `n`, writing `frame` or between two. */
+const writeBack = (n: number, frame: string | null) => PLANE.replace(/plane 7[^]*?(?=VOP 1)/, "plane 7 - wrb:\n\t\tstatus   : user enabled, actually enabled, src: offline\n" +
+  `\t\tframe    : ${frame ?? "no free buffer or write done"}\n` +
+  `\t\t           frame cnt: ${n}, in queue: 0, out queue: 1\n\t\t           frame total drop: 0, repeat: 0, total repeat: 9\n\t\twrb ref  : none-0\n`);
+
+test("panel shot: one finished frame of the display's own output, never a half-written one", POSIX, async () => {
   const d = new FakeDisplay(), W = 64, H = 32, LEN = W * H * 4, BASE = 4096;   // 2 pages a frame
   d.file("mem", new Uint8Array(BASE + 5 * LEN));
   const mem = openSync(join(d.dir, "mem"), "r+");
@@ -113,9 +121,7 @@ test("panel shot: one finished frame of the display's own output, never a half-w
     for (let i = 0; i < px.length; i += 4) px.set([n % 256, 2, 3, 0], i);
     writeSync(mem, px, 0, px.length, BASE + (n % 5) * LEN + from);
   };
-  const plane = (n: number, writing: boolean) => d.file("plane", PLANE.replace(/plane 7[^]*?(?=VOP 1)/, "plane 7 - wrb:\n\t\tstatus   : user enabled, actually enabled, src: offline\n" +
-    (writing ? `\t\tframe    : res: ${W}x${H}, fmt: rgb888-i32, idx: ${n % 5}, phy: 0x${(BASE + (n % 5) * LEN).toString(16)}\n` : "\t\tframe    : no free buffer or write done\n") +
-    `\t\t           frame cnt: ${n}, in queue: 0, out queue: 1\n\t\t           frame total drop: 0, repeat: 0, total repeat: 9\n\t\twrb ref  : none-0\n`));
+  const plane = (n: number, writing: boolean) => d.file("plane", writeBack(n, writing ? `res: ${W}x${H}, fmt: rgb888-i32, idx: ${n % 5}, phy: 0x${(BASE + (n % 5) * LEN).toString(16)}` : null));
   let step = 200;   // two steps a frame: the first half with the buffer shown, then the rest and the next count
   const tick = () => {
     const n = step >> 1;
@@ -124,8 +130,7 @@ test("panel shot: one finished frame of the display's own output, never a half-w
   tick();
   const timer = setInterval(tick, 20);
   try {
-    for (let i = 0; i < 5; i++) {
-      const s = await panelShot(d);
+    for (const s of [await panelShot(d), await panelShot(d), await panelShot(d), ...await Promise.all([panelShot(d), panelShot(d)])]) {
       assert.deepEqual([s.w, s.h, s.notes], [W, H, []]);
       const [r, g, b, a] = s.rgba;
       assert.deepEqual([r, g, a], [3, 2, 255]);   // BGRx in memory
@@ -134,21 +139,29 @@ test("panel shot: one finished frame of the display's own output, never a half-w
   } finally { clearInterval(timer); closeSync(mem); rmSync(d.dir, { recursive: true, force: true }); }
 });
 
-test("panel shot: without the display's own output its layers are blended, and that is noted", async () => {
+for (const [why, plane, tmp, note] of [
+  ["the display writes none", PLANE, true, "the display does not write its output back in this mode"],
+  ["a frame never finishes", writeBack(7, "res: 2x2, fmt: rgb888-i32, idx: 2, phy: 0x1000"), true, "no finished frame of the display's output could be read"],
+  ["the copy fails", null, false, "the display's output could not be copied to /tmp"],
+] as const) test(`panel shot: its layers are blended, and that is noted, when ${why}`, POSIX, async () => {
   const d = new FakeDisplay();
+  let n = 0;
+  const next = () => d.file("plane", plane ?? writeBack(++n, "res: 2x2, fmt: rgb888-i32, idx: 2, phy: 0x1000"));
+  if (!tmp) d.tmp = join(d.dir, "missing");
+  d.file("regcfg", REG({ frame_fmt0_vactive: "2", frame_fmt0_hactive: "2", gfx_res_vsize: "[ 2,2]", gfx_res_hsize: "[ 2,2]", gfx_crop_en: "[ 0,0]",
+    gfx_rd_y_y_addr_addr: "[ 256,256]", gfx_y_stride_stride: "[ 8,8]" }));
+  d.file("status", "VOP 0 - vop_lcdc0:\n\tplane 4 - video: order -1, used by pid 1\n\tplane 5 -  gfx0: order  0, used by pid 2\nVOP 1 - vop_lcdc1:\n");
+  const mem = new Uint8Array(8192);
+  for (let i = 4096; i < 4096 + 16; i += 4) mem.set([10, 20, 30, 255], i);
+  d.file("mem", mem);
+  next();
+  const timer = setInterval(next, 20);
   try {
-    d.file("regcfg", REG({ frame_fmt0_vactive: "2", frame_fmt0_hactive: "2", gfx_res_vsize: "[ 2,2]", gfx_res_hsize: "[ 2,2]", gfx_crop_en: "[ 0,0]",
-      gfx_rd_y_y_addr_addr: "[ 256,256]", gfx_y_stride_stride: "[ 8,8]" }));
-    d.file("plane", PLANE);
-    d.file("status", "VOP 0 - vop_lcdc0:\n\tplane 4 - video: order -1, used by pid 1\n\tplane 5 -  gfx0: order  0, used by pid 2\nVOP 1 - vop_lcdc1:\n");
-    const mem = new Uint8Array(8192);
-    for (let i = 4096; i < 4096 + 16; i += 4) mem.set([10, 20, 30, 255], i);
-    d.file("mem", mem);
     const s = await panelShot(d);
     assert.deepEqual([s.w, s.h, ...s.rgba.subarray(0, 4)], [2, 2, 30, 20, 10, 255]);
-    assert.deepEqual(s.notes, ["put together from the display's layers: the display does not write its output back in this mode",
-      "plane 4 (video) is not on the panel: another plane has its place"]);
-  } finally { rmSync(d.dir, { recursive: true, force: true }); }
+    assert.deepEqual(s.notes, [`put together from the display's layers: ${note}`, "plane 4 (video) is not on the panel: another plane has its place"]);
+    assert.deepEqual(readdirSync(d.dir).filter((name) => name.startsWith("tg-panel")), [], "no copy stays");
+  } finally { clearInterval(timer); rmSync(d.dir, { recursive: true, force: true }); }
 });
 
 test("panel layout: no frame size is an error", () => {
