@@ -334,6 +334,7 @@ void do_commit(const ctx *c, const tinkerglass_control_v1_Commit *q, response *r
         tgc_rm_rf(real);
         return;
     }
+    if (ram_try(r)) { tgc_rm_rf(real); return; }   /* the stage's tgd may be too old to refuse */
     tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_INSTALL_ID);
     tgc_read(p, before, sizeof before);
     /* this commit's own receipt: another interface's commit cannot replace it unnoticed */
