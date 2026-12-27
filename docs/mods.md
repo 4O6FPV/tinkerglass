@@ -217,7 +217,7 @@ Only the first two are trusted. The catalog and installs accept only trusted mod
 Developer setting (this page session) and the CLI's `--allow-untrusted` also allow the rest, including mods without any
 attestation and ZIPs. An installed mod needs neither: whatever its origin (an untrusted release, a local
 checkout, a ZIP) it stays shown and kept, and it updates from its own source; the setting only gates mods that are
-not installed. The reviews name untrusted updates, and `tg` replaces a trusted installed release with an untrusted one
+not installed. The reviews name untrusted updates, and `tg` replaces a trusted installed release (or one this version cannot read) with an untrusted one
 only with `--allow-untrusted`. The CLI checks every other release it reads, through a proxy or straight from GitHub
 (for GitHub it asks the API for the repository's and the maintainers' attestations itself). The catalog filters by trust; `tg mod list` lists trusted mods
 and takes `--allow-untrusted` and `--trust=provenance|org|maintainer`.

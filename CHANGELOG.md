@@ -34,7 +34,10 @@ Newest first.
   shows the review and asks `[y/N]`. `--yes` installs without the question, `--dry-run` shows the
   review only. `tg mod plan`, `tg mod apply`, `--confirm`,
   and `tg install`'s `--mods`, `--boot-start` and `--no-boot-start` are removed (`tg boot on`).
-- `tg dev push`'s `--preview`/`--confirm` are now `--dry-run`/`--yes`, `--mods=a,b` is positional IDs.
+- `tg dev push`'s `--preview` is now `--dry-run`, `--mods=a,b` is positional IDs. `--confirm=<hash>` is gone
+  without a replacement: `--yes` installs without the question and does not check an earlier `--dry-run`.
+- An install is refused before it writes anything while start at power-on is set to never, and it no longer
+  turns start at power-on on again when another client turned it off meanwhile.
 
 ### Web app and CLI
 
