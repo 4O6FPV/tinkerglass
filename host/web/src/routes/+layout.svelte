@@ -59,6 +59,7 @@
         <span class="pv-head">
           {#if IS_DEV}
             <strong>Development build: latest main branch, not a release.</strong>
+            <span class="pv-sub">This build may be unstable; use <a href={SITE_URL}>tinkerglass.org</a> for normal use.</span>
           {:else}
             <strong>Unchecked code: a preview of
               {#if PREVIEW_URL}<a href={PREVIEW_URL} target="_blank" rel="noopener">pull request #{PREVIEW_PR}</a>{:else}a pull request{PREVIEW_PR ? ` (#${PREVIEW_PR})` : ""}{/if}.</strong>
@@ -67,7 +68,7 @@
         </span>
       {/snippet}
       {#if IS_DEV}
-        <span class="pv-body">This build may be unstable; use <a href={SITE_URL}>tinkerglass.org</a> for normal use. "Try" runs it until the goggles restart.</span>
+        <span class="pv-body">"Try" runs it until the goggles restart.</span>
         <!-- Temporary notice during the mod marketplace rollout; remove once settled. -->
         <span class="pv-body pv-note"><strong>Temporary notice:</strong> Expect occasional issues and breakage here while the mod marketplace is being rolled out. The current state is already on <a href={SITE_URL}>tinkerglass.org</a>, so please use that instead.</span>
       {:else}
@@ -169,6 +170,7 @@
   .pv-note { margin-top: 4px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
   /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
   .pv-head { display: flex; flex-direction: column; min-width: 0; }
+  .pv-sub { font-size: 14px; font-weight: 400; }
   .pv-title { font-size: 0.93em; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .top { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px) saturate(1.4); }
   /* brand left, the app in the middle, the rest right: three columns, so nothing moves between pages */
