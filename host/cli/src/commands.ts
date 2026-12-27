@@ -404,8 +404,9 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
     if (warning) prepared.plan.warnings.push(warning);
   }
   // an install keeps a boot start that is on, unless --no-boot-start
-  const status = await g.status(), armed = !!status?.armed;
+  const status = await g.status(), armed = !!status?.armed, never = !!status?.disabled;
   const { bootStart, turnOff } = installBootStart(status, opts.bootStart === false);
+  let turnedOff = false;
   const lines = reviewLines(prepared, i.version, turnOff ? "on, turned off before the install (tg boot on)"
     : !armed ? "off (tg boot on)" : i.dev ? "STAYS ON: this development build starts at power-on (--no-boot-start turns it off first)" : "stays on", dryRun);
   if (dryRun) {
@@ -436,10 +437,14 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
     preflight: async () => {
       if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(live)))
         throw new Error("installed set changed before installation");
-      if (!!(await live.status())?.armed !== armed)
+      const now = await live.status();
+      if (!!now?.armed !== armed || !!now?.disabled !== never)   // turning it off would lift a kill switch set since
         throw new Error("boot start changed before installation");
       // before anything is written: a build that hangs the goggles must not be the one that boots
-      if (turnOff) phase(await backend.setBootMode(live, "off", { ...base, service }));
+      if (turnOff) {
+        phase(await backend.setBootMode(live, "off", { ...base, service }));
+        turnedOff = true;
+      }
     },
     ...(opts.bootStart === false ? { bootStartWanted: () => false } : {}),   // the N3's launcher from before tgd may be on by itself
     usbSwitch: true,
@@ -448,8 +453,9 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
   });
   out(res.ok
     ? `${res.plan.dir} installed and healthy`
-    : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}`,
-  { ok: res.ok, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect, warnings: res.plan.warnings, bootStart });
+    : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}${turnedOff ? "; start at power-on is off now (tg boot on)" : ""}`,
+  { ok: res.ok, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect,
+    warnings: [...new Set([...prepared.plan.warnings, ...res.plan.warnings])], bootStart });
   if (res.ok && !r.json) await framesNote(live, out);
   return res.ok ? 0 : 1;
 }

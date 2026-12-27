@@ -102,20 +102,34 @@ type ReadVariant = NonNullable<Parameters<ReturnType<typeof modReader>>[2]>;
 
 /** Reads the releases an install adds or updates to. An installed mod that is not trusted updates from
  *  its own source without --allow-untrusted; a trusted one must not become untrusted unnoticed, so it
- *  needs the flag. `untrusted`: what was let through, as warnings for the review by archive hash. */
+ *  needs the flag. `untrusted`: what was let through, also by the flag, as warnings for the review by archive hash. */
 export function updateReader(opts: ModSourceOpts, installed: readonly InstalledMod[]) {
   const read = modReader(opts), untrusted = new Map<string, string>();
+  const installedOf = (source: ModSource, id: string) =>
+    installed.find((mod) => mod.id === id && mod.release?.identity.source === source.url)?.release?.identity;
+  const note = ({ tag, digest, source }: GitHubRelease, id: string, why: string) =>
+    untrusted.set(digest, `${id} ${tag} ${why}: check ${source.url}`);
   const readLatest = async (source: ModSource, variant: ReadVariant & { tag?: string }): Promise<GitHubRelease> => {
+    if (opts.allowUntrusted) {   // read unchecked: an update is still named in the review
+      const release = await read(source, variant.tag, variant), { id } = release.mod.meta.manifest;
+      const own = installedOf(source, id);
+      if (own && own.sha256 !== release.digest)
+        try {
+          if (!isTrusted((await releaseTrust(opts, source, id, release.tag, release.digest)).trust))
+            note(release, id, `is not trusted (installed: ${own.tag})`);
+        } catch (error) { note(release, id, `could not be checked for trust (${(error as Error).message})`); }
+      return release;
+    }
     try { return await read(source, variant.tag, variant); }
     catch (error) {
       if (!(error instanceof UntrustedModError)) throw error;
       const release = await read(source, variant.tag, { ...variant, allowUntrusted: true });
       const { id } = release.mod.meta.manifest;
-      const own = installed.find((mod) => mod.id === id && mod.release?.identity.source === source.url)?.release?.identity;
+      const own = installedOf(source, id);
       if (!own) throw error;
       if (own.sha256 !== release.digest && isTrusted((await releaseTrust(opts, source, id, own.tag, own.sha256)).trust))
         throw new UntrustedModError(`${error.message}. The installed ${id} ${own.tag} is trusted: add --allow-untrusted to replace it with this release`);
-      untrusted.set(release.digest, `${id} ${release.tag} is not trusted, like the installed ${own.tag}: check ${source.url}`);
+      note(release, id, `is not trusted, like the installed ${own.tag}`);
       return release;
     }
   };
