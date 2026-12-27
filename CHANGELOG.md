@@ -21,6 +21,11 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### SDK 1.10.0
+
+- `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
+  reaches what an app draws itself, reported as `TG_UI_CUSTOM`.
+
 ### SDK 1.9.0
 
 - The RC Motion 3 drives every app built on `tg_ui`: Back, joystick, wheel and trigger. Its input
