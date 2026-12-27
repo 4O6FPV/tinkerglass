@@ -7,7 +7,9 @@
   import { app, localMods } from "#web/app.svelte.ts";
   import { modVariantKey, safeModLink, spdxLicenseUrl, versionOptions } from "#web/mod-catalog.ts";
   import { loadModDetails, type ModDetails, type ModDetailsTarget } from "#web/mod-details.ts";
-  import { listKnownMods, proxiedArchiveUrl } from "#web/mod-proxy.ts";
+  import { listKnownMods, proxiedArchiveUrl, proxiedImageUrls } from "#web/mod-proxy.ts";
+  import ImageCarousel from "#web/components/ImageCarousel.svelte";
+  import ErrorNote from "#web/components/ErrorNote.svelte";
   import ModFacts from "#web/components/ModFacts.svelte";
   import VersionSelect from "#web/components/VersionSelect.svelte";
   import ModAttestations from "#web/components/ModAttestations.svelte";
@@ -89,12 +91,13 @@
   {#if loading}
     <p role="status" class="muted">Loading mod details…</p>
   {:else if error}
-    <div class="card">
-      <p role="alert">{error}</p>
-      <div><button onclick={() => retry++}>Retry</button></div>
-    </div>
+    <ErrorNote title="Could not load the mod" text={error} onretry={() => retry++} />
   {:else if detail && manifest}
     <header class="card hero">
+      {#if detail.source && detail.tag && detail.digest && manifest.images?.length}
+        <div class="screenshots"><ImageCarousel name={manifest.name}
+          images={proxiedImageUrls(detail.source, detail.tag, manifest.id, detail.digest, manifest.images)} /></div>
+      {/if}
       <div class="title">
         <h1>{manifest.name}</h1>
         {#if manifest.authors?.length}<p class="muted byline">by <AuthorLinks authors={manifest.authors} /></p>{/if}
@@ -111,7 +114,7 @@
           })}?mod=${encodeURIComponent(detail.id ?? detail.manifest.id)}&sha256=${selected.sha256}`);
         }} /></div>
       {/if}
-      <ModFacts {manifest} source={detail.source} tag={detail.tag} stars={detail.stars} downloads={detail.downloads} attestations={detail.attestations} trust={detail.trust} />
+      <ModFacts {manifest} source={detail.source} tag={detail.tag} stars={detail.stars} downloads={detail.downloads} attestations={detail.attestations} trust={detail.trust} local={detail.local} />
       {#if detail.yanked !== undefined}<p class="note warn" role="alert">
           Yanked{detail.yanked ? `: ${detail.yanked}` : ""}
         </p>{/if}
@@ -257,6 +260,7 @@
   .lead {
     font-size: 1.08rem;
   }
+  .screenshots { overflow: hidden; border-radius: var(--r-sm); }
   .version-box { max-width: 280px; }
   .title { display: grid; gap: 4px; }
   .title h1, .byline { margin: 0; }

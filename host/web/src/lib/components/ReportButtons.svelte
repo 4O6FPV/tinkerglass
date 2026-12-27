@@ -2,6 +2,7 @@
   // Copy or download the support report (every log, whole, as JSON): on the Logs tab, the
   // progress view and the error box, so a failing step can be reported from where it failed.
   import { app } from "#web/app.svelte.ts";
+  import Icon from "./Icon.svelte";
 
   let copied = $state(false);
   async function copy() {
@@ -20,8 +21,8 @@
 </script>
 
 <span class="row report">
-  <button class="small" onclick={copy}>{copied ? "Copied" : "Copy report"}</button>
-  <button class="small" onclick={download}>Download report</button>
+  <button class="small" onclick={copy}><Icon name={copied ? "check" : "copy"} size={16} /> {copied ? "Copied" : "Copy report"}</button>
+  <button class="small" onclick={download}><Icon name="download" size={16} /> Download report</button>
 </span>
 
 <style>

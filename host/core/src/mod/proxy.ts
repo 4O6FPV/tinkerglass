@@ -59,9 +59,18 @@ function validCount(value: unknown): value is number {
 }
 
 export function modProxyArchiveUrl(proxy: string, source: ModSource, tag: string, id: string, digest: string): string {
+  return `${variantUrl(proxy, source, tag, id, digest)}/archive`;
+}
+
+/** The screenshot at `index` of the variant's manifest.images. */
+export function modProxyImageUrl(proxy: string, source: ModSource, tag: string, id: string, digest: string, index: number): string {
+  return `${variantUrl(proxy, source, tag, id, digest)}/images/${index}`;
+}
+
+function variantUrl(proxy: string, source: ModSource, tag: string, id: string, digest: string): string {
   if (!validTag(tag) || !/^[a-z][a-z0-9_]{1,31}$/.test(id) || !/^[0-9a-f]{64}$/.test(digest))
     throw new Error("invalid mod variant");
-  return `${modProxyUrl(proxy)}${repoPath(source)}/-/releases/${encodeURIComponent(tag)}/mods/${encodeURIComponent(id)}/variants/${digest}/archive`;
+  return `${modProxyUrl(proxy)}${repoPath(source)}/-/releases/${encodeURIComponent(tag)}/mods/${encodeURIComponent(id)}/variants/${digest}`;
 }
 
 async function responseJson(response: Response, max = 1024 * 1024): Promise<unknown> {

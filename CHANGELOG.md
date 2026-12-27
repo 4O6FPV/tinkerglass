@@ -6,6 +6,15 @@ Newest first.
 
 ## Unreleased
 
+### Web app and CLI
+
+- The mods page without goggles chooses platform and version apart, filters by platform, shows
+  G3/N3 badges and screenshots, and sorts by stars by default.
+- Mods installed from a local build are marked: an asterisk in `tg status` (`local` on each
+  mod with `--json`), a Local badge in the web app.
+- The logs tab keeps a fixed height, stays at its newest line and colours warnings and errors.
+- Status, notices and errors share one box; goggles errors offer the report and the diagnostics.
+
 ### Console
 
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,

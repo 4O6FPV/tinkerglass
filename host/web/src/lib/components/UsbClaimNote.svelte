@@ -28,7 +28,7 @@ sudo udevadm control --reload</pre></li>
       <li>Another app on this phone may be holding the USB connection, or USB access was denied. Unplug and replug the goggles and try again.</li>
     {/if}
   </ul>
-  <div><button class="link" onclick={dismiss}>Dismiss</button></div>
+  <div class="row"><button class="small" onclick={dismiss}><Icon name="close" size={16} /> Dismiss</button></div>
 </div>
 
 <style>

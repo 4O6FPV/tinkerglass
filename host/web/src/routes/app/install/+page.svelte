@@ -27,12 +27,12 @@
 <section class="wrap stack page">
   {#if app.writeUnknown}
     <ErrorNote title="The goggles may still be writing" text={WRITE_UNKNOWN}>
-      <div class="row"><button onclick={() => void app.checkWrite()}><Icon name="refresh" size={16} /> Check status</button></div>
+      <div class="row"><button class="small" onclick={() => void app.checkWrite()}><Icon name="refresh" size={16} /> Check status</button></div>
       {#if app.writeCheckError}<p role="alert" style="color: var(--bad)">{app.writeCheckError}</p>{/if}
     </ErrorNote>
   {/if}
   {#if app.error && app.screen !== "marketplace"}
-    <ErrorNote text={app.error} ondismiss={() => { app.error = null; }} />
+    <ErrorNote text={app.error} report ondismiss={() => { app.error = null; }} />
   {/if}
 
   {#if app.screen === "marketplace"}

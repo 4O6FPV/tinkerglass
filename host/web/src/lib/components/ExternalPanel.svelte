@@ -262,7 +262,7 @@
       srcdoc={html} onload={loaded} style:height="{height}px"></iframe>
   {/if}
   {#if restartConfirm}
-    <div class="confirm" role="alertdialog" aria-modal="true" aria-labelledby="panel-restart-title">
+    <div class="note warn" role="alertdialog" aria-modal="true" aria-labelledby="panel-restart-title">
       <strong id="panel-restart-title">Restart the goggles' UI?</strong>
       <span class="small muted">Restart to apply {release?.manifest.name ?? mod.id}'s saved data.</span>
       <div class="row">
@@ -279,5 +279,4 @@
   iframe { width: 100%; border: 0; display: block; }
   /* laid out at a realistic size but out of flow until the first height arrives, so the page doesn't jump */
   iframe.pending { position: absolute; visibility: hidden; pointer-events: none; }
-  .confirm { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-sm); }
 </style>
