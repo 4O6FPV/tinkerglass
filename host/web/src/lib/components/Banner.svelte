@@ -49,8 +49,10 @@
   .bad { background: var(--bad-soft); border-color: var(--bad); }
   /* room for the close button */
   .inner { padding-right: calc(48px + env(safe-area-inset-right, 0px)); }
-  .close { position: absolute; top: 10px; right: max(10px, env(safe-area-inset-right, 0px)); width: 16px; height: 16px; min-height: 0;
+  .close { position: absolute; top: 12px; right: max(10px, env(safe-area-inset-right, 0px)); width: 16px; height: 16px; min-height: 0;
     padding: 0; border: 0; border-radius: 50%; background: none; }
+  /* folded: level with the icon; open: with the title's first line */
+  .banner:has(details:not([open])) .close { top: 0; bottom: 0; margin-block: auto; }
   /* the colour of the banner's icon */
   .warn :global(summary svg), .warn .why, .warn .close, .warn .close:hover:not(:disabled) { color: var(--warn); }
   .bad :global(summary svg), .bad .why, .bad .close, .bad .close:hover:not(:disabled) { color: var(--bad); }
