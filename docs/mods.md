@@ -297,7 +297,7 @@ Panels have no separate open/close controls. Device access
 closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
 need a reinstall; panels are never downloaded from the marketplace.
 For local checkout development, put the checkout under `./mods-external`, install it with
-`tg dev push` and run `tg web`. Web edits rebuild the panel and reload its sandboxed iframe without
+`tg dev push` or from the app that `tg web` serves. Web edits rebuild the panel and reload its sandboxed iframe without
 reinstalling the mod. Reloading resets panel state and closes its device session. The client
 is scoped to the installed manifest. For a local checkout only the rebuilt `index.html` is
 available through `asset()`; other panel assets require an installed panel.
@@ -367,8 +367,8 @@ GitHub releases.
 Remote detail URLs identify the release as `/mod/<host>/<owner>/<repo>/<tag>?mod=<id>&sha256=<digest>`. Installed
 mod details require the goggles to remain connected in the app. The bundled proxy supports only github.com; the host-keyed
 proxy API can add other adapters later.
-On a local development server the app installs only the platform from the local bundle; local
-checkouts go to the goggles with `tg dev push`.
+On a local development server the catalogue also lists the local checkouts, and the app installs the
+selected ones with the platform of the local bundle ([dev.md](dev.md#local-mod-checkouts)).
 The review
 shows the final mod changes and warns about experimental mods and third-party releases or ZIPs.
 `tg web` starts a local proxy. Static sites default to `https://api.tinkerglass.org`.
@@ -426,7 +426,7 @@ Each legacy mod must be explicitly
 removed or replaced by a repository URL or ZIP. The review reports source changes and validates the whole
 selection; `tg install` then asks `install? [y/N]` and installs the releases it just downloaded.
 Without a terminal (or with `--json`) it refuses unless given `--yes` (install without asking).
-The install stops if the installed set or the boot-start state changed since
+The install stops if the installed set or start at power-on changed since
 the review.
 The web app downloads releases for its review; its Install button installs them. The new download path has not yet been validated on
 hardware or with a real private repository.

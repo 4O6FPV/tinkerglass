@@ -130,7 +130,8 @@ Place a checkout with a schema 3 `mod.json` under `mods-external/`, either as th
 directory itself or in an immediate child directory. A checkout's own `mod.json`
 takes precedence; nested directories are ignored. `tg dev build` and `tg dev push`
 include local mods automatically (`tg dev push <mod...>` builds only the mods it names and what
-they require); `tg install` and the web app install the platform only. Use
+they require), and the dev server's web app offers them in its catalogue; `tg install` installs
+the platform only. Use
 `--core-only` to build a platform-only bundle.
 CI, release and Nix bundles are platform-only so an install can compose
 them with selected mods.
@@ -147,8 +148,8 @@ pnpm tg web
 The web development server watches mod checkouts under `mods-external/`, rebuilds and
 restarts after changes, and retains the last successful bundle on a build
 failure. The app lists the checkouts in its mod catalogue (`/mods`, **Add or remove mods**)
-and installs the selected ones, as `tg dev push` does. An install with a checkout selected
-always turns start at power-on off first; turn it on again in the overview or with `tg boot on`.
+and installs the selected ones, as `tg dev push` does. Start at power-on stays as it is: to have a
+restart bring back the stock goggles, turn it off in the overview first.
 Building local mods
 needs the Android NDK; without it `tg web` skips them and serves this commit's CI
 bundle. Local mods carry indexed metadata so later installs can

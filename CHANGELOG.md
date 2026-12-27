@@ -13,18 +13,21 @@ Newest first.
   removed, and `tg dev push` installs permanently through the same review, question and install as
   `tg install` (a running session still switches to the new version in place; on the Goggles N3
   too, which had no temporary install). Start at power-on is off after a first install, and every
-  other install leaves it as it was: while it is off, a restart brings back the stock goggles.
-  `tgd commit --ram` and `tgd leave-ram` are removed, and so are the control protocol's `LeaveRam`
+  other install leaves it as it was (one that had paused itself after failed starts is armed
+  again): while it is off, a restart brings back the stock goggles.
+  `tgd commit --ram` (now refused) and `tgd leave-ram` are removed, and so are the control protocol's `LeaveRam`
   request and its `ram` fields. A RAM try of an older version ends when the goggles restart; until
   then installs, rollbacks and uninstalls are refused, as they would be lost with it.
 - `tg dev push --no-boot-start` turns start at power-on off before the install, so that a restart
   brings back the stock goggles whatever the build does. Without it, the review says when a
   development build will start at power-on.
-- Installing a local mod checkout from the dev web app turns start at power-on off first.
+- The dev web app installs local mod checkouts permanently too; before, they could only be tried.
 - An installed mod is always kept, shown and updatable from its own source, whatever its origin
   (an untrusted release, a local checkout, a ZIP): the web app's untrusted setting and `tg install
   --allow-untrusted` gate mods that are not installed yet. `tg` also needs the flag to replace a
-  trusted installed release with an untrusted one, and its review names untrusted updates.
+  trusted installed release with an untrusted one, and its review names untrusted updates, also
+  with the flag. Only a mod whose metadata this version cannot read is removed, unless the install
+  replaces it; the review says so.
 - The web app's steps are Review (what changes) and Install; "plan" and "Preview" are gone.
 - Start at power-on stands out on the overview until the goggles first started with it on.
 - `tg install` is the one install command: it takes what `tg mod plan` and `tg mod apply` took,

@@ -209,7 +209,7 @@ mods on a few more units with the same firmware; other N3 firmware is untested.
 | Marketplace selection and update preview | host-tested; review warnings and controls browser-tested with mocked plans; read-only on goggles and **not yet validated** on hardware; preview does not authorize or perform an install |
 | CLI marketplace plans and installs | review (`--dry-run`) and the question (`--yes` where it cannot ask) host-tested; **not yet validated** on hardware |
 | Marketplace plans from a local development bundle | platform extraction and selection host-tested; **not yet validated** on hardware |
-| Unified catalogue plans combining local checkouts, removals and remote releases | host-tested; the dev web app turns start at power-on off before installing local checkouts (rule host-tested, the app's call of it not); **not yet validated** on hardware |
+| Unified catalogue plans combining local checkouts, removals and remote releases | host-tested (the dev web app's own call of the plan is not); **not yet validated** on hardware |
 | Local mods upgraded to schema 3 | manifests and release/preview selection host-tested; **not yet validated** on hardware |
 | Local development temporary (RAM) install with marketplace mods, removed since | **validated on hardware** with the former cache-based path; on-demand proxy downloads, explicitly selected releases and retained ZIP mods are host-tested but **not yet validated** on hardware |
 | Retaining panel-less local mods across install plans | host-tested; **not yet validated** on hardware |
