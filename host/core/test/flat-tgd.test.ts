@@ -102,7 +102,7 @@ test("install, settings, reload, start, stop and uninstall", async () => {
 });
 
 test("start at power-on and the kill switch", async () => {
-  const { g, o, install, read } = await goggles();
+  const { dev, g, o, root, install, read } = await goggles();
   assert.equal((await install("0.1.0", true)).ok, true);
   const state = async () => { const s = await g.status(); return [s?.armed, s?.disabled, s?.boot_trigger, s?.session.running]; };
   assert.deepEqual(await state(), [true, false, true, true]);
@@ -115,6 +115,12 @@ test("start at power-on and the kill switch", async () => {
   assert.deepEqual(await state(), [false, false, false, false]);
   await N3.setBootMode(g, "on", o);
   assert.deepEqual(await state(), [true, false, true, false]);
+  // turned off by someone else while the install runs: it stays off
+  const res = await N3.install(g, await bundle("0.2.0"), { mods: ["demo"], bootStart: true }, { ...o, firmware: dev.firmware, healthTimeoutMs: 15000,
+    step: (step) => { if (step === "finish") rmSync(join(root, "data/tinkerglass/state/armed")); } });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.status?.armed, false);
+  await g.link.stop();
   await N3.setBootMode(g, "off", o);
   assert.deepEqual(await state(), [false, false, false, false]);
   await assert.rejects(N3.setBootMode(g, "on", {}), /needs the goggles' dji_services channel/);

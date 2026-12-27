@@ -241,6 +241,16 @@ export async function maybeEnterUsbMode(g: LinkGoggles, o: SessionOpts): Promise
  *  release on (it reports its version, and hands over to a changed tgd itself). */
 export const canSwitch = (s: TgdStatus | null) => !!s?.session.running && !!s.session.info?.tgdVersion;
 
+/** Throws while the kill switch is on, before anything is written or stopped: nothing would start again. */
+export function refuseKilled(s: TgdStatus | null): void {
+  if (s?.disabled) throw new Error("the kill switch is on (start at power-on is set to never): turn it off first");
+}
+
+/** Whether start at power-on was turned off since `before`, here or by another client: an install must not turn it on again. */
+export async function bootTurnedOff(c: Conn, before: TgdStatus | null, opts: InstallOpts): Promise<boolean> {
+  return opts.bootStartWanted?.() === false || !!before?.armed && (await c.status().catch(() => null))?.armed === false;
+}
+
 export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
   const { log } = opts;
   const c = new Conn(g0, opts);
@@ -257,6 +267,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   await opts.preflight?.();
   await assertNoOtherMods(c.g.device());
   const before = await c.status();
+  refuseKilled(before);   // the start after the commit would be refused
 
   opts.step?.("prepare");
   // A running session switches to the new version after the commit, without the stock UI in
@@ -331,8 +342,8 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     if (plan.bootStart && before?.armed && failedStarts(before) >= before.attempts_max)
       log(`boot start had paused after ${failedStarts(before)} starts that never became healthy; this install arms it again`);
     // start at power-on may have been turned off while the check ran (turning it on waits for it)
-    const arm = plan.bootStart && (opts.bootStartWanted?.() ?? true);
-    if (plan.bootStart && !arm) log("start at power-on was turned off during the check: leaving it off");
+    const arm = plan.bootStart && !await bootTurnedOff(c, before, opts);
+    if (plan.bootStart && !arm) log("start at power-on was turned off during the install: leaving it off");
     let settled: string;
     try {
       settled = await (await c.live()).link.settle(dir, installId, arm, opts.detail);

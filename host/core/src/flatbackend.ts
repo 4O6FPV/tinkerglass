@@ -7,7 +7,7 @@ import { device, type FirmwareInfo } from "./contract.ts";
 import { shq, shOk } from "./device.ts";
 import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { domainTgd, endOldLauncher } from "./flatsession.ts";
-import { bootUnconfirmed, Conn, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
+import { bootTurnedOff, bootUnconfirmed, Conn, refuseKilled, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
 import { makeFlatPlan } from "./flat.ts";
 import { makePlan } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
@@ -24,10 +24,6 @@ async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner
   try { return await fn(channel.run); } finally { await channel.close(); }
 }
 
-/** Throws while the kill switch is on, before anything that runs is stopped: nothing would start again. */
-function refuseKilled(s: TgdStatus | null): void {
-  if (s?.disabled) throw new Error("the kill switch is on (start at power-on is set to never): turn it off first");
-}
 
 /** Throws when nothing is installed: there is no tgd the service channel could run. */
 function needInstall(s: TgdStatus | null): void {
@@ -109,7 +105,8 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
       const plan = await makePlan(bundle, selection, fw.version, fw.platform);
       await opts.preflight?.();
       await assertNoOtherMods(dev(c));
-      refuseKilled(await c.status());   // the start after the install would be refused
+      const before = await c.status();
+      refuseKilled(before);   // the start after the install would be refused
       return withService(opts, "installing", async (run) => {
         opts.step?.("prepare");
         const previous = await readFlatSnapshot(dev(c), fw, log);
@@ -148,7 +145,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         opts.step?.("finish");
         // the new version runs: nothing from here on undoes the install
         await sweepFlat(dev(c), fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
-        let boot = (sel.bootStart || wasArmed) && fw.bootStart && (opts.bootStartWanted?.() ?? true);
+        let boot = (sel.bootStart || wasArmed) && fw.bootStart && !await bootTurnedOff(c, before, opts);
         if (boot) await arm(c, fw, run, true).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
         if (!boot) await arm(c, fw, run, false).catch((e: unknown) => log(`warning: could not turn start at power-on off: ${message(e)}`));
         const st = await c.status().catch(() => null), unconfirmed = bootUnconfirmed(st, boot);

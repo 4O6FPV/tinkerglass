@@ -620,6 +620,22 @@ test("boot never|off|on, stop and start: the kill switch and boot start, no step
   assert.deepEqual(await mode(), { never: true, armed: false, trigger: false, running: false });
 });
 
+test("an install with the kill switch on writes nothing; boot start turned off meanwhile stays off", async () => {
+  const f = await goggles();
+  await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: true }, f.opts());
+  await setBootMode(f.g, "never");
+  await assert.rejects(install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts()), /the kill switch is on/);
+  assert.equal((await status(f))?.version, "0.1.0");
+  await setBootMode(f.g, "on");
+  const other = await link(f.dev);
+  let off: Promise<string> | undefined;
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: true },
+    f.opts({ step: (s) => { if (s === "health") off = setBootMode(other, "off"); } }));
+  await off;
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual([res.status?.version, res.status?.armed, res.status?.boot_trigger], ["0.2.0", false, false]);
+});
+
 test("rollback swaps back to the previous version; the answer says what is current", async () => {
   const f = await goggles();
   const a = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
