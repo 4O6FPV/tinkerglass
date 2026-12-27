@@ -8,6 +8,7 @@ Newest first.
 
 ### Web app and CLI
 
+- The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.
 - Mods installed from a local build are marked: an asterisk in `tg status` (`local` on each
