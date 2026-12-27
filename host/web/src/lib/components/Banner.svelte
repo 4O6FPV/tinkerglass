@@ -17,8 +17,6 @@
 
   let closed = $state<string>();
   const hidden = $derived(closed === id || isDismissed(id));
-  // phones: the title stays on screen, its explanation opens on a tap
-  let open = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
 
   function dismiss() {
     keepDismissed(id);
@@ -28,7 +26,7 @@
 
 {#if !hidden}
   <div class="banner {tone}" role="alert" data-notice={id} data-testid={testid}>
-    <details class="wrap inner" bind:open>
+    <details class="wrap inner">
       <summary>
         <Icon name="alert" size={18} />
         {#if typeof title === "string"}<strong>{title}</strong>{:else}{@render title()}{/if}
