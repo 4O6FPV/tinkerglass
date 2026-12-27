@@ -32,6 +32,11 @@ int tgd_load_current(idx_t *x, char *err, int errlen);
 int tgd_current_dir(char *out, int n);
 /* The installed version's directory as a real path; -1 when nothing is installed. */
 int tgd_version_path(char *out, size_t n);
+/* 0.4.0 and earlier could run a temporary install in a tmpfs over the vendor root. It lasts until
+ * the goggles restart, and a change made in it is lost with it. Can go once nobody updates from
+ * those versions. */
+#define TGD_RAM_TRY "a temporary install of an earlier version is still active: restart the goggles, then try again"
+int tgd_in_ram_try(void);
 /* Build properties joined, for the "build changed since install" check. */
 void tgd_build_id(char *out, int n);
 /* The lock between an install and a session that picks its version: a descriptor, -1 on error. */

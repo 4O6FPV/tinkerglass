@@ -51,6 +51,12 @@ int tgd_current_dir(char *out, int n) {
     return 0;
 }
 
+int tgd_in_ram_try(void) {
+    char root[TGC_PATH_MAX];
+    tgc_path(root, sizeof root, TG_PATH_VENDOR_ROOT);
+    return plat_is_tmpfs(root);
+}
+
 int tgd_version_path(char *out, size_t n) {
     char cur[128];
     if (tgd_current_dir(cur, sizeof cur) < 0 || !cur[0]) return -1;

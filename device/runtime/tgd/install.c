@@ -130,16 +130,6 @@ static int lock_vendor(void) {
     return signal(SIGIO, SIG_IGN) == SIG_ERR ? -1 : 0;
 }
 
-/* 0.4.0 and earlier could run a temporary install in a tmpfs over the vendor root. It lasts until
- * the goggles restart, and a change made in it is lost with it. Can go once nobody updates from
- * those versions. */
-#define RAM_TRY "a temporary install of an earlier version is still active: restart the goggles, then try again"
-static int in_ram_try(void) {
-    char root[TGC_PATH_MAX];
-    vendor_root(root, sizeof root);
-    return plat_is_tmpfs(root);
-}
-
 /* Every path we change is built on the vendor root, so it must be a directory, not a symlink;
  * under the vendor lock nothing else can rebind it. 0 ok, 1 absent, -1 otherwise. */
 static int check_root(void) {
@@ -356,7 +346,7 @@ int cmd_commit(const char *stage_arg, const char *forced_id) {
     char stage[TGC_PATH_MAX], index_src[TGC_PATH_MAX], err[300];
     if (forced_id && !valid_install_id(forced_id)) return tgd_fail("install id must be 32 lowercase hex digits");
     if (lock_vendor() < 0) return tgd_fail("cannot lock /vendor: %s", strerror(errno));
-    if (in_ram_try()) return tgd_fail(RAM_TRY);
+    if (tgd_in_ram_try()) return tgd_fail(TGD_RAM_TRY);
     tgc_path(stage, sizeof stage, stage_arg);
     snprintf(index_src, sizeof index_src, "%s/%s", stage, TG_FILE_INDEX);
 
@@ -496,7 +486,7 @@ static int rollback_result(int swapped, const char *current, const char *err) {
 int cmd_rollback(const char *from, const char *id, const char *to) {
     char cur[96], other[96] = "", root[TGC_PATH_MAX];
     if (lock_vendor() < 0) return tgd_fail("cannot lock /vendor: %s", strerror(errno));
-    if (in_ram_try()) return tgd_fail(RAM_TRY);
+    if (tgd_in_ram_try()) return tgd_fail(TGD_RAM_TRY);
     vendor_root(root, sizeof root);
     int r = check_root();
     if (r != 0) return tgd_fail("%s", r > 0 ? "nothing installed" : "the vendor root is not a directory");
@@ -589,7 +579,7 @@ static int rm_vendor_tree(const char *root, int *left) {
 
 int cmd_uninstall(int purge) {
     if (lock_vendor() < 0) return tgd_fail("cannot lock /vendor: %s", strerror(errno));
-    if (in_ram_try()) return tgd_fail(RAM_TRY);
+    if (tgd_in_ram_try()) return tgd_fail(TGD_RAM_TRY);
     if (tgd_stop_to_stock() < 0) return tgd_fail("session did not stop");
 
     char root[TGC_PATH_MAX];

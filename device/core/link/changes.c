@@ -172,6 +172,13 @@ static int need_tgd(response *r, char *bin, size_t n) {
     return -1;
 }
 
+/* Over ADB `current` names the old tgd in its tmpfs, which would change only that and report success. */
+static int ram_try(response *r) {
+    if (!tgd_in_ram_try()) return 0;
+    set_msg(r, tinkerglass_control_v1_Code_CODE_FAILED, TGD_RAM_TRY);
+    return 1;
+}
+
 void do_start(const ctx *c, response *r) {
     char bin[TGC_PATH_MAX];
     if (need_tgd(r, bin, sizeof bin) < 0) return;
@@ -386,7 +393,7 @@ void do_revert(const ctx *c, const tinkerglass_control_v1_Revert *q, response *r
         set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "Revert needs a dir, an install ID and the previous version");
         return;
     }
-    if (need_tgd(r, bin, sizeof bin) < 0) return;
+    if (need_tgd(r, bin, sizeof bin) < 0 || ram_try(r)) return;
     if (!g_adb && tgc_session_running()) {
         /* three operands: run_after takes two; the session stops first, so this is done from ADB */
         set_msg(r, tinkerglass_control_v1_Code_CODE_NO_UI, "a revert stops the session this link belongs to: revert over ADB");
@@ -399,7 +406,7 @@ void do_revert(const ctx *c, const tinkerglass_control_v1_Revert *q, response *r
 
 void do_rollback(const ctx *c, response *r) {
     char bin[TGC_PATH_MAX], cur[128] = "";
-    if (need_tgd(r, bin, sizeof bin) < 0) return;
+    if (need_tgd(r, bin, sizeof bin) < 0 || ram_try(r)) return;
     tgd_current_dir(cur, sizeof cur);
     rolled(r, cur, tgd1(c, r, bin, "rollback", NULL, 1));
 }
@@ -440,6 +447,7 @@ static void remove_local_tmp(void) {
 void do_uninstall(const ctx *c, const tinkerglass_control_v1_Uninstall *q, response *r) {
     char bin[TGC_PATH_MAX] = "", copy[TGC_PATH_MAX + 32] = "";
     const char *flag = q->purge ? "--purge" : NULL;
+    if (ram_try(r)) return;
     if (!g_adb && tgc_session_running()) {
         /* its result would come after the link is gone: the host stops first, then uninstalls over ADB */
         set_msg(r, tinkerglass_control_v1_Code_CODE_NO_UI, "an uninstall stops the session this link belongs to: stop it first");
