@@ -10,7 +10,8 @@ export interface TgdStatus {
   version?: string;
   dir?: string;
   index_error?: string;
-  mods?: { id: string; version: string; kind: "core" | "mod" }[];
+  /** `local`: installed from a local build; only hosts that read the installed metadata set it */
+  mods?: { id: string; version: string; kind: "core" | "mod"; local?: boolean }[];
   other_versions: string[];
   boot_start_installed: boolean;
   /** the /cache trigger is planted for the next boot; null: not readable for the server (goggles

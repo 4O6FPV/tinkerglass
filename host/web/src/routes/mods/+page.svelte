@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { app, localModIds, localMods } from "#web/app.svelte.ts";
   import ModCatalog from "#web/components/ModCatalog.svelte";
+  import ErrorNote from "#web/components/ErrorNote.svelte";
 
   let localError = $state("");
   const locals = $derived(
@@ -30,10 +31,7 @@
 
 <section class="wrap stack page">
   <h1>Mods</h1>
-  {#if localError}<div>
-      <p role="alert">Local mod details: {localError}</p>
-      <button onclick={loadLocalMods}>Retry</button>
-    </div>{/if}
+  {#if localError}<ErrorNote title="Could not load the local mod details" text={localError} onretry={loadLocalMods} />{/if}
   <ModCatalog {locals} browseAllWhenDisconnected />
 </section>
 

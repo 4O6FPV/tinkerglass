@@ -1,6 +1,6 @@
 import {
   announceProxiedMod, downloadProxiedMod, fetchProxiedAttestations, listKnownMods as listMods,
-  modProxyArchiveUrl, type KnownMod, type ModVariantSelection, type ProxiedDownloadOptions,
+  modProxyArchiveUrl, modProxyImageUrl, type KnownMod, type ModVariantSelection, type ProxiedDownloadOptions,
 } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
 import { device, targetPlatform } from "#core/contract.ts";
@@ -75,6 +75,8 @@ export const listKnownMods = async (): Promise<CatalogMod[]> => {
 };
 export const proxiedArchiveUrl = (source: ModSource, tag: string, id: string, digest: string) =>
   modProxyArchiveUrl(proxyUrl(), source, tag, id, digest);
+export const proxiedImageUrls = (source: ModSource, tag: string, id: string, digest: string, images: string[] = []) =>
+  images.map((_, index) => modProxyImageUrl(proxyUrl(), source, tag, id, digest, index));
 export const loadAttestations = (source: ModSource, tag: string, id: string, digest: string) =>
   marketplaceRequest(() => fetchProxiedAttestations(proxyUrl(), source, tag, id, digest));
 export const downloadBrowserMod = async (

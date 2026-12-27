@@ -177,7 +177,7 @@
       </p>
     </div>
     {#if !app.status?.installed}<ExperimentalWarning />{/if}
-    <p class="note info">
+    <p class="note warn">
       Mods run with device privileges. Check each repository or ZIP before
       installing. Settings and data are kept.
     </p>
@@ -316,6 +316,7 @@
       {#if app.claimError !== null}<UsbClaimNote scroll />{/if}
       {#if app.error}<ErrorNote
           text={app.error}
+          report
           ondismiss={() => {
             app.error = null;
           }}
@@ -363,6 +364,7 @@
       {#if app.claimError !== null}<UsbClaimNote scroll />{/if}
       {#if app.error}<ErrorNote
           text={app.error}
+          report
           ondismiss={() => {
             app.error = null;
           }}

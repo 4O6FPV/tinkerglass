@@ -107,7 +107,7 @@
       </ol>
       {#if !compact}
         <div class="row">
-          <button class="link small" onclick={() => (showLog = !showLog)} aria-expanded={showLog}>{showLog ? "Hide" : "Show"} details</button>
+          <button class="small" onclick={() => (showLog = !showLog)} aria-expanded={showLog}><Icon name="log" size={16} /> {showLog ? "Hide" : "Show"} details</button>
           <ReportButtons />
         </div>
         {#if showLog}<pre class="log">{app.lines.slice(-30).join("\n")}</pre>{/if}

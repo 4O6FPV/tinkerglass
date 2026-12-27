@@ -33,6 +33,15 @@ Newest first.
   and `tg install`'s `--mods`, `--boot-start` and `--no-boot-start` are removed (`tg boot on`).
 - `tg dev push`'s `--preview`/`--confirm` are now `--dry-run`/`--yes`, `--mods=a,b` is positional IDs.
 
+### Web app and CLI
+
+- The mods page without goggles chooses platform and version apart, filters by platform, shows
+  G3/N3 badges and screenshots, and sorts by stars by default.
+- Mods installed from a local build are marked: an asterisk in `tg status` (`local` on each
+  mod with `--json`), a Local badge in the web app.
+- The logs tab keeps a fixed height, stays at its newest line and colours warnings and errors.
+- Status, notices and errors share one box; goggles errors offer the report and the diagnostics.
+
 ### Console
 
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
@@ -322,6 +331,8 @@ Newest first.
   dropdown. Cards name the owner of mods outside tinkerglass-org, mark untrusted releases, warn when
   a release replaces an installed mod from another repository, and list untrusted mods last under
   their own heading.
+- The connect page says which USB cable to use (USB-A to USB-C) and what to do if the computer has
+  only USB-C ports or you only have a USB-C to USB-C cable.
 
 ## 0.4.0 - 2026-12-14
 

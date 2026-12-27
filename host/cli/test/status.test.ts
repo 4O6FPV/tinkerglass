@@ -27,6 +27,11 @@ test("status: sections of labelled rows, mods and core apart, no escape codes wi
   assert.match(statusText(status(), fw, { color: true }), /\x1b\[32m●\x1b\[0m healthy/);
 });
 
+test("status: a local install is marked with an asterisk", () => {
+  const mods = [{ id: "qol", version: "0.1.0", kind: "mod" as const, local: true }];
+  assert.match(statusText(status({ mods }), fw), /^ {2}qol\* 0\.1\.0$/m);
+});
+
 test("status: a failed or killed boot start and a crash are said", () => {
   const text = statusText(status({ armed: true, attempts: 1, last_crash: "x; suspect=qol; y" }), fw);
   assert.match(text, /^ {2}boot start {2}● armed, 1\/2 failed starts$/m);

@@ -41,7 +41,7 @@
     <div class="note info" role="status">
       <Icon name="info" />
       <strong>No device chosen</strong>
-      <span>Goggles not in the list? Check that they are switched on and the USB cable is plugged in, then try again.</span>
+      <span>Goggles not in the list? Check that they are switched on and connected with a suitable USB data cable (see below), then try again.</span>
     </div>
   {/if}
 
@@ -78,6 +78,20 @@
 
   {#if !connecting}
     <div class="help">
+      <details open={app.noneChosen}>
+        <summary>USB cable: USB-A to USB-C is the safest choice</summary>
+        <p class="small">USB-C ports can take either role, so over a USB-C to USB-C cable the goggles may become the USB host,
+          with this {mobile ? "phone" : "computer"} as the device. Then they don't show up in the list. A USB-A to USB-C data
+          cable (not a charge-only one) avoids that: the USB-A end is always the host.</p>
+        {#if mobile}
+          <p class="small">Connect its USB-A plug to the phone through a USB-C (OTG) adapter with a USB-A socket.</p>
+        {:else}
+          <p class="small">Only USB-C ports on this computer? Plug the cable's USB-A end into a USB-C adapter with a USB-A socket.</p>
+          <p class="small">Only have a USB-C to USB-C cable? Turn on <b>OTG Wired Connection</b> in the goggles under
+            Settings → About, and turn it off again before you fly.</p>
+        {/if}
+        <p class="small">The Goggles 3 port is USB 2.0, so a faster cable (USB 3, 5 Gbit/s or more) makes no difference.</p>
+      </details>
       {#if !mobile && app.claimError === null}
         <details>
           <summary>Windows: the goggles don't show up in the list</summary>
