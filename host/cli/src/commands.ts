@@ -455,7 +455,7 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
     ? `${res.plan.dir} installed and healthy`
     : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}${turnedOff ? "; start at power-on is off now (tg boot on)" : ""}`,
   { ok: res.ok, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect,
-    warnings: [...new Set([...prepared.plan.warnings, ...res.plan.warnings])], bootStart });
+    warnings: [...new Set([...prepared.plan.warnings, ...res.plan.warnings])], bootStart: res.status?.armed ?? bootStart });
   if (res.ok && !r.json) await framesNote(live, out);
   return res.ok ? 0 : 1;
 }

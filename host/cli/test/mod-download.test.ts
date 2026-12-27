@@ -309,6 +309,11 @@ test("an installed trusted mod does not become untrusted without --allow-untrust
     const forced = read(trusted, true);
     assert.equal((await forced.latest()).digest, update.digest);
     assert.match(forced.untrusted.get(update.digest) ?? "", /alpha v1\.1\.0 is not trusted \(installed: v0\.8\.1\)/, "the flag does not hide it");
+    const unreadable = [{ id: "alpha", version: "0.8.1", release: null, incompatible: { reason: "newer", source: source.url } }] as InstalledMod[];
+    await assert.rejects(read(unreadable).latest(), /The installed alpha 0\.8\.1 is not readable by this version.*--allow-untrusted/);
+    const replaced = read(unreadable, true);
+    await replaced.latest();
+    assert.match(replaced.untrusted.get(update.digest) ?? "", /alpha v1\.1\.0 is not trusted \(installed: 0\.8\.1\)/);
     const fresh = read([], true);
     await fresh.latest();
     assert.equal(fresh.untrusted.size, 0, "a mod that is not installed was named by the user");
