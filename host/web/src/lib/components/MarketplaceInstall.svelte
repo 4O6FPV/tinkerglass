@@ -340,7 +340,8 @@
       />
       <InstallSpace plan={preview.prepared.plan} />
       {#if preview.localBuild && preview.bootStart}<p class="note warn">
-          Local mods are untried: start at power-on is turned off before the install. Turn it on again in the overview.
+          Start at power-on stays on, so this local build also starts at the next power-on. To have a restart bring back
+          the stock goggles, turn it off in the overview first.
         </p>{/if}
       <div class="row">
         <button

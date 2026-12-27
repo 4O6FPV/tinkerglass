@@ -67,8 +67,8 @@ export function bootStartState(s: TgdStatus | null, firmwareHasTrigger: boolean)
   return bootStartPause(s) ? "paused" : "on";
 }
 
-/** An install keeps a boot start that is on. `off`: the build is untried, so it is turned off
- *  before anything is written and a restart brings back the stock goggles. */
+/** An install keeps a boot start that is on. `off` (`tg dev push --no-boot-start`): it is turned off
+ *  before anything is written, so a restart brings back the stock goggles. */
 export function installBootStart(s: TgdStatus | null, off: boolean): { bootStart: boolean; turnOff: boolean } {
   const armed = !!s?.armed, turnOff = armed && off;
   // turning it off would also lift the kill switch

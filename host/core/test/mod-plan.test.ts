@@ -6,7 +6,7 @@ import type { GitHubRelease } from "../src/github-mod.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { releaseIdentity } from "../src/mod/identity.ts";
 import type { InstalledMods } from "../src/mod/installed.ts";
-import { localBuildRelease, localPlatformBundle, planLocalMods, planMarketplace, planMarketplaceUpdates } from "../src/mod/plan.ts";
+import { localBuildReleases, localPlatformBundle, planLocalMods, planMarketplace, planMarketplaceUpdates } from "../src/mod/plan.ts";
 import { downloadProxiedMod } from "../src/mod/proxy.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
 import { githubModSource, modSource } from "../src/mod/source.ts";
@@ -95,15 +95,16 @@ test("marketplace plans combine checkout replacements, removals and remote addit
     meta: { ...platform.meta, mods: [{ manifest: checkout.mod.meta.manifest, files: checkout.mod.meta.files }] },
     files: new Map([...platform.files, ...checkout.mod.files]),
   };
-  const local = await localBuildRelease(bundle, bundle.meta.mods[0]);
+  const local = await localBuildReleases(bundle, ["alpha"]);
   const unexpected = async () => { throw new Error("unexpected read"); };
   const result = await planMarketplace(localPlatformBundle(bundle), snapshot([installed, removed]),
-    [remote.source], ["beta"], null, unexpected, async () => remote, [local]);
+    [remote.source], ["beta"], null, unexpected, async () => remote, local);
   assert.deepEqual(result.changes.map(({ id, action }) => [id, action]),
     [["alpha", "replace-source"], ["beta", "remove"], ["gamma", "add"]]);
   assert.deepEqual(result.plan.mods.map((mod) => mod.manifest.id).sort(), ["alpha", "gamma"]);
   await assert.rejects(planMarketplace(localPlatformBundle(bundle), snapshot([installed]), [installed.source], [],
-    null, unexpected, async () => installed, [local]), /duplicate requested mod id alpha/);
+    null, unexpected, async () => installed, local), /duplicate requested mod id alpha/);
+  await assert.rejects(localBuildReleases(bundle, ["alpha", "beta"]), /beta: selected local mod is missing or invalid/);
 });
 
 test("plans check mods against the connected goggles' platform, not the build's default", async () => {

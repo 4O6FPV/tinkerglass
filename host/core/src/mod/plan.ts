@@ -208,6 +208,17 @@ export async function localBuildRelease(bundle: Bundle, mod: BundleMod): Promise
   return { sha256: value.sha256, mod: release };
 }
 
+/** The chosen local checkouts of a development bundle, as releases to install. */
+export async function localBuildReleases(bundle: Bundle, ids: readonly string[]): Promise<LocalModRelease[]> {
+  const releases: LocalModRelease[] = [];
+  for (const id of ids) {
+    const mod = bundle.meta.mods.find((item) => item.manifest.id === id);
+    if (!mod || isCore(id) || mod.manifest.schema !== 3) throw new Error(`${id}: selected local mod is missing or invalid`);
+    releases.push(await localBuildRelease(bundle, mod));
+  }
+  return releases;
+}
+
 /** Compose explicitly selected local mods with every other installed release. */
 export async function planLocalMods(
   localBundle: Bundle,

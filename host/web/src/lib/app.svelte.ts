@@ -11,7 +11,7 @@
 // A working transport is never switched. On a failure the page connects again in the default
 // order — the link once, then ADB — and keeps whatever answers; Reconnect does the same.
 import { asset } from "$app/paths";
-import { bootStartState, installBootStart, type BootStartState } from "#core/bootstart.ts";
+import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { requireBundleFor, readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
 import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
 import { sleep } from "#core/device.ts";
@@ -26,7 +26,7 @@ import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connect
 import { isCore } from "#core/mod/manifest.ts";
 import { installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
-  localBuildRelease, localPlatformBundle, planMarketplace,
+  localBuildReleases, localPlatformBundle, planMarketplace,
   type MarketplaceModSelection, type MarketplacePlan,
 } from "#core/mod/plan.ts";
 import { readLocalModRelease } from "#core/mod/compose.ts";
@@ -1044,14 +1044,14 @@ class App {
       const archive = new Uint8Array(await file.arrayBuffer());
       local.push(await readLocalModRelease(archive));
     }
+    local.push(...await localBuildReleases(bundle, localIds));
     const readLocal = (mod: InstalledMod) => {
       if (!snapshot) throw new Error("installed snapshot unavailable");
       return this.localRelease(snapshot, mod);
     };
     const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
-    const status = await goggles.status(), bootStart = !!status?.armed;
-    installBootStart(status, localIds.length > 0);   // refuses here, not halfway into the install
+    const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
     return { snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,
       trustedIds: [...trustedIds], bundleRevision };
@@ -1073,8 +1073,7 @@ class App {
   }
 
   /** Install (or update) the mods to /vendor and start them. Boot start stays as it is: an armed
-   *  one stays armed; it is never switched on here (that is its own switch on the overview).
-   *  With local mods it is turned off first, like `tg dev push --no-boot-start`. */
+   *  one stays armed; it is never switched on here (that is its own switch on the overview). */
   install = (mods: string[], opts: { downgrade?: boolean; marketplace?: MarketplacePreview } = {}) => {
     const update = !!this.status?.installed;
     // over the USB link when the running session switches to the new version in place (its
@@ -1113,21 +1112,15 @@ class App {
       let g = g0;
       try {
         this.log(`installing over ${g.via === "usb" ? "the USB link" : "ADB"}`);
-        const untried = !!confirmed?.localBuild;
-        const bootStart = !untried && (confirmed?.bootStart ?? !!this.status?.armed);
-        const res = await backendOf(fw).install(g, bundle, { mods, bootStart }, {
+        const res = await backendOf(fw).install(g, bundle, { mods, bootStart: confirmed?.bootStart ?? !!this.status?.armed }, {
           ...s, firmware: fw,
           reconnected: (n) => { g = n; },
           preflight: async () => {
             if (JSON.stringify(snapshot) !== JSON.stringify(await this.previewSnapshot(g)))
               throw new Error("installed set changed before installation");
             if (confirmed?.localBuild) await this.checkLocalRevision(confirmed);
-            const status = confirmed ? await g.status() : null;
-            if (confirmed && !!status?.armed !== confirmed.bootStart)
+            if (confirmed && !!(await g.status())?.armed !== confirmed.bootStart)
               throw new Error("boot start changed before installation");
-            // before anything is written: a build that hangs the goggles must not be the one that boots
-            if (untried && installBootStart(status, true).turnOff)
-              this.log(await backendOf(fw).setBootMode(g, "off", this.session()));
           },
           // the session was stopped (no in-place switch): its stock UI settles from here
           stopped: () => { if (this.progress) this.progress.stoppedAt = Date.now(); },
@@ -1145,7 +1138,7 @@ class App {
             p.upload.total = t;
           },
           usbSwitch: true,
-          bootStartWanted: () => !untried && !this.bootOffRequested,
+          bootStartWanted: () => !this.bootOffRequested,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
           // the mods run: show the overview while tgd's check finishes in the background
           // (no longer outdated: a rollback is noticed again when the link is opened after it)
