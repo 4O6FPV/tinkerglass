@@ -55,6 +55,9 @@ describe("commit", () => {
     assert.match(String(bad.error), /install id/);
     const none = tgd(r, "commit", stage(r, { version: "0.3.0" }), "--id");
     assert.equal(none.code, 2, "--id without its operand is a usage error, not a random id");
+    const before = [vendorEntries(r), currentOf(r)];
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.4.0" }), "--ram").code, 2, "0.4.0's temporary install is refused, not made permanent");
+    assert.deepEqual([vendorEntries(r), currentOf(r)], before);
     assert.equal(installId(r), id, "the good commit's receipt is untouched");
   });
 

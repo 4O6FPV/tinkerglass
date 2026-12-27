@@ -339,7 +339,7 @@ static int cmd_power(const char *what) {
 static void usage(void) {
     fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|safe on|off|\n"
 #ifndef TG_FLAT
-          "           commit <stage>|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|usb [on|off]|\n"
+          "           commit <stage> [--id <install-id>]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|usb [on|off]|\n"
 #endif
           "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
@@ -399,11 +399,11 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "commit")) {
         if (argc < 3) { usage(); return 2; }
         const char *id = NULL;
-        for (int i = 3; i < argc; i++)
-            if (!strcmp(argv[i], "--id")) {
-                if (i + 1 == argc) { usage(); return 2; }
-                id = argv[++i];
-            }
+        for (int i = 3; i < argc; i += 2) {
+            /* also --ram of 0.4.0: a temporary install must not become a permanent one */
+            if (strcmp(argv[i], "--id") || i + 1 == argc) { usage(); return 2; }
+            id = argv[i + 1];
+        }
         return cmd_commit(argv[2], id);
     }
     if (!strcmp(c, "finalize") && argc == 2) return cmd_finalize(NULL, NULL, -1);
