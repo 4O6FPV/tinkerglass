@@ -114,8 +114,6 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-/* the scrollbar's width is always reserved: pages of different height must not shift the header */
-html { scrollbar-gutter: stable; }
 body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--f-ui); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 a { color: var(--accent); text-underline-offset: 2px; }
 h1, h2, h3 { line-height: 1.15; margin: 0; text-wrap: balance; letter-spacing: -0.015em; }
