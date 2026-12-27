@@ -45,11 +45,12 @@ export interface InstalledMods {
   flat?: Record<string, string>;
 }
 
-/** Whether a release from `source` (and of mod `id`, when known) is installed. An installed mod
+/** Whether a release from `source` (and of mod `id`, when known) is installed, also one this
+ *  version cannot read (its update replaces it). An installed mod
  *  stays, and updates from its own source, whatever its trust: the web app's untrusted setting
  *  only gates what is not installed (its review names untrusted mods; `tg`: updateReader). */
 export function installedFrom(mods: readonly InstalledMod[] | undefined, source: string, id?: string): boolean {
-  return !!mods?.some((mod) => mod.release?.identity.source === source && (id === undefined || mod.id === id));
+  return !!mods?.some((mod) => (mod.release?.identity.source ?? mod.incompatible?.source) === source && (id === undefined || mod.id === id));
 }
 
 /** Where an installed file is on the goggles. */

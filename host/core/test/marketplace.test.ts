@@ -512,17 +512,20 @@ test("installed snapshot verifies indexed release metadata and identifies legacy
   await assert.rejects(readInstalledMods(g), /installed file metadata mismatch/);
 });
 
-test("an installed release vouches for its own source and mod only; a local build for none", () => {
+test("an installed release vouches for its own source and mod only, also an incompatible one; a local build for none", () => {
   const identity = { schema: 1 as const, source: "https://github.com/owner/tinkerglass-mod-alpha", tag: "v1.0.0",
     sha256: "a".repeat(64), releaseId: 1, assetId: 2 };
   const mods = [
     { id: "alpha", version: "1.0.0", release: { identity, manifest: mod("alpha").manifest, files: [] } },
     { id: "beta", version: "1.0.0", release: null, local: { sha256: "b".repeat(64), meta: { schema: 1, sdk: device.sdk, manifest: mod("beta").manifest, files: [] } } },
+    { id: "delta", version: "1.0.0", release: null, incompatible: { reason: "manifest schema 9", source: "https://github.com/owner/tinkerglass-mod-delta" } },
   ] as InstalledMods["mods"];
   assert.equal(installedFrom(mods, identity.source), true);
   assert.equal(installedFrom(mods, identity.source, "alpha"), true);
   assert.equal(installedFrom(mods, identity.source, "gamma"), false);
   assert.equal(installedFrom(mods, "https://github.com/other/tinkerglass-mod-alpha", "alpha"), false);
   assert.equal(installedFrom(mods, "https://github.com/owner/tinkerglass-mod-beta", "beta"), false);
+  assert.equal(installedFrom(mods, "https://github.com/owner/tinkerglass-mod-delta", "delta"), true);
+  assert.equal(installedFrom(mods, "https://github.com/owner/tinkerglass-mod-delta", "alpha"), false);
   assert.equal(installedFrom(undefined, identity.source), false);
 });
