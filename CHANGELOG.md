@@ -295,8 +295,8 @@ Newest first.
   dropdown. Cards name the owner of mods outside tinkerglass-org, mark untrusted releases, warn when
   a release replaces an installed mod from another repository, and list untrusted mods last under
   their own heading.
-- The connect page says which USB cable to use: USB-A to USB-C, or what to do with only USB-C ports
-  or a USB-C to USB-C cable.
+- The connect page says which USB cable to use (USB-A to USB-C) and what to do if the computer has
+  only USB-C ports or you only have a USB-C to USB-C cable.
 
 ## 0.4.0 - 2026-12-14
 
