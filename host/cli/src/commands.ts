@@ -42,7 +42,9 @@ import { screencast } from "./screencast.ts";
 import { serveNetwork, stopServing } from "./serve.ts";
 import { installedNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
-import { explainUnopenable, windowsDrivers } from "./winusb.ts";
+import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
+import { windowsUsb0 } from "./libusb0.ts";
+import { makeUsb0 } from "../../core/src/usb0.ts";
 import { modReader, modSelection, updateReader, modSourceOptions, modVariantOptions, type ModSourceOpts, type ModVariantOpts } from "./mod-reader.ts";
 import { changeConfig, ConfigRefused, networkProblems } from "./config-cmd.ts";
 import { connectCliUsb, openCliGoggles } from "./usblink.ts";
@@ -124,12 +126,9 @@ const buildFirmware = (build: string): FirmwareInfo => {
 /** Opens the goggles' dji_services channel over USB, for the backend that works through it. */
 const serviceChannel = (r: DevRun, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
   if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
-  let usbMod: UsbModule;
-  try { usbMod = (await import("usb")) as unknown as UsbModule; }
-  catch { throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)"); }
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
   const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
-  const usb = new usbMod.WebUSB({ allowAllDevices: true });
+  const { usb } = await dumlUsb();
   const d = pickGoggles(await usb.getDevices(), r.opts.serial);
   if (!d) throw new Error("the dji_services channel needs the goggles on USB");
   const h = await openBlackboxLink(usb, { pick: async () => d, log: progress(r) });
@@ -838,9 +837,10 @@ readingOptions(program.command("doctor").description("read-only check of this ma
     if (process.platform === "win32") {
       const iface = DUML_PORTS[0].iface;
       const duml = windowsDrivers(device.usb.vid, device.usb.pid).find((d) => d.iface === iface);
-      if (duml) add("usb driver", /^winusb$/i.test(duml.service), /^winusb$/i.test(duml.service)
-        ? `DUML interface ${iface}: WinUSB`
-        : `DUML interface ${iface}: ${duml.service || "none"}; tg adb and the browser need WinUSB (Zadig, see docs/dev.md)`);
+      const winusb = !!duml && /^winusb$/i.test(duml.service), usb0 = !!duml && isUsb0(duml.service);
+      if (duml) add("usb driver", winusb || usb0, `DUML interface ${iface}: ${winusb ? "WinUSB"
+        : usb0 ? "libusb0 (DJI Assistant's): tg and the desktop app use it, a browser cannot"
+        : `${duml.service || "none"}; ${DRIVER_HELP}`}`);
     }
     // a USB link interface first, else ADB with the host's server
     const conn = await linked(a.opts, { forceAdb: !!(a.opts.pr || a.opts.bundle) })
@@ -1028,16 +1028,12 @@ program.command("adb").description("enable root ADB over USB (DUML)")
   .action(act<{ serial?: string; scan?: boolean; yes?: boolean; acceptUnknownDevice?: boolean }>(async (r) => {
     const { opts, out } = r;
     const ser = opts.serial;
-    let usbMod: UsbModule;
-    try {
-      usbMod = (await import("usb")) as unknown as UsbModule;
-    } catch {
-      throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)");
-    }
     const { enableAdb, UnknownDeviceError } = await import("../../core/src/usb.ts");
-    const usb = new usbMod.WebUSB({ allowAllDevices: true });
+    const { usb, usbMod } = await dumlUsb();
+    // a device of libusb0 is the DUML interface alone, which does not show that ADB is on
+    if (!usbMod && await connectDevice(ser).then(() => true, () => false)) { out("ADB already enabled", { ok: true, alreadyEnabled: true }); return 0; }
     const d = pickGoggles(await usb.getDevices(), ser);
-    if (!d) throw new Error(unopenedReason(usbMod));
+    if (!d) throw new Error(usbMod ? unopenedReason(usbMod) : "no DJI device on USB");
     const res = await enableAdb(usb, {
       log: progress(r),
       pick: async () => d,
@@ -1065,6 +1061,20 @@ program.command("adb").description("enable root ADB over USB (DUML)")
 interface UsbModule {
   WebUSB: new (o: { allowAllDevices: boolean }) => USB;
   getDeviceList(): { deviceDescriptor: { idVendor: number; idProduct: number }; open(): void; close(): void }[];
+}
+
+/** WebUSB for the DUML interface: the `usb` package's, or on Windows the libusb0 driver's (no `usbMod` then) when DJI Assistant
+ *  bound the interface to that. */
+async function dumlUsb(): Promise<{ usb: USB; usbMod?: UsbModule }> {
+  const usb0 = await windowsUsb0();
+  if (usb0) {
+    const usb = makeUsb0(usb0);
+    if ((await usb.getDevices()).length) return { usb };
+  }
+  let usbMod: UsbModule;
+  try { usbMod = (await import("usb")) as unknown as UsbModule; }
+  catch { throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)"); }
+  return { usb: new usbMod.WebUSB({ allowAllDevices: true }), usbMod };
 }
 
 /**

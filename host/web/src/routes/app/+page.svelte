@@ -3,6 +3,7 @@
   import { afterNavigate } from "$app/navigation";
   import { app } from "#web/app.svelte.ts";
   import UsbClaimNote from "#web/components/UsbClaimNote.svelte";
+  import UsbHeld from "#web/components/UsbHeld.svelte";
   import Connect from "#web/components/Connect.svelte";
   import DeviceDialog from "#web/components/DeviceDialog.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
@@ -15,6 +16,7 @@
   import Working from "#web/components/Working.svelte";
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import { WRITE_UNKNOWN } from "#web/app.svelte.ts";
+  import { desktopBridge } from "#web/desktop.ts";
 
   onMount(() => {
     app.appOpen = true;
@@ -35,6 +37,15 @@
   const demo = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo=");
   if (demo)
     void import("#web/demo.ts").then((m) => m.demo(new URLSearchParams(location.search).get("demo") ?? ""));
+
+  // the desktop app connects by itself, when it opens and when goggles are plugged in
+  onMount(() => {
+    if (!desktopBridge() || demo) return;
+    void app.autoConnect();
+    const plugged = () => void app.autoConnect();
+    navigator.usb.addEventListener("connect", plugged);
+    return () => navigator.usb.removeEventListener("connect", plugged);
+  });
 
   afterNavigate((nav) => {
     if (!demo && nav.to?.route.id === "/app" && app.status?.installed &&
@@ -59,7 +70,7 @@
   <!-- the N3 needs that interface for every install and start, not only to connect (Connect shows its own) -->
   {#if app.claimError !== null && app.screen === "overview"}<UsbClaimNote scroll />{/if}
   {#if app.error && app.screen !== "working" && app.screen !== "marketplace"}
-    <ErrorNote text={app.error} report ondismiss={() => (app.error = null)} />
+    <ErrorNote text={app.error} report ondismiss={() => (app.error = null)}><UsbHeld /></ErrorNote>
   {/if}
 
   {#if !webusb && !app.g}

@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { cliState, commandFile, installCli, removeCli, type CliEnv } from "../src/cli-command.ts";
+import { loadSettings, saveSettings } from "../src/settings.ts";
+import { siteFile } from "../src/site.ts";
+
+const posix = { skip: process.platform === "win32" };
+
+async function setup(t: TestContext, path = "/usr/bin"): Promise<{ env: CliEnv; home: string; command: string }> {
+  const home = await mkdtemp(join(tmpdir(), "tg-desktop-"));
+  t.after(() => rm(home, { recursive: true }));
+  return {
+    home, command: join(home, ".local/bin/tg"),
+    env: { platform: "linux", home, exe: join(home, "it's an app/tinkerglass"), tgJs: join(home, "it's an app/tg.js"), shell: "/bin/zsh", run: async () => `junk<<TGPATH${path.replace("~", home)}>>junk` },
+  };
+}
+
+test("tg is installed, runs the app with the arguments, is repaired when the app moved, and removed", posix, async (t) => {
+  const { env, home, command } = await setup(t, "/usr/bin:~/.local/bin");
+  assert.deepEqual(await cliState(env), { path: command, installed: false, stale: false, conflict: false, onPath: true, pathLine: 'export PATH="$HOME/.local/bin:$PATH"' });
+  assert.equal((await installCli(env)).installed, true);
+
+  await mkdir(join(home, "it's an app"));
+  await writeFile(env.exe, `#!/bin/sh\nprintf '%s|' "$ELECTRON_RUN_AS_NODE" "$@"\n`);
+  await chmod(env.exe, 0o755);
+  assert.equal(execFileSync(command, ["logs", "a b"], { encoding: "utf8" }), `1|${env.tgJs}|logs|a b|`);
+
+  const moved = { ...env, exe: "/opt/tinkerglass/tinkerglass" };
+  assert.equal((await cliState(moved)).stale, true);
+  assert.equal((await installCli(moved)).stale, false);
+  assert.equal((await removeCli(moved)).installed, false);
+  await assert.rejects(lstat(command), { code: "ENOENT" });
+});
+
+test("another tg is never replaced or removed, a dangling link is not written through", posix, async (t) => {
+  const { env, home, command } = await setup(t);
+  await mkdir(join(home, ".local/bin"), { recursive: true });
+  await writeFile(command, "#!/bin/sh\necho mine\n");
+  assert.equal((await cliState(env)).conflict, true);
+  await assert.rejects(installCli(env), /not from this app/);
+  await assert.rejects(removeCli(env), /not from this app/);
+  assert.match(await readFile(command, "utf8"), /mine/);
+
+  await rm(command);
+  await symlink(join(home, "gone"), command);
+  await installCli(env);
+  assert.equal((await lstat(command)).isSymbolicLink(), false);
+});
+
+test("a folder off the PATH is reported, a shell that cannot be asked is unknown", posix, async (t) => {
+  const { env } = await setup(t);
+  assert.equal((await cliState(env)).onPath, false);
+  assert.equal((await cliState({ ...env, run: async () => { throw new Error("no shell"); } })).onPath, null);
+});
+
+test("the Windows command keeps the user's name in the variable; the AppImage's names the image, not its mount", () => {
+  const win = commandFile({ platform: "win32", home: "C:\\Users\\Jörg", localAppData: "C:\\Users\\Jörg\\AppData\\Local", exe: "C:\\Users\\Jörg\\AppData\\Local\\Programs\\tinkerglass\\tinkerglass.exe", tgJs: "D:\\100%\\tg.js" });
+  assert.match(win, /@"%LOCALAPPDATA%\\Programs\\tinkerglass\\tinkerglass\.exe" "D:\\100%%\\tg\.js" %\*/);
+  assert.doesNotMatch(win, /ö/);
+  const image = commandFile({ platform: "linux", home: "/h", exe: "/tmp/.mount_x/tinkerglass", tgJs: "/tmp/.mount_x/tg.js", appImage: "/h/tinkerglass.AppImage" });
+  assert.match(image, /exec '\/h\/tinkerglass\.AppImage' -e /);
+  assert.doesNotMatch(image, /mount_x/);
+});
+
+test("no tray icon unless it was switched on, and the window opens at start unless that was switched off; a broken file gives the defaults", async (t) => {
+  const { home } = await setup(t);
+  const file = join(home, "a/settings.json");
+  assert.deepEqual(loadSettings(file), { tray: false, openOnStart: true });
+  saveSettings(file, { tray: true, openOnStart: false });
+  assert.equal(loadSettings(file).openOnStart, false);
+  assert.equal(loadSettings(file).tray, true);
+  await writeFile(file, '{ "openOnStart": false }');   // from before there was the tray setting
+  assert.equal(loadSettings(file).tray, false);
+  await writeFile(file, "{");
+  assert.deepEqual(loadSettings(file), { tray: false, openOnStart: true });
+});
+
+test("the site's pages and files are found, nothing outside it and no service worker", async (t) => {
+  const { home } = await setup(t);
+  const root = join(home, "site");
+  await mkdir(join(root, "app"), { recursive: true });
+  for (const f of ["index.html", "app/index.html", "mods.html", "service-worker.js", "../secret"]) await writeFile(join(root, f), "x");
+  assert.equal(siteFile(root, "/"), join(root, "index.html"));
+  assert.equal(siteFile(root, "/app/"), join(root, "app/index.html"));
+  assert.equal(siteFile(root, "/mods"), join(root, "mods.html"));
+  assert.equal(siteFile(root, "/mod/github.com/a/b/"), join(root, "fallback.html"));
+  for (const p of ["/service-worker.js", "/../secret", "/%2e%2e/secret", "/%", "/none"]) assert.equal(siteFile(root, p), null, p);
+});

@@ -52,15 +52,15 @@ checkout) works the same; build, the device commands and `tg web` work. `pnpm te
 compiles C for the host: those need a C compiler, most of them also Linux. `tg dev test` runs
 them in the container (Docker Desktop or Podman); nothing else (no WSL setup, no local gcc) is needed.
 
-The browser and `tg adb` (through the `usb` package, which is libusb) can only open the DUML
-interface (interface 4) when Windows has bound it to **WinUSB**. DJI Assistant installs
-libusb-win32 (`libusb0`) for interfaces 3–7 instead; libusb cannot open that, and the goggles then
-look absent. `tg doctor` shows the driver (`usb driver`), `tg adb` names it. To switch: open
-[Zadig](https://zadig.akeo.ie), Options → List All Devices, pick **BULK Interface (Interface 4)**
-(USB ID `2CA3 0020 04`; all five DJI bulk interfaces have that name, only the number differs),
-choose WinUSB, Replace Driver, replug. Only that interface changes; to undo, Device Manager → the
-interface → Driver → Roll Back (or uninstall it and replug). DJI Assistant may want its own
-driver back on that interface.
+DJI Assistant 2 installs libusb-win32 (`libusb0`) for the goggles' interfaces 3–7. `tg` and the desktop app
+([desktop.md](desktop.md)) talk to that driver themselves (`host/cli/src/libusb0.ts`) to turn ADB on over DUML (interface 4); a
+browser cannot, so on Windows use one of them. `tg doctor` shows the driver (`usb driver`). Without DJI Assistant the interface
+has no driver: install it. While tinkerglass runs on the goggles, Windows gives its own interfaces WinUSB by itself and the browser
+connects, too. An interface bound to WinUSB works everywhere, the browser included.
+If the app does not work with DJI's driver, or you want to use a browser, bind it yourself: open [Zadig](https://zadig.akeo.ie),
+Options → List All Devices, pick **BULK Interface (Interface 4)** (USB ID `2CA3 0020 04`; all five DJI bulk interfaces have
+that name, only the number differs), choose WinUSB, Replace Driver, replug. DJI Assistant may want its own driver back: Device
+Manager → the interface → Driver → Roll Back.
 
 After the ADB enable the goggles come back as `acm,adb`, and Windows 10/11 binds the ADB
 interface (`ff/42/01`) to its own `winusb.inf` by class: no second driver step. WinUSB lets one
@@ -100,6 +100,7 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg dev check [mod ...] [--dir=<checkout>] [--release=<zip>] [--target=n3\|g3] [--strict] [--list-rules]` | static compatibility check for mods (default N3): manifest platform/SDK ranges, N3 source hazards and built ELF architecture/dependencies/exports/SDK; no goggles, adb or NDK needed; exit 1 on errors (`--strict` also on warnings), `--json` for CI |
 | `tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); the PR site uses a core-only bundle |
+| `tg desktop [--bundle=zip[,zip]] [--no-site]` | build the [desktop app](desktop.md) from this checkout and start it |
 | `tg adb [--scan] [--accept-unknown-device]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones). It leaves SELinux as it is: on the Goggles 3 the next command that connects over ADB (`tg status`) makes it permissive until a restart, so run one before a plain `adb shell`; the Goggles N3 stay enforcing. A device whose handshake id is not a known platform is refused without `--accept-unknown-device` (`--yes` is only about the firmware) |
 | `tg status` / `tg doctor` | what is installed and running (`*` after a mod: installed from a local build; with `--json` each entry of `status.mods` has `local`) / read-only checks of this machine's tools and the goggles. `status`, `config`, `network`, `logs` (not `-f`) and `doctor`'s goggles part read through the control protocol over ADB: this tree's server, or `--bundle=<zip>` / `--pr=<n>`. With an NDK it is built and kept in `out/cache/server` with a hash of `device/`, `contract/`, the build version and the NDK, so an unchanged tree builds nothing; without one it is the CI bundle's of this commit |
 | `tg mod installed` | read installed mod release identities; identify legacy mods |
@@ -235,7 +236,7 @@ qualifies; `tg dev test --container` provides an executable tmpfs.
   The one zip is the device bundle (`tg install --bundle=<zip>`) plus the built web app, a dependency-free local
   server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/release](../host/release).
 - npm: the same workflow publishes the package `tinkerglass` ([host/release/pack-npm.mjs](../host/release/pack-npm.mjs)): the CLI compiled with
-  esbuild to `dist/tg.js` (`usb` stays an optional dependency, and `TG_PACKAGED` makes it the package's CLI), the site of that
+  esbuild to `dist/tg.js` (`koffi` is a dependency and `usb` an optional one, and `TG_PACKAGED` makes it the package's CLI), the site of that
   release in `site/`, and the licence files. The package version is the version of the bundle embedded in the site, which must be
   `package.json`'s (a `-dev-`/`-pr-` suffix in CI, where ci.yml packs and installs it as a check but does not publish).
   `npm publish --provenance` runs by trusted publishing (OIDC, no token): the package's *Trusted publisher* on npmjs.com
@@ -262,7 +263,7 @@ qualifies; `tg dev test --container` provides an executable tmpfs.
   on Cloudflare Workers: [preview.yml](../.github/workflows/preview.yml) deploys every
   successful PR build with `wrangler preview` to the worker `tinkerglass-previews`, at
   `https://pr-<n>.pr-previews.tinkerglass.org/app/` (one origin per PR), and keeps one comment
-  on the PR up to date. It needs the same two secrets (setup steps in the workflow header), and
+  on the PR up to date, which also links to the build's desktop apps (GitHub login needed). It needs the same two secrets (setup steps in the workflow header), and
   nothing else depends on it. It only uploads the static site CI built, also for forks, and
   never runs PR code with the secrets. CI
   artifacts are kept 14 days.

@@ -18,6 +18,7 @@ import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, 
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
+import { UsbHeld } from "./usb.ts";
 import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -173,6 +174,9 @@ async function upload(g: LinkGoggles, plan: Plan, opts: InstallOpts): Promise<st
 /** The USB mode as one line (the answers to a switch are logged once each). */
 const usbText = (u: UsbState) => `${u.enabled ? "on" : "off"} at boot start, ${u.active ? "active" : "not active"} now (sys.usb.config ${u.config || "?"})${u.switching ? ", switching" : ""}`;
 
+/** Another program that has them in two tries in a row keeps them (an adb server takes them as they come back). */
+const HELD_TRIES = 2;
+
 /** How a host switches the goggles into the tinkerglass USB mode, the same in `tg` and the web
  * app (over ADB: the switch ends the ADB connection). core.link has init run the switch; `reconnect`
  * is polled until the goggles answer in the new mode. When the mode cannot be confirmed in time
@@ -197,7 +201,7 @@ export async function enterUsbMode(g: LinkGoggles, o: SessionOpts): Promise<Link
   log("switching USB to the tinkerglass mode; ADB drops for a few seconds…");
   await g.link.close().catch(() => {});
   await sleep(5000);
-  let confirmed = false, last = "";
+  let confirmed = false, last = "", held = 0;
   for (let i = 0; i < 30 && !confirmed; i++) {
     try {
       const n = await c.relink("USB switch");
@@ -205,7 +209,10 @@ export async function enterUsbMode(g: LinkGoggles, o: SessionOpts): Promise<Link
       if (t !== last) log(`USB mode: ${t}`);
       last = t;
       confirmed = (await n.link.usb()).active;
+      held = 0;
     } catch (e) {
+      held = e instanceof UsbHeld ? held + 1 : 0;
+      if (held === HELD_TRIES) throw e;
       const t = `waiting for the goggles in the new mode: ${(e as Error).message}`;
       if (t !== last) log(t);
       last = t;

@@ -17,6 +17,7 @@
 
 **[Website](https://tinkerglass.org)** &nbsp;·&nbsp;
 **[Open the app](https://tinkerglass.org/app/)** &nbsp;·&nbsp;
+**[Download](https://github.com/tinkerglass-org/tinkerglass/releases/latest)** &nbsp;·&nbsp;
 **[Discord](https://discord.gg/VDQUHDF6An)** &nbsp;·&nbsp;
 **[Write a mod](docs/mods.md)**
 
@@ -99,8 +100,18 @@ tg web                          # This version's web app at http://localhost:519
 npm i -g tinkerglass@latest     # Update
 ```
 
-On Windows, the goggles' *BULK Interface (Interface 4)* needs the WinUSB driver once ([Zadig](https://zadig.akeo.ie)).
+On Windows, use the [desktop app](#desktop-app) or `tg` with [DJI Assistant 2](https://www.dji.com/downloads/softwares/dji-assistant-2-consumer-drones-series)
+installed: they work with its USB driver, which a browser cannot use. Once tinkerglass runs on the goggles, a browser can connect, too. If that does not work, [Zadig](https://zadig.akeo.ie) can give
+the interface WinUSB instead ([docs/dev.md](docs/dev.md)).
 iPhone and iPad can't connect: iOS has no WebUSB support.
+
+### Desktop app
+
+Prefer an app to a browser tab? The desktop app is the web app in a window of its own, for Windows (x64), macOS (Apple
+silicon) and Linux (AppImage or `.deb`, x64). It works offline, connects when you plug the goggles in, updates itself (on
+macOS it tells you about updates) and can install the `tg` command without Node.js. Get it from the
+[latest release](https://github.com/tinkerglass-org/tinkerglass/releases/latest); it is not signed yet, so macOS and
+Windows ask before the first start. More in [docs/desktop.md](docs/desktop.md).
 
 ## Community and support
 

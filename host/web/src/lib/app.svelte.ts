@@ -22,6 +22,7 @@ import { canSwitch, enterUsbMode, maybeEnterUsbMode, type SessionOpts, type Sess
 import { StaysEnforcing } from "#core/selinux.ts";
 import { connectAdb, serverOf } from "#core/adblink.ts";
 import { LinkGoggles, dataPath } from "#core/goggles.ts";
+import type { UsbHolders } from "#core/desktop.ts";
 import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connectLink, hasLink, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
 import { installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
@@ -34,16 +35,17 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
-import { blackboxLinkOn, enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, type UnknownDevice } from "#core/usb.ts";
+import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
+import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
-import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
+import { WebAdbDevice, grantedAdbDevice, sameGoggles, sameUsbDevice } from "./webadb.ts";
 import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
 
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean;
@@ -77,6 +79,8 @@ function storedNumber(key: string): number | null {
 /** The status is read again this often while connected, so a pulled cable, an adb server that
  *  went away or a session that died shows up without the user having to click something. */
 const HEALTH_MS = 5000;
+/** The operations (`busy`) that put an install on the goggles or take it off. */
+const WRITES = new Set(["Installing", "Updating", "Downgrading", "Uninstalling"]);
 
 class App {
   screen = $state<Screen>("start");
@@ -108,6 +112,9 @@ class App {
   error = $state<string | null>(null);
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
+  /** who has the goggles instead, when that is why the last operation failed (only the desktop app knows) */
+  held = $state<UsbHolders | null>(null);
+  private heldRetry: () => Promise<unknown> = () => this.connect();
   /** the first link interface is held (another tab, browser or program): this page uses ADB and
    *  does not try the link again until Reconnect */
   linkBusy = $state<string | null>(null);
@@ -238,7 +245,8 @@ class App {
     if (!this.fw?.blackbox) throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
     const usb = this.dev?.usb ?? this.usb;
     if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
-    const h = await blackboxLinkOn(usb, this.log);
+    const duml = await dumlUsb();
+    const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log, pick: async () => sameGoggles(await duml.getDevices(), usb) });
     return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
   };
 
@@ -345,13 +353,16 @@ class App {
     return (await this.liveLoader.load(ifChanged)).bundle;
   }
 
+  /** The running operation when it writes an install to the goggles: the one not to break off. */
+  get writing(): string | null { return this.busy && WRITES.has(this.busy) ? this.busy : null; }
+
   /** the operations (`guard` calls) that have not ended yet, the newest last */
   private labels: string[] = [];
   /** Run one operation: `busy` names it (an update waits for it, see UpdateNotice), errors
    *  end up in `error`. Of several nested or overlapping ones, `busy` names the newest that
    *  still runs. */
   private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
-    if (!this.busy) { this.error = null; this.claimError = null; this.noneChosen = false; }
+    if (!this.busy) { this.error = null; this.claimError = null; this.noneChosen = false; this.held = null; }
     this.labels.push(label);
     this.busy = label;
     // shared locks coexist: overlapping and nested calls each hold their own
@@ -363,6 +374,13 @@ class App {
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
       else this.error = msg;   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
+      if (e instanceof UsbHeld || e instanceof UsbClaimError) {
+        this.heldRetry = label === "Starting" ? this.start : label === "Connecting" ? this.connect
+          : async () => { await this.disconnect(); await this.connect(); };
+        const held = await desktopBridge()?.usbHolders().catch(() => null) ?? null;
+        // adb takes only the ADB interface: that another one could not be claimed is no sign of it
+        this.held = held && e instanceof UsbClaimError ? { ...held, adb: held.adb && held.programs.includes("adb") } : held;
+      }
       return false;
     } finally {
       this.labels.splice(this.labels.lastIndexOf(label), 1);
@@ -377,6 +395,13 @@ class App {
       }
     }
   }
+
+  /** End the adb server that has the goggles, and go on with what it stopped. */
+  stopAdb = async () => {
+    const retry = this.heldRetry;
+    await this.guard("Stopping adb", async () => { await desktopBridge()!.stopAdb(); });
+    if (!this.error) await retry();
+  };
 
   /** ADB to the goggles in use (any granted ones before that). */
   private connectAdb(usb = this.usb): Promise<WebAdbDevice> {
@@ -643,7 +668,10 @@ class App {
 
   /** Connect: the control link when the goggles are in the tinkerglass mode and the mods run;
    *  else a granted ADB device, else enable ADB over DUML first. */
-  connect = () => this.guard("Connecting", async () => {
+  connect = () => this.connecting(true);
+
+  /** `ask`: the user clicked, so the risks may be asked for; the app that connects by itself leaves them to that click. */
+  private connecting = (ask: boolean) => this.guard("Connecting", async () => {
     this.screen = "connecting";
     this.stage = "usb";
     // a restore that a disconnect overtook gives up only while `disconnected` is still set
@@ -657,9 +685,13 @@ class App {
       if (await this.tryLink()) return;
       let dev: WebAdbDevice | null = null;
       if (await grantedAdbDevice()) dev = await this.connectAdb(null);
+      else if (!ask && !stored(RISKS_KEY, false)) { this.screen = "start"; return; }
       else {
-        const r = await enableAdb(navigator.usb, {
+        const usb = await dumlUsb();
+        const r = await enableAdb(usb, {
           log: this.log,
+          // the desktop app grants DJI's devices, and its own connecting has no click, which requestDevice needs
+          ...(desktopBridge() ? { pick: async () => (await usb.getDevices())[0] ?? usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] }) } : {}),
           allowScan: this.devMode && stored("tg.scan", false),
           confirmEnable: () => this.acceptRisks(),
           confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
@@ -673,13 +705,14 @@ class App {
         // they re-enumerate within a few seconds; look twice a second. The N3 runs the switch twice
         // (its service channel does that to every command): wait until they stay for two seconds
         const twice = !!this.fw?.blackbox;
-        let seen: USBDevice | undefined, same = 0;
+        let seen: USBDevice | undefined, same = 0, held = 0;
         for (let i = 0; i < (twice ? 60 : 30) && !dev; i++) {
           await sleep(500);
           const d = (await grantedAdbDevice().catch(() => undefined))?.raw;
           same = d && d === seen ? same + 1 : 0;
           seen = d;
-          try { if (d && same >= (twice ? 4 : 0)) dev = await this.connectAdb(null); } catch { /* settling */ }
+          try { if (d && same >= (twice ? 4 : 0)) dev = await this.connectAdb(null); }
+          catch (e) { if (e instanceof UsbHeld && ++held === 2) throw e; /* else settling */ }
         }
         if (!dev) { this.needClick = true; this.screen = "start"; this.log("click Connect again to choose the goggles in ADB mode"); return; }
       }
@@ -694,11 +727,17 @@ class App {
     } catch (e) {
       this.screen = "start";
       // the reason the link was not used comes first: ADB was only the fallback
-      if (this.linkBusy && !(e instanceof UsbClaimError))
+      if (this.linkBusy && !(e instanceof UsbClaimError || e instanceof UsbHeld))
         throw new Error(`${this.linkBusy} ADB did not answer either: ${e instanceof Error ? e.message : String(e)}`);
       throw e;
     }
   });
+
+  /** Connect without a click (the desktop app): when goggles are plugged in, nothing runs and the user did not disconnect. */
+  async autoConnect(): Promise<void> {
+    const may = () => !(this.g || this.busy || this.disconnected || this.lost || this.screen !== "start");
+    if (may() && (await navigator.usb.getDevices()).length && may()) await this.connecting(false);
+  }
 
   /** Second click after enabling (some systems need a fresh permission). */
   pickDevice = () => this.guard("Connecting", async () => {

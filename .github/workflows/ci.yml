@@ -86,6 +86,7 @@ jobs:
           VITE_TG_PR: ${{ github.event.pull_request.number }}
           VITE_TG_PR_TITLE: ${{ github.event.pull_request.title }}
           VITE_TG_REPO: ${{ github.server_url }}/${{ github.repository }}
+          VITE_TG_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           VITE_TG_MOD_PROXY: ${{ vars.MOD_PROXY_URL }}
       # the compiled CLI with this site: what release.yml publishes as `tinkerglass` on npm
       - name: The npm package installs and runs away from the checkout
@@ -94,6 +95,12 @@ jobs:
           npm pack ./out/npm --pack-destination "$RUNNER_TEMP"
           npm install --global --prefix "$RUNNER_TEMP/prefix" "$RUNNER_TEMP"/tinkerglass-*.tgz
           "$RUNNER_TEMP/prefix/bin/tg" doctor
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: out/npm
+          if-no-files-found: error
+          retention-days: 14
       - name: The built site works offline (service worker precaches all of it, manifest and icons)
         run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts
         env:
@@ -139,3 +146,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Tests in the container
         run: pnpm tg dev test --container
+  # the installers of this build, one artifact each (the site of a development build links to this run)
+  desktop:
+    needs: build
+    uses: ./.github/workflows/desktop.yml

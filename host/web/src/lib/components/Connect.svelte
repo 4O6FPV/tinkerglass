@@ -1,9 +1,12 @@
 <script lang="ts">
   // Start: connect the goggles. One button; the stages show while it works, and a second
   // click is asked for only when the browser needs a fresh permission for the ADB device.
+  import { onMount } from "svelte";
+  import { desktopBridge } from "#web/desktop.ts";
   import { app, type ConnectStage } from "#web/app.svelte.ts";
   import { resolve } from "$app/paths";
   import Icon from "./Icon.svelte";
+  import WindowsDriver from "./WindowsDriver.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -15,6 +18,8 @@
     ["reading", "Reading what's on the goggles"],
   ];
   const at = $derived(stages.findIndex(([k]) => k === app.stage));
+  let inApp = $state(false);
+  onMount(() => { inApp = !!desktopBridge(); });
   const connecting = $derived(app.screen === "connecting");
 </script>
 
@@ -60,7 +65,7 @@
     <ol class="how">
       <li>Switch the goggles on and wait for their menu.</li>
       <li>Plug them into this {mobile ? "phone" : "computer"} with a USB-C cable.</li>
-      <li>{mobile ? "Tap" : "Click"} Connect and choose the goggles in the list.</li>
+      <li>{mobile ? "Tap" : "Click"} Connect{inApp ? "" : " and choose the goggles in the list"}.</li>
     </ol>
   {/if}
 
@@ -95,9 +100,7 @@
       {#if !mobile && app.claimError === null}
         <details>
           <summary>Windows: the goggles don't show up in the list</summary>
-          <p class="small">Install the WinUSB driver once: open <a href="https://zadig.akeo.ie">Zadig</a>, Options → List All Devices, choose
-            <b>BULK Interface (Interface 4)</b> (USB ID 2CA3 0020 04), WinUSB, Install or Replace Driver. Only interface 4 is needed.
-            Then replug the goggles and reload this page.</p>
+          <p class="small"><WindowsDriver /></p>
           <p class="small">Still missing after Connect? Close other programs that use the goggles, e.g. a running <code>adb</code>
             (<code>adb kill-server</code>): on Windows only one program can use them at a time.</p>
         </details>

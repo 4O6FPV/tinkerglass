@@ -20,6 +20,7 @@
   import InstallSpace from "./InstallSpace.svelte";
   import ModReview from "./ModReview.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
+  import UsbHeld from "./UsbHeld.svelte";
 
   let selectedMods = $state<KnownMod[]>([]);
   let selectedLocal = $state<string[]>([]);
@@ -338,7 +339,7 @@
             app.error = null;
           }}
           scroll
-        />{/if}
+        ><UsbHeld /></ErrorNote>{/if}
     </section>
   {:else}
     <section class="card options" aria-label="Review">
@@ -387,7 +388,7 @@
             app.error = null;
           }}
           scroll
-        />{/if}
+        ><UsbHeld /></ErrorNote>{/if}
     </section>
   {/if}
 </div>

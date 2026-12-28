@@ -1,7 +1,7 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import Icon, { type IconName } from "#web/components/Icon.svelte";
-  import { DISCORD_URL, REPO_URL } from "#web/site.ts";
+  import { DISCORD_URL, REPO_URL, RUN_URL, SOURCE, VERSION } from "#web/site.ts";
   import firmware from "../../../../contract/firmware.json";
 
   const features: { icon: IconName; title: string; text: string }[] = [
@@ -14,6 +14,14 @@
     { icon: "refresh", title: "Falls back by itself", text: "If a mod crashes, the goggles return to their normal menu and the app tells you which mod it was." },
     { icon: "power", title: "You decide what stays", text: "Mods run until you power off. Starting them automatically is a separate switch, and it turns itself off when something looks wrong." },
     { icon: "trash", title: "Removable in one click", text: "Uninstall puts the goggles back as they were. Your settings can be kept for later." },
+  ];
+  // host/desktop/build.mjs names the files; a development build's are artifacts of its CI run
+  const release = `${REPO_URL}/releases/latest`;
+  const downloads = [
+    { system: "Windows", files: [["tinkerglass-windows-x64.exe", "x64"]] },
+    { system: "macOS", files: [["tinkerglass-macos-arm64.dmg", "Apple silicon"]] },
+    { system: "Linux (AppImage)", files: [["tinkerglass-linux-x64.AppImage", "x64"]] },
+    { system: "Debian, Ubuntu (.deb)", files: [["tinkerglass-linux-x64.deb", "x64"]] },
   ];
 </script>
 
@@ -36,7 +44,7 @@
         <a class="btn big" href={resolve("/mods")}>See the mods</a>
       </div>
       <p class="small muted">Works in Chrome or Edge on a computer, and Chrome on Android. Free and
-        <a href={REPO_URL}>open source</a>.</p>
+        <a href={REPO_URL}>open source</a>. There is a <a href="#desktop">desktop app</a>, too.</p>
     </div>
     <div class="art" aria-hidden="true">
       <svg viewBox="0 0 360 260" width="100%">
@@ -86,6 +94,25 @@
   </ol>
 </section>
 
+<section class="wrap block" id="desktop">
+  <h2>Prefer an app?</h2>
+  <p class="muted">The desktop app is the same tinkerglass in a window of its own: it works offline, connects when you plug the
+    goggles in, and brings the <code>tg</code> command line tool.</p>
+  {#if SOURCE === "official"}
+    <div class="grid downloads">
+      {#each downloads as d (d.system)}
+        <div class="card download"><Icon name="download" size={20} /><span><strong>{d.system}</strong><br />
+          {#each d.files as [file, note], i (file)}{i ? " · " : ""}<a href="{release}/download/{file}">{note}</a>{/each}</span></div>
+      {/each}
+    </div>
+    <p class="small muted">The app is not signed yet. macOS: after the first try, allow it in System Settings → Privacy & Security → Open Anyway.
+      Windows: More info → Run anyway. <a href={release}>All files and release notes</a></p>
+  {:else}
+    <p>The desktop apps of this development build ({VERSION}) are artifacts of {#if RUN_URL}<a href={RUN_URL}>its CI run</a>{:else}its CI run{/if};
+      GitHub asks you to sign in to download them. <a href={release}>The latest release</a></p>
+  {/if}
+</section>
+
 <section class="wrap block">
   <h2>Built to be safe</h2>
   <div class="grid two">
@@ -118,7 +145,7 @@
     <ul>
       <li>DJI Goggles 3 with firmware {firmware.platforms.zv902.latest} (do not update to 01.00.1700 yet). DJI Goggles N3: experimental, firmware 01.00.0900 only.</li>
       <li>Chrome or Edge on a computer, or Chrome on Android, and a USB-C cable. iPhone and iPad can't connect (iOS has no WebUSB).</li>
-      <li>On Windows: the WinUSB driver for the goggles' <b>BULK Interface (Interface 4)</b>, once (<a href="https://zadig.akeo.ie">Zadig</a>)</li>
+      <li>On Windows: the <a href="#desktop">desktop app</a> instead of a browser, and DJI Assistant 2 installed, whose USB driver it uses (or, as a fallback, WinUSB with <a href="https://zadig.akeo.ie">Zadig</a>)</li>
     </ul>
   </div>
   <p class="small muted fine">
@@ -152,6 +179,8 @@
   .grid { display: grid; gap: 16px; }
   .three { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
   .two { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px 32px; }
+  .downloads { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
+  .download { display: flex; gap: 14px; align-items: center; }
   .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .feature .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
   .feature { gap: 10px; transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; }

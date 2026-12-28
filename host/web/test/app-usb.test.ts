@@ -28,7 +28,8 @@ test("the web app uses one transport at a time, and only the goggles it is conne
         if (specifier === "./site.ts") return moduleUrl('export const SOURCE = "official", BUNDLES = {}, PREVIEW_PR = undefined;');
         if (specifier === "./update.svelte.ts") return moduleUrl('export const BUSY_LOCK = "test";');
         if (specifier === "./connection.svelte.ts") return moduleUrl("export const connection = {};");
-        if (specifier === "./webadb.ts") return moduleUrl(`export const WebAdbDevice = { connect: (...a) => globalThis.adbConnect(...a) };
+        if (specifier === "./webadb.ts") return moduleUrl(`export const sameGoggles = ([d]) => d;
+          export const WebAdbDevice = { connect: (...a) => globalThis.adbConnect(...a) };
           export const grantedAdbDevice = async (expected) => {
             const d = globalThis.adbGranted();
             return !d || !expected || d === expected || (!!d.serialNumber && d.vendorId === expected.vendorId && d.serialNumber === expected.serialNumber) ? d : undefined;
@@ -119,6 +120,27 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     emit({ $case: "closing", closing: { reason: "fixture" } });
   };
   const idle = async () => { while (app.busy) await new Promise((r) => setTimeout(r, 1)); };
+
+  // closing the desktop app asks only while an install is written, not for a connection
+  for (const [busy, writing] of [["Connecting", null], ["Restarting", null], ["Installing", "Installing"], [null, null]] as const) {
+    app.busy = busy;
+    assert.equal(app.writing, writing);
+  }
+
+  // the desktop app names adb only for the ADB interface, or when it is known to have the goggles
+  const { UsbClaimError, UsbHeld } = await import("#core/usb.ts");
+  let holders = { adb: true, programs: [] as string[] };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { tgDesktop: { usbHolders: async () => holders } } });
+  const heldAfter = async (e: Error) => {
+    await (app as unknown as { guard(label: string, fn: () => Promise<void>): Promise<void> }).guard("Connecting", async () => { throw e; });
+    return app.held?.adb;
+  };
+  assert.equal(await heldAfter(new UsbHeld("in use")), true);
+  assert.equal(await heldAfter(new UsbClaimError("no access")), false);
+  holders = { adb: true, programs: ["adb"] };
+  assert.equal(await heldAfter(new UsbClaimError("in use")), true);
+  Reflect.deleteProperty(globalThis, "window");
+  Object.assign(app, { error: null, claimError: null, held: null });
 
   // on ADB of goggles A; B comes up in the tinkerglass mode: its link replaces A's ADB
   const adbA = new AdbFixture(a);

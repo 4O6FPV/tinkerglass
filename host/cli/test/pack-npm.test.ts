@@ -46,10 +46,12 @@ test("the package holds the compiled CLI, the site and the notices, at the bundl
   assert.equal(pkg.version, `${version}-dev-abc12345`);
   assert.deepEqual(pkg.bin, { tg: "dist/tg.js" });
   assert.equal(pkg.publishConfig.provenance, true);
-  assert.deepEqual(Object.keys(pkg.optionalDependencies).sort(), ["koffi", "sharp", "usb"]);
-  assert.equal(pkg.dependencies, undefined);
+  assert.deepEqual(Object.keys(pkg.optionalDependencies).sort(), ["sharp", "usb"]);
+  assert.deepEqual(Object.keys(pkg.dependencies), ["koffi"]);
   for (const f of ["dist/tg.js", "site/index.html", "site/bundle/tinkerglass.zip", "LICENSE", "NOTICE", "THIRD-PARTY-NOTICES", "README.md"])
     assert.ok(existsSync(join(r.out, f)), f);
+  const notices = readFileSync(join(r.out, "THIRD-PARTY-NOTICES"), "utf8");
+  for (const name of ["commander", "semver", "fflate"]) assert.equal(notices.match(new RegExp(`^${name} \\d`, "gm"))?.length, 1, `${name}'s license, once`);
   const js = readFileSync(join(r.out, "dist/tg.js"), "utf8");
   assert.ok(js.startsWith("#!/usr/bin/env node\n"));
   assert.match(js, /from "usb"|import\("usb"\)/);   // native: installed beside it, not bundled
