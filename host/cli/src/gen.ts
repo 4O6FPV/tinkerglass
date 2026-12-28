@@ -20,14 +20,14 @@ const str = (s: string | number) => JSON.stringify(s);
 interface PlatformContract {
   selinux_state?: string[];
   limits?: Record<string, number>;
-  install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; boot_policy_rc?: string; policy?: string; policy_property?: string; data_current: string };
+  install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; boot_policy_rc: string; policy_property: string; data_current: string };
 }
 
 /** The platform contract as C defines. A platform with the flat layout has its own paths and limits
  *  (firmware.json) in place of device.json's, and TG_FLAT, which picks tgd's flat variant. */
 export function genHeader(platform: string = targetPlatform()): string {
   const own = (firmware.platforms as Record<string, PlatformContract>)[platform], flat = own?.install_flat;
-  const devicePaths = flat ? { ...device.paths, current: flat.data_current, boot_rc: flat.boot_rc, ...(flat.policy ? { policy: flat.policy } : {}), ...(flat.boot_policy_rc ? { boot_policy_rc: flat.boot_policy_rc } : {}) } : device.paths;
+  const devicePaths = flat ? { ...device.paths, current: flat.data_current, boot_rc: flat.boot_rc, boot_policy_rc: flat.boot_policy_rc } : device.paths;
   const files = flat ? { ...device.files, index: FLAT_INDEX } : device.files;
   const sdk = parse(device.sdk);
   if (!sdk || valid(device.sdk) !== device.sdk) throw new Error(`contract device.sdk must be a SemVer version: ${device.sdk}`);
@@ -110,7 +110,8 @@ export function genHeader(platform: string = targetPlatform()): string {
     const tgd = flatBinName(device.files.tgd, flat);
     if (!tgd) throw new Error(`contract firmware ${platform}: ${device.files.tgd} has no flat name`);
     L.push("/* the flat layout (contract/firmware.json install_flat): programs and libraries are TG_FLAT_PREFIX<name> */", "#define TG_FLAT 1",
-      `#define TG_FLAT_PREFIX ${str(flat.vendor_prefix)}`, `#define TG_FLAT_LOADER ${str(flat.loader)}`, `#define TG_FLAT_TGD ${str(tgd)}`, ...(flat.policy_property ? [`#define TG_FLAT_POLICY_PROPERTY ${str(flat.policy_property)}`] : []), "");
+      `#define TG_FLAT_PREFIX ${str(flat.vendor_prefix)}`, `#define TG_FLAT_LOADER ${str(flat.loader)}`, `#define TG_FLAT_TGD ${str(tgd)}`,
+      `#define TG_FLAT_POLICY_PROPERTY ${str(flat.policy_property)}`, "");
   }
   L.push(`#define TG_SCREEN_W ${device.screen.w}`);
   L.push(`#define TG_SCREEN_H ${device.screen.h}`);

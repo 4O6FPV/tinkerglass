@@ -42,15 +42,12 @@ export interface FlatInstallConfig {
   loader: string;
   boot_so: string;
   boot_rc: string;
-  /** the permissive copy of the unit's own policy, a versioned file under data_current that the
-   *  boot policy rc copies into selinuxfs: the N3's permissive-at-boot, where the Goggles 3 write
-   *  the enforce byte through /dev/mem */
-  policy?: string;
-  /** the rc (under data_current, so init parses it in its own context rather than the vendor_init
-   *  subcontext) whose action loads the policy */
-  boot_policy_rc?: string;
+  /** the permissive copy of the unit's own policy; installed on firmware with policy_load only */
+  policy: string;
+  /** the rc whose action loads it at power-on */
+  boot_policy_rc: string;
   /** the property that starts that action; tgd sets it once every boot gate has passed */
-  policy_property?: string;
+  policy_property: string;
   stage_dir: string;
   data_current: string;
 }

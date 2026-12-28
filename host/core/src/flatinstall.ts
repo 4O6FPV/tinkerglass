@@ -11,7 +11,6 @@ import { pushFile, shOk, shq, type Device } from "./device.ts";
 import { FLAT_INDEX, flatIndexFiles, makeFlatPlan, type FlatPlan } from "./flat.ts";
 import { domainTgd, domainTgdFallback } from "./flatsession.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
-import { patchedPolicyFor } from "./permissive.ts";
 import { validVendorMode, pushVendorFiles, removeVendorFiles, type ServiceRunner } from "./vendorpush.ts";
 
 type Log = (s: string) => void;
@@ -22,6 +21,8 @@ const BUILD_FILE = devPath("state", device.files.build), LAST_CRASH_FILE = devPa
 export interface FlatInstallOpts {
   log?: Log;
   progress?: (done: number, total: number) => void;
+  /** the permissive copy of the unit's own policy (permissive.ts) */
+  policy?: Uint8Array;
 }
 
 export interface FlatInstallResult {
@@ -119,11 +120,7 @@ export async function installFlat(
 ): Promise<FlatInstallResult> {
   const log = opts.log ?? (() => {}), cfg = layout(fw);
   const plan = await makePlan(bundle, sel, fw.version, fw.platform);
-  // the unit's own policy, patched permissive: a versioned file the boot rc loads at power-on
-  let policy: Uint8Array | undefined;
-  try { if (fw.policyLoad) policy = (await patchedPolicyFor(dev)).patched; }
-  catch (e) { log(`warning: start at power-on will stay enforcing: ${e instanceof Error ? e.message : e}`); }
-  const flat = await makeFlatPlan(plan, fw, policy ? { policy } : {});
+  const flat = await makeFlatPlan(plan, fw, opts.policy);
   const index = flat.files.find((f) => f.dest === indexPath(cfg));
   if (!index) throw new Error("the flat plan has no flat.index");
   const dirs: string[] = device.tree.data_dirs.map((k) => device.paths[k as keyof typeof device.paths]);

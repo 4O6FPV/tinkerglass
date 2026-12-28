@@ -1,8 +1,8 @@
 // SELinux for host connections: goggles that booted stock are made permissive by the host's own
 // server (core.link --socket) before it serves, through the kernel's enforce byte (docs/safety.md,
 // I8); it refuses to serve when that does not take. The Goggles N3's server serves in either mode
-// (permissive.ts switches there). Here: the firmware a connection records, and the refusal hosts show (once,
-// without retrying: a retry cannot change it).
+// (permissive.ts switches there). Here: the firmware a connection records, and the refusal hosts
+// show (once, without retrying: a retry cannot change it).
 import { detectPlatform, firmwareFromBuild, firmwareFromIncremental, firmwareInfo, firmwareListText, platformName, targetPlatform, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
 
@@ -37,7 +37,7 @@ export async function connected(dev: Device, platformHint?: string | null): Prom
   dev.firmware = firmwareInfo(version, platform);
 }
 
-/** The mods install and run under enforcing too, so a connection never refuses these goggles for it (the
- *  Goggles N3, contract/firmware.json install: vendor_flat; some firmware is made permissive, policyLoad). */
+/** The mods install and run under enforcing too, so a connection never refuses these goggles for it
+ *  (the Goggles N3; firmware with policyLoad is made permissive all the same). */
 export const installsEnforcing = (fw: FirmwareInfo | null | undefined): boolean =>
   fw?.installLayout === "vendor_flat" && fw.flat !== null;

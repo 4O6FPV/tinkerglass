@@ -1,5 +1,5 @@
 // The SELinux policy patcher (permissive.ts builds on this): a synthetic kernel policydb built
-// byte by byte here — never a firmware file — and the three su rules it must add or merge.
+// byte by byte here (never a firmware file) and the rules it must add or merge.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { patchPolicyPermissive, readPolicydb } from "../src/policydb.ts";
@@ -10,11 +10,9 @@ const enc = new TextEncoder();
  *  Every part is pushed as raw bytes: a typed-array set() into a Uint8Array converts per element. */
 class Buf {
   private parts: Uint8Array[] = [];
-  /** Any typed array, viewed as its bytes (little-endian host like every target here). */
-  private bytes(t: Uint8Array): Uint8Array { return t; }
-  u8s(...v: number[]) { this.parts.push(this.bytes(Uint8Array.from(v))); return this; }
-  u16s(...v: number[]) { this.parts.push(this.bytes(new Uint8Array(Uint16Array.from(v).buffer))); return this; }
-  u32s(...v: number[]) { this.parts.push(this.bytes(new Uint8Array(Uint32Array.from(v).buffer))); return this; }
+  u8s(...v: number[]) { this.parts.push(Uint8Array.from(v)); return this; }
+  u16s(...v: number[]) { this.parts.push(new Uint8Array(Uint16Array.from(v).buffer)); return this; }
+  u32s(...v: number[]) { this.parts.push(new Uint8Array(Uint32Array.from(v).buffer)); return this; }
   u64(v: bigint) { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, v, true); this.parts.push(b); return this; }
   str(s: string) { this.parts.push(enc.encode(s)); return this; }
   /** [u32 length][u32 values…][name]: a datum's fixed integers come before its name. */
@@ -59,7 +57,7 @@ function clazz(b: Buf, name: string, value: number, own: Record<string, number>,
 }
 
 /** The minimum kernel policy the patcher parses: real types and classes, one xperms entry. */
-function policy(): Uint8Array {
+function policy(file = FILE): Uint8Array {
   const b = new Buf();
   b.u32s(0xf97cff8c, 8).str("SE Linux").u32s(30, 1, 8, 7);
   bitmap(b, [0, 1, 2]);           // policy capabilities
@@ -71,7 +69,7 @@ function policy(): Uint8Array {
 
   b.u32s(3, 3);                   // classes: security, file, dir
   clazz(b, "security", 1, SECURITY, false);
-  clazz(b, "file", 7, FILE, true);
+  clazz(b, "file", 7, file, true);
   clazz(b, "dir", 8, DIR, true);
 
   b.u32s(1, 1);                   // roles: one, with a type bitmap
@@ -160,8 +158,7 @@ test("refuses what it cannot patch", () => {
   const xen = policy();
   new DataView(xen.buffer).setUint32(16, 34, true);
   assert.throws(() => readPolicydb(xen), /version 34 is outside 28-33/);
-  // a class without one of the permissive permissions must not produce a half rule
-  const noOpen = policy();
-  // (the synthetic file class has open; build one without by patching the class table off-scope is
-  //  not possible here — the version gate above stands in for the shape checks)
+  const { open: _, ...noOpen } = FILE;
+  assert.throws(() => patchPolicyPermissive(policy(noOpen)), /class file has no permission open/);
+  assert.throws(() => readPolicydb(policy().subarray(0, 200)), /truncated policy/);
 });

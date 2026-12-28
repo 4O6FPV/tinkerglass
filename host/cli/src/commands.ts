@@ -15,6 +15,7 @@ import { Code, Role, Topic, UsbAction } from "../../core/src/link.ts";
 import { bootStartText, installBootStart } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { backendOf, requirePart, type ServiceChannel } from "../../core/src/backend.ts";
+import { makePermissive, permissiveState, restoreEnforcing } from "../../core/src/permissive.ts";
 import { installsEnforcing } from "../../core/src/selinux.ts";
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
@@ -660,26 +661,21 @@ program.command("permissive").description("SELinux mode until the next restart, 
   .addOption(serialOption())
   .addArgument(new Argument("<mode>").choices(["on", "off", "status"]).argOptional())
   .action(act<{ serial?: string; verbose?: boolean }>(async (r) => {
-    const mode = (r.args[0] ?? "status") as "on" | "off" | "status";
-    const dev = await connectDevice(r.opts.serial);
-    const out = r.out;
+    const mode = r.args[0] ?? "status", dev = await connectDevice(r.opts.serial);
     if (mode === "status") {
-      const { permissiveState } = await import("../../core/src/permissive.ts");
       const state = await permissiveState(dev);
-      out(state === "permissive"
-        ? "Permissive (a restart makes the goggles enforcing again)"
-        : state === "enforcing"
-          ? "Enforcing (a stock policy, or one without setenforce for the root shell)"
-          : "unknown: getenforce said neither permissive nor enforcing (root ADB connected?)",
-        { ok: true, state });
-      return 0;
+      r.out({
+        permissive: "permissive (a restart makes the goggles enforcing again)",
+        enforcing: "enforcing",
+        unknown: "unknown: getenforce said neither permissive nor enforcing (root ADB connected?)",
+      }[state], { ok: true, state });
+    } else if (mode === "on") {
+      await makePermissive(dev, progress(r));
+      r.out("permissive until the next restart", { ok: true, mode });
+    } else {
+      await restoreEnforcing(dev, progress(r));
+      r.out("enforcing with the stock policy", { ok: true, mode });
     }
-    const { makePermissive, restoreEnforcing } = await import("../../core/src/permissive.ts");
-    const log = progress(r);
-    const opts = { log };
-    if (mode === "on") await makePermissive(dev, opts);
-    else await restoreEnforcing(dev, opts);
-    out(mode === "on" ? "permissive until the next restart" : "enforcing; the staged policy files are gone", { ok: true, mode });
     return 0;
   }));
 
@@ -894,7 +890,6 @@ readingOptions(program.command("doctor").description("read-only check of this ma
         const s = t && (t.installed || t.index_error) ? t : t ? null : undefined;
         const fw = fwOf(t);
         add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.platform}, ${fw.status}${fw.latest ? `; latest ${fw.latest}` : ""})`);
-        const { permissiveState } = await import("../../core/src/permissive.ts");
         const mode = installsEnforcing(fw) ? await permissiveState(g.device()).catch(() => "unknown") : "permissive";
         add("selinux", true, mode === "enforcing" ? `enforcing (${fw.policyLoad ? "an install or a start switches it" : "these goggles install and run the mods that way"})` : mode);
         if (t) add("/vendor read-only", t.vendor_ro === true, t.vendor_ro === null ? "?" : t.vendor_ro ? "ro" : "rw");

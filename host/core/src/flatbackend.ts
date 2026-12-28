@@ -1,9 +1,8 @@
 // The backend of the Goggles N3 (see backend.ts): the host's server cannot run tgd in the
-// session's domain or write /vendor. SELinux stays enforcing, or, where the firmware has
-// policyLoad, a patched policy makes it permissive (permissive.ts; at power-on the boot policy
-// rc). The host writes the files itself, flat into
-// /vendor through dji_services and the rest to /data/tinkerglass/current, and gives a start and the
-// boot trigger to the tgd there (flatsession.ts). Everything else goes through the server.
+// session's domain or write /vendor. The host writes the files itself, flat into /vendor through
+// dji_services and the rest to /data/tinkerglass/current, and gives a start and the boot trigger to
+// the tgd there (flatsession.ts). Everything else goes through the server. SELinux stays enforcing,
+// or, where the firmware has policyLoad, a patched policy makes it permissive (permissive.ts).
 import type { Backend, HostOpts } from "./backend.ts";
 import { device, type FirmwareInfo } from "./contract.ts";
 import { shq, shOk } from "./device.ts";
@@ -11,6 +10,7 @@ import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat }
 import { domainTgd, endOldLauncher } from "./flatsession.ts";
 import { bootTurnedOff, bootUnconfirmed, Conn, reloadSession, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
 import { makeFlatPlan } from "./flat.ts";
+import { ensurePermissive, readUnitPolicy, type UnitPolicy } from "./permissive.ts";
 import { makePlan } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
 import { waitHealthy } from "./session.ts";
@@ -19,14 +19,15 @@ import type { ServiceRunner } from "./vendorpush.ts";
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-/** Runs `fn` with the service channel open. `before` runs first, once a channel can be had. */
+/** Runs `fn` with the service channel open. `before` runs first, once a channel can be had: the place
+ *  for the switch to permissive, as under enforcing the service may not leave the monitor's CPU
+ *  group (sysperf.ts). */
 async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner) => Promise<T>, before?: () => Promise<void>): Promise<T> {
   if (!o.service) throw new Error(`${what} needs the goggles' dji_services channel over USB`);
   await before?.();
   const channel = await o.service();
   try { return await fn(channel.run); } finally { await channel.close(); }
 }
-
 
 /** Throws when nothing is installed: there is no tgd the service channel could run. */
 function needInstall(s: TgdStatus | null): void {
@@ -40,14 +41,6 @@ async function stopRunning(c: Conn, log: (s: string) => void): Promise<void> {
   if (!(await c.status())?.session.running) return;
   log("stopping the running session…");
   await c.stop(log);
-}
-
-/** Before the service opens, not just before the launch: under enforcing the service may not leave
- *  the monitor's CPU group (sysperf.ts). */
-async function permissive(c: Conn, fw: FirmwareInfo, log: (s: string) => void): Promise<void> {
-  if (!fw.policyLoad) return;
-  const { ensurePermissive } = await import("./permissive.ts");
-  await ensurePermissive(dev(c), { log });
 }
 
 async function launch(c: Conn, fw: FirmwareInfo, run: ServiceRunner, o: SessionOpts, launched = () => {}): Promise<SessionResult> {
@@ -74,7 +67,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
     return withService(o, "starting the mods", async (run) => {
       await stopRunning(c, o.log);
       return launch(c, fw, run, o);
-    }, () => permissive(c, fw, o.log));
+    }, async () => { if (fw.policyLoad) await ensurePermissive(dev(c), o.log); });
   };
 
   return {
@@ -101,6 +94,13 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
       await opts.preflight?.();
       await assertNoOtherMods(dev(c));
       const before = await c.status();
+      let policy: UnitPolicy | undefined;
+      const permissive = async () => {
+        if (!fw.policyLoad) return;
+        try { policy = await readUnitPolicy(dev(c)); }
+        catch (e) { return log(`warning: no permissive policy for these goggles: ${message(e)}`); }
+        await ensurePermissive(dev(c), log, policy);
+      };
       return withService(opts, "installing", async (run) => {
         opts.step?.("prepare");
         const previous = await readFlatSnapshot(dev(c), fw, log);
@@ -111,7 +111,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
           await stopRunning(c, log);
           opts.step?.("upload");
           log("installing flat into /vendor and /data (do not switch the goggles off until this step ends)…");
-          await installFlat(dev(c), bundle, selection, fw, run, { log, progress: opts.progress });
+          await installFlat(dev(c), bundle, selection, fw, run, { log, progress: opts.progress, policy: policy?.patched });
           written = true;
           opts.written?.();
           await c.g.link.journal(`install ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
@@ -157,7 +157,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         log(boot ? "start at power-on is on" : "start at power-on is off");
         log(`${plan.dir} is running and healthy`);
         return { ok: true, plan, status: st, rolledBack: false };
-      }, () => permissive(c, fw, log));
+      }, permissive);
     },
 
     async uninstall(g, purge, o) {
