@@ -107,7 +107,6 @@ message Request {
     Revert revert = 18;
     Rollback rollback = 19;
     Uninstall uninstall = 20;
-    LeaveRam leave_ram = 21;
     SwitchVersion switch_version = 22;
     Usb usb = 23;
     Journal journal = 24;
@@ -120,6 +119,7 @@ message Request {
     StreamClose stream_close = 38;
     Discard discard = 39;
   }
+  reserved 21;
 }
 
 // Drop a stage this host created and no longer wants (an upload that failed before Commit).
@@ -207,7 +207,6 @@ message TgdStatus {
   repeated InstalledMod mods = 7;
   repeated string other_versions = 8; // version dirs besides the current one (a previous one)
   string tree = 9;                  // the first problem in the directory tree
-  bool ram = 10;                    // a RAM try is mounted over the vendor root
   bool boot_start_installed = 11;
   optional bool boot_trigger = 12;  // the /cache trigger is planted; absent: not readable (goggles that stay enforcing)
   bool armed = 13;
@@ -222,6 +221,7 @@ message TgdStatus {
   TgdSession session = 22;
   string stock_ui = 23;             // init's state of the stock UI service
   optional bool vendor_ro = 24;     // absent: unknown
+  reserved 10;
 }
 
 message InstalledMod {
@@ -372,8 +372,8 @@ message Power {
 // the staged bundle's for Commit. The answer comes when tgd ended; `message` is its
 // line. While it runs the server sends Progress events for the request: tgd's log lines, and
 // whether /vendor or the boot trigger is being written (`writing`). Requests that end the session
-// this server belongs to (Stop, SetBoot NEVER, LeaveRam of a running RAM try) are
-// answered first with CODE_ENDING on a connection the session serves (the USB link interfaces),
+// this server belongs to (Stop, SetBoot NEVER) are answered
+// first with CODE_ENDING on a connection the session serves (the USB link interfaces),
 // then done; the connection closes with the session. Revert and Uninstall, whose result a host
 // needs, are refused there with CODE_NO_UI while a session runs (the host stops it, then sends
 // them over ADB). The host's own server (--socket, over ADB) is not the session's and answers
@@ -409,7 +409,7 @@ message Stage {
 // with the protocol of the host that stages it. Removes the stage afterwards, also on failure.
 message Commit {
   string stage = 1;
-  bool ram = 2;                     // a RAM try: a tmpfs over the vendor root until the goggles restart
+  reserved 2;
 }
 
 // The install receipt (state/install_id). Also in a CODE_FAILED answer when the commit published
@@ -453,11 +453,8 @@ message Uninstall {
 
 message Uninstalled {
   uint32 left = 1;                  // versions still in use, kept on /vendor until idle
-  bool ram = 2;                     // a RAM try was running and ended too
+  reserved 2;
 }
-
-// End a RAM try now, as a restart would (`tgd leave-ram`).
-message LeaveRam {}
 
 // Have the running session load the installed version (after a commit, the same target): the
 // supervisor switches in place, or hands over to the new version's tgd when tgd changed. Answered

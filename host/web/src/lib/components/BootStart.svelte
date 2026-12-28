@@ -2,8 +2,6 @@
   // "Start automatically at power-on": the one switch that makes the mods persistent, with
   // when it turns itself off, the last boot and the failed-start counter. The text is
   // host/core's (the CLI prints the same). It sits inside the status card ("Mods are running").
-  import { goto } from "$app/navigation";
-  import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { bootStartNote, bootStartPause, failedStarts, lastBoot } from "#core/bootstart.ts";
   import Icon from "./Icon.svelte";
@@ -14,28 +12,13 @@
   const pause = $derived(bootStartPause(s));
   const failed = $derived(failedStarts(s));
   const lb = $derived(lastBoot(s));
-  const ram = $derived(!!s?.ram);
   const fmt = (d: Date) => d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   let more = $state(false);
-  // a try can't start at power-on (a restart ends it): offer what makes it possible instead
-  const keep = () => { app.screen = "install"; void goto(resolve("/app/install")); };
+  // the goggles never started with it on: the step after checking the mods, so it stands out until then
+  const next = $derived(bs === "off" && !!s?.installed && !s.last_boot);
 </script>
 
-{#if ram}
-<div class="boot">
-  <div class="row between top">
-    <div class="title">
-      <span class="ico"><Icon name="power" size={22} /></span>
-      <div class="stack tight">
-        <h3>Temporary install</h3>
-        <span class="small muted">It runs until the goggles restart. Install it to keep it; then it can also start at power-on.</span>
-      </div>
-    </div>
-    <button class="primary" onclick={keep} disabled={!!app.busy}><Icon name="download" size={18} /> Install to keep it</button>
-  </div>
-</div>
-{:else}
-<div class="boot" class:on={bs === "on"}>
+<div class="boot" class:on={bs === "on"} class:next>
   <div class="row between top">
     <div class="title">
       <span class="ico"><Icon name="power" size={22} /></span>
@@ -45,6 +28,7 @@
           {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start the mods from this app after each power-on.
           {:else if bs === "on"}On: {note.what.replace(/^The mods/, "the mods")}
           {:else if bs === "paused"}Turned itself off. It stays off until you turn it on again.
+          {:else if next}Check that the mods run as expected, then turn this on.
           {:else}Off: after a power-off the goggles start as usual, without mods, until you start them here.{/if}
         </span>
       </div>
@@ -96,10 +80,12 @@
     {/if}
   {/if}
 </div>
-{/if}
 
 <style>
   .boot { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .boot.next { padding: 16px; border: 1.5px solid var(--accent); border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
+  .next .ico { background: var(--accent-soft); color: var(--accent); }
   .top { align-items: flex-start; flex-wrap: nowrap; }
   .title { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
   .tight { gap: 4px; }

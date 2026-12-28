@@ -165,7 +165,7 @@ function prArtifact(pr: string, name: string, repo: string[]): { dir: string; sh
   const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"]).toString().trim();
   const runs = JSON.parse(execFileSync("gh", ["run", "list", ...repo, "--commit", sha, "--workflow", "ci.yml",
     "--json", "databaseId,conclusion,event"]).toString()) as { databaseId: number; conclusion: string; event: string }[];
-  // the pull_request run labels its site as a preview ("Try" first, journal says which PR)
+  // the pull_request run labels its site as a preview (the journal says which PR)
   const ok = runs.filter((r) => r.conclusion === "success");
   const run = ok.find((r) => r.event === "pull_request") ?? ok[0];
   if (!run) throw new Error(`no successful CI run for PR #${pr} (${sha.slice(0, 8)}) yet`);

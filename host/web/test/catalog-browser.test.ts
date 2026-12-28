@@ -1,6 +1,6 @@
 // The marketplace page in a real browser: a Vite dev server serves it (catalog-ui/) over a fake marketplace proxy
 // and a fake installed snapshot, and Chromium is driven over the DevTools protocol (select changes, checkbox clicks,
-// the Preview button). Skipped where there is no Chrome or Chromium (set CHROME to point at one).
+// the Review button). Skipped where there is no Chrome or Chromium (set CHROME to point at one).
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { test } from "node:test";
@@ -162,11 +162,11 @@ const chooseVersion = async (page: Page, value: string) => {
   await page.until(`${value} chosen`, `${CARD}.querySelector('select[name="version"]').value === ${JSON.stringify(value)}`);
 };
 const toggle = (page: Page) => page.eval(`${CARD}.querySelector('input[type="checkbox"]').click()`);
-/** what the Preview button would send: the selected releases and the mods to remove */
+/** what the Review button would send: the selected releases and the mods to remove */
 async function preview(page: Page) {
   const before = await page.eval<number>("window.app.previews.length");
-  await page.eval(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Preview").click()`);
-  await page.until("a preview request", `window.app.previews.length > ${before}`);
+  await page.eval(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Review").click()`);
+  await page.until("a review request", `window.app.previews.length > ${before}`);
   return page.eval<{ selections: string[]; remove: string[]; local: string[] }>("window.app.previews.at(-1)");
 }
 

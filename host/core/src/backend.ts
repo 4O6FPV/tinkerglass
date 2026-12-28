@@ -29,8 +29,6 @@ export interface HostOpts {
 
 /** What only some goggles have. */
 export interface BackendParts {
-  /** an install into RAM (`target: "ram"`), a try that a restart undoes */
-  readonly ram: boolean;
   /** the tinkerglass USB mode (link interfaces, streams) */
   readonly usbMode: boolean;
   /** the version before, to swap back to */
@@ -56,7 +54,7 @@ const versionedBackend: Backend = {
     const index = new TextEncoder().encode(plan.index).length;
     return { vendor: plan.files.reduce((sum, f) => sum + f.data.length, index), data: 0 };
   },
-  ram: true, usbMode: true, rollback: true,
+  usbMode: true, rollback: true,
   install, uninstall,
   start: startSession,
   reload: (g, o) => reloadSession(g, o),

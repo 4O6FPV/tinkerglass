@@ -52,7 +52,7 @@ tg ui state | tg ui expect "row:Volume=30" | tg ui run steps.txt
 tg dev key DOWN OK --snap=ui.png   # raw buttons + screenshot: DJI's own UI only
 tg dev open pcdisplay              # start a mod's app as a menu tap does (no key sequences)
 tg dev shell <cmd>                 # stderr and exit code shown
-tg dev push [mod...] [--pr=<n>] # RAM install of the working tree or a PR bundle (reboot undoes it)
+tg dev push [mod...] [--pr=<n>] --yes --no-boot-start # install the working tree or a PR bundle
 tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off|never | tg dev usb on|off
 # sessions run exactly as at boot (same core code in tg and the app): dji_services, SELinux
 # permissive
@@ -62,8 +62,13 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off|never |
 
 1. Edit a mod checkout under `mods-external/<id>` (or use `mods-external/` itself as a single checkout).
 2. `tg dev build`: compile errors, ELF dependency check, size budget.
-3. `tg dev push <id>`: RAM install with the same code path as a real install. It waits for
-   the health check and reports a suspect if the start fails.
+3. `tg dev push <id> --yes --no-boot-start`: install through the same review and install as
+   `tg install` (without `--yes` it asks first). A running session switches to the new version in
+   place. It waits for the health check and reports a suspect if the start fails.
+   Always develop with `--no-boot-start`: it turns start at power-on off before the install, so a
+   restart brings back the stock goggles even if the build hangs them. Without it a boot start
+   that is on stays on, and the untested build starts at power-on. It stays off until
+   `tg boot on`: tell the user when you turned it off.
 4. `tg logs --mod=<id>`, `tg status --json`, `tg dev snap`.
 5. UI changes: drive our console with `tg ui go/set/expect` (or a `tg ui run` script): every
    key is acknowledged by the goggles and every step checked against the state they report; add

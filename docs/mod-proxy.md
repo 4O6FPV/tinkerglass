@@ -210,7 +210,7 @@ database per variant and changed through the admin API; `yanked` is not a config
 | Key | Default |
 |---|---|
 | `refreshSeconds` | 3600; integer from 0 to 2147483 seconds between star refreshes, 0 turns the refresh off |
-| `maxArchiveBytes` | `device.limits.ram_bytes` (also the maximum) |
+| `maxArchiveBytes` | `device.limits.archive_bytes` (also the maximum) |
 | `adminPublicKey` | unset disables cache deletes, yank changes and token uploads (404), not uploads of verifying bundles; Ed25519 public key PEM; `TG_PROXY_ADMIN_PUBLIC_KEY` or `TG_PROXY_ADMIN_PUBLIC_KEY_FILE` (path to the PEM) also work, not both |
 | `requestsPerMinute` | 5; positive integer, per client IP |
 | `trustedProxies` | `[]`; exact IP addresses allowed to supply `CF-Connecting-IP` |

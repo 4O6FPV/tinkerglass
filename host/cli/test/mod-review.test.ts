@@ -136,7 +136,7 @@ test("an asset listed twice under another name fails", async () => {
 });
 
 test("an archive over the size limit fails before it is downloaded", async () => {
-  const w = world({}, { size: device.limits.ram_bytes + 1 });
+  const w = world({}, { size: device.limits.archive_bytes + 1 });
   const { review } = await reviewModRelease(source, "v1.0.0", w.deps);
   assert.equal(status(review).size, "fail");
   assert.match(detail(review, "size"), /limit is 32\.00 MiB/);

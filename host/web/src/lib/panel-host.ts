@@ -85,7 +85,7 @@ export function installedPanelAsset(id: string, files: FileEntry[], path: string
       !/^[A-Za-z0-9._/-]+$/.test(path) ||
       path.split("/").some((part) => !part || part === "." || part === "..")) return undefined;
   return files.find((file) => file.path === `mods/${id}/${path}` &&
-    file.size <= device.limits.ram_bytes && file.mode === "0644" && file.label === "file");
+    file.size <= device.limits.archive_bytes && file.mode === "0644" && file.label === "file");
 }
 
 /** The panel operations of one installed mod, scoped to its manifest; panels may use all of them. */
@@ -117,7 +117,7 @@ export class PanelSession {
     const slot = this.manifest.data[value];
     const max = Math.floor(slot.max_kb * 1024);
     if (!Number.isFinite(slot.max_kb) || max < 1 ||
-        max > device.limits.ram_bytes ||
+        max > device.limits.archive_bytes ||
         slot.file === "." || slot.file === "..")
       throw new Error("invalid data slot");
     return { name: value, max };
@@ -174,8 +174,8 @@ export class PanelSession {
             !path.startsWith("/") || path.includes("\0") ||
             path.slice(1).split("/").some((part) => !part || part === "." || part === ".."))
           throw new Error("invalid file path");
-        const bytes = await this.ops.readFile(path, device.limits.ram_bytes);
-        if (!(bytes instanceof Uint8Array) || bytes.byteLength > device.limits.ram_bytes)
+        const bytes = await this.ops.readFile(path, device.limits.archive_bytes);
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength > device.limits.archive_bytes)
           throw new Error("file exceeds size limit");
         return bytes;
       }

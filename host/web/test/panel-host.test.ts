@@ -149,7 +149,7 @@ test("browser preferences persist per mod and reject oversized or corrupt storag
 
 test("panel file reads validate paths and bounds and report device errors", async () => {
   const panel = fixture();
-  const oversized = fixture(undefined, async () => new Uint8Array(device.limits.ram_bytes + 1));
+  const oversized = fixture(undefined, async () => new Uint8Array(device.limits.archive_bytes + 1));
   const failed = fixture(undefined, async () => { throw new Error("device read failed"); });
   try {
     for (const path of ["relative", "/data/../vendor/x", "/data//x", "/data/x\0", "/"])

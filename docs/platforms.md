@@ -15,8 +15,7 @@ what this build supports. The O4 column describes [proposed support](https://git
 | Sound | Piezo buzzer | Piezo buzzer, no speaker or headphone output observed | Unverified |
 | Head tracking | MCU attitude stream through the hub | M7 MCU present, standalone head tracking unverified | No headset |
 | SELinux during a session | Permissive | Enforcing | Separate domain policy proposed |
-| Persistent install | Versioned directories under `/vendor/tinkerglass` | Flat vendor files and `/data/tinkerglass/current` | Installation proposed |
-| Try until restart | Available | Unavailable | RAM sessions proposed |
+| Install | Versioned directories under `/vendor/tinkerglass` | Flat vendor files and `/data/tinkerglass/current` | Installation proposed |
 | Start at power-on | Optional | Optional, off after installation | Unavailable |
 | tinkerglass USB mode | Available | Unavailable | Unverified |
 
@@ -29,7 +28,7 @@ what this build supports. The O4 column describes [proposed support](https://git
   ARGB8888 row occupies 1536 bytes and is already aligned. A 336-pixel row
   occupies 1344 bytes and needs padding to 1536 bytes.
 - Keep install and session decisions in the [host backend](../host/core/src/backend.ts).
-  Use its capabilities to decide whether to offer a temporary install or USB mode.
+  Use its capabilities to decide whether to offer USB mode or a rollback.
 
 ## References
 

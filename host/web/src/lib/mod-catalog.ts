@@ -2,7 +2,7 @@ import { authorNames, modMaturity, supportsFirmware, type Manifest, type ModMatu
 import { device, KNOWN_PLATFORMS, platformName } from "#core/contract.ts";
 import { compareModCounts, type KnownMod } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
-import type { InstalledMod } from "#core/mod/installed.ts";
+import { installedFrom, type InstalledMod } from "#core/mod/installed.ts";
 import { isTrusted, matchesTrust, TRUST_POLICY, type ModTrust, type TrustRole } from "#core/mod/trust.ts";
 import { gt, prerelease, rcompare, satisfies, valid } from "semver";
 
@@ -117,7 +117,7 @@ export function catalogChoices<T extends KnownMod & { trusted: boolean }>(
   mods: T[], installed: InstalledMod[], allowUntrusted: boolean, platform: string, firmware: string, allowUnknown = false, sdk = device.sdk,
   showAlpha = true,
 ): T[] {
-  const permitted = mods.filter((mod) => allowUntrusted || mod.trusted);
+  const permitted = mods.filter((mod) => allowUntrusted || mod.trusted || installedFrom(installed, mod.source.url, mod.id));
   const listed = showAlpha ? permitted : permitted.filter((mod) => modMaturity(mod.manifest) !== "alpha" || isInstalledAlpha(mod, installed));
   const compatible = compatibleReleases(listed, platform, firmware, allowUnknown, sdk);
   const selected = new Set(compatible);

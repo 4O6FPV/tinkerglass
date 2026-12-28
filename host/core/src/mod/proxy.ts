@@ -359,7 +359,7 @@ export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: 
   }
   if (usable) return usable;
   const reasons = `no usable variant for ${options.modId}: ${rejected.map(({ sha256, error }) => `${sha256}: ${error.message}`).join("; ")}`;
-  throw rejected.every(({ error }) => error instanceof IncompatibleModError) ? new IncompatibleModError(reasons) : new Error(reasons);
+  throw rejected.every(({ error }) => error instanceof IncompatibleModError) ? new IncompatibleModError(reasons) : new UntrustedModError(reasons);
 
   async function downloadCandidate(selected: (typeof candidates)[number]): Promise<GitHubRelease> {
     const response = await request(`${base}${path}/-/releases/${encodeURIComponent(selectedTag)}/mods/${encodeURIComponent(selected.id)}/variants/${selected.sha256}/archive`);
@@ -374,7 +374,7 @@ export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: 
     const release = positiveId(releaseId);
     const asset = positiveId(assetId);
     if (release === null || asset === null) throw new Error("mod proxy returned invalid release identity");
-    const archive = await boundedBody(response, device.limits.ram_bytes);
+    const archive = await boundedBody(response, device.limits.archive_bytes);
     const verified = await verifyModReleaseIdentity(source, {
       schema: 1, source: source.url, tag: resolved, releaseId: release, assetId: asset, sha256,
     }, archive);

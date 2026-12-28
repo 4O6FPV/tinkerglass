@@ -31,13 +31,12 @@
   let destroyed = false;
   let closing = Promise.resolve();
   let connection = app.g;
-  let ram = app.status?.ram;
 
   const liveMods: string[] = import.meta.env.DEV ? JSON.parse(import.meta.env.VITE_TG_LIVE_PANELS || "[]") : [];
   const liveMod = $derived(!!mod.local && liveMods.includes(mod.id));
 
   function current() {
-    if (!connection || app.g !== connection || app.status?.dir !== snapshot.dir || app.status.ram !== ram)
+    if (!connection || app.g !== connection || app.status?.dir !== snapshot.dir)
       throw new Error("the installed mod or connection changed");
     return connection;
   }
@@ -69,7 +68,6 @@
     loading = true;
     error = "";
     connection = app.g;
-    ram = app.status?.ram;
     try {
       await pending;
       if (destroyed || token !== request) return;
@@ -221,8 +219,8 @@
   }
 
   $effect(() => {
-    const g = app.g, dir = app.status?.dir, mode = app.status?.ram;
-    if (g !== connection || dir !== snapshot.dir || mode !== ram)
+    const g = app.g, dir = app.status?.dir;
+    if (g !== connection || dir !== snapshot.dir)
       void close().catch((e) => { error = String(e); });
   });
   $effect(() => {

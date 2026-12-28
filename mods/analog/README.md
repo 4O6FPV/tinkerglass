@@ -250,7 +250,7 @@ ANALOG row stays after DJI's rows, with a copy of the first aircraft tile that i
 ```sh
 tg dev build --only=analog
 npx tsx --test mods/analog/test/*.test.ts      # rows, list, entry, service, picture, panel, antennas, gain
-tg dev push --mods=analog                    # RAM install; a reboot undoes it
+tg dev push analog                           # install on the goggles
 tg logs --mod=analog                         # expect "installed: ANALOG added to Select Aircraft"
 ```
 

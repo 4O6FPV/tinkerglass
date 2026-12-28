@@ -701,7 +701,6 @@ int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *
     case tinkerglass_control_v1_Request_revert_tag: do_revert(&c, &q->body.revert, r); break;
     case tinkerglass_control_v1_Request_rollback_tag: do_rollback(&c, r); break;
     case tinkerglass_control_v1_Request_uninstall_tag: do_uninstall(&c, &q->body.uninstall, r); break;
-    case tinkerglass_control_v1_Request_leave_ram_tag: do_leave_ram(&c, r); break;
     case tinkerglass_control_v1_Request_switch_version_tag: do_switch(r); break;
     case tinkerglass_control_v1_Request_usb_tag: do_usb(&c, &q->body.usb, r); break;
     case tinkerglass_control_v1_Request_journal_tag: do_journal(&q->body.journal); break;
