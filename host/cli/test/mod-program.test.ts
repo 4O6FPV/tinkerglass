@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -68,8 +68,15 @@ test("a program is downloaded once from the mod's release, checked and kept; an 
   await assert.rejects(ensureProgram(next, { ...on, fetcher: serve({ demo: one }) }), /SHA-256 differs/);
   assert.ok(existsSync(path), "a refused download changes nothing");
   await ensureProgram(next, { ...on, fetcher: serve({ demo: two }) });
+  assert.ok(existsSync(path), "the version before may still run");
+  const three = Buffer.from("three");
+  await ensureProgram(program({ "linux-x64": { file: "demo", sha256: sha(three) } }), { ...on, fetcher: serve({ demo: three }) });
   assert.ok(!existsSync(path));
-  assert.equal(readdirSync(join(dir, "demo")).length, 2);
+  assert.equal(readdirSync(join(dir, "demo")).length, 3);
+
+  // the user allows a repository: another one's name does not run what this one released
+  const other = { ...next, release: { source: "https://github.com/o/other", tag: "v1.0.0" } };
+  await assert.rejects(ensureProgram(other, { ...on, fetcher: serve({}) }), /could not download/);
 
   await assert.rejects(ensureProgram(p, { ...on, arch: "arm64" }), /no program for linux-arm64/);
   await assert.rejects(ensureProgram({ ...p, release: undefined }, on), /only with a release/);
@@ -101,6 +108,15 @@ test("a .tar.gz is unpacked, and must hold the program", async (t) => {
   await assert.rejects(ensureProgram(program({ "linux-x64": { ...file, run: "other" } }), on), /has no other/);
   const path = await ensureProgram(program({ "linux-x64": file }), on);
   assert.deepEqual(readdirSync(join(path, "..")).sort(), ["demo", "lib.so"]);
+
+  if (process.platform === "win32") return;
+  const outside = join(dir, "outside");
+  writeFileSync(outside, "x", { mode: 0o600 });
+  rmSync(join(src, "demo")); symlinkSync(outside, join(src, "demo"));
+  assert.equal(spawnSync("tar", ["-czf", "../b.tar.gz", "."], { cwd: src }).status, 0);
+  const link = readFileSync(join(dir, "b.tar.gz")), linked = { file: "b.tar.gz", run: "demo", sha256: sha(link) };
+  await assert.rejects(ensureProgram(program({ "linux-x64": linked }), { ...on, fetcher: serve({ "b.tar.gz": link }) }), /has no file demo/);
+  assert.equal(statSync(outside).mode & 0o777, 0o600);
 });
 
 test("an .mjs is built from host/index.ts, pinned when packed, and runs in tg's Node with its packages", async (t) => {
@@ -121,4 +137,11 @@ test("an .mjs is built from host/index.ts, pinned when packed, and runs in tg's 
   const c = programCommand(path, ["a b", "--json"], join(REPO, "bin/tg.js"));
   const r = spawnSync(c.command, c.args, { env: c.env, input: "hello", encoding: "utf8" });
   assert.deepEqual([r.status, r.stdout, r.stderr], [3, "HELLO", "object,object,11427,a b,--json"]);
+});
+
+test("tg run says why it failed on stderr: stdout is the program's", () => {
+  const r = spawnSync(process.execPath, [join(REPO, "bin/tg.js"), "run", "--serial=none", "demo", "--stdout"], { encoding: "utf8", env: { ...process.env, PATH: "/nonexistent" } });
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /^error: /m);
 });

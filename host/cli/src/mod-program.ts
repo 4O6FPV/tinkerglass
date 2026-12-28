@@ -2,10 +2,10 @@
 // the SHA-256 in the installed mod's manifest, kept, and run. `tg run` and the desktop app (panels' launchHost) share it.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { homedir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { boundedBody, type GitHubRelease } from "../../core/src/github-mod.ts";
@@ -34,6 +34,8 @@ function checkFile({ file, run, sha256 }: HostFile): void {
     throw new Error("invalid program file");
 }
 const pathIn = (dir: string, file: HostFile) => join(dir, file.run ?? file.file);
+/** The folder of a released program: it names the repository too, because that is what the user allowed to run programs. */
+const folderOf = (p: ModProgram, file: HostFile) => createHash("sha256").update(`${p.release?.source ?? ""}\n${file.sha256}`).digest("hex");
 
 /** What was run last for a mod, for `tg run` without the goggles. */
 export function lastProgram(id: string, dir = programDir()): ModProgram | undefined {
@@ -63,7 +65,10 @@ async function store(file: HostFile, bytes: Uint8Array, target: string): Promise
       rmSync(join(stage, file.file));
     }
     if (!existsSync(pathIn(stage, file))) throw new Error(`${file.file} has no ${file.run}`);
-    chmodSync(pathIn(stage, file), 0o755);
+    // a link in the archive leads nowhere else
+    const real = realpathSync(pathIn(stage, file));
+    if (!real.startsWith(realpathSync(stage) + sep) || !statSync(real).isFile()) throw new Error(`${file.file} has no file ${file.run ?? file.file}`);
+    chmodSync(real, 0o755);
     rmSync(target, { recursive: true, force: true });
     renameSync(stage, target);
   } catch (e) {
@@ -90,7 +95,7 @@ export async function ensureProgram(p: ModProgram, opts: { dir?: string; log?: (
     remember();
     return path;
   }
-  const target = join(dir, file.sha256), path = pathIn(target, file);
+  const folder = folderOf(p, file), target = join(dir, folder), path = pathIn(target, file);
   if (!existsSync(path)) {
     if (!p.release) throw new Error(`${p.name} was installed from a file; its program ${file.file} comes only with a release`);
     const { url } = githubModSource(p.release.source);
@@ -101,8 +106,10 @@ export async function ensureProgram(p: ModProgram, opts: { dir?: string; log?: (
     if (createHash("sha256").update(bytes).digest("hex") !== file.sha256)
       throw new Error(`${file.file} is not the file ${p.name} ${p.version} was released with (SHA-256 differs); it was not started`);
     await store(file, bytes, target);
-    // earlier versions; one that still runs stays on Windows until the next update
-    for (const old of readdirSync(dir)) if (/^[0-9a-f]{64}$/.test(old) && old !== file.sha256)
+    // earlier versions, except the one that ran last: it may still run and load more of its files
+    const last = lastProgram(p.id, opts.dir), lastFile = last && hostFile(last.host, platform, arch);
+    const keep = [folder, last && lastFile && folderOf(last, lastFile)];
+    for (const old of readdirSync(dir)) if (/^[0-9a-f]{64}$/.test(old) && !keep.includes(old))
       try { rmSync(join(dir, old), { recursive: true, force: true }); } catch { /* in use */ }
   }
   remember();
