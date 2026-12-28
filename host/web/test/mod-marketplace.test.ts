@@ -121,6 +121,7 @@ test("add repository announces an exact tag and selects a verified variant", asy
       if (url.endsWith("/-/latest") && init?.method === "POST")
         return Response.json({ tag: "v1.0.0", repo: announcement });
       if (url.endsWith("/repos")) return Response.json({ repos: [announcement] });
+      if (url.endsWith("/repos/github.com/owner/example")) return Response.json(announcement);
       if (url.endsWith("/-/stars")) return Response.json({ stars: 4 });
       if (url.endsWith("/-/mods/alpha/downloads")) return Response.json({ downloads: 0 });
       if (url.endsWith("/-/releases/v1.0.0/mods"))
@@ -145,6 +146,10 @@ test("add repository announces an exact tag and selects a verified variant", asy
     await assert.rejects(addBrowserRepository(source, [], "1.0.1600"), /is not trusted \(no attestation stored\)/);
     const added = await addBrowserRepository("https://github.com/OWNER/Example.git", [], "1.0.1600", device.sdk, true);
     assert.deepEqual(added.map(({ id, tag }) => [id, tag]), [["alpha", "v1.0.0"]]);
+    const live = globalThis.fetch;
+    globalThis.fetch = async (input, init) => String(input).endsWith("/repos") ? Response.json({ repos: [] }) : live(input, init);
+    assert.equal((await addBrowserRepository(source, [], "1.0.1600", device.sdk, true)).length, 1, "a shared cache may still serve the list from before");
+    globalThis.fetch = live;
     await assert.rejects(addBrowserRepository(source, [], "1.0.1600", "2.0.0", true), /No non-yanked variants are compatible/);
     announcement.releases[0].mods.alpha.unshift({
       assetId: 3, sha256: "0".repeat(64), size: archive.length,
@@ -181,6 +186,7 @@ test("add repository announces an exact tag and selects a verified variant", asy
       const url = String(input);
       if (url.endsWith("/-/latest")) return Response.json({ tag: "v1.0.0", repo: announcement });
       if (url.endsWith("/repos")) return Response.json({ repos: [announcement] });
+      if (url.endsWith("/repos/github.com/owner/example")) return Response.json(announcement);
       if (url.endsWith("/-/stars")) return Response.json({ stars: 4 });
       if (url.endsWith("/-/mods/alpha/downloads")) return Response.json({ downloads: 0 });
       if (new URL(url).pathname.endsWith("/attestations")) return Response.json({ bundles: [], githubIds: [], github: null });

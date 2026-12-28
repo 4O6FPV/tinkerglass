@@ -128,7 +128,7 @@ export async function addBrowserRepository(
   if (!firmware) throw new Error("Connect goggles with a known firmware version before adding a repository.");
   const proxy = proxyUrl();
   const tag = await marketplaceRequest(() => announceProxiedMod(proxy, source));
-  const mods = await marketplaceRequest(() => listMods(proxy, true));
+  const mods = await marketplaceRequest(() => listMods(proxy, true, source));
   const releaseMods = mods.filter((item) => item.source.url === source.url && item.tag === tag);
   const compatible = releaseMods.filter((mod) => mod.yanked === undefined &&
     compatibleManifest(mod.manifest, platform, firmware, false, sdk));
