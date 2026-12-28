@@ -94,8 +94,9 @@ test("the site's pages and files are found, nothing outside it and no service wo
 });
 
 test("a mod's program runs with its streams once it is allowed, and ends with the window", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "tg-programs-"));
-  t.after(() => rm(dir, { recursive: true }));
+  const home = await mkdtemp(join(tmpdir(), "tg-programs-")), dir = join(home, "local");
+  t.after(() => rm(home, { recursive: true }));
+  await mkdir(dir);
   await writeFile(join(dir, "p.mjs"), `process.stderr.write(process.argv[2]);
     process.stdin.on("data", (b) => process.stdout.write(b)).on("end", () => process.exit(4)); setInterval(() => {}, 1000);`);
   const p = { id: "demo", name: "Demo", version: "1.0.0", host: { any: { file: "p.tar.gz", run: ["node", "./p.mjs"] } } };
@@ -131,8 +132,9 @@ test("a mod's program runs with its streams once it is allowed, and ends with th
 });
 
 test("a program that is still downloading when the window closes never starts; one that will not end is waited for", posix, async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "tg-programs-")), mark = join(dir, "started");
-  t.after(() => rm(dir, { recursive: true }));
+  const home = await mkdtemp(join(tmpdir(), "tg-programs-")), dir = join(home, "local"), mark = join(home, "started");
+  t.after(() => rm(home, { recursive: true }));
+  await mkdir(dir);
   await writeFile(join(dir, "p.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv[2], ""); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); process.stdout.write("up");`);
   const p = { id: "demo", name: "Demo", version: "1.0.0", host: { any: { file: "p.tar.gz", run: ["node", "./p.mjs"] } } };
   let downloaded = (_: string) => {};

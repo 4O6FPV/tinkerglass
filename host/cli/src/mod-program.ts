@@ -89,12 +89,10 @@ export async function ensureProgram(p: ModProgram, opts: { dir?: string; log?: (
   const file = hostFile(p.host, platform, arch), dir = modDir(p.id, opts.dir ?? programDir());
   if (!file) throw new Error(`${p.name} has no program for ${platform}-${arch}, only for ${Object.keys(p.host).join(", ")}`);
   checkFile(file);
-  const remember = () => writeFileSync(join(dir, "mod.json"), JSON.stringify(p, null, 2) + "\n");
   if (!file.sha256) {
     if (p.release) throw new Error(`the release of ${p.name} ${p.version} has no SHA-256 for its program; it was not started`);
     const local = join(dir, "local");
     if (!existsSync(local)) throw new Error(`${p.name} is a local build without its program: run tg dev host --dir=<its checkout>`);
-    remember();
     return local;
   }
   const folder = folderOf(p, file), target = join(dir, folder);
@@ -114,7 +112,6 @@ export async function ensureProgram(p: ModProgram, opts: { dir?: string; log?: (
     for (const old of readdirSync(dir)) if (/^[0-9a-f]{64}$/.test(old) && !keep.includes(old))
       try { rmSync(join(dir, old), { recursive: true, force: true }); } catch { /* in use */ }
   }
-  remember();
   return target;
 }
 
@@ -140,7 +137,8 @@ export function programCommand(dir: string, file: HostFile, args: string[], tg: 
   return { command: process.execPath, args: ["--disable-warning=ExperimentalWarning", "--import", tgPackages(tg), ...rest], env: process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env };
 }
 
-/** Start the program in `dir` (ensureProgram), in the caller's working directory; `opts.env` is added to its environment. */
+/** Start the program in `dir` (ensureProgram), in the caller's working directory, and remember it as the one that ran last;
+ *  `opts.env` is added to its environment. */
 export async function startProgram(p: ModProgram, dir: string, args: string[], tg: string, opts: SpawnOptions): Promise<ChildProcess> {
   const c = programCommand(dir, hostFile(p.host, process.platform, process.arch)!, args, tg);
   const child = spawn(c.command, c.args, { ...opts, env: { ...c.env, ...opts.env } });
@@ -149,6 +147,7 @@ export async function startProgram(p: ModProgram, dir: string, args: string[], t
     child.once("error", (e: NodeJS.ErrnoException) => fail(e.code === "ENOENT" && !isAbsolute(c.command)
       ? new Error(`${p.name} needs ${c.command}, which is not installed on this computer or not in its PATH`) : e));
   });
+  try { writeFileSync(join(dir, "../mod.json"), JSON.stringify(p, null, 2) + "\n"); } catch { /* only a start without the goggles needs it */ }
   return child;
 }
 

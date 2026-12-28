@@ -75,13 +75,17 @@ test("a program is downloaded once from the mod's release, checked and kept; an 
   assert.deepEqual(readdirSync(folder), ["demo"]);
   if (process.platform !== "win32") assert.ok(statSync(join(folder, "demo")).mode & 0o100);
   assert.equal(await ensureProgram(p, { ...on, fetcher: serve({}) }), folder);
-  assert.deepEqual(lastProgram("demo", dir), p);
+  assert.equal(lastProgram("demo", dir), undefined, "a download is no run");
 
   const next = program({ "linux-x64": { file: "demo.tar.gz", run, sha256: sha(two) } });
   await assert.rejects(ensureProgram(next, { ...on, fetcher: serve({ "demo.tar.gz": one }) }), /SHA-256 differs/);
   assert.ok(existsSync(folder), "a refused download changes nothing");
+  const ran = (x: ModProgram) => writeFileSync(join(dir, "demo/mod.json"), JSON.stringify(x));
+  ran(p);
   await ensureProgram(next, { ...on, fetcher: serve({ "demo.tar.gz": two }) });
-  assert.ok(existsSync(folder), "the version before may still run");
+  assert.ok(existsSync(folder), "the version that ran last may still run");
+  assert.deepEqual(lastProgram("demo", dir), p);
+  ran(next);
   const three = archive(t, { demo: "three" });
   await ensureProgram(program({ "linux-x64": { file: "demo.tar.gz", run, sha256: sha(three) } }), { ...on, fetcher: serve({ "demo.tar.gz": three }) });
   assert.ok(!existsSync(folder));
@@ -97,14 +101,12 @@ test("a program is downloaded once from the mod's release, checked and kept; an 
   await assert.rejects(ensureProgram({ ...p, id: "../x" }, on), /invalid mod ID/);
 });
 
-test("a local build is remembered; no name leads out of the mod's folder, no release runs unchecked", async (t) => {
+test("a local build runs as it is; no name leads out of the mod's folder, no release runs unchecked", async (t) => {
   const dir = temp(t), on = { dir, platform: "linux", arch: "x64" }, file = { file: "demo.tar.gz", run: ["./demo"] };
   const { release: _, ...local } = program({ "linux-x64": file });
   await assert.rejects(ensureProgram(local, on), /tg dev host/);
-  assert.equal(lastProgram("demo", dir), undefined);
   await storeLocalProgram("demo", file, archive(t, { demo: "x" }), dir);
   assert.equal(await ensureProgram(local, on), join(dir, "demo/local"));
-  assert.deepEqual(lastProgram("demo", dir), local);
 
   await assert.rejects(ensureProgram(program({ "linux-x64": file }), on), /no SHA-256/);
   for (const bad of [{ ...file, file: "../../outside.tar.gz" }, { ...file, file: "demo" }, { ...file, sha256: "../.." }, { file: file.file }, { ...file, run: "./demo" }, { ...file, run: [] }, { ...file, run: ["./demo\0"] }])
@@ -130,9 +132,10 @@ test("an archive must hold every file of its command; none leads out of it", asy
 });
 
 test("one way to start them all: a file of the archive, tg's Node or a command, in the caller's folder", { skip: process.platform === "win32" }, async (t) => {
-  const dir = realpathSync(temp(t)), cwd = realpathSync(temp(t)), tg = join(REPO, "bin/tg.js");
+  const programs = realpathSync(temp(t)), dir = join(programs, "demo/local"), cwd = realpathSync(temp(t)), tg = join(REPO, "bin/tg.js");
+  mkdirSync(dir, { recursive: true });
   const run = async (run: string[], args: string[]) => {
-    const child = await startProgram({ ...program({ any: { file: "a.tar.gz", run } }) }, dir, args, tg, { cwd, env: { EXTRA: "1" }, stdio: "pipe" });
+    const child = await startProgram(program({ any: { file: "a.tar.gz", run } }), dir, args, tg, { cwd, env: { EXTRA: "1" }, stdio: "pipe" });
     let out = "";
     child.stdout!.on("data", (b: Buffer) => { out += b; });
     return [await new Promise((done) => child.once("close", done)), out];
@@ -141,6 +144,7 @@ test("one way to start them all: a file of the archive, tg's Node or a command, 
   assert.deepEqual(await run(["./tool", "--rpc"], ["a b", "./tool"]), [3, `${cwd} 1 --rpc a b ./tool\n`], "the user's arguments stay as they are");
   assert.deepEqual(await run(["sh", "./tool"], []), [3, `${cwd} 1 \n`]);
   await assert.rejects(run(["tg-no-such-command", "./tool"], []), /Demo needs tg-no-such-command, which is not installed on this computer or not in its PATH/);
+  assert.deepEqual(lastProgram("demo", programs)?.host.any.run, ["sh", "./tool"], "the last one that started");
 
   // its own packages come first, then the usb and koffi of tg; also for require
   const main = `import { createRequire } from "node:module";
