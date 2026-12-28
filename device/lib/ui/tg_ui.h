@@ -154,6 +154,7 @@ enum tg_ui_item_kind {
     TG_ITEM_METER,        /* a read-only reading tile: icon, label, value, detail; a usage bar of pos within
                            * min..max when max > min, filled in `dot` (0: the accent); two in a row stand
                            * side by side; not selectable */
+    TG_ITEM_TILE,         /* a catalog card: up to three share a row, squarish */
 };
 typedef struct {
     const char *label;
@@ -165,7 +166,7 @@ typedef struct {
     uint32_t dot;
     int danger;
     const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
-    const char *keys;     /* hero and live only: the key hint ("OK  switch"), which makes it selectable; NULL: read-only */
+    const char *keys;     /* hero, tile and live: the key hint ("OK  switch"); on hero and live it makes the item selectable, NULL: read-only */
 } tg_ui_item;
 
 #define TG_UI_DOT_GREY  0xff6b7b7eu
@@ -210,6 +211,8 @@ typedef struct {
     int n, sel;
     int pinned;           /* the last `pinned` items (before a trailing bar): read-only rows held at the pane's foot,
                            * above the bar, while the rows above them scroll; they scroll too if they need over half */
+    int pinned_top;       /* the first `pinned_top` items: rows held at the pane's head, while those below them scroll;
+                           * they scroll too if they need over half the content */
     const char *hint;     /* after the key hint, e.g. "BACK  close" */
     int scroll;           /* read-only content that scrolls: `sel` is how many rows are above the first shown (0
                            * while the rail has the keys) and no row is highlighted; the rail offers OK while rows are hidden below */

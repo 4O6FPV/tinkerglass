@@ -85,6 +85,9 @@ Newest first.
   this off with `tg_ui_motion(ui, 0)`.
 - `tg_ui_pointer` and `tg_ui_hit` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer as
   `TG_UI_POINT` and `TG_UI_CLICK` with the `tg_ui_pane` target under it.
+- `TG_ITEM_TILE` in [tg_ui.h](device/lib/ui/tg_ui.h): a squarish catalog card (label, `value`, `detail`, `tag`
+  chip, `dot`); up to three share a row, and `keys` is its hint. `tg_ui_screen.pinned_top`: the first
+  rows held at the pane's head while the rest scrolls, the counterpart of `pinned`.
 - [tg_contract.h](device/sdk/tg_contract.h) carries the public mod proxy's URL (`TG_MOD_PROXY`) and
   the firmware matrix (`TG_FIRMWARE_BUILDS`: the build the goggles report, then its formal version,
   per pair), next to the platform id `TG_PLATFORM`, so a mod on the goggles can check a release
