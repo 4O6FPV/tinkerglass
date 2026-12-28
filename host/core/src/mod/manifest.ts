@@ -2,7 +2,7 @@
 // the install planner and the web app. See docs/mods.md.
 
 import { satisfies, valid, validRange } from "semver";
-import { device, firmwareAliases } from "../contract.ts";
+import { device } from "../contract.ts";
 import { validateModSchema } from "../schema.ts";
 
 export interface MenuEntry {
@@ -283,12 +283,10 @@ function firmwareSemver(version: string): string {
 }
 export const supportsPlatform = (manifest: Manifest, platform: string): boolean =>
   manifest.schema === 3 ? Object.hasOwn(manifest.platforms, platform) : true;
-export const supportsFirmware = (manifest: Manifest, platform: string, version: string): boolean => {
-  const aliases = firmwareAliases(version, platform);
-  return manifest.schema === 3
-    ? supportsPlatform(manifest, platform) && aliases.some((v) => satisfies(firmwareSemver(v), manifest.platforms[platform]))
-    : !manifest.firmware || aliases.some((v) => manifest.firmware!.includes(v));
-};
+export const supportsFirmware = (manifest: Manifest, platform: string, version: string): boolean =>
+  manifest.schema === 3
+    ? supportsPlatform(manifest, platform) && satisfies(firmwareSemver(version), manifest.platforms[platform])
+    : !manifest.firmware || manifest.firmware.includes(version);
 export const isAlpha = (manifest: Manifest) => modMaturity(manifest) === "alpha";
 export const isExperimental = (manifest: Manifest) => ["alpha", "beta"].includes(modMaturity(manifest));
 /** The ids a mod requires, either schema. */

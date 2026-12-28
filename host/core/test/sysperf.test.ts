@@ -8,21 +8,21 @@ import {
   sysPerfHookName, sysPerfHookPaths, sysPerfServiceScript,
 } from "../src/sysperf.ts";
 
-const N3_1300 = firmwareInfo("01.00.1300", "zv300");
+const N3_1500 = firmwareInfo("01.00.1500", "zv300");
 const N3_0900 = firmwareInfo("01.00.0900", "zv300");
 
 test("N3 firmware selects the service channel and carries the sys_perf/DCS contract", () => {
   assert.equal(N3_0900.serviceChannel, "blackbox");
-  assert.equal(N3_1300.serviceChannel, "sys_perf");
+  assert.equal(N3_1500.serviceChannel, "sys_perf");
   assert.equal(firmwareInfo("01.00.1600", "zv902").serviceChannel, null);
-  assert.equal(N3_1300.sysPerf?.hook_dir, "/blackbox/system/sys_perf");
-  assert.equal(N3_1300.sysPerf?.max_filename_bytes, 85);
-  assert.equal(N3_1300.dcs?.export_dir, "/data/export/exported");
-  assert.equal(N3_1300.dcs?.adb_script, "/data/dji/tg-adb-dcs.sh");
+  assert.equal(N3_1500.sysPerf?.hook_dir, "/blackbox/system/sys_perf");
+  assert.equal(N3_1500.sysPerf?.max_filename_bytes, 85);
+  assert.equal(N3_1500.dcs?.export_dir, "/data/export/exported");
+  assert.equal(N3_1500.dcs?.adb_script, "/data/dji/tg-adb-dcs.sh");
 });
 
 test("sys_perf hook names encode /, fit the monitor limit, and the service uses files only", () => {
-  const cfg = N3_1300.sysPerf!;
+  const cfg = N3_1500.sysPerf!;
   const cmd = "sh /data/dji/tg-adb-dcs.sh";
   assert.equal(encodeSysPerfCommand(cmd), "x=${PATH:0:1};sh ${x}data${x}dji${x}tg-adb-dcs.sh");
   assert.throws(() => encodeSysPerfCommand("a\nb"), /control/);
@@ -198,14 +198,14 @@ function fakeDevice(opts: Opts = {}) {
 test("openSysPerfService arms hooks, starts the file loop, probes dji_services, runs commands and cleans up", async () => {
   const { dev, files } = fakeDevice({ readyAfterPolls: 2 });
   const logs: string[] = [];
-  const ch = await openSysPerfService(dev, N3_1300, { log: (s) => logs.push(s), pollMs: 1, timeoutMs: 500 });
+  const ch = await openSysPerfService(dev, N3_1500, { log: (s) => logs.push(s), pollMs: 1, timeoutMs: 500 });
   assert.ok(dev.commands.some((c) => c.startsWith("for d in ") && c.includes("touch ")));
   assert.ok(dev.commands.some((c) => c.startsWith("rm -f '/blackbox/system/sys_perf/")));
   assert.ok(dev.pushes.some((p) => /^\/data\/tinkerglass\/tmp\/\.t[0-9a-f]{8}\.sh$/.test(p)));
   assert.ok(logs.some((l) => l.includes("sys_perf")));
   const scriptPath = dev.pushes.find((p) => p.endsWith(".sh"))!;
   const base = scriptPath.slice(0, -3);
-  assert.ok(new TextEncoder().encode(sysPerfHookName(N3_1300.sysPerf!, "1", `sh ${scriptPath} &`)).length <= N3_1300.sysPerf!.max_filename_bytes);
+  assert.ok(new TextEncoder().encode(sysPerfHookName(N3_1500.sysPerf!, "1", `sh ${scriptPath} &`)).length <= N3_1500.sysPerf!.max_filename_bytes);
   assert.ok(files.has(`${base}.ready`), "service loop is ready after the handshake");
   assert.equal(files.has(`${base}.sh`), true, "script stays while the channel is open");
   const before = dev.commands.length;
@@ -222,28 +222,28 @@ test("openSysPerfService arms hooks, starts the file loop, probes dji_services, 
 
 test("openSysPerfService refuses non-root ADB, non-dji_services, failed arm and a missing ready signal", async () => {
   const nonRoot = fakeDevice({ root: false });
-  await assert.rejects(openSysPerfService(nonRoot.dev, N3_1300, { timeoutMs: 20 }), /needs root ADB/);
+  await assert.rejects(openSysPerfService(nonRoot.dev, N3_1500, { timeoutMs: 20 }), /needs root ADB/);
   assert.equal(nonRoot.dev.armCalls, 0);
 
   const wrongContext = fakeDevice({ context: "u:r:su:s0" });
-  await assert.rejects(openSysPerfService(wrongContext.dev, N3_1300, { pollMs: 1, timeoutMs: 100 }), /not in dji_services/);
+  await assert.rejects(openSysPerfService(wrongContext.dev, N3_1500, { pollMs: 1, timeoutMs: 100 }), /not in dji_services/);
   assert.equal(wrongContext.dev.cleanupCalls >= 1, true);
   assert.equal([...wrongContext.files.keys()].some((k) => k.endsWith(".ready")), false);
 
   const failArm = fakeDevice({ failArm: true });
-  await assert.rejects(openSysPerfService(failArm.dev, N3_1300, { timeoutMs: 20 }), /could not arm/);
+  await assert.rejects(openSysPerfService(failArm.dev, N3_1500, { timeoutMs: 20 }), /could not arm/);
   assert.equal(failArm.dev.cleanupCalls >= 1, true);
 
   const rejectArm = fakeDevice({ failArmReject: true });
-  await assert.rejects(openSysPerfService(rejectArm.dev, N3_1300, { timeoutMs: 20 }), /ADB dropped while arming/);
+  await assert.rejects(openSysPerfService(rejectArm.dev, N3_1500, { timeoutMs: 20 }), /ADB dropped while arming/);
   assert.equal(rejectArm.dev.cleanupCalls >= 1, true, "cleanup runs even when the arm command rejects");
 
   const failPush = fakeDevice({ failPush: true });
-  await assert.rejects(openSysPerfService(failPush.dev, N3_1300, { timeoutMs: 20 }), /ADB push failed/);
+  await assert.rejects(openSysPerfService(failPush.dev, N3_1500, { timeoutMs: 20 }), /ADB push failed/);
   assert.equal(failPush.dev.armCalls, 0);
 
   const noReady = fakeDevice({ readyAfterPolls: null });
-  await assert.rejects(openSysPerfService(noReady.dev, N3_1300, { pollMs: 1, timeoutMs: 20 }), /did not start the service/);
+  await assert.rejects(openSysPerfService(noReady.dev, N3_1500, { pollMs: 1, timeoutMs: 20 }), /did not start the service/);
   assert.equal(noReady.dev.cleanupCalls >= 1, true);
   assert.equal([...noReady.files.keys()].some((k) => k.endsWith(".ready")), false);
 });
@@ -251,7 +251,7 @@ test("openSysPerfService refuses non-root ADB, non-dji_services, failed arm and 
 test("openSysPerfService bounds a pending ready check by the startup deadline and cleans up", async () => {
   const hang = fakeDevice({ hangReady: true });
   const t0 = Date.now();
-  await assert.rejects(openSysPerfService(hang.dev, N3_1300, { pollMs: 1, timeoutMs: 30 }), /did not start the service/);
+  await assert.rejects(openSysPerfService(hang.dev, N3_1500, { pollMs: 1, timeoutMs: 30 }), /did not start the service/);
   assert.ok(Date.now() - t0 < 1000, "the pending request did not outlast the deadline");
   assert.equal(hang.dev.cleanupCalls >= 1, true);
   assert.equal([...hang.files.keys()].some((k) => k.endsWith(".ready")), false);
@@ -259,7 +259,7 @@ test("openSysPerfService bounds a pending ready check by the startup deadline an
 
 test("openSysPerfService reports a nonzero service command and lets later commands run", async () => {
   const { dev } = fakeDevice();
-  const ch = await openSysPerfService(dev, N3_1300, { pollMs: 1, timeoutMs: 500 });
+  const ch = await openSysPerfService(dev, N3_1500, { pollMs: 1, timeoutMs: 500 });
   try {
     await assert.rejects(ch.run("fail"), /dji_services command failed \(exit 3\): boom/);
     await ch.run("ok");
@@ -271,7 +271,7 @@ test("openSysPerfService reports a nonzero service command and lets later comman
 test("openSysPerfService bounds a hung command cleanup so the queue advances", async () => {
   const opts: Opts = {};
   const { dev } = fakeDevice(opts);
-  const ch = await openSysPerfService(dev, N3_1300, { pollMs: 1, timeoutMs: 500 });
+  const ch = await openSysPerfService(dev, N3_1500, { pollMs: 1, timeoutMs: 500 });
   try {
     // Startups probes and cleans up too; hang only the first command's cleanup afterwards.
     opts.hangCleanup = ".out.";
@@ -287,7 +287,7 @@ test("openSysPerfService bounds a hung command cleanup so the queue advances", a
 
 test("openSysPerfService cleans hooks again when a timed-out arm settles later", async () => {
   const slow = fakeDevice({ slowArmMs: 50 });
-  await assert.rejects(openSysPerfService(slow.dev, N3_1300, { pollMs: 1, timeoutMs: 20 }), /could not arm/);
+  await assert.rejects(openSysPerfService(slow.dev, N3_1500, { pollMs: 1, timeoutMs: 20 }), /could not arm/);
   const first = slow.dev.cleanupCalls;
   assert.ok(first >= 1);
   await new Promise((r) => setTimeout(r, 100));

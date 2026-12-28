@@ -35,7 +35,7 @@
       "name": "DJI Goggles N3",
       "short": "N3",
       "latest": "01.00.1500",
-      "$comment_latest": "Only the newest N3 firmware (01.00.1500) is supported for new work, plus 01.00.0900 for the mods released while it was current. The older versions stay as untested entries with their build ids, so an ADB connection still recognises them and the app can suggest the update; their host paths are unchanged: 01.00.1000 and later reject dji_blackbox (0xd6) and use the DCS/sys_perf root path with the sys_perf dji_services channel, 0112 through 0900 use dji_blackbox.",
+      "$comment_latest": "Only these two N3 versions are listed: the newest, and 01.00.0900 for the mods released while it was current. Any other version counts as unknown: hosts ask before going on and there is no start at power-on.",
       "install": "vendor_flat",
       "$comment_install": "vendor_flat = preload libraries, programs and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current. tgd is built for this layout (device/runtime/tgd/flat.c). Boot start uses the same /cache/upgrade_test saved command as the Goggles 3, loading /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which becomes `/vendor/tg_tgd boot`. No stock library is patched. Where the firmware has policy_load, the install also carries a permissive copy of the unit's own policy and the rc that loads it ($comment_selinux). See docs/architecture.md, 'Two layouts, two backends'.",
       "install_flat": {
@@ -53,10 +53,10 @@
       "limits": { "ui_settle_s": 3, "stock_ui_wait_s": 60 },
       "$comment_selinux": "No physical selinux_state address is known for zv300, so nothing writes the enforce byte as on the Goggles 3. On firmware with policy_load a patched copy of the unit's own policy is loaded instead (permissive.ts; the stock policy denies setenforce to everyone, even init): by the host before an install or a start, and at power-on by init from boot_policy_rc once tgd sets policy_property, after its boot gates (BACK, firmware change, failed starts), so those boots stay stock. The boot trigger only has init read that rc: dji_services may set dji.* properties but not ctl.loadrc under enforcing, and init loads a policy only from an rc under /data (one from /vendor runs in the vendor_init subcontext). A restart restores the stock policy and enforcing. Without policy_load the goggles stay enforcing.",
       "selinux_state": [],
-      "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. On 01.00.0112 through 01.00.0900 ADB is enabled through the dji_blackbox command below; on 01.00.1000 and later, where dji_blackbox rejects commands (0xd6), the host falls back to the DCS/sys_perf root path ($comment_dcs).",
+      "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. On 01.00.0900 ADB is enabled through the dji_blackbox command below; on 01.00.1000 and later, where dji_blackbox rejects commands (0xd6), the host falls back to the DCS/sys_perf root path ($comment_dcs).",
       "adb_cmd_id": null,
       "scan_cmd_ids": [],
-      "$comment_blackbox": "Goggles N3 (zv300, fw 01.00.0900): no WMS ADB command; dji_blackbox (0x5d) 19/31 runs \"busybox df | grep <string>\" via system() as uid 0 in dji_services. Only sender 0x0a is answered (0x2a times out). Reply payload: 0x00 ok, 0xe8 grep miss (shell ran), 0xd7 busy, 0xe0 no handler. fw 01.00.1000, 01.00.1100 and 01.00.1300 carry the path-character whitelist added in 01.00.1000: metacharacters and spaces in the client string are rejected with 0xd6, so the host uses the sys_perf/DCS fallback there ($comment_sys_perf, $comment_dcs).",
+      "$comment_blackbox": "Goggles N3 (zv300, fw 01.00.0900): no WMS ADB command; dji_blackbox (0x5d) 19/31 runs \"busybox df | grep <string>\" via system() as uid 0 in dji_services. Only sender 0x0a is answered (0x2a times out). Reply payload: 0x00 ok, 0xe8 grep miss (shell ran), 0xd7 busy, 0xe0 no handler. From fw 01.00.1000 on a path-character whitelist applies: metacharacters and spaces in the client string are rejected with 0xd6, so the host uses the sys_perf/DCS fallback there ($comment_sys_perf, $comment_dcs).",
       "$comment_sys_perf": "N3 fw 01.00.1000 and later root-ADB path for dji_services commands: the stock sys_perf_monitor runs filenames under /blackbox/system/sys_perf/<dir> through a shell tar command as root in dji_services. With root ADB (su may write /blackbox and /data/tinkerglass/tmp) a short filename starts a background file-driven service script there; the filename must fit sys_perf_monitor's 255-byte tar command (<= 85 bytes for the longest dir) and the hooks are removed once the script reports ready. The script takes commands and returns output through per-operation files in /data/tinkerglass/tmp (root ADB, no network listener), exits on a stop file/idle/lifetime, and removes its files.",
       "sys_perf": {
         "hook_dir": "/blackbox/system/sys_perf",
@@ -68,7 +68,7 @@
         "$comment_cpu_tasks": "DJI caps the monitor's CPU group (/dev/cpuctl/sys_perf) at 10 % of one core, and whatever it starts inherits that; the service moves itself to the root group.",
         "cpu_tasks": "/dev/cpuctl/tasks"
       },
-      "$comment_dcs": "Stock N3 fw 01.00.1000+ (1000, 1100, 1300) root entry when dji_blackbox 19/31 rejects (0xd6): DUML duss_event_shell (0x2a -> 0x8e, 00/89, msg_send host_id=0x1704) uploads a tar to export_dir and DCS 0x50/0x10 subcmd 2/8 imports it with ../ traversal as dji_services. Tinkerglass uses a small tar with adb_script and sys_perf hooks that start adb_script, which switches USB to root ADB and removes the hooks and tar; no /system or /vendor writes.",
+      "$comment_dcs": "Stock N3 fw 01.00.1000+ root entry when dji_blackbox 19/31 rejects (0xd6): DUML duss_event_shell (0x2a -> 0x8e, 00/89, msg_send host_id=0x1704) uploads a tar to export_dir and DCS 0x50/0x10 subcmd 2/8 imports it with ../ traversal as dji_services. Tinkerglass uses a small tar with adb_script and sys_perf hooks that start adb_script, which switches USB to root ADB and removes the hooks and tar; no /system or /vendor writes.",
       "dcs": {
         "export_dir": "/data/export/exported",
         "exist_dir": "/data/export/exist",
@@ -88,86 +88,11 @@
         "allowed_commands": ["sh /data/dji/tg-adb.sh"]
       },
       "firmware": {
-        "01.00.0112": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.0112 from the ZV300 firmware archive; build/incremental and upgrade_test saved-command hook from the fw-0112 tree; same build as 01.00.0200 (binary-identical system). dji_blackbox 19/31 has the same df|grep sink as 01.00.0900; same host path as 01.00.0900.",
-          "build": "10.00.37.48",
-          "incremental": "16868",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
-        "01.00.0200": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.0200 from the ZV300 firmware archive; binary-identical system to 01.00.0112 (build 10.00.37.48, incremental 16868); same dji_blackbox/upgrade_test path as 01.00.0900.",
-          "build": "10.00.37.48",
-          "incremental": "16868",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
-        "01.00.0300": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.0300 from the ZV300 firmware archive; build/incremental and upgrade_test saved-command hook from the fw-0300 tree; dji_blackbox 19/31 has the same df|grep sink as 01.00.0900.",
-          "build": "10.00.38.24",
-          "incremental": "18074",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
-        "01.00.0400": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.0400 from the ZV300 firmware archive; build/incremental and upgrade_test saved-command hook from the fw-0400 tree; dji_blackbox 19/31 has the same df|grep sink as 01.00.0900.",
-          "build": "10.00.38.27",
-          "incremental": "18951",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
-        "01.00.0500": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.0500 from the ZV300 firmware archive; build/incremental and upgrade_test (same binary as 0900+) from the fw-0500 tree; dji_blackbox 19/31 has the same df|grep sink as 01.00.0900.",
-          "build": "10.00.38.37",
-          "incremental": "21538",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
-        "01.00.0600": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.0600 from the ZV300 firmware archive; build/incremental and upgrade_test (same binary as 0900+) from the fw-0600 tree; dji_blackbox 19/31 has the same df|grep sink as 01.00.0900.",
-          "build": "10.00.50.35",
-          "incremental": "24631",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
         "01.00.0900": {
           "status": "supported",
           "$comment_build": "build from analog-n3 (mods/manifest.toml, findings/root-and-security/selinux-and-injection.md); confirmed on a live unit.",
           "build": "10.00.59.41",
           "incremental": "29024",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
-        "01.00.1000": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.1000; build/incremental from the fw-1000 tree and a live N3 (build 32056). OpenDJI live-validated the DCS/sys_perf root path on this build; dji_blackbox 19/31 has the path whitelist from this firmware on, so the host uses sys_perf.",
-          "service_channel": "sys_perf",
-          "build": "10.00.62.24",
-          "incremental": "32056",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
-        "01.00.1100": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.1100; build/incremental from the decrypted plaintext tree (OTA 2026-08-20). sys_perf_monitor, dji_config_store and SELinux policy are byte-identical to 01.00.1000, so it uses the same sys_perf/DCS path as 01.00.1000 and 01.00.1300.",
-          "service_channel": "sys_perf",
-          "build": "10.00.62.25",
-          "incremental": "35808",
-          "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
-        },
-        "01.00.1300": {
-          "status": "untested",
-          "$comment_build": "formal 01.00.1300 from the zv300.cfg.sig manifest (2026-10-19, module 2805 v10.00.67.15); build and incremental confirmed on a live N3 (2026-12-24). Flat runtime (tgd, core modules, mods) validated on that unit when installed over root ADB. Host paths use sys_perf for the dji_services channel and DCS/sys_perf to enable root ADB from stock, because dji_blackbox 19/31 rejects commands (0xd6; see $comment_blackbox).",
-          "service_channel": "sys_perf",
-          "build": "10.00.67.15",
-          "incremental": "38448",
           "boot_start": true,
           "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
         },

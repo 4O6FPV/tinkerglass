@@ -169,8 +169,8 @@ test("N3 and G3 compatibility profiles come from the contract", () => {
   assert.equal(n3.enforcing, true);
   assert.equal(n3.flatVendor, true);
   assert.equal(n3.usbMode, false);
-  const n3_1300 = getCompatProfile("n3", "01.00.1300");
-  assert.deepEqual([n3_1300.platform, n3_1300.firmware, n3_1300.enforcing, n3_1300.flatVendor, n3_1300.bootStart], ["zv300", "01.00.1300", true, true, true]);
+  const n3_0900 = getCompatProfile("n3", "01.00.0900");
+  assert.deepEqual([n3_0900.platform, n3_0900.firmware, n3_0900.enforcing, n3_0900.flatVendor, n3_0900.bootStart], ["zv300", "01.00.0900", true, true, true]);
   const g3 = getCompatProfile("g3");
   assert.equal(g3.platform, "zv902");
   assert.equal(g3.firmware, "01.00.1600");
@@ -204,15 +204,6 @@ test("manifest rules gate the target platform, firmware range and SDK", () => {
 
   const g3 = checkManifest(baseManifest({ platforms: { zv902: "1.0.1600" } }), { target: "g3" });
   assert.equal(g3.ok, true, JSON.stringify(g3.issues));
-});
-
-test("the shared N3 0112/0200 build is alias-aware for mod firmware ranges", () => {
-  const only0200 = baseManifest({ platforms: { zv300: "1.0.200" } });
-  assert.equal(checkManifest(only0200, { target: "n3", firmware: "01.00.0112" }).ok, true);
-  assert.equal(checkManifest(only0200, { target: "n3", firmware: "01.00.0200" }).ok, true);
-  assert.equal(checkManifest(only0200, { target: "n3", firmware: "01.00.0300" }).ok, false);
-  const only0112 = baseManifest({ platforms: { zv300: "1.0.112" } });
-  assert.equal(checkManifest(only0112, { target: "n3", firmware: "01.00.0200" }).ok, true);
 });
 
 test("legacy schema 2 manifests warn rather than block", () => {

@@ -1,4 +1,4 @@
-# tinkerglass boot start for Goggles N3 (fw 01.00.0900 / 01.00.1300 / 01.00.1500). Fixed content:
+# tinkerglass boot start for Goggles N3 (fw 01.00.0900 / 01.00.1500). Fixed content:
 # never generated. Installed flat at /vendor/tg_boot.rc. The /cache/upgrade_test saved command
 # (the same trigger tgd plants on the Goggles 3) sets ctl.loadrc to this file and
 # dji.tinkerglass.boot=1. The property action starts the stock dji_services_exec binary

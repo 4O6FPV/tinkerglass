@@ -159,7 +159,7 @@ test("enableAdb dispatches N3 blackbox 19/31 frame when handshake reports zv300"
   assert.equal(hex(enablePkts[1]), hex(blackboxCommandFrame(ADB_COMMAND, seq, firmware.platforms.zv300.blackbox)));
 });
 
-test("enableAdb falls back to the N3 1300 DCS/sys_perf root path when dji_blackbox rejects (0xd6)", async () => {
+test("enableAdb falls back to the N3 DCS/sys_perf root path when dji_blackbox rejects (0xd6)", async () => {
   let blocks = 0, importFile = false, importExist = false;
   const { usb, dev, sent, state } = fakeUsbSession(N3_XML, () => 0xd6, (cmd, p) => {
     if (cmd.startsWith("msg_send host_id=0x1704 cmd_set=0x0 cmd_id=0x2a data=0x")) {

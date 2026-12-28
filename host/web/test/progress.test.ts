@@ -93,7 +93,6 @@ test("firmware warning: whenever connected goggles run anything but the tested f
   assert.match(firmwareWarning(firmwareInfo(null), true)!.title, /Unknown firmware/);
   assert.equal(firmwareWarning(firmwareInfo("01.00.1500"), false), null, "not connected: no warning");
   assert.equal(firmwareWarning(null, true), null, "not read yet");
-  // older N3 firmwares are recognised but untested: the warning suggests the supported ones
   const n3Old = firmwareWarning(firmwareInfo("01.00.1300", "zv300"), true)!;
   assert.match(n3Old.title, /Untested firmware 01\.00\.1300/);
   assert.match(n3Old.body, /supports firmware 01\.00\.0900 and 01\.00\.1500/);

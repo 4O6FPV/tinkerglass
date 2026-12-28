@@ -19,9 +19,8 @@ what this build supports. The O4 column describes [proposed support](https://git
 | Start at power-on | Optional | Optional, off after installation | Unavailable |
 | tinkerglass USB mode | Available | Unavailable | Unverified |
 
-On the N3, `01.00.0112` through `01.00.0900` use `dji_blackbox` to enable ADB and reach
-`dji_services`. `01.00.1000` and later carry the path-whitelist that rejects
-`dji_blackbox` commands (`status 0xd6`); on those firmware versions the host enables root ADB
+On the N3, `01.00.0900` uses `dji_blackbox` to enable ADB and reach `dji_services`. `01.00.1500` rejects
+`dji_blackbox` commands (`status 0xd6`, a path whitelist); there the host enables root ADB
 through the stock DCS/sys_perf root path and runs the `dji_services` channel through a stock
 `/blackbox/system/sys_perf`-started file-driven service loop under `/data/tinkerglass/tmp` over root
 ADB (no network listener).

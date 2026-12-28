@@ -64,7 +64,7 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** dji_blackbox reply status bytes: 00 system() returned 0 (command succeeded), e8 shell ran / grep miss,
  *  d7 exporter busy (retry), e0 no handler at this cmd_set/cmd_id, d6 rejected by the firmware's
- *  path-character whitelist (N3 fw 01.00.1000 and later, including 01.00.1300). */
+ *  path-character whitelist (N3 fw 01.00.1000 and later). */
 export function blackboxStatus(payload: Uint8Array | null): number | null {
   return payload && payload.length ? payload[0] : null;
 }

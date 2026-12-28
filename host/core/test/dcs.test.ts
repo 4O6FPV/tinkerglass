@@ -9,7 +9,7 @@ import {
 import { parseDumlFrames } from "../src/blackbox.ts";
 import { frame } from "../src/duml.ts";
 
-const N3_1300 = firmwareInfo("01.00.1300", "zv300");
+const N3_1500 = firmwareInfo("01.00.1500", "zv300");
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
 test("md5 matches known vectors and block data", () => {
@@ -49,7 +49,7 @@ test("USTAR tar splits long paths into prefix/name and pads to 512 bytes", () =>
 });
 
 test("dcsAdbTar carries the switch script and 16 hook files, with cleanup", () => {
-  const cfg = N3_1300.dcs!, sp = N3_1300.sysPerf!;
+  const cfg = N3_1500.dcs!, sp = N3_1500.sysPerf!;
   const tar = dcsAdbTar(cfg, sp, "tgroot-test.tar");
   assert.equal(tar.length % 512, 0);
   const text = dcsAdbScript(cfg, "tgroot-test.tar");
