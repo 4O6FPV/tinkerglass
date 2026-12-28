@@ -23,7 +23,7 @@ Instructions for coding agents (Claude Code, Copilot, others). Human overview: [
 | [device/runtime/loader](device/runtime/loader) | the always-preloaded library |
 | [device/runtime/usbd](device/runtime/usbd) | `tg-usbd`: holds `ep0` of our USB interfaces (the two link interfaces, the placeholders) in the USB mode; init service, outlives sessions (docs/architecture.md, "USB mode") |
 | [device/core](device/core) | `core.display`, `core.menu`, `core.settings`, `core.hub` (the process that owns shared hardware: the head IMU; tests in `hub/test`) |
-| External mod repositories (any name, e.g. `tinkerglass-mod-<id>`) | one repository per mod; ID from `mod.json`: `mod.json`, C, assets, optional `web/Panel.svelte` |
+| [mods-external/](mods-external) | git-ignored; one checkout per mod repository (any repository name, e.g. `tinkerglass-mod-<id>`), in `mods-external/<id>` (ID from `mod.json`): `mod.json`, C, assets, optional `web/Panel.svelte` |
 | [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, control link (USB, or ADB through `adblink.ts`); `backend.ts` picks how the connected goggles are installed and started |
 | [host/cli](host/cli) | `tg` |
 | [host/web](host/web) | SvelteKit static site |
@@ -105,7 +105,7 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off | tg de
 ## Definition of done
 
 - `pnpm typecheck`, `pnpm test`, `tg dev build --experimental`, `svelte-check` and the service
-  worker's `tsc` pass, and `device/sdk/tg_contract.h` and each `mods/<id>/gen/tg_<id>_contract.h` are committed as the build regenerated them (CI runs the same).
+  worker's `tsc` pass, and `device/sdk/tg_contract.h` and each `mods-external/<id>/gen/tg_<id>_contract.h` are committed as the build regenerated them (CI runs the same).
 - New device paths, labels or limits are in `contract/` (platform) or the mod's `contract.json` (one mod's), not in code.
 - Behaviour that changes safety (boot, supervisor, install) has a host test in
   `device/runtime/tgd/test` or `host/core/test`.
