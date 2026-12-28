@@ -147,6 +147,7 @@ Newest first.
 - Restarting the mods and settings that need a restart take effect on the Goggles N3: a running session
   reloads its UI.
 - Background runs on the Goggles N3.
+- Head tracking on the Goggles N3: `core.hub`, which was installed but never started there, runs with the session.
 - The Goggles N3's menu no longer crashes within seconds of some starts, which left the stock menu without mods:
   the workaround for a fault in DJI's flight tutorial now covers the N3 too.
 - The tinkerglass icon in the Goggles N3's main menu is no longer cut off at the sides.

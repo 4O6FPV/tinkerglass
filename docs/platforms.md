@@ -13,7 +13,7 @@ what this build supports. The O4 column describes [proposed support](https://git
 | Display | 1920 × 1080 per eye, up to 100 Hz | Single 1920 × 1080 LCD, up to 60 Hz | No local display |
 | Video output | Shared UI uses a 2048-byte NV12 stride at 1920 pixels | VOP 0, 256-byte row alignment, 2048-byte NV12 stride at 1920 pixels | No goggles video plane |
 | Sound | Piezo buzzer | Piezo buzzer, no speaker or headphone output observed | Unverified |
-| Head tracking | MCU attitude stream through the hub | M7 MCU present, standalone head tracking unverified | No headset |
+| Head tracking | MCU attitude stream through the hub | MCU attitude stream through the hub, also without a drone | No headset |
 | SELinux during a session | Permissive | Enforcing | Separate domain policy proposed |
 | Install | Versioned directories under `/vendor/tinkerglass` | Flat vendor files and `/data/tinkerglass/current` | Installation proposed |
 | Start at power-on | Optional | Optional, off after installation | Unavailable |
