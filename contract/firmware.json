@@ -37,7 +37,7 @@
       "latest": "01.00.1500",
       "$comment_latest": "Only the newest N3 firmware (01.00.1500) is supported for new work, plus 01.00.0900 for the mods released while it was current. The older versions stay as untested entries with their build ids, so an ADB connection still recognises them and the app can suggest the update; their host paths are unchanged: 01.00.1000 and later reject dji_blackbox (0xd6) and use the DCS/sys_perf root path with the sys_perf dji_services channel, 0112 through 0900 use dji_blackbox.",
       "install": "vendor_flat",
-      "$comment_install": "N3 runs permissive: install vendor_flat = preload libraries, programs and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current. tgd is built for this layout (device/runtime/tgd/flat.c). Boot start uses the same /cache/upgrade_test saved command as the Goggles 3, loading /vendor/tg_boot.rc (start of the session) and the /data selinux.rc (copies the permissive copy of the unit's own policy into selinuxfs: an .rc from /vendor runs in the vendor_init subcontext, which may not load policies, so the copy must come from /data, where init parses in its own context — the Goggles 3 instead write the enforce byte through /dev/mem at boot); its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which becomes `/vendor/tg_tgd boot`. No stock library is patched. See docs/architecture.md, 'Two layouts, two backends'.",
+      "$comment_install": "vendor_flat = preload libraries, programs and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current. tgd is built for this layout (device/runtime/tgd/flat.c). Boot start uses the same /cache/upgrade_test saved command as the Goggles 3, loading /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which becomes `/vendor/tg_tgd boot`. No stock library is patched. Where the firmware has policy_load, the install also carries a permissive copy of the unit's own policy and the rc that loads it ($comment_selinux). See docs/architecture.md, 'Two layouts, two backends'.",
       "install_flat": {
         "vendor_prefix": "/vendor/tg_",
         "loader": "/vendor/tg_loader.so",
@@ -45,12 +45,13 @@
         "boot_rc": "/vendor/tg_boot.rc",
         "policy": "/data/tinkerglass/current/tg_sepolicy",
         "boot_policy_rc": "/data/tinkerglass/current/selinux.rc",
+        "policy_property": "dji.tinkerglass.policy",
         "stage_dir": "/data/dji",
         "data_current": "/data/tinkerglass/current"
       },
       "$comment_limits": "Limits that differ from device.json here. stock_ui_wait_s: the boot trigger can run before init has started the stock UI (measured on 01.00.0900).",
       "limits": { "ui_settle_s": 3, "stock_ui_wait_s": 60 },
-      "$comment_selinux": "No physical selinux_state address is known for zv300, so nothing writes the enforce byte as on the Goggles 3. Instead every session start loads a patched copy of the unit's own policy (permissive.ts; the stock policy denies setenforce to everyone, even init, so the mode can only change through a policy) and the power-on start loads it from the /data boot policy rc ($comment_install). A restart restores the stock policy and enforcing.",
+      "$comment_selinux": "No physical selinux_state address is known for zv300, so nothing writes the enforce byte as on the Goggles 3. On firmware with policy_load a patched copy of the unit's own policy is loaded instead (permissive.ts; the stock policy denies setenforce to everyone, even init): by the host before an install or a start, and at power-on by init from boot_policy_rc once tgd sets policy_property, after its boot gates (BACK, firmware change, failed starts), so those boots stay stock. The boot trigger only has init read that rc: dji_services may set dji.* properties but not ctl.loadrc under enforcing, and init loads a policy only from an rc under /data (one from /vendor runs in the vendor_init subcontext). A restart restores the stock policy and enforcing. Without policy_load the goggles stay enforcing.",
       "selinux_state": [],
       "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. On 01.00.0112 through 01.00.0900 ADB is enabled through the dji_blackbox command below; on 01.00.1000 and later, where dji_blackbox rejects commands (0xd6), the host falls back to the DCS/sys_perf root path ($comment_dcs).",
       "adb_cmd_id": null,
@@ -63,7 +64,9 @@
         "hook_indices": ["1", "2", "3", "4"],
         "hook_prefix": "ktop.log.",
         "hook_suffix": " #.9999",
-        "max_filename_bytes": 85
+        "max_filename_bytes": 85,
+        "$comment_cpu_tasks": "DJI caps the monitor's CPU group (/dev/cpuctl/sys_perf) at 10 % of one core, and whatever it starts inherits that; the service moves itself to the root group.",
+        "cpu_tasks": "/dev/cpuctl/tasks"
       },
       "$comment_dcs": "Stock N3 fw 01.00.1000+ (1000, 1100, 1300) root entry when dji_blackbox 19/31 rejects (0xd6): DUML duss_event_shell (0x2a -> 0x8e, 00/89, msg_send host_id=0x1704) uploads a tar to export_dir and DCS 0x50/0x10 subcmd 2/8 imports it with ../ traversal as dji_services. Tinkerglass uses a small tar with adb_script and sys_perf hooks that start adb_script, which switches USB to root ADB and removes the hooks and tar; no /system or /vendor writes.",
       "dcs": {
@@ -174,8 +177,9 @@
           "service_channel": "sys_perf",
           "build": "10.00.69.07",
           "incremental": "41539",
+          "policy_load": true,
           "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; the rc first loads the permissive copy of the unit's own policy (install_flat.policy, /vendor/tg_sepolicy) and then init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. Validated live on 2026-12-28: the power-on start loaded the patched policy (permissive after boot, session healthy)."
+          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot` and has the permissive policy loaded ($comment_selinux). It starts the mods only while start at power-on is on, which it is not after an install."
         }
       }
     }

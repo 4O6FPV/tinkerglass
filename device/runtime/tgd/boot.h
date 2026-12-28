@@ -7,7 +7,8 @@
 
 #include <stddef.h>
 
-/* The fixed command upgrade_test runs (compiled in, never read from a file). */
+/* The fixed command upgrade_test runs (compiled in, never read from a file; on the flat layout one of
+ * two, by whether the install has a permissive policy). */
 const char *boot_payload(void);
 
 /* 1 when this boot must not start the platform (charger boot, aging mode, or a
@@ -29,5 +30,11 @@ int boot_trigger_ensure(void);
 /* Remove our command from both files, keeping other tags; a pending command
  * that is not ours is left alone. 0 ok. */
 int boot_trigger_remove(void);
+
+#ifdef TG_FLAT
+/* Once every boot gate has passed: has init load the installed permissive policy and waits for it.
+ * Without one, or when it does not take, SELinux stays enforcing, which sessions here run under too. */
+void boot_permissive(void);
+#endif
 
 #endif

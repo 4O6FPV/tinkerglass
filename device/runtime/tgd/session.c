@@ -727,6 +727,8 @@ static int session(int boot, int detach, int handover) {
         close(lock);
         return 0;
     }
+#else
+    if (boot) boot_permissive();
 #endif
 
     if (!detach && !boot) {

@@ -104,7 +104,7 @@ export async function makePermissive(dev: Device, opts: PermissiveOpts = {}): Pr
   }
 }
 
-/** What a session start does before it launches (flatbackend.launch): the N3's server cannot
+/** What an install and a session start do first (flatbackend.ts) on firmware with policyLoad: the N3's server cannot
  *  switch SELinux as the Goggles 3's does — no selinux_state address, and the stock policy lets
  *  only this method through — so the host switches it with the policy method above, as its own
  *  server does on the Goggles 3 before it serves. Already permissive costs one `getenforce`.

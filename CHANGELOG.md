@@ -180,15 +180,13 @@ Newest first.
   dji_services channel, flat install and `tg dev push`, start at power-on, all validated live on
   01.00.1500); older firmwares stay recognised but only 01.00.0900 and the newest are supported,
   and mods can require the newest alone.
-- Goggles N3: permissive like the Goggles 3, by another mechanism — every session start (from a
-  host or at power-on) loads a patched copy of the unit's own SELinux policy: the stock policy
-  denies setenforce to everyone, even init, and the N3 kernel denies /dev/mem, so the Goggles 3
-  byte-write has no equivalent there. The patcher is TypeScript (policydb.ts, cross-checked
-  against libsepol), the policy installs as a versioned file, the boot rc that loads it lives
-  under /data (an rc from /vendor runs in the restricted vendor_init subcontext, which may not
-  load policies). A restart restores the stock policy and enforcing mode; nothing is written to
-  /system, /vendor or the kernel's memory. CLI: `tg permissive on|off|status` does the same by
-  hand.
+- Goggles N3 on 01.00.1500: permissive like the Goggles 3, by another mechanism. Before an install or
+  a start, and at power-on, init loads a patched copy of the unit's own SELinux policy, because the N3
+  kernel denies /dev/mem and the stock policy denies setenforce to everyone. A power-on start skipped by
+  BACK, a firmware change or failed starts stays enforcing, and any restart restores the stock policy.
+  01.00.0900 stays enforcing as before. `tg permissive on|off|status` does the same by hand.
+- Goggles N3 on 01.00.1500: installs and starts from a computer are several times faster. They ran inside
+  a CPU group that DJI limits to 10 % of one core.
 - CLI: the adb server is restarted halfway through `tg adb`'s wait for the post-switch device,
   which the server would otherwise keep reporting offline.
 - Mod proxy: `discordWebhookUrl` (or `TG_PROXY_DISCORD_WEBHOOK_URL`) posts new mods, new versions and mods that became trusted to a Discord channel ([docs/mod-proxy.md](docs/mod-proxy.md)).

@@ -150,6 +150,7 @@ test("all known N3 firmware versions resolve and select the right service channe
     assert.equal(fw.status, status, formal);
     assert.equal(fw.bootStart, bootStart, formal);
     assert.equal(fw.serviceChannel, channel, formal);
+    assert.equal(fw.policyLoad, formal === "01.00.1500", `${formal}: only where the policy method is validated`);
     assert.equal(firmwareFromBuild(build, "zv300"), byBuild, `${formal} build`);
     assert.equal(firmwareFromIncremental(incremental, "zv300"), byBuild, `${formal} incremental`);
     assert.equal(firmwareFromBuild(build, "zv902"), null, `${formal} build on G3`);

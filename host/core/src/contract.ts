@@ -13,6 +13,7 @@ interface FirmwareEntry {
   boot_start?: boolean;
   boot_start_note?: string;
   service_channel?: "blackbox" | "sys_perf";
+  policy_load?: boolean;
 }
 
 /** N3 root-ADB dji_services service through the stock sys_perf_monitor hook filenames. */
@@ -23,6 +24,8 @@ export interface SysPerfConfig {
   hook_prefix: string;
   hook_suffix: string;
   max_filename_bytes: number;
+  /** the root CPU group's task list: the service leaves the monitor's capped group through it */
+  cpu_tasks: string;
 }
 
 /** Stock N3 DCS tar import used to enable ADB when dji_blackbox rejects commands. */
@@ -44,8 +47,10 @@ export interface FlatInstallConfig {
    *  the enforce byte through /dev/mem */
   policy?: string;
   /** the rc (under data_current, so init parses it in its own context rather than the vendor_init
-   *  subcontext) whose boot-trigger action loads the policy */
+   *  subcontext) whose action loads the policy */
   boot_policy_rc?: string;
+  /** the property that starts that action; tgd sets it once every boot gate has passed */
+  policy_property?: string;
   stage_dir: string;
   data_current: string;
 }
@@ -136,6 +141,8 @@ export interface FirmwareInfo {
   selinuxEnforceOffset: number;
   /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902); "vendor_flat" = flat /vendor files on enforcing goggles (zv300) */
   installLayout: "versioned" | "vendor_flat";
+  /** permissive through a patched copy of the unit's own policy (permissive.ts); false: a flat layout runs enforcing */
+  policyLoad: boolean;
   flat: FlatInstallConfig | null;
   /** whether init on this firmware reads our .rc (boot start possible) */
   bootStart: boolean;
@@ -164,6 +171,7 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
     installLayout: p?.install === "vendor_flat" ? "vendor_flat" : "versioned",
+    policyLoad: e?.policy_load === true,
     flat: p?.install_flat ?? null,
     bootStart: e?.boot_start === true,
     bootStartNote: e ? e.boot_start_note : "untested firmware",

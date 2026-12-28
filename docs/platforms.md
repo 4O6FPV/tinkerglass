@@ -14,13 +14,13 @@ what this build supports. The O4 column describes [proposed support](https://git
 | Video output | Shared UI uses a 2048-byte NV12 stride at 1920 pixels | VOP 0, 256-byte row alignment, 2048-byte NV12 stride at 1920 pixels | No goggles video plane |
 | Sound | Piezo buzzer | Piezo buzzer, no speaker or headphone output observed | Unverified |
 | Head tracking | MCU attitude stream through the hub | M7 MCU present, standalone head tracking unverified | No headset |
-| SELinux during a session | Permissive | Enforcing | Separate domain policy proposed |
+| SELinux during a session | Permissive | Permissive on `01.00.1500`, enforcing on older firmware | Separate domain policy proposed |
 | Install | Versioned directories under `/vendor/tinkerglass` | Flat vendor files and `/data/tinkerglass/current` | Installation proposed |
 | Start at power-on | Optional | Optional, off after installation | Unavailable |
 | tinkerglass USB mode | Available | Unavailable | Unverified |
 
 On the N3, `01.00.0112` through `01.00.0900` use `dji_blackbox` to enable ADB and reach
-`dji_services`. `01.00.1000`, `01.00.1100` and `01.00.1300` carry the path-whitelist that rejects
+`dji_services`. `01.00.1000` and later carry the path-whitelist that rejects
 `dji_blackbox` commands (`status 0xd6`); on those firmware versions the host enables root ADB
 through the stock DCS/sys_perf root path and runs the `dji_services` channel through a stock
 `/blackbox/system/sys_perf`-started file-driven service loop under `/data/tinkerglass/tmp` over root

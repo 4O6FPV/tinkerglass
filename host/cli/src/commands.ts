@@ -894,7 +894,9 @@ readingOptions(program.command("doctor").description("read-only check of this ma
         const s = t && (t.installed || t.index_error) ? t : t ? null : undefined;
         const fw = fwOf(t);
         add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.platform}, ${fw.status}${fw.latest ? `; latest ${fw.latest}` : ""})`);
-        add("selinux", true, installsEnforcing(fw) ? "enforcing (these goggles install and run the mods that way)" : "permissive");
+        const { permissiveState } = await import("../../core/src/permissive.ts");
+        const mode = installsEnforcing(fw) ? await permissiveState(g.device()).catch(() => "unknown") : "permissive";
+        add("selinux", true, mode === "enforcing" ? `enforcing (${fw.policyLoad ? "an install or a start switches it" : "these goggles install and run the mods that way"})` : mode);
         if (t) add("/vendor read-only", t.vendor_ro === true, t.vendor_ro === null ? "?" : t.vendor_ro ? "ro" : "rw");
         await g.link.diskUsage().then((mounts) => {
           const df = ["/vendor", "/data"].map((p) => mounts.find((m) => m.path === p)).filter((m) => !!m)

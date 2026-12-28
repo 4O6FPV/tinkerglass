@@ -1,7 +1,7 @@
 // The backend of the Goggles N3 (see backend.ts): the host's server cannot run tgd in the
-// session's domain or write /vendor, and SELinux switches not through the enforce byte (the N3
-// kernel denies /dev/mem) but through a policy load at every launch (permissive.ts) and at
-// power-on (the boot policy rc). The host writes the files itself, flat into
+// session's domain or write /vendor. SELinux stays enforcing, or, where the firmware has
+// policyLoad, a patched policy makes it permissive (permissive.ts; at power-on the boot policy
+// rc). The host writes the files itself, flat into
 // /vendor through dji_services and the rest to /data/tinkerglass/current, and gives a start and the
 // boot trigger to the tgd there (flatsession.ts). Everything else goes through the server.
 import type { Backend, HostOpts } from "./backend.ts";
@@ -19,9 +19,10 @@ import type { ServiceRunner } from "./vendorpush.ts";
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-/** Runs `fn` with the service channel open. */
-async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner) => Promise<T>): Promise<T> {
+/** Runs `fn` with the service channel open. `before` runs first, once a channel can be had. */
+async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner) => Promise<T>, before?: () => Promise<void>): Promise<T> {
   if (!o.service) throw new Error(`${what} needs the goggles' dji_services channel over USB`);
+  await before?.();
   const channel = await o.service();
   try { return await fn(channel.run); } finally { await channel.close(); }
 }
@@ -41,11 +42,15 @@ async function stopRunning(c: Conn, log: (s: string) => void): Promise<void> {
   await c.stop(log);
 }
 
-async function launch(c: Conn, fw: FirmwareInfo, run: ServiceRunner, o: SessionOpts, launched = () => {}): Promise<SessionResult> {
-  // every start switches to permissive first, as the hosts' server does on the Goggles 3; the N3
-  // way is the policy load (permissive.ts), and it only warns when it cannot take
+/** Before the service opens, not just before the launch: under enforcing the service may not leave
+ *  the monitor's CPU group (sysperf.ts). */
+async function permissive(c: Conn, fw: FirmwareInfo, log: (s: string) => void): Promise<void> {
+  if (!fw.policyLoad) return;
   const { ensurePermissive } = await import("./permissive.ts");
-  await ensurePermissive(dev(c), { log: o.log });
+  await ensurePermissive(dev(c), { log });
+}
+
+async function launch(c: Conn, fw: FirmwareInfo, run: ServiceRunner, o: SessionOpts, launched = () => {}): Promise<SessionResult> {
   o.log("starting the mods…");
   await c.live();
   await domainTgd(dev(c), fw.flat!, run, "start --detach");
@@ -69,7 +74,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
     return withService(o, "starting the mods", async (run) => {
       await stopRunning(c, o.log);
       return launch(c, fw, run, o);
-    });
+    }, () => permissive(c, fw, o.log));
   };
 
   return {
@@ -152,7 +157,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         log(boot ? "start at power-on is on" : "start at power-on is off");
         log(`${plan.dir} is running and healthy`);
         return { ok: true, plan, status: st, rolledBack: false };
-      });
+      }, () => permissive(c, fw, log));
     },
 
     async uninstall(g, purge, o) {

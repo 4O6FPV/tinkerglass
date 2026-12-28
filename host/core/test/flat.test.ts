@@ -97,6 +97,18 @@ test("permanent size estimates follow the selected backend and include each inde
   }
 });
 
+test("the permissive policy is part of the plan only on firmware that loads it", async () => {
+  const bundle = await fixture(), policy = enc("policy");
+  const plan = await makePlan(bundle, { mods: [], bootStart: false }, "01.00.1500", "zv300");
+  const now = firmwareInfo("01.00.1500", "zv300"), flat = await makeFlatPlan(plan, now, { policy });
+  const rc = new TextDecoder().decode(flat.data.find((f) => f.dest === now.flat!.boot_policy_rc)!.data);
+  assert.match(rc, /^on property:dji\.tinkerglass\.policy=1$/m);
+  assert.ok(!rc.includes(device.init.boot_trigger_property), "tgd asks for it after its boot gates, not the trigger");
+  assert.ok(flat.data.some((f) => f.dest === now.flat!.policy));
+  const old = await makeFlatPlan(plan, firmwareInfo("01.00.0900", "zv300"), { policy });
+  assert.ok(!old.files.some((f) => f.dest === now.flat!.policy || f.dest === now.flat!.boot_policy_rc));
+});
+
 test("flat plan refuses a versioned-only firmware", async () => {
   const bundle = await fixture();
   const plan = await makePlan(bundle, { mods: ["analog"], bootStart: false }, "01.00.1600", "zv902");

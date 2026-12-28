@@ -56,8 +56,10 @@ export function sysPerfCleanupScript(cfg: SysPerfConfig, command: string): strin
 /** The device-side loop started by the hook. It polls `base.in` (first line: a per-command
  *  nonce, rest: the shell command), writes `base.out.<nonce>` atomically with a final
  *  `__TG_RC=<code>` line, reports `base.ready` from the hook's domain, and exits on `base.stop`,
- *  after 5 min idle or 30 min total. A lock stops duplicate hook launches from racing. */
-export function sysPerfServiceScript(base: string): string {
+ *  after 5 min idle or 30 min total. A lock stops duplicate hook launches from racing. It first
+ *  leaves the monitor's CPU group (capped at 10 % of a core), or every command would crawl and a
+ *  session started from here would keep the cap until the next restart. */
+export function sysPerfServiceScript(cfg: SysPerfConfig, base: string): string {
   return [
     "#!/system/bin/sh",
     "exec >/dev/null 2>&1",
@@ -69,6 +71,7 @@ export function sysPerfServiceScript(base: string): string {
     'LOCK="$B.lock"',
     "mkdir \"$LOCK\" 2>/dev/null || exit 0",
     '[ -f "$STOP" ] && { rmdir "$LOCK" 2>/dev/null; exit 0; }',
+    `echo $$ > ${shq(cfg.cpu_tasks)}`,
     'rm -f "$IN" "$IN".*.tmp "$READY" "$B".out.*',
     'touch "$READY"',
     "idle=0",
@@ -247,7 +250,7 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
   const cleanupHooks = () => bounded(dev.sh(sysPerfCleanupScript(cfg, hookCommand)), 10_000, "hook cleanup timed out");
   log("starting the dji_services service through the stock sys_perf monitor…");
   try {
-    await bounded(pushFile(dev, scriptPath, enc.encode(sysPerfServiceScript(base)), 0o644), Math.min(remaining(), 30_000),
+    await bounded(pushFile(dev, scriptPath, enc.encode(sysPerfServiceScript(cfg, base)), 0o644), Math.min(remaining(), 30_000),
       "could not write the sys_perf service script within the startup deadline");
     armAttempt = dev.sh(sysPerfArmScript(cfg, hookCommand));
     let armSettled = false;

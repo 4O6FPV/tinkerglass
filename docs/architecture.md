@@ -96,17 +96,23 @@ is not user data). The session never uses it. The host still runs a copy of a le
 
 ### Two layouts, two backends
 
-The tree above is the Goggles 3's. The Goggles N3 (`zv300`) runs permissive like the Goggles 3,
-but by another mechanism, because its kernel denies `/dev/mem` and no `selinux_state` address is
-known: every session start switches (the Goggles 3 write the enforce byte instead). A start from
-a host calls [permissive.ts](../host/core/src/permissive.ts) first; a power-on start loads the
-same patched policy from an rc under `/data` (`install_flat.boot_policy_rc`) a moment before the
-session service starts — init parses that rc in its own context, because an rc from `/vendor`
-runs in the restricted `vendor_init` subcontext, which SELinux does not allow to load policies
-(seen live on 01.00.1500: the same copy failed from `/vendor`, succeeded from `/data`).
-The install writes the permissive copy of the unit's own policy as a versioned file
-(`install_flat.policy`) through the same plan as everything else. There
-that tree cannot be created: the root shell (`su`) may remount
+The tree above is the Goggles 3's. On the Goggles N3 (`zv300`) SELinux cannot be switched the same
+way: its kernel denies `/dev/mem` and no `selinux_state` address is known. On `01.00.1500` (the
+contract's `policy_load`) init loads a patched copy of the unit's own policy instead, which lets
+`setenforce` through:
+
+- before an install or a start from a host, by [permissive.ts](../host/core/src/permissive.ts);
+- at power-on, from `selinux.rc` (`install_flat.boot_policy_rc`), which the install writes next to
+  the policy copy in `/data/tinkerglass/current`. The boot trigger only has init read that rc. `tgd
+  boot` sets `dji.tinkerglass.policy` after its boot gates, and that runs it, so a boot skipped by BACK,
+  a firmware change or failed starts stays enforcing. If the load fails, `tgd` logs a warning and
+  starts the session under enforcing.
+
+The rc must be under `/data`: init runs one from `/vendor` in the `vendor_init` subcontext, which
+may not load a policy (seen on 01.00.1500). Older firmware, `01.00.0900` included, has no
+`policy_load`: no policy is installed and the goggles stay enforcing.
+
+On the N3 that tree cannot be created: the root shell (`su`) may remount
 `/vendor` but not write in it, and `dji_services` may write files there but not create directories. So its
 libraries, programs, boot rc and boot starter are flat `/vendor/tg_*` files: `su` remounts and
 puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
@@ -118,7 +124,9 @@ stock root path instead: DCS tar import (DUML `duss_event_shell` + `0x50/0x10`) 
 `/data/dji/tg-adb-dcs.sh` and `/blackbox/system/sys_perf` hook filenames, the stock sys_perf monitor
 runs the script as `dji_services` to switch USB to root ADB and removes the hooks, and with root ADB
 the same stock sys_perf monitor starts a temporary `nc` shell as `dji_services` (`sysperf.ts`) for
-the flat backend's writes and `tgd` commands; that service is a short file-driven loop under
+the flat backend's writes and `tgd` commands. DJI caps the monitor's CPU group at 10 % of one core, and
+its children inherit that, so the service first moves itself to the root group (`sys_perf.cpu_tasks`;
+refused under enforcing, hence permissive first). It is a short file-driven loop under
 `/data/tinkerglass/tmp` spoken to over root ADB, with no network listener.
 
 Both are reached through the control protocol (below): status, settings, files, logs, stop, reload

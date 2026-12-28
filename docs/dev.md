@@ -115,7 +115,7 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg reboot` | reboot the goggles: the running session stops its hub, link and apps and sets `sys.powerctl reboot` (refused to the ADB shell). The mods come back as they were. The web app asks the same session over the control link (`power`) |
 | `tg shutdown` | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press |
 | `tg boot on\|off` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started; a running one goes on, `tg stop` ends it) |
-| `tg permissive [on\|off\|status]` | SELinux until the next restart, over plain root ADB (the Goggles N3; every session start and every power-on does it by itself, this is the by-hand switch): `on` pulls the goggles' own policy, patches it so the root shell may run `setenforce`, and has init load it — permissive in a few seconds, undone by `off` or any restart; `status` (the default) says which mode the goggles are in |
+| `tg permissive [on\|off\|status]` | SELinux until the next restart, over plain root ADB (the Goggles N3; on `01.00.1500` installs, starts and power-on do it by themselves, this is the by-hand switch): `on` pulls the goggles' own policy, patches it so the root shell may run `setenforce`, and has init load it — permissive in a few seconds, undone by `off` or any restart; `status` (the default) says which mode the goggles are in |
 | `tg dev usb [on\|off\|switch]` | the tinkerglass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
 | `tg rollback` | swap back to the previous version and remove the version rolled back from; running mods are not stopped; `tg start` runs the restored version |
 | `tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
@@ -352,7 +352,7 @@ hand from `tg dev shell`, for debugging: `tgd help` lists them, each prints one 
 `--verbose` on `tg install`, `uninstall` and the other changes shows tgd's log lines as they come.
 
 On the Goggles 3 SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8; the
-Goggles N3 switch through a policy load, [architecture.md](architecture.md), "Two layouts, two
+Goggles N3 on `01.00.1500` through a policy load, older N3 firmware not at all, [architecture.md](architecture.md), "Two layouts, two
 backends"): a tinkerglass boot
 is, and the host's own server (`tinkerglass_link --socket`) switches goggles that booted stock
 (BACK bypass, boot start off) once, when it starts; only a reboot switches back. Everything after

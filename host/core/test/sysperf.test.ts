@@ -52,12 +52,15 @@ test("sys_perf hook names encode /, fit the monitor limit, and the service uses 
   assert.match(clean, /^rm -f '/);
   assert.equal(clean.split("'").length - 1 >= 32, true);
 
-  const script = sysPerfServiceScript("/data/tinkerglass/tmp/.t12345678");
+  const script = sysPerfServiceScript(cfg, "/data/tinkerglass/tmp/.t12345678");
   assert.match(script, /mkdir "\$LOCK" 2>\/dev\/null \|\| exit 0/);
   assert.match(script, /touch "\$READY"/);
   assert.match(script, /__TG_RC=/);
   assert.match(script, /rm -f "\$SELF"/);
   assert.match(script, /sleep 0\.05/);
+  // out of the monitor's CPU group (10 % of one core) before anything else runs, tgd's session included
+  assert.equal(cfg.cpu_tasks, "/dev/cpuctl/tasks");
+  assert.ok(script.indexOf("echo $$ > '/dev/cpuctl/tasks'") > 0 && script.indexOf("echo $$ >") < script.indexOf('touch "$READY"'));
 
   assert.throws(() => sysPerfHookName({ ...cfg, max_filename_bytes: 10 }, "1", "true"), /over the 10-byte limit/);
 });

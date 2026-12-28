@@ -121,7 +121,7 @@ export async function installFlat(
   const plan = await makePlan(bundle, sel, fw.version, fw.platform);
   // the unit's own policy, patched permissive: a versioned file the boot rc loads at power-on
   let policy: Uint8Array | undefined;
-  try { policy = (await patchedPolicyFor(dev)).patched; }
+  try { if (fw.policyLoad) policy = (await patchedPolicyFor(dev)).patched; }
   catch (e) { log(`warning: start at power-on will stay enforcing: ${e instanceof Error ? e.message : e}`); }
   const flat = await makeFlatPlan(plan, fw, policy ? { policy } : {});
   const index = flat.files.find((f) => f.dest === indexPath(cfg));
