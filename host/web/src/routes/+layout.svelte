@@ -171,6 +171,7 @@
         <h3>tinkerglass</h3>
         <ul>
           <li><a href={resolve("/app")}>App</a></li>
+          <li><a href="{resolve("/")}#desktop">Desktop app</a></li>
           <li><a href={resolve("/mods")}>Mods</a></li>
           <li><a href={resolve("/about")}>About, credits and licenses</a></li>
         </ul>

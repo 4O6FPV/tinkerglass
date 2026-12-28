@@ -889,11 +889,11 @@ async function retried<T>(fn: () => Promise<T>): Promise<T> {
 /** The busy message when no link interface is free: who usually holds them. */
 export const LINKS_BUSY = "Both link interfaces of the goggles are in use; stop one of these programs, then try again:\n" +
   "- another tab or window with this app\n" +
-  "- eyepiece-pc, or a tinkerglass command in a terminal (tg screencast, tg dev shell)\n" +
+  "- the tinkerglass desktop app, eyepiece-pc, or a tg command in a terminal (tg screencast, tg dev shell)\n" +
   "- none of these: replug the goggles";
 
 /** The busy message when the first link interface, the only one the web app takes, is held. */
-export const FIRST_LINK_BUSY = "The goggles' link is in use by another tab, browser window or program (eyepiece-pc, a tg command), " +
+export const FIRST_LINK_BUSY = "The goggles' link is in use by another tab, browser window or program (the desktop app, eyepiece-pc, a tg command), " +
   "so this one uses ADB. Close the other one, then Reconnect.";
 
 /** A link interface of the device (class/subclass/protocol, never by number). */
