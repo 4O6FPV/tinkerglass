@@ -123,10 +123,17 @@ async function request(url: string, method: "GET" | "POST" = "GET"): Promise<Res
   return response;
 }
 
-export async function listKnownMods(proxy: string, allReleases = false): Promise<KnownMod[]> {
+/** `only`: list this repository alone, with one request for it; an unknown one lists nothing. */
+export async function listKnownMods(proxy: string, allReleases = false, only?: ModSource): Promise<KnownMod[]> {
   const base = modProxyUrl(proxy);
-  const response = await request(`${base}/repos`);
-  const value: unknown = JSON.parse(new TextDecoder().decode(await boundedBody(response, 16 * 1024 * 1024)));
+  let response: Response;
+  try { response = await request(only ? `${base}${repoPath(only)}` : `${base}/repos`); }
+  catch (error) {
+    if (only && error instanceof ModProxyHttpError && error.status === 404) return [];
+    throw error;
+  }
+  const body: unknown = JSON.parse(new TextDecoder().decode(await boundedBody(response, 16 * 1024 * 1024)));
+  const value = only ? { repos: [body] } : body;
   if (!record(value) || !Array.isArray(value.repos))
     throw new Error("invalid mod proxy listing");
   const repos = value.repos.map((item: unknown) => {

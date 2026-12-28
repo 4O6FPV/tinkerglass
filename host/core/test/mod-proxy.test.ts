@@ -60,6 +60,14 @@ test("proxy catalog flattens repository releases and variants, with cache-only s
       alpha: [{ assetId: 11, sha256: "a".repeat(64), size: 11, manifest }] } }] }] });
     assert.deepEqual((await listKnownMods("https://proxy.example")).map((mod) => [mod.stars, mod.downloads, mod.attestations]),
       [[null, 0, undefined]]);
+    // one repository alone: only its own route is asked, and an unknown one lists nothing
+    const own = modSource("https://github.com/owner/example");
+    requests.length = 0;
+    globalThis.fetch = async (input) => { requests.push(String(input)); return Response.json(listing().repos[0]); };
+    assert.deepEqual((await listKnownMods("https://proxy.example", false, own)).map(({ id }) => id), ["alpha", "beta"]);
+    assert.deepEqual(requests, ["https://proxy.example/repos/github.com/owner/example"]);
+    globalThis.fetch = async () => Response.json({ error: "mod not found" }, { status: 404 });
+    assert.deepEqual(await listKnownMods("https://proxy.example", false, own), []);
     mockListing(listing(manifest));
     requests.length = 0;
     const versions = await listKnownMods("https://proxy.example", true);

@@ -332,9 +332,11 @@ test("mod details resolve the exact source, checkout, or installed version", asy
     manifest: released, files: [], identity: { schema: 1, source: source.url, tag: "v2.0.0",
       releaseId: 1, assetId: 2, sha256: mod.sha256 },
   } }] };
-  const installed = await loadModDetails({ kind: "installed", id: "alpha" }, deps);
+  const installed = await loadModDetails({ kind: "installed", id: "alpha" }, { ...deps,
+    verify: async (shown) => ({ provenance: true, org: shown.id === "alpha" && shown.sha256 === mod.sha256, maintainer: false }) });
   assert.equal(installed.manifest.version, "2.0.0");
   assert.equal(installed.tag, "v2.0.0");
+  assert.deepEqual([installed.id, installed.trust?.org], ["alpha", true], "an installed release is verified too");
   snapshot = { ...snapshot, mods: [{ id: "alpha", version: "2.0.0", release: null }] };
   await assert.rejects(loadModDetails({ kind: "installed", id: "alpha" }, deps), /No metadata/);
   snapshot = null;

@@ -23,14 +23,15 @@ export type ModDetails = {
 
 export async function loadModDetails(target: ModDetailsTarget, deps: {
   locals: { id: string; directory: string }[]; platform: string; firmware: string;
-  listKnownMods: () => Promise<KnownMod[]>; loadBundle: () => Promise<Bundle>;
+  /** the marketplace's releases of this repository only */
+  listKnownMods: (source: ModSource) => Promise<(KnownMod & { trust?: ModTrust })[]>; loadBundle: () => Promise<Bundle>;
   /** verifies the attestations of the variant shown */
-  verify?: (mod: KnownMod) => Promise<ModTrust>;
+  verify?: (mod: Pick<KnownMod, "source" | "tag" | "id" | "sha256" | "attestations">) => Promise<ModTrust>;
   installedSnapshot: () => Promise<InstalledMods | null>; currentBundle: () => Bundle | null;
 }): Promise<ModDetails> {
   checkTarget(target);
   if (target.kind === "remote") {
-    const mods = await deps.listKnownMods();
+    const mods = await deps.listKnownMods(modSource(target.source));
     const releases = mods.filter((item) => item.source.url === target.source && (!target.id || item.id === target.id));
     if (!releases.length) throw new Error("This repository is not in the marketplace catalog.");
     const compatible = compatibleReleases(releases, deps.platform, deps.firmware, true, deps.currentBundle()?.meta.sdk ?? device.sdk);
@@ -63,9 +64,12 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
   const fallback = deps.currentBundle()?.meta.mods.find((item) => item.manifest.id === mod.id && item.manifest.version === mod.version)?.manifest;
   const manifest = mod.release?.manifest ?? mod.local?.meta.manifest ?? fallback;
   if (!manifest) throw new Error("No metadata is available for this installed mod.");
-  return { manifest, origin: "Installed", local: !!mod.local, ...(mod.release ? {
-    source: modSource(mod.release.identity.source), tag: mod.release.identity.tag, digest: mod.release.identity.sha256,
-  } : {}) };
+  const identity = mod.release?.identity;
+  const release = identity && { source: modSource(identity.source), tag: identity.tag, id: mod.id, sha256: identity.sha256 };
+  const trust = release && await deps.verify?.(release).catch(() => undefined);
+  return { manifest, origin: "Installed", local: !!mod.local, ...(release ? {
+    source: release.source, tag: release.tag, id: release.id, digest: release.sha256,
+  } : {}), ...(trust ? { trust } : {}) };
 }
 
 /** Route parameters are untrusted: accept only what a link to a canonical source can produce. */

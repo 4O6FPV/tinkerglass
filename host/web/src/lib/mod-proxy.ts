@@ -73,10 +73,10 @@ async function marketplaceRequest<T>(request: () => Promise<T>): Promise<T> {
 
 export type CatalogMod = KnownMod & { trust: ModTrust; trusted: boolean };
 
-/** Lists the marketplace's mods without verifying any: trust here is what their listed attestations claim, for
- *  filtering. The details page and installs verify. */
-export const listKnownMods = async (): Promise<CatalogMod[]> =>
-  (await marketplaceRequest(() => listMods(proxyUrl(), true))).map((mod) => {
+/** Lists the marketplace's mods, or one repository's, without verifying any: trust here is what their listed
+ *  attestations claim, for filtering. The details page and installs verify. */
+export const listKnownMods = async (only?: ModSource): Promise<CatalogMod[]> =>
+  (await marketplaceRequest(() => listMods(proxyUrl(), true, only))).map((mod) => {
     const trust = summaryTrust(mod.attestations ?? [], mod.source, mod.tag);
     return { ...mod, trust, trusted: isTrusted(trust) };
   });
