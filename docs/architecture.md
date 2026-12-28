@@ -825,8 +825,8 @@ When the flag cannot be set at closing, the console withdraws its request. Witho
 toggle or an action is requested at once and an app once the console's popup is released (the app
 opens its own); the console writes the request before it closes, to say "Not started" when it
 cannot, and only names it into place after. System acts on tinkerglass itself: reboot the goggles, stop
-the mods until the next power-on (`run/stop.req`), and turn tinkerglass off for good (the kill
-switch, `state/disabled`, then the same stop). Each ends the app once its request is written; the session
+the mods until the next power-on (`run/stop.req`), and turn tinkerglass off for good (start at
+power-on off by removing `state/armed`, then the same stop). Each ends the app once its request is written; the session
 does the rest. A request that cannot be written keeps the console open with a red note: a Turn off
 whose stop failed says so and can be retried, one whose marker failed stops the mods and says
 they still start at power-on.
