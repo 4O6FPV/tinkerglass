@@ -203,7 +203,7 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `devicedialog`, `connecting`,
   `needclick`, `nonechosen`, `disconnected`, `cast`, `network`, `network-join`). The last three show Screen Cast
   playing a recorded liveview and the Network panel (a default hotspot, or join for `network-join`).
-  Run `tg web --experimental` and put a `tg screencast --out` recording at
+  Run `tg web --experimental` and put your own `tg screencast --out` recording (none is tracked) at
   `host/web/static/demo-liveview.h264`. Append `-untested` for the firmware warning, `#logs`/`#more`
   for a tab.
 - Someone's PR, no checkout: `tg dev push --pr=<n> --no-boot-start` installs its bundle; a
