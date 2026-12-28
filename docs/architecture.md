@@ -105,15 +105,15 @@ puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
 `dji_blackbox` DUML handler ([blackbox.ts](../host/core/src/blackbox.ts); the contract's `blackbox`). The
 rest is in `/data/tinkerglass/current` with `flat.index` as its index.
 
-Both are reached through the control protocol (below): status, settings, files, logs, stop, reload,
-the kill switch and the reboot are the same requests on both. Install, uninstall, start and start at
+Both are reached through the control protocol (below): status, settings, files, logs, stop, reload
+and the reboot are the same requests on both. Install, uninstall, start and start at
 power-on differ, so the host has a backend for each layout: the versioned one is
 [install.ts](../host/core/src/install.ts), the flat one
 [flatbackend.ts](../host/core/src/flatbackend.ts). [backend.ts](../host/core/src/backend.ts) picks one
 from the firmware contract and says which parts the goggles have (the USB mode, a rollback): `tg` and the web app ask that and never look at the layout, so a change for one model
 stays out of the other's code.
 
-Sessions, boot start, the kill switch, status, log and settings are `tgd`'s on both. For the flat layout
+Sessions, boot start, status, log and settings are `tgd`'s on both. For the flat layout
 it is built with `TG_FLAT` (the contract header of a platform with `install_flat`):
 without `install.c` and `selinux.c`, and `index.c` reads `flat.index`. The N3 has no tinkerglass USB mode,
 so hosts use the server they push over ADB (`tinkerglass_link --socket`, a build for this layout). It
@@ -313,7 +313,7 @@ and the apps as for a switch and execs the new `tgd start`: the same pid, so ini
 the session lock and core.link's view of the session stay; its descriptors are close-on-exec,
 so the new `tgd` takes the locks again. The new `tgd` starts the new UI at once (the old one is
 past its settle time). `--handover` tells it that no UI runs: a stop asked for during the switch
-is not stale for it, and when it does not start (that stop, the kill switch, a failure) it starts
+is not stale for it, and when it does not start (that stop, a failure) it starts
 the stock UI. This is what lets an update over a session's connection (the USB link) change `tgd` without ADB:
 core.link restarts with the session, the USB functions stay (they belong to `tg-usbd`, not the
 session), and the client reconnects on the same interface, with no re-enumeration.
@@ -710,7 +710,7 @@ reads its output:
   `/vendor` after an uninstall (`Uninstalled`), the USB mode's files and `sys.usb.config`
   (`UsbState`).
 
-**Requests that end the link.** A stop or `boot never` with a session running end the session and so the connections it serves (the USB link interfaces). On
+**Requests that end the link.** A stop with a session running ends the session and so the connections it serves (the USB link interfaces). On
 such a connection the server answers `CODE_ENDING` first and runs `tgd` after the answer is sent;
 the host then waits for the connection to go, reconnects (ADB, or the link once a new session
 runs) and checks that the session stopped. A revert or an uninstall on a session's connection
@@ -825,8 +825,8 @@ When the flag cannot be set at closing, the console withdraws its request. Witho
 toggle or an action is requested at once and an app once the console's popup is released (the app
 opens its own); the console writes the request before it closes, to say "Not started" when it
 cannot, and only names it into place after. System acts on tinkerglass itself: reboot the goggles, stop
-the mods until the next power-on (`run/stop.req`), and turn tinkerglass off for good (the kill
-switch, `state/disabled`, then the same stop). Each ends the app once its request is written; the session
+the mods until the next power-on (`run/stop.req`), and turn tinkerglass off for good (start at
+power-on off by removing `state/armed`, then the same stop). Each ends the app once its request is written; the session
 does the rest. A request that cannot be written keeps the console open with a red note: a Turn off
 whose stop failed says so and can be retried, one whose marker failed stops the mods and says
 they still start at power-on.

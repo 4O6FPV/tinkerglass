@@ -8,7 +8,7 @@ const fw = firmwareInfo("01.00.1600", "zv902");
 const status = (over: Partial<TgdStatus> = {}): TgdStatus => ({
   ok: true, tgd: "0.5.0", installed: true, version: "0.5.0", dir: "v0.5.0-abc",
   mods: [{ id: "core.link", version: "1.0.0", kind: "core" }, { id: "qol", version: "0.1.0", kind: "mod" }],
-  other_versions: [], boot_start_installed: true, boot_trigger: true, armed: false, disabled: false, attempts: 0, attempts_max: 2,
+  other_versions: [], boot_start_installed: true, boot_trigger: true, armed: false, attempts: 0, attempts_max: 2,
   build: { current: "", installed: null }, last_boot: null, last_crash: null,
   session: { running: true, info: { healthy: true } as never, health: { pid: 1, loaded: 3, expected: 3, frames: 5, seconds: 30 } },
   stock_ui: "stopped", vendor_ro: true, tree: null, usb: { enabled: true, active: true, restart: false },
@@ -36,7 +36,6 @@ test("status: a failed or killed boot start and a crash are said", () => {
   const text = statusText(status({ armed: true, attempts: 1, last_crash: "x; suspect=qol; y" }), fw);
   assert.match(text, /^ {2}boot start {2}● armed, 1\/2 failed starts$/m);
   assert.match(text, /^── Attention ─+\n {2}! the last crash points at qol$/m);
-  assert.match(statusText(status({ disabled: true }), fw), /^ {2}boot start {2}● NEVER$/m);
 });
 
 test("status: not installed, and many mods fill columns within the width", () => {

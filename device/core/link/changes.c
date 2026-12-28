@@ -186,12 +186,6 @@ void do_start(const ctx *c, response *r) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_ALREADY_RUNNING, "the mods are running already");
         return;
     }
-    char p[TGC_PATH_MAX];
-    tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_DISABLED);
-    if (tgc_exists(p)) {   /* a detached start would say nothing */
-        set_msg(r, tinkerglass_control_v1_Code_CODE_FAILED, "the kill switch is on: no session starts (boot start on or off lifts it)");
-        return;
-    }
     char *argv[] = { bin, "start", "--detach", NULL };
     run_tgd(c, r, argv, 1, 0);
 }
@@ -209,40 +203,12 @@ static int tgd1(const ctx *c, response *r, const char *bin, const char *a1, cons
     return run_tgd(c, r, argv, 0, writing);
 }
 
-/* tgd arm, disarm and safe on|off in the order that never opens a gap: "off" disarms before the
- * kill switch goes; "on" lifts it right before arming (arm refuses while it is on) and puts it back
- * when arming fails; "never" sets it, then stops the session. */
 void do_boot(const ctx *c, const tinkerglass_control_v1_SetBoot *q, response *r) {
-    char bin[TGC_PATH_MAX], p[TGC_PATH_MAX];
+    char bin[TGC_PATH_MAX];
     if (need_tgd(r, bin, sizeof bin) < 0) return;
-    tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_DISABLED);
-    int never = tgc_exists(p);
-    switch (q->mode) {
-    case tinkerglass_control_v1_BootMode_BOOT_MODE_NEVER:
-        if (tgd1(c, r, bin, "safe", "on", 1) != 0 || !tgc_session_running()) return;
-        if (!g_adb) { after_answer(c, r, bin, "stop", "kill switch on, stopping"); return; }
-        tgd1(c, r, bin, "stop", NULL, 0);
-        if (r->code == tinkerglass_control_v1_Code_CODE_OK) snprintf(r->message, sizeof r->message, "kill switch on; the mods stopped");
-        return;
-    case tinkerglass_control_v1_BootMode_BOOT_MODE_OFF:
-        if (tgd1(c, r, bin, "disarm", NULL, 1) != 0) return;
-        if (never) tgd1(c, r, bin, "safe", "off", 1);
-        return;
-    case tinkerglass_control_v1_BootMode_BOOT_MODE_ON:
-        /* a failed `safe off` may have lifted the kill switch already (it removes it before it
-         * plants the trigger) */
-        if (((never && tgd1(c, r, bin, "safe", "off", 1) != 0) || tgd1(c, r, bin, "arm", NULL, 1) != 0) && never) {
-            response again;
-            memset(&again, 0, sizeof again);
-            if (tgd1(c, &again, bin, "safe", "on", 1) != 0) {
-                size_t l = strlen(r->message);
-                snprintf(r->message + l, sizeof r->message - l, "; the kill switch could not be put back: %s", again.message);
-            }
-        }
-        return;
-    default:
-        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "SetBoot needs a mode: on, off or never");
-    }
+    if (q->mode == tinkerglass_control_v1_BootMode_BOOT_MODE_ON) tgd1(c, r, bin, "arm", NULL, 1);
+    else if (q->mode == tinkerglass_control_v1_BootMode_BOOT_MODE_OFF) tgd1(c, r, bin, "disarm", NULL, 1);
+    else set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "SetBoot needs a mode: on or off");
 }
 
 #define STAGE_HEX 16                     /* do_stage's name: stage- and 8 random bytes */

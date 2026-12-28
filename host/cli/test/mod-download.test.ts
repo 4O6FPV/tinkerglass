@@ -662,8 +662,6 @@ test("install --updates --dry-run reviews an installed source's update without d
     assert.equal(push("--yes", "--no-boot-start").status, 1, "the fake goggles take no install");
     assert.deepEqual(changes()[0], { $case: "boot", value: { mode: BootMode.OFF } });
     assert.match(push("--dry-run").stdout, /boot start: off/);
-    writeFileSync(statusFile, JSON.stringify({ ...JSON.parse(readFileSync(statusFile, "utf8")), armed: true, disabled: true }));
-    assert.match(push("--dry-run", "--no-boot-start").stdout, /set to never/, "the flag does not lift the kill switch");
     writeFileSync(join(dir, "status.json"), JSON.stringify({
       ok: true, installed: true, dir: plan.dir, version: plan.version,
       mods: [{ id: "alpha", version: "1.0.0", kind: "mod" }],

@@ -468,7 +468,7 @@ for (const arm of [true, false]) test(`healthy install reports failed ${arm ? "a
   const f = await goggles(), state = join(f.root, "data/tinkerglass/state");
   const res = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: arm }, f.opts({
     step: (s) => { if (s === "finish") {
-      if (arm) writeFileSync(join(state, "disabled"), "on");
+      if (arm) rmSync(join(f.root, "vendor/tinkerglass/boot.rc"));
       else {
         assert.equal(tgdCli(f, "arm").status, 0);
         rmSync(join(state, "armed"));
@@ -477,7 +477,7 @@ for (const arm of [true, false]) test(`healthy install reports failed ${arm ? "a
     } },
   }));
   assert.equal(res.ok, false);
-  assert.match(String(res.error), arm ? /healthy.*kill switch/ : /healthy.*armed/);
+  assert.match(String(res.error), arm ? /healthy.*boot start is not installed/ : /healthy.*armed/);
   assert.equal(res.rolledBack, false);
   assert.equal(res.status?.session.running, true);
   if (!arm) assert.equal(res.status?.boot_trigger, false, "still remove the next boot's trigger");
@@ -585,48 +585,30 @@ test("start at power-on turned off during the final check: the install leaves it
   assert.equal(s?.boot_trigger, false);
 });
 
-test("boot never|off|on, stop and start: the kill switch and boot start, no step in between opening more", async () => {
+test("boot off|on, stop and start", async () => {
   const f = await goggles();
   const res = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: true }, f.opts());
   assert.equal(res.ok, true, res.error);
   const mode = async () => {
     const s = await status(f);
-    return { never: s?.disabled, armed: s?.armed, trigger: s?.boot_trigger, running: s?.session.running };
+    return { armed: s?.armed, trigger: s?.boot_trigger, running: s?.session.running };
   };
-
-  assert.match(await setBootMode(f.g, "never"), /kill switch on; the mods stopped/);
-  assert.deepEqual(await mode(), { never: true, armed: true, trigger: true, running: false },
-    "the session stops; the trigger stays for the next boot to prove the handoff (tgd boot then removes it)");
-  await assert.rejects(startSession(f.g, { log: quiet }), /kill switch/, "not even started by hand");
-  assert.equal((await status(f))?.session.running, false);
-
   await setBootMode(f.g, "off");
-  assert.deepEqual(await mode(), { never: false, armed: false, trigger: false, running: false });
-
-  await setBootMode(f.g, "never");
-  await setBootMode(f.g, "on");
-  assert.deepEqual(await mode(), { never: false, armed: true, trigger: true, running: false });
-
-  assert.equal((await startSession(f.g, { log: quiet })).ok, true);
-  assert.equal((await mode()).running, true);
+  assert.deepEqual(await mode(), { armed: false, trigger: false, running: true }, "the running session stays");
   assert.equal((await f.g.link.stop()).ending, false, "over ADB the answer comes once the session stopped");
   assert.equal((await mode()).running, false);
-
-  // arming that fails leaves the kill switch as it was
+  assert.equal((await startSession(f.g, { log: quiet })).ok, true);
+  await setBootMode(f.g, "on");
+  assert.deepEqual(await mode(), { armed: true, trigger: true, running: true });
   await setBootMode(f.g, "off");
-  await setBootMode(f.g, "never");
   rmSync(join(f.root, "vendor/tinkerglass/boot.rc"));
   await assert.rejects(setBootMode(f.g, "on"), /boot start is not installed/);
-  assert.deepEqual(await mode(), { never: true, armed: false, trigger: false, running: false });
+  assert.deepEqual(await mode(), { armed: false, trigger: false, running: true });
 });
 
-test("an install with the kill switch on writes nothing; boot start turned off meanwhile stays off", async () => {
+test("boot start turned off while an install runs stays off", async () => {
   const f = await goggles();
   await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: true }, f.opts());
-  await setBootMode(f.g, "never");
-  await assert.rejects(install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts()), /the kill switch is on/);
-  assert.equal((await status(f))?.version, "0.1.0");
-  await setBootMode(f.g, "on");
   const other = await link(f.dev);
   let off: Promise<string> | undefined;
   const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: true },

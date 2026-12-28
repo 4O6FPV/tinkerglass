@@ -282,6 +282,15 @@ int tgc_tmp_dir(char *out, size_t n) {
     return rc;
 }
 
+int tgc_never_to_off(void) {
+    char never[TGC_PATH_MAX], armed[TGC_PATH_MAX];
+    tgc_join(never, sizeof never, TG_PATH_STATE, TG_FILE_DISABLED);
+    tgc_join(armed, sizeof armed, TG_PATH_STATE, TG_FILE_ARMED);
+    if (!tgc_exists(never)) return 0;
+    if (unlink(armed) < 0 && errno != ENOENT) return -1;
+    return unlink(never) < 0 && errno != ENOENT ? -1 : 0;
+}
+
 int tgc_session_running(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, "session.lock");

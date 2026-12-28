@@ -241,11 +241,6 @@ export async function maybeEnterUsbMode(g: LinkGoggles, o: SessionOpts): Promise
  *  release on (it reports its version, and hands over to a changed tgd itself). */
 export const canSwitch = (s: TgdStatus | null) => !!s?.session.running && !!s.session.info?.tgdVersion;
 
-/** Throws while the kill switch is on, before anything is written or stopped: nothing would start again. */
-export function refuseKilled(s: TgdStatus | null): void {
-  if (s?.disabled) throw new Error("the kill switch is on (start at power-on is set to never): turn it off first");
-}
-
 /** Whether start at power-on was turned off between `before` and `now`, here or by another client: an
  *  install must not turn it on again. */
 export function bootTurnedOff(before: TgdStatus | null, now: TgdStatus | null, opts: Pick<InstallOpts, "bootStartWanted">): boolean {
@@ -268,7 +263,6 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   await opts.preflight?.();
   await assertNoOtherMods(c.g.device());
   const before = await c.status();
-  refuseKilled(before);   // the start after the commit would be refused
 
   opts.step?.("prepare");
   // A running session switches to the new version after the commit, without the stock UI in
@@ -425,16 +419,12 @@ export async function uninstall(g: LinkGoggles, purge: boolean, o: SessionOpts):
 }
 
 /** Start at power-on: "on" at every normal power-on (also re-arms after boot start paused
- * itself), "off" only when started (tg start, the app), "never" the kill switch: no session at
- * all, at power-on or by hand (a running one stops) until "on" or "off". */
-export type BootMode = "on" | "off" | "never";
-export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
+ * itself), "off" only when started (tg start, the app). */
+export type BootMode = "on" | "off";
+export const BOOT_MODES: readonly BootMode[] = ["on", "off"];
 
-/** Set the start at power-on; core.link orders tgd's arm, disarm and safe on|off so that no step
- *  in between opens anything. "never" over the USB link ends the link with the session. */
 export async function setBootMode(g: LinkGoggles, mode: BootMode, detail?: OnProgress): Promise<string> {
-  const m = mode === "on" ? LinkBootMode.ON : mode === "off" ? LinkBootMode.OFF : LinkBootMode.NEVER;
-  return (await g.link.setBoot(m, detail)).message;
+  return (await g.link.setBoot(mode === "on" ? LinkBootMode.ON : LinkBootMode.OFF, detail)).message;
 }
 
 /** (Re)start the session as at boot (tgd in the stock UI's domain); wait for health. A running

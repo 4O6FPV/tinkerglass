@@ -98,10 +98,10 @@ test("a boot start runs the flat files in the stock UI's place, SELinux untouche
   assert.deepEqual([g.tgd("status").stock_ui, g.tgd("status").session.running], ["running", false]);
 });
 
-test("the gates: off, the kill switch, BACK, another firmware, used-up attempts, a charger boot leave the stock UI alone", async () => {
+test("the gates: off, 0.4.0's never, BACK, another firmware, used-up attempts, a charger boot leave the stock UI alone", async () => {
   const cases: [string, (g: Goggles) => void, string | RegExp, boolean][] = [
     ["off", (g) => g.tgd("disarm"), "", false],
-    ["kill switch", (g) => g.tgd("safe", "on"), "", false],
+    ["never", (g) => g.put(`${STATE}/disabled`, "disabled\n"), "", false],
     ["BACK", (g) => { g.env.TG_TEST_KEY_HELD = String(device.keys.BACK.code); }, "bypassed: BACK at power-on", true],
     ["firmware", (g) => g.put("/props/ro.build.display.id", "another"), /^skipped: firmware build changed/, false],
     ["attempts", (g) => g.put(`${STATE}/attempts`, "2\n"), /^paused/, false],

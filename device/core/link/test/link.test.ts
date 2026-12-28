@@ -601,10 +601,6 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.equal(stop.ending, true);
     assert.match(stop.message, /this link closes with the session/);
     await until(() => existsSync(calls) && readFileSync(calls, "utf8").includes("stop\n"), 3000, "tgd stop after the answer");
-    // never: the kill switch over tgd, then the stop (still answered first)
-    const never = await l.setBoot(BootMode.NEVER);
-    assert.equal(never.ending, true);
-    await until(() => readFileSync(calls, "utf8").endsWith("safe on\nstop\n"), 3000, "safe on, then stop");
     // an uninstall's result has to reach the host: refused while the session runs, nothing run
     await assert.rejects(l.uninstall(false), (e: LinkError) => e.code === Code.NO_UI && /stop it first/.test(e.message));
     assert.ok(!readFileSync(calls, "utf8").includes("uninstall"));
@@ -652,21 +648,20 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.close();
   });
 
-  test("boot on from never: a failed safe off puts the kill switch back, and says when that fails too", async () => {
-    const r = makeRoot();
-    const calls = join(r.dir, "tgd.calls");
+  test("start at power-on: tgd arm and disarm; 0.4.0's never becomes off when a host connects", async () => {
+    const r = makeRoot(), calls = join(r.dir, "tgd.calls"), state = join(r.dir, "data/tinkerglass/state");
     mkdirSync(join(r.version, "bin"), { recursive: true });
-    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\necho "$*" >> "${calls}"\n` +
-      `case "$1 $2" in "safe off") echo "kill switch off, but the boot trigger could not be planted"; exit 1;; "safe on") echo "cannot write state"; exit 1;; esac\necho "done $1"\n`);
+    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\necho "$*" >> "${calls}"\necho "done $1"\n`);
     execFileSync("chmod", ["755", join(r.version, "bin/tgd")]);
-    writeFileSync(join(r.dir, "data/tinkerglass/state/disabled"), "disabled\n");
-    startLink(r);
-    const l = await connect(r);
+    for (const f of ["armed", "disabled"]) writeFileSync(join(state, f), `${f}\n`);
+    const { link: l } = await serverLink(r, LINK);
     await l.hello(Role.CLI, "test", 4000);
-    const on = await l.setBoot(BootMode.ON).then(() => assert.fail("boot on succeeded"), (e: LinkError) => e);
-    assert.equal(on.code, Code.FAILED);
-    assert.equal(on.message, "kill switch off, but the boot trigger could not be planted; the kill switch could not be put back: cannot write state");
-    assert.equal(readFileSync(calls, "utf8"), "safe off\nsafe on\n", "no arm after the failed safe off");
+    assert.equal((await l.status()).tgdStatus?.armed, false);
+    assert.deepEqual([existsSync(join(state, "armed")), existsSync(join(state, "disabled"))], [false, false]);
+    assert.equal((await l.setBoot(BootMode.ON)).message, "done arm");
+    assert.equal((await l.setBoot(BootMode.OFF)).message, "done disarm");
+    await assert.rejects(l.setBoot(3 as BootMode), (e: LinkError) => e.code === Code.INVALID && /on or off/.test(e.message));
+    assert.equal(readFileSync(calls, "utf8"), "arm\ndisarm\n");
     await l.close();
   });
 

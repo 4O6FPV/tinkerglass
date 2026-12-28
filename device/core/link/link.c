@@ -923,7 +923,10 @@ int main(int argc, char **argv) {
     sigaction(SIGUSR1, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    if (g_adb) _exit(serve_socket(argv[2]));
+    if (g_adb) {
+        tgc_never_to_off();
+        _exit(serve_socket(argv[2]));
+    }
 
     char lock[TGC_PATH_MAX];
     tgc_join(lock, sizeof lock, TG_PATH_RUN, TG_FILE_LINK_LOCK);

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Installed: what runs, start at power-on, the mods with their settings; logs and the rest
   // (developer, uninstall) one tab away. No pause switch: Stop plus start at power-on off does the
-  // same; the kill switch (`tg boot never`) still shows here, with Resume, when it is on.
+  // same.
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
@@ -36,7 +36,7 @@
   });
   // lost: the page has no connection (what `s` says is the last sighting); the goggles keep going
   const phase = $derived(
-    app.lost ? "lost" : !s?.session.running ? (s?.disabled ? "paused" : "stopped") : app.running ? "running" : "starting",
+    app.lost ? "lost" : !s?.session.running ? "stopped" : app.running ? "running" : "starting",
   );
   const installedMods = $derived(
     (s?.mods ?? []).filter((m) => m.kind !== "core").map((m) => ({
@@ -88,7 +88,7 @@
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
-  const titles = { running: "Mods are running", starting: "Mods are starting", paused: "Mods are paused", stopped: "Mods are stopped", lost: "Lost the goggles" };
+  const titles = { running: "Mods are running", starting: "Mods are starting", stopped: "Mods are stopped", lost: "Lost the goggles" };
 </script>
 
 <div class="stack">
@@ -104,7 +104,6 @@
             they are back. If the goggles were switched off and on, click Reconnect.
             {:else if phase === "running"}Find them in the goggles' menu{app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
-            {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
             {:else}The goggles show their normal menu. Start the mods to use them.{/if}
           </p>
         </div>
@@ -112,8 +111,6 @@
       <div class="row acts">
         {#if phase === "lost"}
           <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
-        {:else if phase === "paused"}
-          <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
         {:else if phase === "stopped"}
           <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
         {:else}
@@ -306,13 +303,12 @@
   .status.running { --tone: var(--ok); }
   .status.starting { --tone: var(--accent); }
   .status.starting::before { background: var(--grad); }
-  .status.paused, .status.lost { --tone: var(--warn); }
+  .status.lost { --tone: var(--warn); }
   .lost .state { background: var(--warn-soft); color: var(--warn); }
   .lead { display: flex; gap: 16px; align-items: center; min-width: 0; flex: 1 1 320px; }
   .state { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; flex: none; background: var(--surface-2); color: var(--muted); }
   .running .state { background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 10%, transparent), 0 0 24px color-mix(in srgb, var(--ok) 30%, transparent); }
   .starting .state { background: var(--accent-soft); color: var(--accent); }
-  .paused .state { background: var(--warn-soft); color: var(--warn); }
   .state .dot { width: 14px; height: 14px; }
   .starting .dot { animation: blink 1.2s ease-in-out infinite; }
   @keyframes blink { 50% { opacity: 0.35; } }

@@ -101,26 +101,16 @@ test("install, settings, reload, start, stop and uninstall", async () => {
   assert.equal(read("data/tinkerglass/config/demo.conf"), "");
 });
 
-test("start at power-on and the kill switch", async () => {
+test("start at power-on", async () => {
   const { dev, g, o, root, install, read } = await goggles();
   assert.equal((await install("0.1.0", true)).ok, true);
-  const state = async () => { const s = await g.status(); return [s?.armed, s?.disabled, s?.boot_trigger, s?.session.running]; };
-  assert.deepEqual(await state(), [true, false, true, true]);
+  const state = async () => { const s = await g.status(); return [s?.armed, s?.boot_trigger, s?.session.running]; };
+  assert.deepEqual(await state(), [true, true, true]);
   assert.match(read("cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD"), /ctl\.loadrc \/vendor\/tg_boot\.rc; .*: upgrade_test$/);
-  await N3.setBootMode(g, "never", o);
-  assert.deepEqual(await state(), [true, true, true, false]);
-  await assert.rejects(N3.start(g, o), /the kill switch is on/);
-  await assert.rejects(install("0.2.0"), /the kill switch is on/);
   await N3.setBootMode(g, "off", o);
-  assert.deepEqual(await state(), [false, false, false, false]);
+  assert.deepEqual(await state(), [false, false, true]);
   await N3.setBootMode(g, "on", o);
-  assert.deepEqual(await state(), [true, false, true, false]);
-  // set to never by someone else while the install runs: it stays, armed marker and all
-  const never = await N3.install(g, await bundle("0.2.0"), { mods: ["demo"], bootStart: true }, { ...o, firmware: dev.firmware, healthTimeoutMs: 15000,
-    step: (step) => { if (step === "finish") writeFileSync(join(root, "data/tinkerglass/state/disabled"), "disabled\n"); } });
-  assert.match(String(never.error), /started healthy, but start at power-on was set to never/);
-  assert.deepEqual((await state()).slice(0, 2), [true, true]);
-  await N3.setBootMode(g, "on", o);
+  assert.deepEqual(await state(), [true, true, true]);
   // turned off by someone else while the install runs: it stays off
   const res = await N3.install(g, await bundle("0.3.0"), { mods: ["demo"], bootStart: true }, { ...o, firmware: dev.firmware, healthTimeoutMs: 15000,
     step: (step) => { if (step === "finish") rmSync(join(root, "data/tinkerglass/state/armed")); } });
@@ -128,7 +118,7 @@ test("start at power-on and the kill switch", async () => {
   assert.equal(res.status?.armed, false);
   await g.link.stop();
   await N3.setBootMode(g, "off", o);
-  assert.deepEqual(await state(), [false, false, false, false]);
+  assert.deepEqual(await state(), [false, false, false]);
   await assert.rejects(N3.setBootMode(g, "on", {}), /needs the goggles' dji_services channel/);
 });
 

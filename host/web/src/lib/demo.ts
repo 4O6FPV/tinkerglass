@@ -53,7 +53,7 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
     .map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
   return {
     ok: true, tgd: "0.1.0", installed: true, version: app.bundle?.meta.version ?? "0.1.0", dir: "v0.1.0", mods, other_versions: [],
-    boot_start_installed: true, boot_trigger: false, armed: false, disabled: false, attempts: 0, attempts_max: 2,
+    boot_start_installed: true, boot_trigger: false, armed: false, attempts: 0, attempts_max: 2,
     build: { current: "10.00.67.17", installed: "10.00.67.17" }, last_boot: null, last_crash: null,
     session: running ? {
       running: true, info: { mode: SessionMode.START, tgdPid: 100, uiPid: 200, startedMs: Date.now() - 40000, healthy, dir: "v0.1.0", tgdVersion: "0.1.0" },
@@ -235,7 +235,6 @@ export function diagnosticsDemo(mode: string) {
       currentTarget: null,
       version: null,
       armed: false,
-      disabled: false,
       attempts: null,
       lastBoot: null,
       lastCrash: null,

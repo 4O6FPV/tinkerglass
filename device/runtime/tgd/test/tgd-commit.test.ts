@@ -770,16 +770,6 @@ describe("commit", () => {
     assert.equal(triggerFiles(r).tag.match(/upgrade_tag:client_saved_cmd_size/g)?.length, 1);
   });
 
-  test("arm refuses while the kill switch is on", () => {
-    const r = makeRoot();
-    tgd(r, "commit", stage(r));
-    assert.equal(tgd(r, "safe", "on").ok, true);
-    const res = tgd(r, "arm");
-    assert.equal(res.ok, false);
-    assert.match(String(res.error), /kill switch/);
-    assert.equal(tgd(r, "safe", "off").ok, true);
-  });
-
   test("a RAM try left by 0.4.0 refuses commit, rollback and uninstall until a restart", () => {
     const r = makeRoot(), a = tgd(r, "commit", stage(r)).dir;
     tgd(r, "commit", stage(r, { version: "0.2.0" }));
@@ -819,7 +809,7 @@ describe("commit", () => {
     writeFileSync(join(old, "config/demo.conf"), "x=1\n");
     writeFileSync(join(old, "data/demo/pic"), "p");
     writeFileSync(join(old, "log/tinkerglass.log"), "earlier\n");
-    writeFileSync(join(old, "state/disabled"), "1\n");
+    writeFileSync(join(old, "state/last_crash"), "1\n");
     writeFileSync(join(old, "state/install_id.next"), `vendor ${"a".repeat(32)} v0.0.1-x -\n`);
     const res = tgd(r, "commit", stage(r));
     assert.equal(res.ok, true, JSON.stringify(res));
@@ -827,7 +817,7 @@ describe("commit", () => {
     assert.equal(read(r, "data/tinkerglass/data/demo/pic"), "p");
     assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /^earlier\n[\s\S]*data tree moved/);
     assert.match(read(r, "data/tinkerglass/state/build"), /test-build/);
-    assert.equal(read(r, "data/tinkerglass/state/disabled"), "1\n", "the kill switch moves too, next to the new install receipt");
+    assert.equal(read(r, "data/tinkerglass/state/last_crash"), "1\n", "the state moves too, next to the new install receipt");
     assert.ok(!existsSync(old), "old tree removed");
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state/install_id.next")), "the second receipt slot of earlier builds goes");
   });
