@@ -139,19 +139,19 @@ interface ManifestFields {
   home?: HomeDecl;
   page?: PageDecl;
   web?: { panel?: string };
-  host?: Record<string, HostFile>;   // the program for the PC, by `<platform>-<arch>` of Node or `any` (an .mjs)
+  host?: Record<string, HostFile>;   // the program for the PC, by `<platform>-<arch>` of Node, or `any`
 }
 
-/** A mod's program for the PC, a file of the mod's release (docs/mods.md, Programs for the PC). */
+/** A mod's program for the PC (docs/mods.md, Programs for the PC). */
 export interface HostFile {
-  file: string;
-  run?: string;           // the program in a .tar.gz
+  file: string;           // a .tar.gz of the mod's release
+  run: string[];          // the command: "./…" is a file in it, a leading "node" tg's own Node
   sha256?: string;        // written when the mod is packed
 }
 
 /** The program for a system, by Node's `process.platform` and `process.arch`. */
 export function hostFile(host: Manifest["host"], platform: string, arch: string): HostFile | undefined {
-  return host?.any ?? host?.[`${platform}-${arch}`];
+  return host?.[`${platform}-${arch}`] ?? host?.any;
 }
 
 export type Manifest = ManifestFields & (
@@ -201,12 +201,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
         if (!validRange(range)) fail(`${field}: ${id} must have a SemVer range`);
     }
   }
-  for (const [key, { file, run }] of Object.entries(x.host ?? {})) {
-    if (key === "any" && Object.keys(x.host!).length > 1) fail("host: `any` is for all systems, so it must be the only one");
-    if ((key === "any") !== file.endsWith(".mjs")) fail(`host.${key}: an .mjs program is for \`any\`, every other one for a system`);
-    if (/^tinkerglass-mod(-.+)?\.zip$/.test(file)) fail(`host.${key}: ${file} is the name of the mod's own archive in the release`);
-    if (file.endsWith(".tar.gz") !== !!run) fail(`host.${key}: \`run\` names the program in a .tar.gz, and only there`);
-  }
+  for (const [key, { run }] of Object.entries(x.host ?? {}))
+    if (!/^(\.\/.+|[^/\\]+)$/.test(run[0])) fail(`host.${key}: \`run\` starts with a file of the archive, as in ./${run[0].replace(/^[./\\]+/, "")}, or with the name of a command`);
   const bins = Object.keys(x.build?.bins ?? {});
   // the preload is built without them: the libraries start threads, own the screen or the USB interface, all wrong inside the stock UI
   if (x.build?.preload?.use?.length) fail("build.preload cannot use SDK libraries (they are for build.bins)");

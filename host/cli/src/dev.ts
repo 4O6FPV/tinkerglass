@@ -47,7 +47,7 @@ dev.command("panel").description("build a standalone mod panel into a self-conta
 
 dev.command("host").description("build a mod's program for the PC (host in its mod.json) and use it for the mod's local builds on this computer")
   .requiredOption("--dir <dir>", "the mod checkout")
-  .option("--from <dir>", "the folder with the built program, unless it is an .mjs, which is built here from host/index.ts")
+  .option("--from <dir>", "the folder with the built archive; without it, host/index.ts is built here")
   .action(act<{ dir: string; from?: string }>(async ({ opts, out }) => {
     const built = await buildHost(ROOT, opts.dir, opts.from);
     out(join(built.dir, built.file), { ok: true, ...built });

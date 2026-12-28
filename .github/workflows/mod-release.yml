@@ -11,7 +11,7 @@ on:
         type: string
         default: "https://api.tinkerglass.org"
       host-artifacts:
-        description: pattern of the artifacts of this run with the mod's programs for the PC (`host` in mod.json), built by jobs this one needs; an .mjs is built here
+        description: pattern of the artifacts of this run with the mod's programs for the PC (`host` in mod.json), built by jobs this one needs; without it, host/index.ts is built here
         type: string
         default: ""
 permissions:
@@ -65,7 +65,7 @@ jobs:
           if (process.env.GITHUB_REF_NAME !== `v${mod.version}`)
             throw new Error(`tag ${process.env.GITHUB_REF_NAME} does not match version ${mod.version} in mod.json: ` +
               `tag the release v${mod.version}, or change "version" in mod.json to match the tag`);
-          appendFileSync(process.env.GITHUB_OUTPUT, `id=${mod.id}\npanel=${!!mod.web?.panel}\nhost=${mod.host?.any ? 'mjs' : mod.host ? 'files' : ''}\n`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `id=${mod.id}\npanel=${!!mod.web?.panel}\nhost=${!!mod.host}\n`);
           NODE
         id: mod
       - name: Install the mod's packages
@@ -77,11 +77,11 @@ jobs:
         working-directory: platform
         run: pnpm tg dev panel --dir=../mod
       - name: Build the program for the PC
-        if: steps.mod.outputs.host == 'mjs'
+        if: steps.mod.outputs.host == 'true' && inputs.host-artifacts == ''
         working-directory: platform
         run: pnpm tg dev host --dir=../mod
       - name: Get the programs for the PC
-        if: steps.mod.outputs.host == 'files'
+        if: steps.mod.outputs.host == 'true' && inputs.host-artifacts != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: ${{ inputs.host-artifacts }}
@@ -99,12 +99,12 @@ jobs:
         env:
           MOD_ID: ${{ steps.mod.outputs.id }}
           HAS_PANEL: ${{ steps.mod.outputs.panel }}
-          HOST: ${{ steps.mod.outputs.host }}
+          HAS_HOST: ${{ steps.mod.outputs.host }}
           HAS_ASSETS: ${{ inputs.assets-artifact != '' }}
         run: |
           args=(--dir=../mod)
           if [ "$HAS_PANEL" = true ]; then args+=(--panel="out/panels/$MOD_ID"); fi
-          if [ -n "$HOST" ]; then args+=(--host="out/host/$MOD_ID"); fi
+          if [ "$HAS_HOST" = true ]; then args+=(--host="out/host/$MOD_ID"); fi
           if [ "$HAS_ASSETS" = true ]; then args+=(--assets=../generated); fi
           pnpm tg dev pack "${args[@]}"
           # exactly the files the manifest names

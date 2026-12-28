@@ -1,6 +1,6 @@
 // Device commands of `tg`. Each prints a short human answer, or with --json
 // one JSON object; exit code 0 means success.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createWriteStream, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -41,7 +41,7 @@ import { treeServer } from "./treeserver.ts";
 import { installedNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
-import { ensureProgram, lastProgram, programCommand, programEnd, releasedProgram } from "./mod-program.ts";
+import { ensureProgram, lastProgram, programEnd, releasedProgram, startProgram } from "./mod-program.ts";
 import { windowsUsb0 } from "./libusb0.ts";
 import { makeUsb0 } from "../../core/src/usb0.ts";
 import { modReader, modSelection, updateReader, modSourceOptions, modVariantOptions, type ModSourceOpts, type ModVariantOpts } from "./mod-reader.ts";
@@ -248,9 +248,9 @@ deviceOptions(program.command("run").description("run the program an installed m
       p = installed ? installedProgram(installed) : undefined;
       if (!p) throw new Error(installed ? `${id} ${installed.version} has no program for the PC; is there an update?` : `${id} is not installed on the goggles`);
     }
-    const path = await ensureProgram(p, { log });
-    const c = programCommand(path, args, join(ROOT, INSTALLED ? "dist/tg.js" : "bin/tg.js"));
-    const child = spawn(c.command, c.args, { env: { ...c.env, ...(r.opts.serial ? { ANDROID_SERIAL: r.opts.serial } : {}) }, stdio: "inherit" });
+    const dir = await ensureProgram(p, { log });
+    const child = await startProgram(p, dir, args, join(ROOT, INSTALLED ? "dist/tg.js" : "bin/tg.js"),
+      { stdio: "inherit", env: r.opts.serial ? { ANDROID_SERIAL: r.opts.serial } : {} });
     return programEnd(child);
   }));
 

@@ -556,7 +556,7 @@ test("a panel closed while its program downloads tells the launch so; repeated k
 function programFixture() {
   const manifest = validateManifest({
     schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test", platforms: { zv902: "1.0.1600" }, sdk: "^1.7.0",
-    build: { bins: { tool: { src: ["main.c"] } } }, web: { panel: "web/Panel.svelte" }, host: { any: { file: "alpha.mjs" } },
+    build: { bins: { tool: { src: ["main.c"] } } }, web: { panel: "web/Panel.svelte" }, host: { any: { file: "alpha.tar.gz", run: ["node", "./main.mjs"] } },
   });
   return { manifest, ops: {} as PanelOperations };
 }

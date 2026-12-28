@@ -1,34 +1,37 @@
 // tg dev host and tg dev pack --host: the program a mod has for the PC (host/cli/src/mod-program.ts runs it).
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/src/bundle.ts";
-import { hostFile, validateManifest, type Manifest } from "../../core/src/mod/manifest.ts";
-import { storeLocalProgram } from "./mod-program.ts";
+import { hostFile, validateManifest, type HostFile, type Manifest } from "../../core/src/mod/manifest.ts";
+import { storeLocalProgram, tar } from "./mod-program.ts";
 
 const manifestOf = (dir: string) => validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
 
-/** Bundle the mod's host/index.ts into the .mjs its manifest names, in out/host/<id>. */
-async function buildMjs(root: string, dir: string, id: string, file: string): Promise<string> {
-  const out = join(root, "out/host", id);
-  mkdirSync(out, { recursive: true });
+/** Bundle the mod's host/index.ts into the .mjs that `run` starts, and pack it as the archive its manifest names, in out/host/<id>. */
+async function buildJs(root: string, dir: string, id: string, { file, run }: HostFile): Promise<string> {
+  const out = join(root, "out/host", id), files = join(out, "files"), entry = run.find((arg) => /^\.\/.+\.mjs$/.test(arg));
+  if (run[0] !== "node" || !entry) throw new Error(`host/index.ts becomes a Node program: \`run\` must be like ["node", "./main.mjs"]`);
+  rmSync(files, { recursive: true, force: true });
+  mkdirSync(files, { recursive: true });
   const { build } = await import("esbuild");   // the installed package has none
   await build({
-    entryPoints: [join(dir, "host/index.ts")], outfile: join(out, file),
+    entryPoints: [join(dir, "host/index.ts")], outfile: join(files, entry),
     bundle: true, platform: "node", format: "esm", target: "node24", external: ["usb", "koffi"], legalComments: "none", logLevel: "warning",
     // a bundled CommonJS package may still call require
     banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
     nodePaths: [join(root, "node_modules")],
     alias: { "#tg/core": join(root, "host/core/src"), "#tg/cli": join(root, "host/cli/src"), "#tg/panel": join(root, "device/sdk/panel.ts") },
   });
+  await tar(["-czf", file, "-C", "files", "."], out);
   return out;
 }
 
-/** Build (an .mjs) or take from `from` the program for this computer, and keep it for the mod's local build. */
+/** Build (host/index.ts) or take from `from` the program for this computer, and keep it for the mod's local build. */
 export async function buildHost(root: string, modDir: string, from?: string): Promise<{ dir: string; file: string }> {
   const dir = resolve(modDir), manifest = manifestOf(dir), file = hostFile(manifest.host, process.platform, process.arch);
   if (!file) throw new Error(`${manifest.id} declares no program for ${process.platform}-${process.arch} (host in mod.json)`);
-  if (!manifest.host!.any && !from) throw new Error(`--from=<dir> must name the folder with the built ${file.file}`);
-  const built = manifest.host!.any ? await buildMjs(root, dir, manifest.id, file.file) : resolve(from!);
+  if (!from && !existsSync(join(dir, "host/index.ts"))) throw new Error(`--from=<dir> must name the folder with the built ${file.file}: there is no host/index.ts to build it from`);
+  const built = from ? resolve(from) : await buildJs(root, dir, manifest.id, file);
   await storeLocalProgram(manifest.id, file, readFileSync(join(built, file.file)));
   return { dir: built, file: file.file };
 }

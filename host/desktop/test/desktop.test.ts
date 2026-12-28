@@ -94,13 +94,13 @@ test("the site's pages and files are found, nothing outside it and no service wo
 });
 
 test("a mod's program runs with its streams once it is allowed, and ends with the window", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "tg-programs-")), file = join(dir, "p.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "tg-programs-"));
   t.after(() => rm(dir, { recursive: true }));
-  await writeFile(file, `process.stderr.write(process.argv[2]);
+  await writeFile(join(dir, "p.mjs"), `process.stderr.write(process.argv[2]);
     process.stdin.on("data", (b) => process.stdout.write(b)).on("end", () => process.exit(4)); setInterval(() => {}, 1000);`);
-  const p = { id: "demo", name: "Demo", version: "1.0.0", host: { any: { file: "p.mjs" } } };
+  const p = { id: "demo", name: "Demo", version: "1.0.0", host: { any: { file: "p.tar.gz", run: ["node", "./p.mjs"] } } };
   let allowed = false;
-  const programs = new Programs(async () => allowed, join(import.meta.dirname, "../../../bin/tg.js"), async () => file);
+  const programs = new Programs(async () => allowed, join(import.meta.dirname, "../../../bin/tg.js"), async () => dir);
   await assert.rejects(programs.launch(p, []), /not allowed/);
   allowed = true;
 
@@ -131,22 +131,22 @@ test("a mod's program runs with its streams once it is allowed, and ends with th
 });
 
 test("a program that is still downloading when the window closes never starts; one that will not end is waited for", posix, async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "tg-programs-")), file = join(dir, "p.mjs"), mark = join(dir, "started");
+  const dir = await mkdtemp(join(tmpdir(), "tg-programs-")), mark = join(dir, "started");
   t.after(() => rm(dir, { recursive: true }));
-  await writeFile(file, `import { writeFileSync } from "node:fs"; writeFileSync(process.argv[2], ""); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); process.stdout.write("up");`);
-  const p = { id: "demo", name: "Demo", version: "1.0.0", host: { any: { file: "p.mjs" } } };
+  await writeFile(join(dir, "p.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv[2], ""); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); process.stdout.write("up");`);
+  const p = { id: "demo", name: "Demo", version: "1.0.0", host: { any: { file: "p.tar.gz", run: ["node", "./p.mjs"] } } };
   let downloaded = (_: string) => {};
   const programs = new Programs(async () => true, join(import.meta.dirname, "../../../bin/tg.js"), () => new Promise((done) => { downloaded = done; }));
   const early = programs.launch(p, [mark]);
   await new Promise((r) => setImmediate(r));
   await programs.killAll();
-  downloaded(file);
+  downloaded(dir);
   await assert.rejects(early, /window was closed/);
   await assert.rejects(lstat(mark), { code: "ENOENT" });
 
   const late = programs.launch(p, [mark]);
   await new Promise((r) => setImmediate(r));
-  downloaded(file);
+  downloaded(dir);
   const id = await late, exited = programs.exited(id);
   await programs.read(id, "stdout");
   void programs.killAll();   // the window closes

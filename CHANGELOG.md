@@ -239,7 +239,8 @@ Newest first.
 
 ### SDK 1.7.0
 
-- `host` in the manifest: a mod's program for the PC, which `tg run <mod>` runs ([docs/mods.md](docs/mods.md#programs-for-the-pc)).
+- `host` in the manifest: a mod's program for the PC, an archive and the command that starts it, which `tg run <mod>` runs
+  ([docs/mods.md](docs/mods.md#programs-for-the-pc)).
 - [panel.ts](device/sdk/panel.ts): `launchHost(args)` in the panel client starts that program from the mod's panel in the desktop
   app and gives the panel its stdin, stdout, stderr and exit code.
 - `TG_ITEM_METER` in [tg_ui.h](device/lib/ui/tg_ui.h): a read-only reading tile (icon, label, value,

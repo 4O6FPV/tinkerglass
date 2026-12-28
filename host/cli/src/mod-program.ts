@@ -1,11 +1,10 @@
 // The program a mod has for the PC (`host` in mod.json, docs/mods.md): downloaded from the mod's release, checked against
 // the SHA-256 in the installed mod's manifest, kept, and run. `tg run` and the desktop app (panels' launchHost) share it.
-import { execFile, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, resolve, sep } from "node:path";
+import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { boundedBody, type GitHubRelease } from "../../core/src/github-mod.ts";
@@ -26,14 +25,24 @@ const modDir = (id: string, dir: string) => {
   if (!/^[a-z][a-z0-9_]{1,31}$/.test(id)) throw new Error(`invalid mod ID: ${id}`);
   return join(dir, id);
 };
-/** A manifest's names were checked when it was read, but a program can also come from the app's page or from mod.json here:
- *  none may lead out of the mod's folder. */
+/** A manifest was checked when it was read, but a program can also come from the app's page or from mod.json here. */
 function checkFile({ file, run, sha256 }: HostFile): void {
-  const name = (s: unknown) => typeof s === "string" && /^[A-Za-z0-9._-]+$/.test(s) && !/^\.{1,2}$/.test(s);
-  if (!name(file) || (run !== undefined && !String(run).split("/").every(name)) || (sha256 !== undefined && !/^[0-9a-f]{64}$/.test(sha256)))
-    throw new Error("invalid program file");
+  if (typeof file !== "string" || !/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.tar\.gz$/.test(file) || (sha256 !== undefined && !/^[0-9a-f]{64}$/.test(sha256)) ||
+      !Array.isArray(run) || !run.length || run.some((s) => typeof s !== "string" || s.includes("\0"))) throw new Error("invalid program file");
 }
-const pathIn = (dir: string, file: HostFile) => join(dir, file.run ?? file.file);
+/** `run` with the paths of its files in `dir`. All of them are there: neither `..` nor a link leads out of it. */
+function runIn(dir: string, { file, run }: HostFile): string[] {
+  const root = realpathSync(dir) + sep;
+  return run.map((arg) => {
+    if (!arg.startsWith("./")) return arg;
+    const path = join(dir, arg);
+    if (!existsSync(path) || !realpathSync(path).startsWith(root)) throw new Error(`${file} has no ${arg}`);
+    return path;
+  });
+}
+/** The system's tar. Windows has one, too; one of Git's in the PATH takes C: for a host name. */
+export const tar = (args: string[], cwd: string) =>
+  promisify(execFile)(process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32/tar.exe") : "tar", args, { cwd });
 /** The folder of a released program: it names the repository too, because that is what the user allowed to run programs. */
 const folderOf = (p: ModProgram, file: HostFile) => createHash("sha256").update(`${p.release?.source ?? ""}\n${file.sha256}`).digest("hex");
 
@@ -52,23 +61,16 @@ export async function releasedProgram(id: string, read: (source: ModSource) => P
   return { id, name: manifest.name, version: manifest.version, host: manifest.host, release: { source: source.url, tag } };
 }
 
-/** Put a program's file where it runs from, unpacked: all of it or nothing. */
+/** Unpack a program where it runs from: all of it or nothing. */
 async function store(file: HostFile, bytes: Uint8Array, target: string): Promise<void> {
   const stage = `${target}.${randomUUID()}`;
   mkdirSync(stage, { recursive: true });
   try {
     writeFileSync(join(stage, file.file), bytes);
-    if (file.run) {
-      // Windows has a tar of its own; one of Git's in the PATH takes C: for a host name
-      const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32/tar.exe") : "tar";
-      await promisify(execFile)(tar, ["-xzf", file.file], { cwd: stage });
-      rmSync(join(stage, file.file));
-    }
-    if (!existsSync(pathIn(stage, file))) throw new Error(`${file.file} has no ${file.run}`);
-    // a link in the archive leads nowhere else
-    const real = realpathSync(pathIn(stage, file));
-    if (!real.startsWith(realpathSync(stage) + sep) || !statSync(real).isFile()) throw new Error(`${file.file} has no file ${file.run ?? file.file}`);
-    chmodSync(real, 0o755);
+    await tar(["-xzf", file.file], stage);
+    rmSync(join(stage, file.file));
+    const [command] = runIn(stage, file);
+    if (file.run[0].startsWith("./")) chmodSync(command, 0o755);
     rmSync(target, { recursive: true, force: true });
     renameSync(stage, target);
   } catch (e) {
@@ -81,7 +83,7 @@ async function store(file: HostFile, bytes: Uint8Array, target: string): Promise
 export const storeLocalProgram = (id: string, file: HostFile, bytes: Uint8Array, dir = programDir()) =>
   store(file, bytes, join(modDir(id, dir), "local"));
 
-/** The path of the mod's program for this computer, downloaded unless it is there already. */
+/** The folder with the mod's program for this computer, downloaded unless it is there already. */
 export async function ensureProgram(p: ModProgram, opts: { dir?: string; log?: (s: string) => void; fetcher?: typeof fetch; platform?: string; arch?: string } = {}): Promise<string> {
   const platform = opts.platform ?? process.platform, arch = opts.arch ?? process.arch;
   const file = hostFile(p.host, platform, arch), dir = modDir(p.id, opts.dir ?? programDir());
@@ -90,13 +92,13 @@ export async function ensureProgram(p: ModProgram, opts: { dir?: string; log?: (
   const remember = () => writeFileSync(join(dir, "mod.json"), JSON.stringify(p, null, 2) + "\n");
   if (!file.sha256) {
     if (p.release) throw new Error(`the release of ${p.name} ${p.version} has no SHA-256 for its program; it was not started`);
-    const path = pathIn(join(dir, "local"), file);
-    if (!existsSync(path)) throw new Error(`${p.name} is a local build without its program: run tg dev host --dir=<its checkout>`);
+    const local = join(dir, "local");
+    if (!existsSync(local)) throw new Error(`${p.name} is a local build without its program: run tg dev host --dir=<its checkout>`);
     remember();
-    return path;
+    return local;
   }
-  const folder = folderOf(p, file), target = join(dir, folder), path = pathIn(target, file);
-  if (!existsSync(path)) {
+  const folder = folderOf(p, file), target = join(dir, folder);
+  if (!existsSync(target)) {
     if (!p.release) throw new Error(`${p.name} was installed from a file; its program ${file.file} comes only with a release`);
     const { url } = githubModSource(p.release.source);
     opts.log?.(`downloading ${file.file} of ${p.name} ${p.version}…`);
@@ -113,17 +115,41 @@ export async function ensureProgram(p: ModProgram, opts: { dir?: string; log?: (
       try { rmSync(join(dir, old), { recursive: true, force: true }); } catch { /* in use */ }
   }
   remember();
-  return path;
+  return target;
 }
 
-/** How to start it: an .mjs runs in the CLI's own Node (`tg`: its script), which also gives it the usb and koffi packages. */
-export function programCommand(path: string, args: string[], tg: string): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
+/** Node's `--import` that gives a program the usb and koffi packages of tg (its script), unless it brings its own. */
+const tgPackages = (tg: string) => `data:text/javascript,${encodeURIComponent(`import { createRequire, registerHooks } from "node:module";
+  import { pathToFileURL } from "node:url";
+  const tg = createRequire(${JSON.stringify(pathToFileURL(tg).href)});
+  registerHooks({ resolve(name, context, next) {
+    try { return next(name, context); } catch (e) {
+      if (name !== "usb" && name !== "koffi") throw e;
+      return { url: pathToFileURL(tg.resolve(name)).href, shortCircuit: true };
+    }
+  } });`)}`;
+
+/** The command of the program in `dir`. `node` is the Node that tg (its script) runs in: nobody has to install one. */
+export function programCommand(dir: string, file: HostFile, args: string[], tg: string): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
   // an AppImage's own libraries are not for other programs
   if (env.APPDIR && env.LD_LIBRARY_PATH)
     env.LD_LIBRARY_PATH = env.LD_LIBRARY_PATH.split(delimiter).filter((d) => d && !d.startsWith(env.APPDIR!)).join(delimiter);
-  if (!path.endsWith(".mjs")) return { command: path, args, env };
-  return { command: process.execPath, args: ["--disable-warning=ExperimentalWarning", tg, "run-mjs", path, ...args], env: process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env };
+  const [command, ...rest] = [...runIn(dir, file), ...args];
+  if (command !== "node") return { command, args: rest, env };
+  return { command: process.execPath, args: ["--disable-warning=ExperimentalWarning", "--import", tgPackages(tg), ...rest], env: process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env };
+}
+
+/** Start the program in `dir` (ensureProgram), in the caller's working directory; `opts.env` is added to its environment. */
+export async function startProgram(p: ModProgram, dir: string, args: string[], tg: string, opts: SpawnOptions): Promise<ChildProcess> {
+  const c = programCommand(dir, hostFile(p.host, process.platform, process.arch)!, args, tg);
+  const child = spawn(c.command, c.args, { ...opts, env: { ...c.env, ...opts.env } });
+  await new Promise<void>((ok, fail) => {
+    child.once("spawn", ok);
+    child.once("error", (e: NodeJS.ErrnoException) => fail(e.code === "ENOENT" && !isAbsolute(c.command)
+      ? new Error(`${p.name} needs ${c.command}, which is not installed on this computer or not in its PATH`) : e));
+  });
+  return child;
 }
 
 /** The exit code of a program that has the terminal. It decides when it ends: Ctrl-C reaches it anyway, and a request to end
@@ -138,13 +164,4 @@ export async function programEnd(child: ChildProcess): Promise<number> {
     process.off("SIGINT", wait);
     process.off("SIGTERM", end);
   }
-}
-
-/** `tg run-mjs <file> [args…]` (programCommand): become that program. */
-export async function runMjs([path, ...args]: string[]): Promise<void> {
-  registerHooks({
-    resolve: (name, context, next) => next(name, name === "usb" || name === "koffi" ? { ...context, parentURL: import.meta.url } : context),
-  });
-  process.argv = [process.execPath, path, ...args];
-  await import(pathToFileURL(path).href);
 }

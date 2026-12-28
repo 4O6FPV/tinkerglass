@@ -1,10 +1,10 @@
 // The programs mods run on this computer for their panels (launchHost): started after the user allowed the mod's repository
 // once, read as fast as the panel reads, and ended with the window.
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { join } from "node:path";
 import type { DesktopPrograms } from "../../core/src/desktop.ts";
 import type { ModProgram } from "../../core/src/mod/installed.ts";
-import { ensureProgram, programCommand } from "../../cli/src/mod-program.ts";
+import { ensureProgram, startProgram } from "../../cli/src/mod-program.ts";
 
 const KILL_MS = 3000;
 
@@ -32,27 +32,25 @@ export class Programs implements DesktopPrograms {
   private readonly tg: string;
   private readonly ensure: (p: ModProgram) => Promise<string>;
 
-  /** `allow` asks the user, unless they allowed this mod before; `tg`: the CLI's script, which runs an .mjs. */
+  /** `allow` asks the user, unless they allowed this mod before; `tg`: the CLI's script (startProgram). */
   constructor(allow: (p: ModProgram) => Promise<boolean>, tg: string, ensure: (p: ModProgram) => Promise<string> = ensureProgram) {
     this.allow = allow;
     this.tg = tg;
     this.ensure = ensure;
   }
 
-  private async path(p: ModProgram): Promise<string> {
+  private async folder(p: ModProgram): Promise<string> {
     if (!await this.allow(p)) throw new Error(`${p.name} was not allowed to run its program`);
     return this.ensure(p);
   }
 
-  async prepare(p: ModProgram): Promise<void> { await this.path(p); }
+  async prepare(p: ModProgram): Promise<void> { await this.folder(p); }
 
   async launch(p: ModProgram, args: string[]): Promise<number> {
     const { endings } = this;
-    const path = await this.path(p);
+    const dir = await this.folder(p);
     if (endings !== this.endings) throw new Error("the window was closed");
-    const c = programCommand(path, args, this.tg);
-    const child = spawn(c.command, c.args, { env: c.env, stdio: "pipe", windowsHide: true });
-    await new Promise<void>((ok, fail) => { child.once("spawn", ok); child.once("error", fail); });
+    const child = await startProgram(p, dir, args, this.tg, { stdio: "pipe", windowsHide: true }) as ChildProcessWithoutNullStreams;
     child.on("error", () => {});
     child.stdin.on("error", () => {});   // told by the write
     // Node throws away what nobody listens for once the program has ended
