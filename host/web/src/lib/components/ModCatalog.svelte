@@ -792,7 +792,7 @@
     <h3>Untrusted ({untrustedVisible.length})</h3>
     <p class="small muted">
       Not built in the {TRUST_POLICY.org} organization or trusted by maintainers. Installed ones
-      stay; the others are shown because untrusted mods are allowed in Developer settings.
+      stay{app.allowUntrusted ? "; the others are shown because untrusted mods are allowed in Developer settings" : ""}.
     </p>
   </div>
   <ul class="mods" aria-label="Untrusted mods">
