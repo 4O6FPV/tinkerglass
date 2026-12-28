@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Device, ShellResult } from "../src/device.ts";
-import { makePermissive, restoreEnforcing } from "../src/permissive.ts";
+import { makePermissive, permissiveState, restoreEnforcing } from "../src/permissive.ts";
 
 const DIR = "/data/tinkerglass/tmp/selinux";
 const STOCK_POLICY = "/vendor/etc/selinux/precompiled_sepolicy";
@@ -16,19 +16,27 @@ function fakeDevice(opts: {
   failLoadRc?: boolean;
   failRestore?: boolean;
   failPermissiveAnswer?: boolean;
+  stockAfter?: number;
+  stockStuck?: boolean;
+  incompleteProbes?: number;
 } = {}) {
   let state = opts.state ?? "enforcing";
   let patched = opts.patched ?? state === "permissive";
   const commands: string[] = [];
   const pushes: string[] = [];
   const pulls: string[] = [];
-  let cleaned = false;
+  let cleaned = false, stockPolls = -1, incompleteLeft = opts.incompleteProbes ?? 0;
 
   const dev: Device = {
     label: "fake-selinux-adb",
     async sh(cmd): Promise<ShellResult> {
       commands.push(cmd);
       if (cmd === "getenforce 2>&1") {
+        if (incompleteLeft > 0) { incompleteLeft--; return { out: `${state}\n`, code: -1 }; }
+        if (stockPolls !== -1) {
+          if (stockPolls === 0) { patched = false; stockPolls = -1; }
+          else if (Number.isFinite(stockPolls)) stockPolls--;
+        }
         // The stock policy denies the root shell reading selinuxfs; the patched one allows it.
         return patched ? { out: `${state}\n`, code: 0 } : { out: "getenforce: Permission denied\n", code: 1 };
       }
@@ -48,7 +56,9 @@ function fakeDevice(opts: {
       if (cmd.startsWith("setprop ctl.loadrc ")) return { out: "", code: opts.failLoadRc ? 1 : 0 };
       if (cmd === "setprop debug.tg.sepolicy 2") {
         if (opts.failRestore) return { out: "restore refused", code: 1 };
-        patched = false; // init copied the stock policy
+        if (opts.stockStuck) stockPolls = Infinity;
+        else if (opts.stockAfter !== undefined) stockPolls = opts.stockAfter;
+        else patched = false; // init copied the stock policy
         return { out: "", code: 0 };
       }
       if (cmd === `setprop debug.tg.sepolicy 0; rm -rf '${DIR}'`) cleaned = true;
@@ -125,4 +135,31 @@ test("restoreEnforcing reports a failed restore rc load and keeps the staged sto
   const fake = fakeDevice({ state: "permissive", patched: true, failLoadRc: true });
   await assert.rejects(() => restoreEnforcing(fake.dev, () => {}), /could not have init read the restore \.rc/);
   assert.equal(fake.cleaned, false);
+});
+
+test("restoreEnforcing waits for a delayed stock copy before cleanup", async () => {
+  const fake = fakeDevice({ state: "permissive", patched: true, stockAfter: 2 });
+  await restoreEnforcing(fake.dev, () => {});
+  assert.equal(fake.cleaned, true);
+  assert.equal(fake.patched, false);
+  const restore = fake.commands.findIndex((cmd) => cmd === "setprop debug.tg.sepolicy 2");
+  const clean = fake.commands.findIndex((cmd) => cmd.startsWith("setprop debug.tg.sepolicy 0; rm -rf "));
+  const probes = fake.commands.slice(restore + 1, clean).filter((cmd) => cmd === "getenforce 2>&1");
+  assert.ok(probes.length >= 3, `waited through ${probes.length} probes`);
+});
+
+test("restoreEnforcing keeps the staged stock policy when the copy never takes", async () => {
+  const fake = fakeDevice({ state: "permissive", patched: true, stockStuck: true });
+  await assert.rejects(() => restoreEnforcing(fake.dev, () => {}), /the stock policy did not take/);
+  assert.equal(fake.cleaned, false);
+});
+
+test("restoreEnforcing restores stock when getenforce loses its exit marker", async () => {
+  const fake = fakeDevice({ state: "permissive", patched: true, incompleteProbes: 1 });
+  assert.equal(await permissiveState(fake.dev), "unknown", "an incomplete reply is not a denial");
+  const logs: string[] = [];
+  await restoreEnforcing(fake.dev, (s) => logs.push(s));
+  assert.equal(fake.cleaned, true);
+  assert.equal(fake.patched, false);
+  assert.ok(!logs.some((line) => line.includes("no policy of ours was loaded")));
 });

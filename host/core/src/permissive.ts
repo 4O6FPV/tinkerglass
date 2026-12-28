@@ -44,16 +44,20 @@ export type PermissiveState = "permissive" | "enforcing" | "unknown";
 
 interface PolicyProbe {
   state: PermissiveState;
-  /** The patched policy grants the root shell read access to selinuxfs; the stock policy denies it. */
-  readable: boolean;
+  /** true: getenforce was readable (the patched policy); false: confirmed denial; null: unknown. */
+  readable: boolean | null;
+  /** A complete reply with a nonzero exit status: the stock policy refuses getenforce. */
+  denied: boolean;
 }
 
 async function probePolicy(dev: Device): Promise<PolicyProbe> {
   const result = await dev.sh("getenforce 2>&1");
-  if (result.code !== 0) return { state: "enforcing", readable: false };
-  if (/permissive/i.test(result.out)) return { state: "permissive", readable: true };
-  if (/enforcing/i.test(result.out)) return { state: "enforcing", readable: true };
-  return { state: "unknown", readable: true };
+  // parseRc gives -1 when the exit marker is missing: the reply is incomplete, not a denial.
+  if (result.code < 0) return { state: "unknown", readable: null, denied: false };
+  if (result.code > 0) return { state: "enforcing", readable: false, denied: true };
+  if (/permissive/i.test(result.out)) return { state: "permissive", readable: true, denied: false };
+  if (/enforcing/i.test(result.out)) return { state: "enforcing", readable: true, denied: false };
+  return { state: "unknown", readable: true, denied: false };
 }
 
 /** The stock policy denies reading the mode, so a refused `getenforce` means enforcing. */
@@ -108,7 +112,7 @@ async function waitForStockPolicy(dev: Device): Promise<boolean> {
   const deadline = Date.now() + RESTORE_WAIT_MS;
   for (;;) {
     const probe = await probePolicy(dev);
-    if (probe.state === "enforcing" && !probe.readable) return true;
+    if (probe.state === "enforcing" && probe.denied) return true;
     if (Date.now() >= deadline) return false;
     await sleep(200);
   }
@@ -199,17 +203,15 @@ export async function ensurePermissive(dev: Device, log: Log, policy?: UnitPolic
 /** Back to enforcing with the stock policy, without a restart. */
 export async function restoreEnforcing(dev: Device, log: Log): Promise<void> {
   const probe = await probePolicy(dev);
-  if (probe.state === "unknown") {
-    throw new Error("cannot tell the SELinux mode of the goggles (getenforce said neither permissive nor enforcing)");
-  }
-  if (probe.state === "enforcing" && !probe.readable) {
+  if (probe.state === "enforcing" && probe.denied) {
     log("enforcing; no policy of ours was loaded");
     return;
   }
 
-  if (probe.state === "permissive") {
+  // An incomplete getenforce reply is not proof of either policy; restore the stock policy anyway.
+  if (probe.state === "permissive" || probe.state === "unknown") {
     const back = await dev.sh("setenforce 1");
-    if (back.code !== 0) {
+    if (probe.state === "permissive" && back.code !== 0) {
       throw new Error(`setenforce 1 failed: ${back.out.trim().slice(-200) || `exit ${back.code}`}`);
     }
   }
