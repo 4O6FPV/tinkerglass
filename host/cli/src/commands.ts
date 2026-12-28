@@ -15,6 +15,7 @@ import { Code, Role, Topic, UsbAction } from "../../core/src/link.ts";
 import { bootStartText, installBootStart } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { backendOf, requirePart, type ServiceChannel } from "../../core/src/backend.ts";
+import { openServiceWithFallback } from "../../core/src/service.ts";
 import { makePermissive, permissiveState, restoreEnforcing, type PermissiveState } from "../../core/src/permissive.ts";
 import { installsEnforcing } from "../../core/src/selinux.ts";
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
@@ -125,26 +126,35 @@ const buildFirmware = (build: string): FirmwareInfo => {
   return firmwareInfo(firmwareFromBuild(build, platform), platform);
 };
 
-/** Opens the goggles' dji_services channel (blackbox through 0900, sys_perf over root ADB on 1000+). */
+/** Opens the goggles' dji_services channel. Unknown N3 firmware falls back from blackbox to sys_perf
+ *  when the unit rejects the blackbox command (0xd6). */
 const serviceChannel = (r: DevRun, fw: FirmwareInfo, dev: Device) => async (): Promise<ServiceChannel> => {
-  if (fw.serviceChannel === "sys_perf") {
+  const openSysPerf = async (target: FirmwareInfo): Promise<ServiceChannel> => {
     const { openSysPerfService } = await import("../../core/src/sysperf.ts");
-    return openSysPerfService(dev, fw, { log: progress(r) });
-  }
-  if (fw.serviceChannel !== "blackbox" || !fw.blackbox) {
+    return openSysPerfService(dev, target, { log: progress(r) });
+  };
+  if (fw.serviceChannel === "sys_perf") return openSysPerf(fw);
+  const blackbox = fw.blackbox;
+  if (fw.serviceChannel !== "blackbox" || !blackbox) {
     throw new Error(`${fw.platform} has no dji_services channel`);
   }
 
-  const { openBlackboxLink } = await import("../../core/src/usb.ts");
-  const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
-  const { usb } = await dumlUsb();
-  const picked = pickGoggles(await usb.getDevices(), await usbSerialFor(r.opts.serial, adbGoggles_, "the dji_services channel"));
-  if (!picked) throw new Error("the dji_services channel needs the goggles on USB");
-  const handle = await openBlackboxLink(usb, { pick: async () => picked, log: progress(r) });
-  return {
-    run: makeBlackboxServiceRunner(fw.blackbox, handle.link),
-    close: handle.close,
-  };
+  return openServiceWithFallback({
+    log: progress(r),
+    sysPerf: fw.sysPerf ? () => openSysPerf({ ...fw, serviceChannel: "sys_perf" }) : undefined,
+    blackbox: async () => {
+      const { openBlackboxLink } = await import("../../core/src/usb.ts");
+      const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
+      const { usb } = await dumlUsb();
+      const picked = pickGoggles(await usb.getDevices(), await usbSerialFor(r.opts.serial, adbGoggles_, "the dji_services channel"));
+      if (!picked) throw new Error("the dji_services channel needs the goggles on USB");
+      const handle = await openBlackboxLink(usb, { pick: async () => picked, log: progress(r) });
+      return {
+        run: makeBlackboxServiceRunner(blackbox, handle.link),
+        close: handle.close,
+      };
+    },
+  });
 };
 
 /** The goggles this command reached over ADB: a USB interface opened next to it must be theirs. One
