@@ -6,7 +6,7 @@
 // Adapted from OpenDJI's sys_perf_transport.py and DCS scripts (MIT, Copyright (c) 2026 LAP87;
 // see THIRD-PARTY-NOTICES).
 
-import { parseDumlFrames, type UsbLike } from "./blackbox.ts";
+import { parseDumlFrames, type DumlFrame, type UsbLike } from "./blackbox.ts";
 import type { DcsConfig, SysPerfConfig } from "./contract.ts";
 import { frame } from "./duml.ts";
 import { sysPerfHookPaths } from "./sysperf.ts";
@@ -18,108 +18,169 @@ export interface TarEntry {
 }
 
 const enc = new TextEncoder();
+const latin1 = new TextDecoder("latin1");
+
+// --- MD5 ---------------------------------------------------------------------
+
+const MD5_SHIFTS = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+
+const MD5_ROUND_CONSTANTS = (() => {
+  const table = new Uint32Array(64);
+  for (let i = 0; i < table.length; i++) {
+    table[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+  }
+  return table;
+})();
+
+function padMd5(data: Uint8Array): Uint8Array {
+  const paddedLength = (((data.length + 8) >>> 6) + 1) << 6;
+  const padded = new Uint8Array(paddedLength);
+  padded.set(data);
+  padded[data.length] = 0x80;
+
+  const bitLength = BigInt(data.length) * 8n;
+  const lengthOffset = padded.length - 8;
+  for (let i = 0; i < 8; i++) {
+    padded[lengthOffset + i] = Number((bitLength >> BigInt(8 * i)) & 0xffn);
+  }
+  return padded;
+}
+
+function md5Round(i: number, b: number, c: number, d: number): { f: number; g: number } {
+  if (i < 16) return { f: (b & c) | (~b & d), g: i };
+  if (i < 32) return { f: (d & b) | (~d & c), g: (5 * i + 1) & 15 };
+  if (i < 48) return { f: b ^ c ^ d, g: (3 * i + 5) & 15 };
+  return { f: c ^ (b | ~d), g: (7 * i) & 15 };
+}
+
+function md5Compress(state: Uint32Array, block: Uint8Array, offset: number, words: Uint32Array): void {
+  for (let i = 0; i < 16; i++) {
+    const at = offset + 4 * i;
+    words[i] = (block[at] | (block[at + 1] << 8) | (block[at + 2] << 16) | (block[at + 3] << 24)) >>> 0;
+  }
+
+  let a = state[0];
+  let b = state[1];
+  let c = state[2];
+  let d = state[3];
+
+  for (let i = 0; i < 64; i++) {
+    const { f, g } = md5Round(i, b, c, d);
+    const sum = (a + f + MD5_ROUND_CONSTANTS[i] + words[g]) >>> 0;
+    const shift = MD5_SHIFTS[i];
+    const rotated = ((sum << shift) | (sum >>> (32 - shift))) >>> 0;
+    const nextB = (b + rotated) >>> 0;
+    const nextA = d;
+    const nextC = b;
+    const nextD = c;
+    a = nextA;
+    b = nextB;
+    c = nextC;
+    d = nextD;
+  }
+
+  state[0] = (state[0] + a) >>> 0;
+  state[1] = (state[1] + b) >>> 0;
+  state[2] = (state[2] + c) >>> 0;
+  state[3] = (state[3] + d) >>> 0;
+}
 
 /** Pure JS MD5 (WebCrypto has no MD5; DCS block uploads are keyed by MD5). */
 export function md5(data: Uint8Array): Uint8Array {
-  const s = [
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
-    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-  ];
-  const K = new Uint32Array(64);
-  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
-  const total = data.length;
-  const padded = new Uint8Array((((total + 8) >>> 6) + 1) << 6);
-  padded.set(data);
-  padded[total] = 0x80;
-  const bits = BigInt(total) * 8n;
-  for (let i = 0; i < 8; i++) padded[padded.length - 8 + i] = Number((bits >> BigInt(8 * i)) & 0xffn);
-  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
-  const M = new Uint32Array(16);
-  for (let off = 0; off < padded.length; off += 64) {
-    for (let i = 0; i < 16; i++) M[i] = (padded[off + 4 * i] | (padded[off + 4 * i + 1] << 8) |
-      (padded[off + 4 * i + 2] << 16) | (padded[off + 4 * i + 3] << 24)) >>> 0;
-    let A = a0, B = b0, C = c0, D = d0;
-    for (let i = 0; i < 64; i++) {
-      let F: number, g: number;
-      if (i < 16) { F = (B & C) | (~B & D); g = i; }
-      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) & 15; }
-      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) & 15; }
-      else { F = C ^ (B | ~D); g = (7 * i) & 15; }
-      const tmp = D;
-      D = C; C = B;
-      const sum = (A + F + K[i] + M[g]) >>> 0;
-      B = (B + ((sum << s[i]) | (sum >>> (32 - s[i])))) >>> 0;
-      A = tmp;
-    }
-    a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+  const padded = padMd5(data);
+  const state = Uint32Array.from([0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]);
+  const words = new Uint32Array(16);
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    md5Compress(state, padded, offset, words);
   }
+
   const out = new Uint8Array(16);
-  for (const [i, v] of [a0, b0, c0, d0].entries())
-    for (let k = 0; k < 4; k++) out[4 * i + k] = (v >>> (8 * k)) & 0xff;
+  for (let i = 0; i < state.length; i++) {
+    for (let byte = 0; byte < 4; byte++) {
+      out[4 * i + byte] = (state[i] >>> (8 * byte)) & 0xff;
+    }
+  }
   return out;
 }
+
+// --- USTAR tar ---------------------------------------------------------------
 
 function octal(value: number, width: number): Uint8Array {
   return enc.encode(value.toString(8).padStart(width - 1, "0") + "\0");
 }
 
-function ustarHeader(path: string, data: Uint8Array, mode: number): Uint8Array {
-  let nameText = path, prefixText = "";
-  if (enc.encode(path).length > 100) {
-    let split = -1;
-    for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) {
-      const prefix = enc.encode(path.slice(0, i));
-      const name = enc.encode(path.slice(i + 1));
-      if (prefix.length <= 155 && name.length <= 100 && name.length) { split = i; break; }
+function splitUstarPath(path: string): { name: string; prefix: string } {
+  if (enc.encode(path).length <= 100) return { name: path, prefix: "" };
+
+  for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) {
+    const prefix = path.slice(0, i);
+    const name = path.slice(i + 1);
+    if (enc.encode(prefix).length <= 155 && enc.encode(name).length <= 100 && name.length > 0) {
+      return { name, prefix };
     }
-    if (split < 0) throw new Error(`tar path too long: ${path}`);
-    prefixText = path.slice(0, split);
-    nameText = path.slice(split + 1);
   }
-  const prefix = enc.encode(prefixText);
-  const name = enc.encode(nameText);
-  const h = new Uint8Array(512);
-  h.set(name.subarray(0, 100), 0);
-  h.set(octal(mode, 8), 100);
-  h.set(octal(0, 8), 108);
-  h.set(octal(0, 8), 116);
-  h.set(octal(data.length, 12), 124);
-  h.set(octal(0, 12), 136);
-  h.fill(0x20, 148, 156);
-  h[156] = 0x30; // regular file
-  h.set(enc.encode("ustar\0"), 257);
-  h.set(enc.encode("00"), 263);
-  h.set(prefix.subarray(0, 155), 345);
+  throw new Error(`tar path too long: ${path}`);
+}
+
+function ustarHeader(path: string, data: Uint8Array, mode: number): Uint8Array {
+  const { name, prefix } = splitUstarPath(path);
+  const header = new Uint8Array(512);
+  header.set(enc.encode(name).subarray(0, 100), 0);
+  header.set(octal(mode, 8), 100);
+  header.set(octal(0, 8), 108);
+  header.set(octal(0, 8), 116);
+  header.set(octal(data.length, 12), 124);
+  header.set(octal(0, 12), 136);
+  header.fill(0x20, 148, 156); // checksum field is spaces while the checksum is computed
+  header[156] = 0x30; // regular file
+  header.set(enc.encode("ustar\0"), 257);
+  header.set(enc.encode("00"), 263);
+  header.set(enc.encode(prefix).subarray(0, 155), 345);
+
   let sum = 0;
-  for (const b of h) sum += b;
-  h.set(enc.encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
-  return h;
+  for (const byte of header) sum += byte;
+  header.set(enc.encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+  return header;
+}
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((n, part) => n + part.length, 0);
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
 }
 
 /** A USTAR tar (512-byte aligned, name/prefix split as tarfile.USTAR_FORMAT). */
 export function ustarTar(entries: TarEntry[]): Uint8Array {
   const parts: Uint8Array[] = [];
-  for (const e of entries) {
-    const data = e.data;
-    parts.push(ustarHeader(e.path, data, e.mode ?? 0o644));
-    if (data.length) {
-      const padded = new Uint8Array((data.length + 511) & ~511);
-      padded.set(data);
+  for (const entry of entries) {
+    parts.push(ustarHeader(entry.path, entry.data, entry.mode ?? 0o644));
+    if (entry.data.length > 0) {
+      const padded = new Uint8Array((entry.data.length + 511) & ~511);
+      padded.set(entry.data);
       parts.push(padded);
     }
   }
-  parts.push(new Uint8Array(1024));
-  const total = parts.reduce((n, p) => n + p.length, 0);
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  return out;
+  parts.push(new Uint8Array(1024)); // end-of-archive marker
+  return concat(parts);
 }
 
 /** The `./../../../<abs>` traversal entry path the DCS import extracts relative to /data/export/exist. */
-export const traversalPath = (abs: string): string => `./../../..${abs.startsWith("/") ? abs : `/${abs}`}`;
+export function traversalPath(abs: string): string {
+  const absolute = abs.startsWith("/") ? abs : `/${abs}`;
+  return `./../../..${absolute}`;
+}
+
+// --- ADB switch script and tar ----------------------------------------------
 
 /** The switch script the sys_perf hook runs, matching OpenDJI's live N3 1000/1300 DCS chain,
  *  plus cleanup of the hooks, tar and itself so queued hook runs cannot switch USB twice. */
@@ -149,143 +210,260 @@ export function dcsAdbScript(cfg: DcsConfig, tarName: string, hookPattern = "tg-
 export function dcsAdbTar(cfg: DcsConfig, sysPerf: SysPerfConfig, tarName: string): Uint8Array {
   const script = dcsAdbScript(cfg, tarName);
   const hookCommand = `sh ${cfg.adb_script}`;
-  const entries: TarEntry[] = [
+  const hookEntries: TarEntry[] = sysPerfHookPaths(sysPerf, hookCommand).map((path) => ({
+    path: traversalPath(path),
+    data: new Uint8Array(),
+    mode: 0o644,
+  }));
+  return ustarTar([
     { path: traversalPath(cfg.adb_script), data: enc.encode(script), mode: 0o755 },
-    ...sysPerfHookPaths(sysPerf, hookCommand).map((p) => ({ path: traversalPath(p), data: new Uint8Array(), mode: 0o644 })),
-  ];
-  return ustarTar(entries);
+    ...hookEntries,
+  ]);
 }
+
+// --- USB DcsLink -------------------------------------------------------------
 
 export interface DcsLink {
   /** Send one DUML frame and collect raw bytes until `done` or timeout. */
   exchange(frame: Uint8Array, timeoutMs: number, done: (blob: Uint8Array) => boolean): Promise<Uint8Array>;
 }
 
-function concat(parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  return out;
+type TransferInResult = Awaited<ReturnType<UsbLike["transferIn"]>>;
+const READ_TIMED_OUT = Symbol("read-timed-out");
+const READ_FAILED = Symbol("read-failed");
+type PendingRead = Promise<TransferInResult | typeof READ_FAILED>;
+
+const USB_WRITE_TIMEOUT = "the goggles do not take data over USB; turn them off and on, then try again";
+
+function delay(ms: number): Promise<typeof READ_TIMED_OUT> {
+  return new Promise((resolve) => setTimeout(() => resolve(READ_TIMED_OUT), ms));
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function writeFrame(dev: UsbLike, epOut: number, data: Uint8Array, timeoutMs: number): Promise<void> {
+  const write = dev.transferOut(epOut, data);
+  void write.catch(() => undefined); // a late rejection after the timeout has no consumer
+  await withTimeout(write, timeoutMs, USB_WRITE_TIMEOUT);
+}
+
+function copyTransferData(data: { buffer: ArrayBufferLike; byteOffset: number; byteLength: number }): Uint8Array {
+  return new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
 }
 
 /** A DcsLink over USB bulk endpoints of the DUML interface (same pending-read pattern as blackbox). */
 export function makeUsbDcsLink(dev: UsbLike, epOut: number, epIn: number, readMs = 100): DcsLink {
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-  const TIMER = Symbol("timer"), FAILED = Symbol("failed");
-  let pending: Promise<{ data?: { buffer: ArrayBufferLike; byteOffset: number; byteLength: number } | null } | null | typeof FAILED> | null = null;
+  // Link-scoped: WebUSB cannot cancel a read, so one pending read is kept across exchanges.
+  let pending: PendingRead | null = null;
+
+  function pendingRead(): PendingRead {
+    if (!pending) pending = dev.transferIn(epIn, 1024).catch(() => READ_FAILED);
+    return pending;
+  }
+
+  async function readChunk(deadline: number): Promise<TransferInResult | typeof READ_FAILED | typeof READ_TIMED_OUT> {
+    const read = pendingRead();
+    const waitMs = Math.min(readMs, Math.max(1, deadline - Date.now()));
+    const result = await Promise.race([read, delay(waitMs)]);
+    if (result === READ_TIMED_OUT) return READ_TIMED_OUT;
+    pending = null;
+    return result;
+  }
+
   return {
-    async exchange(f, timeoutMs, done) {
+    async exchange(request, timeoutMs, done) {
       const deadline = Date.now() + timeoutMs;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("the goggles do not take data over USB; turn them off and on, then try again")), timeoutMs);
-      });
-      try { await Promise.race([dev.transferOut(epOut, f), late]); } finally { clearTimeout(timer); }
+      await writeFrame(dev, epOut, request, timeoutMs);
+
       const chunks: Uint8Array[] = [];
       while (Date.now() < deadline) {
-        if (!pending) pending = dev.transferIn(epIn, 1024).catch(() => FAILED);
-        const wait = Math.min(readMs, Math.max(1, deadline - Date.now()));
-        const r = await Promise.race([pending, sleep(wait).then(() => TIMER)]);
-        if (r === TIMER) continue;
-        pending = null;
-        if (typeof r === "symbol") break;
-        if (r?.data?.byteLength) {
-          chunks.push(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
-          const blob = concat(chunks);
-          if (done(blob)) return blob;
-        }
+        const result = await readChunk(deadline);
+        if (result === READ_TIMED_OUT) continue;
+        if (result === READ_FAILED) break;
+
+        const data = result?.data;
+        if (!data?.byteLength) continue;
+        chunks.push(copyTransferData(data));
+        const blob = concat(chunks);
+        if (done(blob)) return blob;
       }
       return concat(chunks);
     },
   };
 }
 
+// --- DCS shell session -------------------------------------------------------
+
 const DCS_PREFIX = "msg_send host_id=0x1704 cmd_set=0x0 cmd_id=0x2a data=0x";
 
 /** duss_event_shell 00/89 frame carrying one msg_send command. */
 export function dcsShellFrame(cmd: string, seq: number): Uint8Array {
-  const b = enc.encode(cmd);
-  if (b.length + 1 > 0x3f0) throw new Error(`msg_send command too long (${b.length + 1} > 1008)`);
-  return frame([0x2a, 0x8e, seq & 0xff, (seq >> 8) & 0xff, 0x40, 0x00, 0x89, ...b, 0]);
+  const bytes = enc.encode(cmd);
+  if (bytes.length + 1 > 0x3f0) {
+    throw new Error(`msg_send command too long (${bytes.length + 1} > 1008)`);
+  }
+  return frame([0x2a, 0x8e, seq & 0xff, (seq >> 8) & 0xff, 0x40, 0x00, 0x89, ...bytes, 0]);
+}
+
+function isShellReply(frame: DumlFrame): boolean {
+  return frame.sender === 0x8e && frame.receiver === 0x2a && frame.cmdSet === 0 && frame.cmdId === 0x8a;
+}
+
+function parseHexBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Number.parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+  }
+  return out;
+}
+
+function formatHexBytes(bytes: Uint8Array): string {
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+}
+
+function parseShellResponse(text: string): Uint8Array {
+  if (!text.includes("msg_send end")) {
+    throw new Error(`DCS shell: incomplete reply (no msg_send end): ${text.slice(-300)}`);
+  }
+  if (text.includes("msg send error") || text.includes("failed count: 1/1")) {
+    throw new Error(`DCS shell: msg_send failed: ${text.slice(-300)}`);
+  }
+
+  const matches = [...text.matchAll(/resp_data:\r?\n([0-9a-f ]*)\r?\n/gi)];
+  if (matches.length === 0) {
+    throw new Error(`DCS shell: no resp_data: ${text.slice(-300)}`);
+  }
+  const hex = matches.at(-1)![1].replace(/[ \r\n]/g, "");
+  return parseHexBytes(hex);
+}
+
+function msgSendCommand(cmdSet: number, cmdId: number, payload: Uint8Array): string {
+  const hex = [...payload].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (cmdSet === 0 && cmdId === 0x2a) return `${DCS_PREFIX}${hex}`;
+  return `msg_send host_id=0x1704 cmd_set=0x${cmdSet.toString(16)} cmd_id=0x${cmdId.toString(16)} data=0x${hex}`;
 }
 
 export class DcsSession {
   private seq = 0x1800;
-  private link: DcsLink;
-  constructor(link: DcsLink) { this.link = link; }
+  private readonly link: DcsLink;
+
+  constructor(link: DcsLink) {
+    this.link = link;
+  }
 
   private async shell(cmd: string, timeoutMs: number): Promise<Uint8Array> {
     const seq = this.seq;
     this.seq = (this.seq + 1) & 0xffff;
     const blob = await this.link.exchange(dcsShellFrame(cmd, seq), timeoutMs, (raw) =>
-      parseDumlFrames(raw).some((f) => f.sender === 0x8e && f.receiver === 0x2a && f.cmdSet === 0 && f.cmdId === 0x8a &&
-        new TextDecoder("latin1").decode(f.payload).includes("msg_send end")));
-    const frames = parseDumlFrames(blob).filter((f) => f.sender === 0x8e && f.receiver === 0x2a && f.cmdSet === 0 && f.cmdId === 0x8a);
-    if (!frames.length) throw new Error("DCS shell: no reply");
-    const text = frames.map((f) => new TextDecoder("latin1").decode(f.payload)).join("");
-    if (!text.includes("msg_send end")) throw new Error(`DCS shell: incomplete reply (no msg_send end): ${text.slice(-300)}`);
-    if (text.includes("msg send error") || text.includes("failed count: 1/1"))
-      throw new Error(`DCS shell: msg_send failed: ${text.slice(-300)}`);
-    const matches = [...text.matchAll(/resp_data:\r?\n([0-9a-f ]*)\r?\n/gi)];
-    if (!matches.length) throw new Error(`DCS shell: no resp_data: ${text.slice(-300)}`);
-    const hex = matches.at(-1)![1].replace(/[ \r\n]/g, "");
-    const out = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(hex.slice(2 * i, 2 * i + 2), 16);
-    return out;
+      parseDumlFrames(raw).some((frame) => isShellReply(frame) && latin1.decode(frame.payload).includes("msg_send end")));
+
+    const frames = parseDumlFrames(blob).filter(isShellReply);
+    if (frames.length === 0) throw new Error("DCS shell: no reply");
+    const text = frames.map((frame) => latin1.decode(frame.payload)).join("");
+    return parseShellResponse(text);
   }
 
   async request(cmdSet: number, cmdId: number, payload: Uint8Array, timeoutMs = 10_000): Promise<Uint8Array> {
-    const hex = [...payload].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const cmd = cmdSet === 0 && cmdId === 0x2a
-      ? `${DCS_PREFIX}${hex}`
-      : `msg_send host_id=0x1704 cmd_set=0x${cmdSet.toString(16)} cmd_id=0x${cmdId.toString(16)} data=0x${hex}`;
-    return this.shell(cmd, timeoutMs);
+    return this.shell(msgSendCommand(cmdSet, cmdId, payload), timeoutMs);
+  }
+
+  private async uploadBlock(nameBytes: Uint8Array, block: Uint8Array, index: number): Promise<void> {
+    const offset = index * 512;
+    const totalBytes = offset + 512;
+
+    // op 1: announce the block size and the file name
+    const op1 = new Uint8Array(1 + 4 + 1 + nameBytes.length + 1 + 5);
+    let at = 0;
+    op1[at++] = 1;
+    op1[at++] = totalBytes & 0xff;
+    op1[at++] = (totalBytes >>> 8) & 0xff;
+    op1[at++] = (totalBytes >>> 16) & 0xff;
+    op1[at++] = (totalBytes >>> 24) & 0xff;
+    op1[at++] = nameBytes.length + 1;
+    op1.set(nameBytes, at);
+    at += nameBytes.length;
+    op1[at++] = 0; // NUL-terminated name
+    op1.set([0, 3, 0, 0, 2], at);
+
+    const reply1 = await this.request(0, 0x2a, op1);
+    if (reply1[0] !== 0) throw new Error(`DCS upload block ${index}: op1 failed (${reply1[0]})`);
+    if (reply1.length >= 14) {
+      const existingOffset = (reply1[10] | (reply1[11] << 8) | (reply1[12] << 16) | (reply1[13] << 24)) >>> 0;
+      if (existingOffset !== offset) {
+        throw new Error(`DCS upload block ${index}: expected offset ${offset}, got ${existingOffset}`);
+      }
+    }
+
+    // op 2: the first 471 bytes of the block
+    const op2 = new Uint8Array(5 + 471);
+    op2[0] = 2;
+    op2.set(block.subarray(0, 471), 5);
+    const reply2 = await this.request(0, 0x2a, op2);
+    if (reply2[0] !== 0) throw new Error(`DCS upload block ${index}: op2 failed (${reply2[0]})`);
+
+    // op 3: MD5 of the full 512-byte block
+    const op3 = new Uint8Array(1 + 16);
+    op3[0] = 3;
+    op3.set(md5(block), 1);
+    const reply3 = await this.request(0, 0x2a, op3);
+    if (reply3.length !== 1 || reply3[0] !== 0) {
+      throw new Error(`DCS upload block ${index}: op3 failed (${reply3[0] ?? "empty"})`);
+    }
+  }
+
+  private async importFile(exportDir: string, name: string): Promise<void> {
+    const source = enc.encode(`${exportDir}/${name}`);
+    const importPayload = new Uint8Array(1 + 2 + source.length + 1);
+    importPayload[0] = 2;
+    importPayload[1] = source.length & 0xff;
+    importPayload[2] = (source.length >>> 8) & 0xff;
+    importPayload.set(source, 3);
+
+    const imported = await this.request(0x50, 0x10, importPayload);
+    if (imported.length !== 2 || imported[0] !== 0 || imported[1] !== 2) {
+      throw new Error(`DCS import_file failed (${formatHexBytes(imported)})`);
+    }
+
+    const fileName = enc.encode(name);
+    const existPayload = new Uint8Array(1 + 2 + fileName.length + 1);
+    existPayload[0] = 8;
+    existPayload[1] = fileName.length & 0xff;
+    existPayload[2] = (fileName.length >>> 8) & 0xff;
+    existPayload.set(fileName, 3);
+
+    const done = await this.request(0x50, 0x10, existPayload, 30_000);
+    if (done.length < 2 || done[0] !== 0x07 || done[1] !== 0x08) {
+      throw new Error(`DCS import_exist failed (${formatHexBytes(done) || "empty"})`);
+    }
   }
 
   /** Upload a 512-aligned tar and import it; `import_exist` returns 07 08 on success. */
-  async uploadAndImport(exportDir: string, name: string, data: Uint8Array, onBlock?: (done: number, total: number) => void): Promise<void> {
-    if (data.length % 512) throw new Error("DCS tar length must be a multiple of 512");
+  async uploadAndImport(
+    exportDir: string,
+    name: string,
+    data: Uint8Array,
+    onBlock?: (done: number, total: number) => void,
+  ): Promise<void> {
+    if (data.length % 512 !== 0) throw new Error("DCS tar length must be a multiple of 512");
+
     const nameBytes = enc.encode(name);
-    const blocks = data.length / 512;
-    for (let bi = 0; bi < data.length; bi += 512) {
-      const num = bi / 512, blk = data.subarray(bi, bi + 512), total = bi + 512;
-      const p1 = new Uint8Array(1 + 4 + 1 + nameBytes.length + 1 + 5);
-      let at = 0;
-      p1[at++] = 1;
-      p1[at++] = total & 0xff; p1[at++] = (total >>> 8) & 0xff; p1[at++] = (total >>> 16) & 0xff; p1[at++] = (total >>> 24) & 0xff;
-      p1[at++] = nameBytes.length + 1;
-      p1.set(nameBytes, at); at += nameBytes.length;
-      p1[at++] = 0; // NUL-terminated name
-      p1.set([0, 3, 0, 0, 2], at);
-      const r1 = await this.request(0, 0x2a, p1);
-      if (r1[0] !== 0) throw new Error(`DCS upload block ${num}: op1 failed (${r1[0]})`);
-      if (r1.length >= 14) {
-        const exist = (r1[10] | (r1[11] << 8) | (r1[12] << 16) | (r1[13] << 24)) >>> 0;
-        if (exist !== bi) throw new Error(`DCS upload block ${num}: expected offset ${bi}, got ${exist}`);
-      }
-      const p2 = new Uint8Array(5 + 471);
-      p2[0] = 2;
-      p2.set(blk.subarray(0, 471), 5);
-      const r2 = await this.request(0, 0x2a, p2);
-      if (r2[0] !== 0) throw new Error(`DCS upload block ${num}: op2 failed (${r2[0]})`);
-      const p3 = new Uint8Array(1 + 16);
-      p3[0] = 3;
-      p3.set(md5(blk), 1);
-      const r3 = await this.request(0, 0x2a, p3);
-      if (r3.length !== 1 || r3[0] !== 0) throw new Error(`DCS upload block ${num}: op3 failed (${r3[0] ?? "empty"})`);
-      onBlock?.(num + 1, blocks);
+    const blockCount = data.length / 512;
+    for (let index = 0; index < blockCount; index++) {
+      const offset = index * 512;
+      const block = data.subarray(offset, offset + 512);
+      await this.uploadBlock(nameBytes, block, index);
+      onBlock?.(index + 1, blockCount);
     }
-    const src = enc.encode(`${exportDir}/${name}`);
-    const p2 = new Uint8Array(1 + 2 + src.length + 1);
-    p2[0] = 2; p2[1] = src.length & 0xff; p2[2] = (src.length >>> 8) & 0xff; p2.set(src, 3);
-    const imp = await this.request(0x50, 0x10, p2);
-    if (imp.length !== 2 || imp[0] !== 0 || imp[1] !== 2)
-      throw new Error(`DCS import_file failed (${[...imp].map((b) => b.toString(16).padStart(2, "0")).join(" ")} )`);
-    const fn = enc.encode(name);
-    const p8 = new Uint8Array(1 + 2 + fn.length + 1);
-    p8[0] = 8; p8[1] = fn.length & 0xff; p8[2] = (fn.length >>> 8) & 0xff; p8.set(fn, 3);
-    const done = await this.request(0x50, 0x10, p8, 30_000);
-    if (done.length < 2 || done[0] !== 0x07 || done[1] !== 0x08)
-      throw new Error(`DCS import_exist failed (${[...done].map((b) => b.toString(16).padStart(2, "0")).join(" ") || "empty"})`);
+    await this.importFile(exportDir, name);
   }
 }

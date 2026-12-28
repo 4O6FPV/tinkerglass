@@ -77,7 +77,10 @@ export const blackboxRejectedMessage =
 
 /** Thrown by the blackbox runner/probe when the firmware rejects the client string (0xd6). */
 export class BlackboxRejected extends Error {
-  constructor() { super(blackboxRejectedMessage); this.name = "BlackboxRejected"; }
+  constructor() {
+    super(blackboxRejectedMessage);
+    this.name = "BlackboxRejected";
+  }
 }
 
 /** The dji_blackbox control frame that clears a wedged exporter state: byte0 0x08 =
@@ -160,7 +163,8 @@ export async function blackboxStatusExchange(
     const payload = blob ? blackboxReplyPayload(blob, s, cfg) : null;
     const st = blackboxStatus(payload);
     if (st !== null && st !== 0xd7) {
-      if (st !== BLACKBOX_REJECTED) await sleep(CMD_PACE_MS);   // the exporter needs the same reap time as for the runner
+      // the exporter needs the same reap time as for the runner; a rejected command never ran
+      if (st !== BLACKBOX_REJECTED) await sleep(CMD_PACE_MS);
       return st;
     }
     last = st;

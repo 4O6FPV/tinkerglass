@@ -217,8 +217,8 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo, policy?: Uint8A
   }
   if (policy && fw.policyLoad) {
     const rc = new TextEncoder().encode(flatPolicyRc(cfg));
-    for (const [dest, data] of [[cfg.boot_policy_rc, rc], [cfg.policy, policy]] as const)
-      files.push({ path: dest.slice(dest.lastIndexOf("/") + 1), dest, data, mode: "0644", sha256: await sha256Hex(data), kind: "data" });
+    files.push(await flatDataFile(cfg.boot_policy_rc, rc));
+    files.push(await flatDataFile(cfg.policy, policy));
   }
   const index = new TextEncoder().encode(flatIndex(plan, cfg, files, preload));
   files.push({
@@ -232,6 +232,17 @@ export async function makeFlatPlan(plan: Plan, fw: FirmwareInfo, policy?: Uint8A
     warnings: plan.warnings, bootStart: plan.bootStart,
     vendor: files.filter((f) => f.kind === "vendor"),
     data: files.filter((f) => f.kind === "data"),
+  };
+}
+
+async function flatDataFile(dest: string, data: Uint8Array): Promise<FlatStageFile> {
+  return {
+    path: dest.slice(dest.lastIndexOf("/") + 1),
+    dest,
+    data,
+    mode: "0644",
+    sha256: await sha256Hex(data),
+    kind: "data",
   };
 }
 

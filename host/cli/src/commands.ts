@@ -15,7 +15,7 @@ import { Code, Role, Topic, UsbAction } from "../../core/src/link.ts";
 import { bootStartText, installBootStart } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { backendOf, requirePart, type ServiceChannel } from "../../core/src/backend.ts";
-import { makePermissive, permissiveState, restoreEnforcing } from "../../core/src/permissive.ts";
+import { makePermissive, permissiveState, restoreEnforcing, type PermissiveState } from "../../core/src/permissive.ts";
 import { installsEnforcing } from "../../core/src/selinux.ts";
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
@@ -130,14 +130,20 @@ const serviceChannel = (r: DevRun, fw: FirmwareInfo, dev: Device) => async (): P
     const { openSysPerfService } = await import("../../core/src/sysperf.ts");
     return openSysPerfService(dev, fw, { log: progress(r) });
   }
-  if (fw.serviceChannel !== "blackbox" || !fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
+  if (fw.serviceChannel !== "blackbox" || !fw.blackbox) {
+    throw new Error(`${fw.platform} has no dji_services channel`);
+  }
+
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
   const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
   const { usb } = await dumlUsb();
-  const d = pickGoggles(await usb.getDevices(), r.opts.serial);
-  if (!d) throw new Error("the dji_services channel needs the goggles on USB");
-  const h = await openBlackboxLink(usb, { pick: async () => d, log: progress(r) });
-  return { run: makeBlackboxServiceRunner(fw.blackbox, h.link), close: h.close };
+  const picked = pickGoggles(await usb.getDevices(), r.opts.serial);
+  if (!picked) throw new Error("the dji_services channel needs the goggles on USB");
+  const handle = await openBlackboxLink(usb, { pick: async () => picked, log: progress(r) });
+  return {
+    run: makeBlackboxServiceRunner(fw.blackbox, handle.link),
+    close: handle.close,
+  };
 };
 
 /** Every device command: a USB link interface first (the lowest free one), falling back to ADB
@@ -169,32 +175,57 @@ async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean })
   return { g, reconnect, firmware: fw, dev: () => lastDev };
 }
 
+interface GogglesRun {
+  g: LinkGoggles;
+  dev: Device;
+  firmware: (s: TgdStatus | null) => FirmwareInfo;
+  o: (out: Out) => SessionOpts & { log: (s: string) => void };
+}
+
 /** Run with the goggles linked; the link closes afterwards (also the one a reconnect made). */
 export async function withGoggles<T>(
   r: Run<DeviceOpts & BundleOpts>,
-  run: (l: { g: LinkGoggles; dev: Device; firmware: (s: TgdStatus | null) => FirmwareInfo; o: (out: Out) => SessionOpts & { log: (s: string) => void } }) => Promise<T>,
+  run: (l: GogglesRun) => Promise<T>,
   opts?: { forceAdb?: boolean },
 ): Promise<T> {
   const { g, reconnect, firmware: fw } = await linked(r.opts, opts);
   let live = g;
   const track: Reconnect = async (o) => (live = await reconnect(o));
+
   // Follow the identity-checked live link across reconnects: long operations (the sys_perf service
   // channel, uploads, screenshots) must use the new connection after Conn.relink(), not the old one.
   const current = () => live.device(track);
   const dev: Device = {
-    get label() { return current().label; },
+    get label() {
+      return current().label;
+    },
     sh: (cmd) => current().sh(cmd),
     push: (path, data) => current().push(path, data),
     pull: (path) => current().pull(path),
     pullStream: (path, onChunk) => current().pullStream!(path, onChunk),
-    reconnect: async () => { await track(); },
+    reconnect: async () => {
+      await track();
+    },
   };
+
   const o = (out: Out) => ({
-    log: progress({ json: r.json, out }), reconnect: track,
-    reconnected: (n: LinkGoggles) => { live = n; },
-    detail: r.opts.verbose ? (line: string, writing: boolean) => progress({ json: r.json, out })(`  ${writing ? "[writing] " : ""}${line}`) : undefined,
+    log: progress({ json: r.json, out }),
+    reconnect: track,
+    reconnected: (n: LinkGoggles) => {
+      live = n;
+    },
+    detail: r.opts.verbose
+      ? (line: string, writing: boolean) =>
+        progress({ json: r.json, out })(`  ${writing ? "[writing] " : ""}${line}`)
+      : undefined,
   });
-  try { return await run({ g, dev, firmware: fw, o }); } finally { await live.link.close().catch(() => {}); if (live !== g) await g.link.close().catch(() => {}); }
+
+  try {
+    return await run({ g, dev, firmware: fw, o });
+  } finally {
+    await live.link.close().catch(() => {});
+    if (live !== g) await g.link.close().catch(() => {});
+  }
 }
 
 /** A command that reads through the control protocol: with --pr=<n>, that pull request's server. */
@@ -508,7 +539,9 @@ function modReaders(opts: ModSourceOpts, g: LinkGoggles, snapshot: InstalledMods
 }
 
 const firmwareNote = (fw: FirmwareInfo, out: Out): void => {
-  if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${fw.supported.length ? `; supported: ${firmwareListText(fw.supported)}` : ` on ${fw.platform}`}`);
+  if (fw.status === "supported") return;
+  const supported = fw.supported.length ? `; supported: ${firmwareListText(fw.supported)}` : ` on ${fw.platform}`;
+  out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${supported}`);
 };
 
 interface InstallOpts extends ReviewOpts, ModVariantOpts { remove: string[]; updates?: boolean }
@@ -648,27 +681,38 @@ deviceOptions(program.command("boot").description("start at power-on: on = at ev
   .action(act<DeviceOpts>(async (r) => {
     const mode = r.args[0] as BootMode;
     return withGoggles(r, async ({ g, dev, firmware, o }) => {
-    const s = await g.status().catch(() => null), fw = firmware(s);
-    const res = { ok: true, message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw, dev) }) };
-    if (mode === "on") await usbIfWanted(g, o(r.out));
-    r.out(mode === "on" ? ARMED_NOTE
-      : "boot start off (the trigger is removed)", res);
-    return 0;
+      const s = await g.status().catch(() => null);
+      const fw = firmware(s);
+      const res = {
+        ok: true,
+        message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw, dev) }),
+      };
+      if (mode === "on") await usbIfWanted(g, o(r.out));
+      r.out(mode === "on" ? ARMED_NOTE : "boot start off (the trigger is removed)", res);
+      return 0;
     });
   }));
 
-program.command("permissive").description("SELinux mode until the next restart, over plain root ADB: on = permissive (the goggles' own policy patched with setenforce for the root shell, loaded by init; a restart restores the stock policy and enforcing), off = back to enforcing with the stock policy, status = what the goggles say")
+const PERMISSIVE_STATE_TEXT: Record<PermissiveState, string> = {
+  permissive: "permissive (a restart makes the goggles enforcing again)",
+  enforcing: "enforcing",
+  unknown: "unknown: getenforce said neither permissive nor enforcing (root ADB connected?)",
+};
+
+program.command("permissive")
+  .description(
+    "SELinux mode until the next restart, over plain root ADB: on = permissive (the goggles' own policy " +
+    "patched with setenforce for the root shell, loaded by init; a restart restores the stock policy and " +
+    "enforcing), off = back to enforcing with the stock policy, status = what the goggles say",
+  )
   .addOption(serialOption())
   .addArgument(new Argument("<mode>").choices(["on", "off", "status"]).argOptional())
   .action(act<{ serial?: string; verbose?: boolean }>(async (r) => {
-    const mode = r.args[0] ?? "status", dev = await connectDevice(r.opts.serial);
+    const mode = r.args[0] ?? "status";
+    const dev = await connectDevice(r.opts.serial);
     if (mode === "status") {
       const state = await permissiveState(dev);
-      r.out({
-        permissive: "permissive (a restart makes the goggles enforcing again)",
-        enforcing: "enforcing",
-        unknown: "unknown: getenforce said neither permissive nor enforcing (root ADB connected?)",
-      }[state], { ok: true, state });
+      r.out(PERMISSIVE_STATE_TEXT[state], { ok: true, state });
     } else if (mode === "on") {
       await makePermissive(dev, progress(r));
       r.out("permissive until the next restart", { ok: true, mode });
@@ -891,7 +935,10 @@ readingOptions(program.command("doctor").description("read-only check of this ma
         const fw = fwOf(t);
         add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.platform}, ${fw.status}${fw.latest ? `; latest ${fw.latest}` : ""})`);
         const mode = installsEnforcing(fw) ? await permissiveState(g.device()).catch(() => "unknown") : "permissive";
-        add("selinux", true, mode === "enforcing" ? `enforcing (${fw.policyLoad ? "an install or a start switches it" : "these goggles install and run the mods that way"})` : mode);
+        const modeText = mode !== "enforcing"
+          ? mode
+          : `enforcing (${fw.policyLoad ? "an install or a start switches it" : "these goggles install and run the mods that way"})`;
+        add("selinux", true, modeText);
         if (t) add("/vendor read-only", t.vendor_ro === true, t.vendor_ro === null ? "?" : t.vendor_ro ? "ro" : "rw");
         await g.link.diskUsage().then((mounts) => {
           const df = ["/vendor", "/data"].map((p) => mounts.find((m) => m.path === p)).filter((m) => !!m)
@@ -1078,7 +1125,10 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       allowScan: !!opts.scan,
       confirmFirmware: async (fw) => {
         if (fw.status === "supported") return true;
-        out(`firmware ${fw.version ?? "unknown"} is not supported${fw.supported.length ? ` (supported: ${firmwareListText(fw.supported)})` : ` on ${fw.platform}`}`);
+        const supported = fw.supported.length
+          ? ` (supported: ${firmwareListText(fw.supported)})`
+          : ` on ${fw.platform}`;
+        out(`firmware ${fw.version ?? "unknown"} is not supported${supported}`);
         return !!opts.yes;
       },
       confirmUnknownDevice: async () => !!opts.acceptUnknownDevice,
@@ -1087,17 +1137,31 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       throw e;
     });
     // wait until the goggles are back in ADB mode
-    let up = false, last: Error | null = null;
+    let up = false;
+    let last: Error | null = null;
     for (let i = 0; i < 20 && !up; i++) {
       // the server can hold the pre-switch USB transport and keep reporting the new device
       // offline; restart it once, halfway through the wait
-      if (i === 10) { await adbKillServer().catch(() => undefined); await sleep(2000); continue; }
-      try { await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform); up = true; } catch (e) { last = e as Error; await sleep(1000); }
+      if (i === 10) {
+        await adbKillServer().catch(() => undefined);
+        await sleep(2000);
+        continue;
+      }
+      try {
+        await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform);
+        up = true;
+      } catch (error) {
+        last = error as Error;
+        await sleep(1000);
+      }
     }
     if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
-    out(res.alreadyEnabled ? "ADB already enabled"
-      : res.cmdId !== undefined ? `ADB enabled; firmware ${res.firmware.version}`
-        : "ADB enabled through the DCS/sys_perf root path", { ok: true, ...res });
+
+    let message: string;
+    if (res.alreadyEnabled) message = "ADB already enabled";
+    else if (res.cmdId !== undefined) message = `ADB enabled; firmware ${res.firmware.version}`;
+    else message = "ADB enabled through the DCS/sys_perf root path";
+    out(message, { ok: true, ...res });
     return 0;
   }));
 

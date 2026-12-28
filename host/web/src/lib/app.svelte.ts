@@ -247,8 +247,9 @@ class App {
       const { openSysPerfService } = await import("#core/sysperf.ts");
       return openSysPerfService(this.dev, this.fw, { log: this.log });
     }
-    if (this.fw?.serviceChannel !== "blackbox" || !this.fw.blackbox)
+    if (this.fw?.serviceChannel !== "blackbox" || !this.fw.blackbox) {
       throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
+    }
     const usb = this.dev?.usb ?? this.usb;
     if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
     const duml = await dumlUsb();

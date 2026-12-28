@@ -22,11 +22,20 @@ const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 /** Runs `fn` with the service channel open. `before` runs first, once a channel can be had: the place
  *  for the switch to permissive, as under enforcing the service may not leave the monitor's CPU
  *  group (sysperf.ts). */
-async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner) => Promise<T>, before?: () => Promise<void>): Promise<T> {
+async function withService<T>(
+  o: HostOpts,
+  what: string,
+  fn: (run: ServiceRunner) => Promise<T>,
+  before?: () => Promise<void>,
+): Promise<T> {
   if (!o.service) throw new Error(`${what} needs the goggles' dji_services channel over USB`);
   await before?.();
   const channel = await o.service();
-  try { return await fn(channel.run); } finally { await channel.close(); }
+  try {
+    return await fn(channel.run);
+  } finally {
+    await channel.close();
+  }
 }
 
 /** Throws when nothing is installed: there is no tgd the service channel could run. */
@@ -62,12 +71,20 @@ const arm = (c: Conn, fw: FirmwareInfo, run: ServiceRunner, on: boolean) => doma
 
 export const flatBackend = (fw: FirmwareInfo): Backend => {
   const start: Backend["start"] = async (g, o) => {
-    const c = new Conn(g, o), s = await c.status();
-    needInstall(s);
-    return withService(o, "starting the mods", async (run) => {
-      await stopRunning(c, o.log);
-      return launch(c, fw, run, o);
-    }, async () => { if (fw.policyLoad) await ensurePermissive(dev(c), o.log); });
+    const c = new Conn(g, o);
+    const status = await c.status();
+    needInstall(status);
+    return withService(
+      o,
+      "starting the mods",
+      async (run) => {
+        await stopRunning(c, o.log);
+        return launch(c, fw, run, o);
+      },
+      async () => {
+        if (fw.policyLoad) await ensurePermissive(dev(c), o.log);
+      },
+    );
   };
 
   return {
@@ -95,10 +112,14 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
       await assertNoOtherMods(dev(c));
       const before = await c.status();
       let policy: UnitPolicy | undefined;
-      const permissive = async () => {
+      const preparePolicy = async (): Promise<void> => {
         if (!fw.policyLoad) return;
-        try { policy = await readUnitPolicy(dev(c)); }
-        catch (e) { return log(`warning: no permissive policy for these goggles: ${message(e)}`); }
+        try {
+          policy = await readUnitPolicy(dev(c));
+        } catch (error) {
+          log(`warning: no permissive policy for these goggles: ${message(error)}`);
+          return;
+        }
         await ensurePermissive(dev(c), log, policy);
       };
       return withService(opts, "installing", async (run) => {
@@ -157,18 +178,20 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         log(boot ? "start at power-on is on" : "start at power-on is off");
         log(`${plan.dir} is running and healthy`);
         return { ok: true, plan, status: st, rolledBack: false };
-      }, permissive);
+      }, preparePolicy);
     },
 
     async uninstall(g, purge, o) {
-      const { log } = o, c = new Conn(g, o);
+      const { log } = o;
+      const c = new Conn(g, o);
       // Close the service channel before purging: its stop marker and loop live under data_root.
       const status = await withService(o, "uninstalling", async (run) => {
-        log(`${purge ? "removing tinkerglass, its settings and data" : "removing tinkerglass (settings and data are kept)"}: this writes /vendor, do not switch the goggles off until it ends…`);
+        const purgeText = purge ? "removing tinkerglass, its settings and data" : "removing tinkerglass (settings and data are kept)";
+        log(`${purgeText}: this writes /vendor, do not switch the goggles off until it ends…`);
         await endOldLauncher(dev(c), log);
         await stopRunning(c, log);
-        const r = await uninstallFlat(dev(c), fw, run, { log });
-        log(`removed ${r.removed.length} flat file(s); the stock UI is running`);
+        const result = await uninstallFlat(dev(c), fw, run, { log });
+        log(`removed ${result.removed.length} flat file(s); the stock UI is running`);
         return c.status().catch(() => null);
       });
       if (purge) await shOk(dev(c), `rm -rf ${shq(device.paths.data_root)}`);

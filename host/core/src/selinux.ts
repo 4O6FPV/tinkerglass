@@ -8,15 +8,22 @@ import type { Device } from "./device.ts";
 
 /** Why goggles that stayed enforcing are refused: everything of ours needs permissive (the
  *  server may not run tgd in the session's domain, remount /vendor, write /cache or reach our tree). */
-export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
-  `SELinux stays enforcing: ${fw && fw.platform !== targetPlatform() ? `${platformName(fw.platform)} ` : ""}firmware ${fw?.version ?? "unknown"} has no known selinux_state address, ` +
-  "so tinkerglass cannot switch it to permissive and does not work with these goggles. " +
-  (fw?.status === "supported" ? "Restart the goggles and connect again."
-    : `It is tested on firmware ${fw?.supported.length ? firmwareListText(fw.supported) : fw?.latest ?? "?"}: update the goggles to it with DJI Fly, or wait for a tinkerglass that knows this firmware.`);
+export function stayedEnforcing(fw: FirmwareInfo | undefined): string {
+  const platform = fw && fw.platform !== targetPlatform() ? `${platformName(fw.platform)} ` : "";
+  const tested = fw?.supported.length ? firmwareListText(fw.supported) : fw?.latest ?? "?";
+  const advice = fw?.status === "supported"
+    ? "Restart the goggles and connect again."
+    : `It is tested on firmware ${tested}: update the goggles to it with DJI Fly, or wait for a tinkerglass that knows this firmware.`;
+  return `SELinux stays enforcing: ${platform}firmware ${fw?.version ?? "unknown"} has no known selinux_state address, ` +
+    "so tinkerglass cannot switch it to permissive and does not work with these goggles. " + advice;
+}
 
 /** The host's server refused to serve: SELinux stayed enforcing (it said `enforcing`, exit 3). */
 export class StaysEnforcing extends Error {
-  constructor(fw: FirmwareInfo | undefined) { super(stayedEnforcing(fw)); this.name = "StaysEnforcing"; }
+  constructor(fw: FirmwareInfo | undefined) {
+    super(stayedEnforcing(fw));
+    this.name = "StaysEnforcing";
+  }
 }
 
 /** The goggles' platform from their Android product properties. The hint, from the last DUML handshake,

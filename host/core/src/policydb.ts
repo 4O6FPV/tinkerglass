@@ -61,59 +61,74 @@ export interface Policydb {
  *  silently produce a wrong-but-loadable policy. */
 class Cursor {
   off = 0;
-  private readonly b: Uint8Array;
+  private readonly bytes: Uint8Array;
   private readonly view: DataView;
-  constructor(b: Uint8Array) {
-    this.b = b;
-    this.view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
 
   private take(n: number): number {
     const at = this.off;
-    if (at + n > this.b.length) throw new Error(`truncated policy at 0x${at.toString(16)}`);
+    if (at + n > this.bytes.length) throw new Error(`truncated policy at 0x${at.toString(16)}`);
     this.off = at + n;
     return at;
   }
 
-  u16(): number { return this.view.getUint16(this.take(2), true); }
-  u32(): number { return this.view.getUint32(this.take(4), true); }
+  u16(): number {
+    return this.view.getUint16(this.take(2), true);
+  }
+
+  u32(): number {
+    return this.view.getUint32(this.take(4), true);
+  }
+
   /** Past `words` u32 values nothing here needs. */
-  skip(words: number): void { this.take(4 * words); }
+  skip(words: number): void {
+    this.take(4 * words);
+  }
+
   raw(len: number): string {
-    const a = this.take(len);
-    return new TextDecoder().decode(this.b.subarray(a, a + len));
+    const at = this.take(len);
+    return new TextDecoder().decode(this.bytes.subarray(at, at + len));
   }
 }
 
 /** One bitmap of the policydb: map size, high bit, node count, then a startbit + u64 map per node. */
-function ebitmap(c: Cursor): void {
-  const mapsize = c.u32();
-  if (mapsize !== EBITMAP_MAPSIZE) throw new Error(`ebitmap map size ${mapsize}, expected ${EBITMAP_MAPSIZE}`);
-  const highbit = c.u32();
-  const count = c.u32();
+function readEbitmap(cursor: Cursor): void {
+  const mapsize = cursor.u32();
+  if (mapsize !== EBITMAP_MAPSIZE) {
+    throw new Error(`ebitmap map size ${mapsize}, expected ${EBITMAP_MAPSIZE}`);
+  }
+  const highbit = cursor.u32();
+  const count = cursor.u32();
   if (highbit && !count) throw new Error("ebitmap with bits but no nodes");
-  if (highbit % EBITMAP_MAPSIZE !== 0) throw new Error(`ebitmap high bit ${highbit} is not map-size aligned`);
+  if (highbit % EBITMAP_MAPSIZE !== 0) {
+    throw new Error(`ebitmap high bit ${highbit} is not map-size aligned`);
+  }
   for (let i = 0; i < count; i++) {
-    const startbit = c.u32();
-    if (startbit % EBITMAP_MAPSIZE !== 0 || (highbit && startbit > highbit - EBITMAP_MAPSIZE))
+    const startbit = cursor.u32();
+    if (startbit % EBITMAP_MAPSIZE !== 0 || (highbit && startbit > highbit - EBITMAP_MAPSIZE)) {
       throw new Error(`bad ebitmap node start bit ${startbit}`);
-    c.skip(2); // the bits
+    }
+    cursor.skip(2); // the bits
   }
 }
 
 /** A symbol's name. Its length is the first integer of the entry, the name follows the last. */
-function name(c: Cursor, len: number): string {
+function readName(cursor: Cursor, len: number): string {
   if (len <= 0 || len > 4096) throw new Error(`bad symbol length ${len}`);
-  return c.raw(len);
+  return cursor.raw(len);
 }
 
 /** A permission table: `u32` length, `u32` value, then the name, per permission. */
-function perms(c: Cursor, count: number): Map<string, number> {
+function readPermissions(cursor: Cursor, count: number): Map<string, number> {
   const out = new Map<string, number>();
   for (let i = 0; i < count; i++) {
-    const len = c.u32();
-    const value = c.u32();
-    out.set(name(c, len), value);
+    const len = cursor.u32();
+    const value = cursor.u32();
+    out.set(readName(cursor, len), value);
   }
   return out;
 }
@@ -121,19 +136,19 @@ function perms(c: Cursor, count: number): Map<string, number> {
 /** A constraint chain inside a class datum: per node the permission mask it covers and an
  *  expression count, then nodes of three u32 each, the NAMES ones followed by a type set (two
  *  bitmaps and flags). */
-function constraints(c: Cursor, count: number): void {
+function readConstraints(cursor: Cursor, count: number): void {
   for (let i = 0; i < count; i++) {
-    c.u32(); // the permissions the constraint covers
-    const nexpr = c.u32();
-    if (nexpr > 2048) throw new Error(`constraint with ${nexpr} expressions`);
-    for (let j = 0; j < nexpr; j++) {
-      const exprType = c.u32();
-      c.skip(2); // attr, op
-      if (exprType === CEXPR_NAMES) {
-        ebitmap(c); // the name set
-        ebitmap(c); // the type set's types
-        ebitmap(c); // the type set's negated types
-        c.u32();    // type set flags
+    cursor.u32(); // the permissions the constraint covers
+    const expressionCount = cursor.u32();
+    if (expressionCount > 2048) throw new Error(`constraint with ${expressionCount} expressions`);
+    for (let j = 0; j < expressionCount; j++) {
+      const expressionType = cursor.u32();
+      cursor.skip(2); // attr, op
+      if (expressionType === CEXPR_NAMES) {
+        readEbitmap(cursor); // the name set
+        readEbitmap(cursor); // the type set's types
+        readEbitmap(cursor); // the type set's negated types
+        cursor.u32(); // type set flags
       }
     }
   }
@@ -141,141 +156,195 @@ function constraints(c: Cursor, count: number): void {
 
 type Symbols = Pick<Policydb, "types" | "classes"> & { commons: Map<string, Map<string, number>> };
 
-/** The symbol tables in file order: how to read one entry of each. */
-const SYMBOL_TABLES: ReadonlyArray<(c: Cursor, out: Symbols) => void> = [
-  function common(c, out) {
-    const len = c.u32();
-    c.u32(); // value
-    c.u32(); // permission nprim
-    const count = c.u32();
-    out.commons.set(name(c, len), perms(c, count));
-  },
-  function klass(c, out) {
-    const len = c.u32(), commonLen = c.u32(), value = c.u32();
-    c.u32(); // permission nprim, common ones included
-    const count = c.u32(), constraintCount = c.u32();
-    const key = name(c, len), common = commonLen ? name(c, commonLen) : null;
-    const inherited = common === null ? new Map<string, number>() : out.commons.get(common);
-    if (!inherited) throw new Error(`class ${key} inherits unknown common ${common}`);
-    out.classes.set(key, { value, perms: new Map([...inherited, ...perms(c, count)]) });
-    constraints(c, constraintCount);
-    constraints(c, c.u32()); // validatetrans
-    c.skip(4); // default user, role, range, type
-  },
-  function role(c) {
-    const len = c.u32();
-    c.skip(2); // value, bounds
-    name(c, len);
-    ebitmap(c); // dominates
-    ebitmap(c); // types
-  },
-  function type(c, out) {
-    const len = c.u32(), value = c.u32();
-    c.skip(2); // properties, bounds
-    out.types.set(name(c, len), value);
-  },
-  function user(c) {
-    const len = c.u32();
-    c.skip(2); // value, bounds
-    name(c, len);
-    ebitmap(c); // roles
-    const levels = c.u32(); // of the MLS range
-    if (levels > 2) throw new Error(`MLS range with ${levels} levels`);
-    c.skip(levels); // sensitivities
-    ebitmap(c); // categories of the low level
-    if (levels > 1) ebitmap(c);
-    c.u32(); // default level: sensitivity
-    ebitmap(c); // and categories
-  },
-  function bool(c) {
-    c.skip(2); // value, state
-    name(c, c.u32());
-  },
-  function level(c) {
-    const len = c.u32();
-    c.u32(); // is alias
-    name(c, len);
-    c.u32(); // sensitivity
-    ebitmap(c); // categories
-  },
-  function category(c) {
-    const len = c.u32();
-    c.skip(2); // value, is alias
-    name(c, len);
-  },
+function readCommon(cursor: Cursor, out: Symbols): void {
+  const len = cursor.u32();
+  cursor.u32(); // value
+  cursor.u32(); // permission nprim
+  const count = cursor.u32();
+  out.commons.set(readName(cursor, len), readPermissions(cursor, count));
+}
+
+function readClass(cursor: Cursor, out: Symbols): void {
+  const len = cursor.u32();
+  const commonLen = cursor.u32();
+  const value = cursor.u32();
+  cursor.u32(); // permission nprim, common ones included
+  const count = cursor.u32();
+  const constraintCount = cursor.u32();
+  const key = readName(cursor, len);
+  const common = commonLen ? readName(cursor, commonLen) : null;
+  const inherited = common === null ? new Map<string, number>() : out.commons.get(common);
+  if (!inherited) throw new Error(`class ${key} inherits unknown common ${common}`);
+  out.classes.set(key, { value, perms: new Map([...inherited, ...readPermissions(cursor, count)]) });
+  readConstraints(cursor, constraintCount);
+  readConstraints(cursor, cursor.u32()); // validatetrans
+  cursor.skip(4); // default user, role, range, type
+}
+
+function readRole(cursor: Cursor): void {
+  const len = cursor.u32();
+  cursor.skip(2); // value, bounds
+  readName(cursor, len);
+  readEbitmap(cursor); // dominates
+  readEbitmap(cursor); // types
+}
+
+function readType(cursor: Cursor, out: Symbols): void {
+  const len = cursor.u32();
+  const value = cursor.u32();
+  cursor.skip(2); // properties, bounds
+  out.types.set(readName(cursor, len), value);
+}
+
+function readUser(cursor: Cursor): void {
+  const len = cursor.u32();
+  cursor.skip(2); // value, bounds
+  readName(cursor, len);
+  readEbitmap(cursor); // roles
+  const levels = cursor.u32(); // of the MLS range
+  if (levels > 2) throw new Error(`MLS range with ${levels} levels`);
+  cursor.skip(levels); // sensitivities
+  readEbitmap(cursor); // categories of the low level
+  if (levels > 1) readEbitmap(cursor);
+  cursor.u32(); // default level: sensitivity
+  readEbitmap(cursor); // and categories
+}
+
+function readBool(cursor: Cursor): void {
+  cursor.skip(2); // value, state
+  readName(cursor, cursor.u32());
+}
+
+function readLevel(cursor: Cursor): void {
+  const len = cursor.u32();
+  cursor.u32(); // is alias
+  readName(cursor, len);
+  cursor.u32(); // sensitivity
+  readEbitmap(cursor); // categories
+}
+
+function readCategory(cursor: Cursor): void {
+  const len = cursor.u32();
+  cursor.skip(2); // value, is alias
+  readName(cursor, len);
+}
+
+/** The symbol tables in file order. */
+const SYMBOL_TABLES: ReadonlyArray<(cursor: Cursor, out: Symbols) => void> = [
+  readCommon,
+  readClass,
+  readRole,
+  readType,
+  readUser,
+  readBool,
+  readLevel,
+  readCategory,
 ];
 
-function readSymbols(c: Cursor): Symbols {
+function readSymbols(cursor: Cursor): Symbols {
   const out: Symbols = { commons: new Map(), classes: new Map(), types: new Map() };
-  for (const read of SYMBOL_TABLES) {
-    const nprim = c.u32(), nel = c.u32();
-    if (nprim > 65535 || nel > 1_000_000) throw new Error(`symbol table ${read.name} counts ${nprim}/${nel}`);
-    for (let i = 0; i < nel; i++) read(c, out);
+  for (const readTable of SYMBOL_TABLES) {
+    const nprim = cursor.u32();
+    const nel = cursor.u32();
+    if (nprim > 65535 || nel > 1_000_000) {
+      throw new Error(`symbol table ${readTable.name} counts ${nprim}/${nel}`);
+    }
+    for (let i = 0; i < nel; i++) readTable(cursor, out);
   }
   return out;
 }
 
 /** Reads the symbols and locates the rule table. Throws on anything unexpected. */
 export function readPolicydb(bytes: Uint8Array): Policydb {
-  const c = new Cursor(bytes);
-  if (c.u32() !== POLICYDB_MAGIC) throw new Error("not a kernel SELinux policy (bad magic)");
-  if (c.raw(c.u32()).toLowerCase() !== POLICYDB_TARGET) throw new Error("policy target is not SELinux");
-  const version = c.u32();
+  const cursor = new Cursor(bytes);
+  if (cursor.u32() !== POLICYDB_MAGIC) throw new Error("not a kernel SELinux policy (bad magic)");
+  if (cursor.raw(cursor.u32()).toLowerCase() !== POLICYDB_TARGET) throw new Error("policy target is not SELinux");
+  const version = cursor.u32();
   if (version < 28 || version > 33) throw new Error(`policy version ${version} is outside 28-33`);
-  c.u32(); // config: MLS and handle-unknown flags
-  if (c.u32() !== SYMBOL_TABLES.length) throw new Error("policy does not have the eight symbol tables");
-  c.u32(); // ocon count
-  ebitmap(c); // policy capabilities
-  ebitmap(c); // permissive domains
-  const { types, classes } = readSymbols(c);
+  cursor.u32(); // config: MLS and handle-unknown flags
+  if (cursor.u32() !== SYMBOL_TABLES.length) throw new Error("policy does not have the eight symbol tables");
+  cursor.u32(); // ocon count
+  readEbitmap(cursor); // policy capabilities
+  readEbitmap(cursor); // permissive domains
+  const { types, classes } = readSymbols(cursor);
 
-  const nelOffset = c.off, avtabCount = c.u32();
+  const nelOffset = cursor.off;
+  const avtabCount = cursor.u32();
   if (avtabCount > 5_000_000) throw new Error(`avtab with ${avtabCount} entries`);
   const entries: PolicydbEntry[] = [];
   for (let i = 0; i < avtabCount; i++) {
-    const source = c.u16(), target = c.u16(), klass = c.u16(), specified = c.u16();
+    const source = cursor.u16();
+    const target = cursor.u16();
+    const klass = cursor.u16();
+    const specified = cursor.u16();
     if (specified & AVTAB_XPERMS) {
-      c.u16(); // kind, driver
-      c.skip(8); // the permission bits
+      cursor.u16(); // kind, driver
+      cursor.skip(8); // the permission bits
     } else {
-      entries.push({ source, target, klass, specified, datum: c.off });
-      c.u32();
+      entries.push({ source, target, klass, specified, datum: cursor.off });
+      cursor.u32();
     }
   }
-  return { version, types, classes, nelOffset, avtabEnd: c.off, entries, avtabCount };
+  return { version, types, classes, nelOffset, avtabEnd: cursor.off, entries, avtabCount };
+}
+
+function knownSymbol<T>(from: Map<string, T>, key: string): T {
+  const value = from.get(key);
+  if (value === undefined) throw new Error(`the policy has no ${key} for the permissive rules`);
+  return value;
+}
+
+function permissionMask(klass: string, permissions: Map<string, number>, names: readonly string[]): number {
+  let mask = 0;
+  for (const permission of names) {
+    const value = permissions.get(permission);
+    if (value === undefined || value < 1 || value > 32) {
+      throw new Error(`class ${klass} has no permission ${permission}`);
+    }
+    mask |= 1 << (value - 1);
+  }
+  return mask;
+}
+
+function writeAllowEntry(view: DataView, offset: number, rule: { source: number; target: number; klass: number; mask: number }): void {
+  view.setUint16(offset, rule.source, true);
+  view.setUint16(offset + 2, rule.target, true);
+  view.setUint16(offset + 4, rule.klass, true);
+  view.setUint16(offset + 6, AVTAB_ALLOWED, true);
+  view.setUint32(offset + 8, rule.mask, true);
 }
 
 /** The policy with PERMISSIVE_RULES added. */
 export function patchPolicyPermissive(bytes: Uint8Array): Uint8Array {
-  const p = readPolicydb(bytes);
-  const known = <T>(from: Map<string, T>, key: string): T => {
-    const v = from.get(key);
-    if (v === undefined) throw new Error(`the policy has no ${key} for the permissive rules`);
-    return v;
-  };
-  const rules = PERMISSIVE_RULES.map((r) => {
-    const source = known(p.types, r.source), target = known(p.types, r.target), klass = known(p.classes, r.klass);
-    let mask = 0;
-    for (const perm of r.perms) {
-      const value = klass.perms.get(perm);
-      if (value === undefined || value < 1 || value > 32) throw new Error(`class ${r.klass} has no permission ${perm}`);
-      mask |= 1 << (value - 1);
-    }
-    const existing = p.entries.find((e) => e.source === source && e.target === target && e.klass === klass.value && e.specified === AVTAB_ALLOWED);
+  const policy = readPolicydb(bytes);
+  const rules = PERMISSIVE_RULES.map((rule) => {
+    const source = knownSymbol(policy.types, rule.source);
+    const target = knownSymbol(policy.types, rule.target);
+    const klass = knownSymbol(policy.classes, rule.klass);
+    const mask = permissionMask(rule.klass, klass.perms, rule.perms);
+    const existing = policy.entries.find((entry) =>
+      entry.source === source &&
+      entry.target === target &&
+      entry.klass === klass.value &&
+      entry.specified === AVTAB_ALLOWED);
     return { source, target, klass: klass.value, mask, datum: existing?.datum };
   });
-  const added = rules.filter((r) => r.datum === undefined);
+  const added = rules.filter((rule) => rule.datum === undefined);
 
-  const out = new Uint8Array(bytes.length + AVTAB_ENTRY_BYTES * added.length), view = new DataView(out.buffer);
-  out.set(bytes.subarray(0, p.avtabEnd));
-  for (const r of rules) if (r.datum !== undefined) view.setUint32(r.datum, view.getUint32(r.datum, true) | r.mask, true);
-  let at = p.avtabEnd;
-  for (const r of added) {
-    [r.source, r.target, r.klass, AVTAB_ALLOWED].forEach((v, i) => view.setUint16(at + 2 * i, v, true));
-    view.setUint32(at + 8, r.mask, true);
+  const out = new Uint8Array(bytes.length + AVTAB_ENTRY_BYTES * added.length);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  out.set(bytes.subarray(0, policy.avtabEnd));
+  for (const rule of rules) {
+    if (rule.datum === undefined) continue;
+    view.setUint32(rule.datum, view.getUint32(rule.datum, true) | rule.mask, true);
+  }
+
+  let at = policy.avtabEnd;
+  for (const rule of added) {
+    writeAllowEntry(view, at, rule);
     at += AVTAB_ENTRY_BYTES;
   }
-  out.set(bytes.subarray(p.avtabEnd), at);
-  view.setUint32(p.nelOffset, p.avtabCount + added.length, true);
+  out.set(bytes.subarray(policy.avtabEnd), at);
+  view.setUint32(policy.nelOffset, policy.avtabCount + added.length, true);
   return out;
 }

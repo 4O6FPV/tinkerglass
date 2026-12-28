@@ -147,8 +147,18 @@ export interface FirmwareInfo {
 }
 
 /** "01.00.0900 and 01.00.1500" for a list of firmware versions. */
-export const firmwareListText = (versions: readonly string[]): string =>
-  versions.length <= 1 ? (versions[0] ?? "") : `${versions.slice(0, -1).join(", ")} and ${versions.at(-1)}`;
+export function firmwareListText(versions: readonly string[]): string {
+  if (versions.length <= 1) return versions[0] ?? "";
+  return `${versions.slice(0, -1).join(", ")} and ${versions.at(-1)}`;
+}
+
+function supportedVersions(platform: PlatformFirmware | undefined): string[] {
+  if (!platform) return [];
+  return Object.entries(platform.firmware)
+    .filter(([, entry]) => entry.status === "supported")
+    .map(([version]) => version)
+    .sort();
+}
 
 export function firmwareInfo(version: string | null, platform: string = targetPlatform()): FirmwareInfo {
   const p = platforms[platform];
@@ -158,7 +168,7 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     version,
     status: e ? (e.status === "supported" ? "supported" : "untested") : "unknown",
     latest: p?.latest ?? null,
-    supported: p ? Object.entries(p.firmware).filter(([, f]) => f.status === "supported").map(([v]) => v).sort() : [],
+    supported: supportedVersions(p),
     adbCmdId: p?.adb_cmd_id ?? null,
     scanCmdIds: p?.scan_cmd_ids ?? [],
     blackbox: p?.blackbox ?? null,
