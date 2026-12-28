@@ -695,8 +695,9 @@ export async function collectDiagnostics(
     `p="\${R}/${relPath(device.paths.cache_dir)}/${device.files.cache_block}"; ` +
       'if [ ! -e "$p" ]; then echo NONE; elif [ ! -r "$p" ]; then echo UNREADABLE; else cat "$p" 2>/dev/null; echo; fi',
     mark("STATE_FLAGS"),
-    // `disabled`: v0.4.0's kill switch, off despite `armed` (remove in 0.6.0, as tgc_never_to_off)
-    `[ -e "\${R}/${relPath(device.paths.state)}/armed" ] && [ ! -e "\${R}/${relPath(device.paths.state)}/disabled" ] && echo ARMED || true`,
+    `[ -e "\${R}/${relPath(device.paths.state)}/armed" ] && echo ARMED || true`,
+    // v0.4.0's kill switch: off despite `armed` (remove in 0.6.0, as tgc_never_to_off)
+    `[ -e "\${R}/${relPath(device.paths.state)}/disabled" ] && echo DISABLED || true`,
     mark("STATE_ATTEMPTS"),
     `cat "\${R}/${relPath(device.paths.state)}/attempts" 2>/dev/null || true; echo`,
     mark("STATE_LAST_BOOT"),
@@ -882,7 +883,7 @@ export async function collectDiagnostics(
     dataPaths,
     currentTarget,
     version: extractVersion(capturedText.get("tinkerglass/index") ?? null, currentTarget),
-    armed: stateFlags.has("ARMED") || addedPaths.has("tinkerglass/state/armed") && !addedPaths.has("tinkerglass/state/disabled"),
+    armed: !stateFlags.has("DISABLED") && (stateFlags.has("ARMED") || addedPaths.has("tinkerglass/state/armed")),
     attempts: nonEmpty(tgSec.STATE_ATTEMPTS) ?? stateText("attempts"),
     lastBoot: nonEmpty(tgSec.STATE_LAST_BOOT) ?? stateText("last_boot"),
     lastCrash: nonEmpty(tgSec.STATE_LAST_CRASH) ?? stateText("last_crash"),
