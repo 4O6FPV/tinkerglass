@@ -48,6 +48,12 @@ Newest first.
   mod with `--json`), a Local badge in the web app.
 - The logs tab keeps a fixed height, stays at its newest line and colours warnings and errors.
 - Status, notices and errors share one box; goggles errors offer the report and the diagnostics.
+- The mods page loads much faster: it needs one request and verifies no mod. Which mods it shows as
+  trusted, and its trust filter, go by the condensed attestations in the listing; a mod's page and
+  the review of changes verify the bundles, fetched when first needed and then kept in the browser.
+- The mod proxy's listings carry stars, downloads and condensed attestations (a self-hosted proxy
+  needs updating, or the page hides its mods as untrusted). It revalidates metadata by ETag and
+  serves card screenshots scaled down (kept on disk, with the optional `sharp` package).
 
 ### Console
 
