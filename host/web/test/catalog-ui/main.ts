@@ -26,7 +26,11 @@ const repo = (url: string, sha: string) => ({
 const json = (value: unknown) => Response.json(value);
 globalThis.fetch = async (input) => {
   const url = new URL(String(input));
-  if (url.pathname === "/repos") return json({ repos: scenario === "local-only" ? [] : [repo(A, digest("a")), repo(B, digest("b"))] });
+  const repos = scenario === "local-only" ? [] : [repo(A, digest("a")), repo(B, digest("b"))];
+  if (url.pathname === "/repos") return json({ repos });
+  // a mod's page asks for its own repository only
+  const own = repos.find((item) => url.pathname === `/repos/${item.url.replace("https://", "")}`);
+  if (own) return json(own);
   return new Response("not found", { status: 404 });
 };
 
