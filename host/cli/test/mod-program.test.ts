@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -144,4 +144,16 @@ test("tg run says why it failed on stderr: stdout is the program's", () => {
   assert.equal(r.status, 1);
   assert.equal(r.stdout, "");
   assert.match(r.stderr, /^error: /m);
+});
+
+test("a request to end tg run is passed on to the program, which ends in its own time", { skip: process.platform === "win32" }, async (t) => {
+  const js = temp(t), program = join(js, "program.mjs"), tg = join(js, "tg.mts");
+  writeFileSync(program, `process.on("SIGTERM", () => setTimeout(() => { console.log("cleaned up"); process.exit(5); }, 50)); setInterval(() => {}, 1000); console.log("up");`);
+  writeFileSync(tg, `import { spawn } from "node:child_process"; import { programEnd } from ${JSON.stringify(join(REPO, "host/cli/src/mod-program.ts"))};
+    process.exitCode = await programEnd(spawn(process.execPath, [${JSON.stringify(program)}], { stdio: "inherit" }));`);
+  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), tg], { stdio: ["ignore", "pipe", "inherit"] });
+  let out = "";
+  child.stdout.on("data", (b: Buffer) => { out += b; if (out === "up\n") child.kill("SIGTERM"); });
+  const code = await new Promise((done) => child.once("close", done));
+  assert.deepEqual([code, out], [5, "up\ncleaned up\n"]);
 });

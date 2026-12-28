@@ -41,7 +41,7 @@ import { treeServer } from "./treeserver.ts";
 import { installedNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
-import { ensureProgram, lastProgram, programCommand, releasedProgram } from "./mod-program.ts";
+import { ensureProgram, lastProgram, programCommand, programEnd, releasedProgram } from "./mod-program.ts";
 import { windowsUsb0 } from "./libusb0.ts";
 import { makeUsb0 } from "../../core/src/usb0.ts";
 import { modReader, modSelection, updateReader, modSourceOptions, modVariantOptions, type ModSourceOpts, type ModVariantOpts } from "./mod-reader.ts";
@@ -251,12 +251,7 @@ deviceOptions(program.command("run").description("run the program an installed m
     const path = await ensureProgram(p, { log });
     const c = programCommand(path, args, join(ROOT, INSTALLED ? "dist/tg.js" : "bin/tg.js"));
     const child = spawn(c.command, c.args, { env: { ...c.env, ...(r.opts.serial ? { ANDROID_SERIAL: r.opts.serial } : {}) }, stdio: "inherit" });
-    // Ctrl-C reaches both: the program decides when it ends
-    const wait = () => {};
-    process.on("SIGINT", wait);
-    try {
-      return await new Promise<number>((done, fail) => { child.once("error", fail); child.once("exit", (code) => done(code ?? 1)); });
-    } finally { process.off("SIGINT", wait); }
+    return programEnd(child);
   }));
 
 /** --since: "90s", "5m", "2h", "session" (the running session's UI start) or a date → epoch ms */

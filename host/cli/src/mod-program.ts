@@ -1,6 +1,6 @@
 // The program a mod has for the PC (`host` in mod.json, docs/mods.md): downloaded from the mod's release, checked against
 // the SHA-256 in the installed mod's manifest, kept, and run. `tg run` and the desktop app (panels' launchHost) share it.
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -124,6 +124,20 @@ export function programCommand(path: string, args: string[], tg: string): { comm
     env.LD_LIBRARY_PATH = env.LD_LIBRARY_PATH.split(delimiter).filter((d) => d && !d.startsWith(env.APPDIR!)).join(delimiter);
   if (!path.endsWith(".mjs")) return { command: path, args, env };
   return { command: process.execPath, args: ["--disable-warning=ExperimentalWarning", tg, "run-mjs", path, ...args], env: process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env };
+}
+
+/** The exit code of a program that has the terminal. It decides when it ends: Ctrl-C reaches it anyway, and a request to end
+ *  tg is passed on. */
+export async function programEnd(child: ChildProcess): Promise<number> {
+  const wait = () => {}, end = () => { child.kill(); };
+  process.on("SIGINT", wait);
+  process.on("SIGTERM", end);
+  try {
+    return await new Promise<number>((done, fail) => { child.once("error", fail); child.once("exit", (code) => done(code ?? 1)); });
+  } finally {
+    process.off("SIGINT", wait);
+    process.off("SIGTERM", end);
+  }
 }
 
 /** `tg run-mjs <file> [args…]` (programCommand): become that program. */
