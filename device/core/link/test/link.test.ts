@@ -526,6 +526,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.match(tail.at(-1)!, /^line 499 /);
     assert.equal(await g.tail("/data/none.log", 5), "");
     assert.ok((await g.systemInfo()).memory, "/proc/meminfo over the link");
+    assert.ok((await g.systemInfo([log, "/missing*"])).own![`/${log.split("/")[1]}`] > 0, "du over the link, a missing path left out");
     // a /proc file reports size 0: read past the first piece, to its end
     const smaps = (await l.readWhole("/proc/self/smaps"))!;
     assert.ok(smaps.length > FILE_CHUNK, `${smaps.length} bytes of smaps`);
@@ -643,7 +644,7 @@ describe("core.link", { timeout: 60_000 }, () => {
       // a later commit takes the shared receipt and current before this one's answer goes out
       `echo "vendor ${other} v3-other v2-fake" > "${state}/install_id"\nln -sfn v3-other "${cur}"\n` +
       `echo "installed v2-fake (install id $id, previous v1-test)"\n`);
-    const res = await l.commit(st, false);
+    const res = await l.commit(st);
     assert.equal(res.code, Code.OK, res.message);
     assert.equal(res.committed?.dir, "v2-fake");
     assert.equal(res.committed?.installId, readFileSync(idf, "utf8").trim());
@@ -666,6 +667,26 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.equal(on.code, Code.FAILED);
     assert.equal(on.message, "kill switch off, but the boot trigger could not be planted; the kill switch could not be put back: cannot write state");
     assert.equal(readFileSync(calls, "utf8"), "safe off\nsafe on\n", "no arm after the failed safe off");
+    await l.close();
+  });
+
+  test("over ADB a RAM try of 0.4.0 refuses commit, rollback, revert and uninstall without running a tgd", async () => {
+    const r = makeRoot(), calls = join(r.dir, "tgd.calls");
+    mkdirSync(join(r.version, "bin"), { recursive: true });
+    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\necho "$*" >> "${calls}"\necho done\n`);
+    execFileSync("chmod", ["755", join(r.version, "bin/tgd")]);
+    const { link: l } = await serverLink(r, LINK, { TG_TEST_TMPFS: "1" });
+    await l.hello(Role.CLI, "test", 4000);
+    const refused = /temporary install of an earlier version is still active: restart the goggles/;
+    const stage = await l.newStage(), dir = r.dir + stage;
+    mkdirSync(join(dir, "files/bin"), { recursive: true });
+    writeFileSync(join(dir, "files/bin/tgd"), readFileSync(join(r.version, "bin/tgd")));
+    assert.match((await l.commit(stage)).message, refused);
+    assert.ok(!existsSync(dir), "the stage is gone");
+    assert.match((await l.rollback()).message, refused);
+    assert.match((await l.revert("v1-test", "0123", "v0-old")).message, refused);
+    await assert.rejects(l.uninstall(false), refused);
+    assert.ok(!existsSync(calls), "no tgd ran");
     await l.close();
   });
 

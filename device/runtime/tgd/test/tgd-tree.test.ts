@@ -1,121 +1,16 @@
-// Host tests for tgd: RAM tries, the directory tree and the hub. Fixtures in tgd.fixture.ts.
-// Run: pnpm test (or tsx --test device/runtime/tgd/test/tgd-ram.test.ts)
+// Host tests for tgd: uninstall, the directory tree and the hub. Fixtures in tgd.fixture.ts.
+// Run: pnpm test (or tsx --test device/runtime/tgd/test/tgd-tree.test.ts)
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FAKE_HUB, FAKE_LINK } from "./hostbuild.ts";
 import { makeRoot, withEnv, type Root, stage, tgd, healthyNow, read, ctl, vendorRo, sleep, until, session, exited, remounts, describe, test } from "./tgd.fixture.ts";
 
-const tmpfs = (r: Root) => existsSync(join(r.dir, "mounts/vendor/tinkerglass.tmpfs"));
-
-describe("ram", () => {
-  test("--ram mounts the tmpfs itself; with the mount point present /vendor is never remounted", () => {
-    const r = makeRoot();
-    mkdirSync(join(r.dir, "vendor/tinkerglass"));
-    const res = tgd(r, "commit", stage(r), "--ram");
-    assert.equal(res.ok, true, JSON.stringify(res));
-    assert.equal(res.ram, true);
-    assert.ok(tmpfs(r), "tmpfs mounted");
-    assert.equal(remounts(r), "", "no remount happened");
-    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass/boot.rc")), "a RAM install leaves no boot rc");
-    assert.equal(tgd(r, "status").ram, true);
-  });
-
-  test("a fresh unit gets the empty mount point once, then /vendor is read-only again", () => {
-    const r = makeRoot();
-    assert.equal(tgd(r, "commit", stage(r), "--ram").ok, true);
-    assert.equal(remounts(r), "/vendor rw\n/vendor ro\n");
-    assert.ok(vendorRo(r));
-    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram").ok, true);
-    assert.equal(remounts(r), "/vendor rw\n/vendor ro\n", "second RAM install: no remount");
-  });
-
-  test("a real install after a RAM try leaves the RAM install first", () => {
-    const r = makeRoot();
-    tgd(r, "commit", stage(r, { version: "0.1.0" }), "--ram");
-    const res = tgd(r, "commit", stage(r, { version: "0.2.0" }));
-    assert.equal(res.ok, true, JSON.stringify(res));
-    assert.equal(res.ram, false);
-    assert.equal(res.previous, null, "the RAM version is not a previous version on /vendor");
-    assert.ok(!tmpfs(r));
-    assert.match(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), /^v0\.2\.0-/);
-    assert.ok(vendorRo(r));
-  });
-
-  test("a real install short of space during a RAM try is refused; the try keeps running", () => {
-    const r = withEnv(makeRoot(), { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 300_000) }), pad = { binaries: { menu: Buffer.alloc(200_000) } };
-    assert.equal(tgd(r, "commit", stage(r, { version: "0.1.0", ...pad })).ok, true);
-    const b = tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram").dir;
-    const before = remounts(r);
-    const res = tgd(r, "commit", stage(r, { version: "0.3.0", ...pad }));
-    assert.match(String(res.error), /end the RAM try first/);
-    assert.ok(tmpfs(r));
-    assert.equal(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), b);
-    assert.equal(remounts(r), before, "/vendor untouched");
-  });
-
-  test("leave-ram ends a RAM try at once, without touching /vendor; nothing to leave is fine", () => {
-    const r = makeRoot();
-    const a = tgd(r, "commit", stage(r, { version: "0.1.0" })).dir;
-    tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram");
-    assert.equal(tgd(r, "arm").ok, false, "a RAM try can't arm");
-    const before = remounts(r);
-    const res = tgd(r, "leave-ram");
-    assert.equal(res.ok, true, JSON.stringify(res));
-    assert.equal(res.ram, true);
-    assert.ok(!tmpfs(r));
-    assert.equal(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), a, "the install below is current again");
-    assert.equal((tgd(r, "status") as unknown as { ram: boolean }).ram, false);
-    assert.equal(tgd(r, "leave-ram").ram, false);
-    assert.equal(remounts(r), before, "/vendor never remounted");
-    assert.ok(vendorRo(r));
-  });
-
-  test("leave-ram exits 3 when init does not bring the stock UI back", () => {
-    const r = withEnv(makeRoot(), { TG_TEST_STOCK_WAIT_MS: "100" });
-    tgd(r, "commit", stage(r, { version: "0.1.0" }));
-    tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram");
-    // a directory where init.svc.dji_glasses belongs: init never reports the service running
-    rmSync(join(r.dir, "props/init.svc.dji_glasses"));
-    mkdirSync(join(r.dir, "props/init.svc.dji_glasses"));
-    try {
-      const res = tgd(r, "leave-ram");
-      assert.equal(res.ok, false);
-      assert.equal(res.code, 3, JSON.stringify(res));
-      assert.match(String(res.error), /RAM try ended, but the stock UI does not run/);
-      assert.ok(!tmpfs(r), "the RAM try did end");
-      assert.ok(vendorRo(r));
-      assert.equal(tgd(r, "status").ram, false);
-    } finally {
-      // the afterEach stops the root with the default wait: restore a prop init can report
-      rmSync(join(r.dir, "props/init.svc.dji_glasses"), { recursive: true });
-      writeFileSync(join(r.dir, "props/init.svc.dji_glasses"), "running\n");
-    }
-  });
-
-  test("uninstall of a RAM try unmounts it and uninstalls the real install below", () => {
-    const r = makeRoot();
-    tgd(r, "commit", stage(r, { version: "0.1.0" }));
-    tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram");
-    assert.match(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), /^v0\.2\.0-/);
-    const res = tgd(r, "uninstall");
-    assert.equal(res.ok, true, JSON.stringify(res));
-    assert.equal(res.ram, true);
-    assert.ok(!tmpfs(r));
-    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
-    assert.ok(vendorRo(r));
-  });
-
-  test("uninstall with nothing on /vendor does not remount it", () => {
-    const r = makeRoot();
-    tgd(r, "commit", stage(r), "--ram");
-    const before = remounts(r);
-    rmSync(join(r.dir, "vendor/tinkerglass"), { recursive: true });   // like a reboot without the mount point
-    rmSync(join(r.dir, "mounts/vendor/tinkerglass.under"), { recursive: true });
-    mkdirSync(join(r.dir, "data/tinkerglass/state"), { recursive: true });
-    assert.equal(tgd(r, "uninstall").ok, true);
-    assert.equal(remounts(r), before);
-  });
+test("uninstall with nothing on /vendor does not remount it", () => {
+  const r = makeRoot();
+  mkdirSync(join(r.dir, "data/tinkerglass/state"), { recursive: true });
+  assert.equal(tgd(r, "uninstall").ok, true);
+  assert.equal(remounts(r), "");
 });
 
 describe("tree", () => {

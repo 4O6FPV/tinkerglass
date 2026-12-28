@@ -215,9 +215,11 @@ the CLI do, from the SHA-256 of the downloaded bytes and the Sigstore bundles st
 
 Only the first two are trusted. The catalog and installs accept only trusted mods by default; the web app's
 Developer setting (this page session) and the CLI's `--allow-untrusted` also allow the rest, including mods without any
-attestation, ZIPs and local checkouts. The CLI checks every release it reads, through a proxy or straight from GitHub
-(for GitHub it asks the API for the repository's and the maintainers' attestations itself), including the installed
-releases `mod plan` and `mod apply` read again. The catalog filters by trust; `tg mod list` lists trusted mods
+attestation and ZIPs. An installed mod needs neither: whatever its origin (an untrusted release, a local
+checkout, a ZIP) it stays shown and kept, and it updates from its own source; the setting only gates mods that are
+not installed. The reviews name untrusted updates, and `tg` replaces a trusted installed release (or one this version cannot read) with an untrusted one
+only with `--allow-untrusted`. A ZIP named on the `tg` command line needs no flag: you chose that file. The CLI checks every other release it reads, through a proxy or straight from GitHub
+(for GitHub it asks the API for the repository's and the maintainers' attestations itself). The catalog filters by trust; `tg mod list` lists trusted mods
 and takes `--allow-untrusted` and `--trust=provenance|org|maintainer`.
 Any workflow in a repository can satisfy a check for that repository, so trust proves who built or vouched for the
 archive, not that the workflow or the mod is safe.
@@ -274,8 +276,8 @@ Builds flatten source asset globs, so use `assets/<basename>` for installed asse
 data slots and menu entries are limited to the mod's manifest;
 data and stream payloads have size limits; a panel has one stream at a time, to its own mod. Close
 the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
-Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform RAM
-limit. This exposes device files to panel code without confirmation; install panels you trust.
+Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform's archive
+limit (`limits.archive_bytes`, 32 MiB). This exposes device files to panel code without confirmation; install panels you trust.
 `panelPaths.stockBackground` names the stock JPEG path.
 `getPreference(key)` and `setPreference(key, value)` store small browser-local preferences
 separately for each mod; they are not stored on the goggles. Keys contain 1–64 ASCII letters,
@@ -294,12 +296,11 @@ installed panels. Panel-specific styles can override the app's defaults with mor
 Panels have no separate open/close controls. Device access
 closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
 need a reinstall; panels are never downloaded from the marketplace.
-For local checkout development, put the checkout under `./mods-external` and run
-`tg web`. Web edits rebuild the panel and reload its sandboxed iframe without
+For local checkout development, put the checkout under `./mods-external`, install it with
+`tg dev push` or from the app that `tg web` serves. Web edits rebuild the panel and reload its sandboxed iframe without
 reinstalling the mod. Reloading resets panel state and closes its device session. The client
 is scoped to the installed manifest. For a local checkout only the rebuilt `index.html` is
-available through `asset()`; other panel assets require an installed panel. The install bundle
-rebuilds separately before it can be previewed.
+available through `asset()`; other panel assets require an installed panel.
 Installed panels run in an opaque-origin iframe without direct WebUSB access, but **can
 access the network** and use every panel operation. Only open panels from publishers you trust.
 
@@ -328,13 +329,6 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `tg dev proto`.
 
-End any temporary install before previewing or applying a persistent installation with the
-CLI, so the preview includes the underlying persistent mod set (`tg dev push --undo`, or a
-restart). In the app a persistent install made while a temporary one runs plans from the
-running set and lists "End the temporary install" as its first step in the review; the
-install then ends the try and installs the reviewed plan. The overview's "End try" does the
-first step alone.
-
 `tg mod fetch <URL>` downloads and
 validates a repository's latest stable release without installing it, adding it to the same
 registry and content-addressed cache as `tg mod proxy` (default `$XDG_CACHE_HOME/tinkerglass/mods`,
@@ -355,27 +349,26 @@ Use `--mod-proxy=<url>` for a running
 proxy, or `--proxy-dir` and `--proxy-config` for a different local cache and configuration. Sort
 the list with `--sort=downloads` or `--sort=stars`.
 The proxy fetches and caches each release; the app checks its identity and archive
-again before use. The catalogue supports metadata search, source, maturity and trust filters, and
-sorting by name, downloads, stars, attestations or author. Download counts cover only archives
+again before use. The catalogue supports metadata search, source, maturity and trust filters (and,
+without goggles, a platform filter; each card then chooses platform and version apart), and
+sorting by stars (the default), name, downloads, attestations or author. Download counts cover only archives
 served by that proxy, not GitHub or other proxies. Missing star counts are omitted. Remote cards link to
-the repository and listed release; select a mod's title for its full metadata and highlighted manifest.
+the repository and listed release; each card shows the release's screenshots as the proxy cached them; select a mod's title for its full metadata and highlighted manifest.
 Entries removed while the catalog loads are omitted and logged; refresh to load the current catalog.
 The catalog groups cached releases by repository and offers non-yanked versions compatible with the connected
 firmware and selected platform SDK. Without connected goggles, the public catalog shows trusted non-yanked versions and cannot check compatibility.
-Installed releases are selected at their installed version; unselect them to remove them in the next plan.
-Installed mods without a visible trusted release remain installed but are hidden until the untrusted-mod setting is enabled.
+Installed releases are selected at their installed version; unselect them to remove them with the next install.
+Installed mods stay listed whatever their trust, and so do newer releases from their own source.
 Cards show newer compatible, non-yanked releases already known to the marketplace. Keep the installed version or
-select an update per mod; the preview rejects incompatible dependencies instead of updating them automatically.
-Same-tag variants are identified by their archive digests. The selected tag and digest are pinned for the install preview; mod dependencies and conflicts are checked
-when preparing the plan. A proxy caches releases when they are requested or explicitly announced, not by enumerating
+select an update per mod; the review rejects incompatible dependencies instead of updating them automatically.
+Same-tag variants are identified by their archive digests. The selected tag and digest are pinned for the review; mod dependencies and conflicts are checked
+when preparing it. A proxy caches releases when they are requested or explicitly announced, not by enumerating
 GitHub releases.
-Remote detail URLs identify the release as `/mod/<host>/<owner>/<repo>/<tag>?mod=<id>&sha256=<digest>`; local checkout URLs
-use `/mod/local/<directory>` (or `/mod/local` for a checkout at `mods/`). Installed
+Remote detail URLs identify the release as `/mod/<host>/<owner>/<repo>/<tag>?mod=<id>&sha256=<digest>`. Installed
 mod details require the goggles to remain connected in the app. The bundled proxy supports only github.com; the host-keyed
 proxy API can add other adapters later.
-On a local development server, checkout and remote mods share the catalogue. Enable untrusted
-mods to select checkouts; a plan containing a checkout can be installed persistently or tried until restart.
-Other plans use only the platform from the local bundle.
+On a local development server the catalogue also lists the local checkouts, and the app installs the
+selected ones with the platform of the local bundle ([dev.md](dev.md#local-mod-checkouts)).
 The review
 shows the final mod changes and warns about experimental mods and third-party releases or ZIPs.
 `tg web` starts a local proxy. Static sites default to `https://api.tinkerglass.org`.
@@ -394,22 +387,23 @@ private releases must remain private. See [proxy configuration](mod-proxy.md#con
 `tg mod installed` reads the current installed set and shows each mod's release source and
 digest, or marks it as legacy when no release metadata was indexed. Metadata that is intact but
 that this tinkerglass's schema rejects (a mod built for another version) marks the mod
-*incompatible*: no plan keeps it, a plan that brings the same mod ID replaces it (`--updates` from the
-repository it came from), and any other plan removes it and says so. Metadata that does not match the
+*incompatible*: no install keeps it, one that brings the same mod ID replaces it (`--updates` from the
+repository it came from), and any other install removes it and says so. Metadata that does not match the
 index (hash, size, files) or is not JSON stays an error.
 
-Preview a complete marketplace selection without changing the goggles:
+`tg install` installs a complete mod set: it shows the review (what changes) and asks before
+anything is written. `--dry-run` shows the review alone:
 
 ```sh
-pnpm tg dev build --core-only
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip https://github.com/owner/tinkerglass-mod-my_mod
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip --remove=old_mod
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip ./tinkerglass-mod.zip
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates --temporary
+tg install https://github.com/owner/tinkerglass-mod-my_mod
+tg install --remove=old_mod
+tg install --updates --dry-run
+tg install ./tinkerglass-mod.zip
+pnpm tg dev build --core-only && tg install --bundle=out/tinkerglass-0.1.1.zip --updates
 ```
 
-Replace the example bundle name with the build output. URL arguments select the latest release;
+Without `--bundle` the platform is the working tree's (built core-only), or the one an installed
+copy of `tg` carries; replace the example bundle name with the build output. URL arguments select the latest release;
 without a URL an installed mod stays pinned to its exact release and is downloaded by tag.
 `--updates` checks the latest release
 for every installed repository-sourced mod; it cannot be combined with URL or ZIP arguments.
@@ -418,37 +412,32 @@ With known firmware, an installed variant is retained when it remains eligible a
 Otherwise, updates choose the only variant that passes archive SDK and attestation checks; if several pass,
 or firmware is unknown and several are compatible, select one explicitly instead of using `--updates`.
 For a cached release, pass one repository
-URL with `--mod-proxy=<url> --id=<id> --tag=<tag> --sha256=<digest>` to `mod plan` and `mod apply`,
+URL with `--mod-proxy=<url> --id=<id> --tag=<tag> --sha256=<digest>` to `tg install`,
 or the same selection flags to `mod fetch`. Use `mod list --all` to find cached variants.
 An update fails if a repository's latest release changes its mod ID; select that repository explicitly instead.
 The web app also accepts ZIP files alongside repository URLs. ZIP mods are validated, and their
-unpacked device files, metadata and panel assets are installed on the goggles. Later plans and
-panels read those files from the goggles; declared screenshots are also retained for later plans.
+unpacked device files, metadata and panel assets are installed on the goggles. Later installs and
+panels read those files from the goggles; declared screenshots are also retained for later installs.
 No automatic update source is inferred. ZIPs may contain
 prereleases. Check the ZIP's origin: its contents are not publisher-authenticated.
 If a release
-is unavailable or incompatible, the preview fails rather than falling back to an older version.
+is unavailable or incompatible, the review fails rather than falling back to an older version.
 Each legacy mod must be explicitly
-removed or replaced by a repository URL or ZIP. The preview reports source changes, validates the whole
-selection and never installs it. To install, run `mod apply` with the same arguments: it shows the
-plan and asks `apply this plan? [y/N]`, then installs the releases it just downloaded. Without a
-terminal (or with `--json`) it refuses unless given `--yes` (install without asking) or the full
-`--confirm=<digest>` printed by `mod plan` (install only if the plan is still exactly that one). Add
-`--temporary` to both commands to try the selection until restart; temporary installs do not arm boot
-start. A changed installed set, platform, release, firmware, boot-start state or install target
-invalidates a confirmation.
-The web app downloads releases for its preview and
-requires a separate confirmation click. The new download path has not yet been validated on
+removed or replaced by a repository URL or ZIP. The review reports source changes and validates the whole
+selection; `tg install` then asks `install? [y/N]` and installs the releases it just downloaded.
+Without a terminal (or with `--json`) it refuses unless given `--yes` (install without asking).
+The install stops if the installed set or start at power-on changed since
+the review.
+The web app downloads releases for its review; its Install button installs them. The new download path has not yet been validated on
 hardware or with a real private repository.
-The preview shows mod authors' declared behavior, not a sandbox or verified permissions list;
+The review shows mod authors' declared behavior, not a sandbox or verified permissions list;
 device-native mod code runs with device privileges.
 
 ## Checking N3 compatibility
 
 Goggles N3 (`zv300`, firmware `01.00.0900`) keeps SELinux enforcing and uses the flat `/vendor`
 layout: preload libraries and executables live as flat `/vendor/tg_*` files, data lives under
-`/data/tinkerglass/current`, `/vendor` cannot gain directories, and RAM tries and the tinkerglass
-USB mode are unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
+`/data/tinkerglass/current`, `/vendor` cannot gain directories, and the tinkerglass USB mode is unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
 range covering the firmware, and its code must respect those constraints.
 
 `tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
@@ -557,7 +546,9 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   back to the build target (`TG_PLATFORM`, default `contract/device.json`'s `platform`).
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
-  by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
+  by default, with a warning label; Developer mode controls alpha mods only: the web app
+  lists and offers them (marketplace and bundled mods) only with it on, except
+  installed ones and, for a mod installed as alpha, the other alpha releases of its repository. End-of-life
   mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.
@@ -602,9 +593,16 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `tg_mod_init` so changes made during startup are not missed; a mod that writes its own config or
   data folder during `tg_mod_init` therefore receives one `tg_mod_changed` call right after start.
 - A program with `"use": ["ui"]` gets the UI toolkit (`device/lib/ui/tg_ui.h`): it owns the
-  screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
+  screen and the buttons while open, draws into a canvas, and gets keys by name. The RC Motion 3
+  works without code: Back, joystick and wheel are the same keys, and the wheel click and trigger
+  are OK. Its input devices are taken once the controller's `wheel_keys` exists and grabbed, so
+  DJI's UI does not get them (under SELinux enforcing the grab is refused and `core.display`
+  filters them instead, untested). A program that reads the
+  controller itself calls `tg_ui_motion(ui, 0)`. `tg_ui_pointer(ui, 1)` reports the pointer as
+  `TG_UI_POINT`/`TG_UI_CLICK` with `tg_ui_hit()` naming the `tg_ui_pane` target under it (the
+  console does; the toolkit's dialogs and lists take the pointer in every program). Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
-  `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`. `tg_ui_set_palette()` swaps the
+  `TG_UI_KEYS=OK,DOWN,CLICK@900:375,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`. `tg_ui_set_palette()` swaps the
   16-role `tg_palette` (`device/sdk/tg_palette.h`), and `tg_ui_load_palette()` syncs it live from
   `<run>/ui/palette` (`tg_palette_file`) so the console and other `tg_ui` apps follow a theme mod.
   `tg_ui_open_canvas()` gives only the fonts and the canvas, no screen and no buttons: for a
@@ -822,6 +820,6 @@ New providers (screen grant, buttons) come through this repository as part of
 ```sh
 pnpm tg dev build --only=my_mod      # compile, ELF dependency check, size budget
 pnpm tg dev check my_mod             # static N3 compatibility check (manifest, source, built ELF with --release)
-pnpm tg dev push my_mod              # RAM install on G3 (ask before running on someone's goggles; N3 has no RAM try)
+pnpm tg dev push my_mod --no-boot-start   # install it; a restart brings back the stock goggles (ask before running on someone's goggles)
 tg logs -f --mod=my_mod
 ```

@@ -140,9 +140,8 @@ test("collectDiagnostics default mode streams full /blackbox/system without trun
   try {
     const root = mkdtempSync(join(base, "g-"));
     const { bigLogBytes } = populateRoot(root);
-    const before = snapshotTree(root);
-
     const fake = new DiagnosticsFake(root);
+    const before = snapshotTree(root);
     const res = await collectDiagnostics(fake, { client: "test 0.5.0", platform: "linux", host: ["started"] });
 
     assert.deepEqual(snapshotTree(root), before, "diagnostics must not create or modify any file on the goggles");

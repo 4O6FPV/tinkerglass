@@ -3,7 +3,6 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app, localMods, type MarketplacePreview } from "#web/app.svelte.ts";
-  import { fitsRamInstall } from "#core/plan.ts";
   import type { KnownMod } from "#core/mod/proxy.ts";
   import type { InstalledMods } from "#core/mod/installed.ts";
   import {
@@ -18,6 +17,7 @@
   import ModCatalog from "./ModCatalog.svelte";
   import ErrorNote from "./ErrorNote.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
+  import InstallSpace from "./InstallSpace.svelte";
   import ModReview from "./ModReview.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
@@ -130,6 +130,7 @@
       ];
       selectedLocal = selectedLocal.filter((id) => id !== mod.id);
       remove = remove.filter((id) => id !== mod.id);
+      selectedLocal = selectedLocal.filter((id) => id !== mod.id);
     }
     preview = null;
     catalogRevision++;
@@ -151,7 +152,7 @@
     const requested = selectedMods, removals = remove, chosenFiles = files, installed = snapshot, local = selectedLocal;
     try {
       const ready = await app.previewMarketplace(requested, removals, chosenFiles, installed, local);
-      // a selection that changed while it ran makes this plan stale
+      // a selection that changed while it ran makes this review stale
       if (requested !== selectedMods || removals !== remove || chosenFiles !== files || installed !== snapshot || local !== selectedLocal) return;
       preview = ready;
     } catch (e) {
@@ -161,14 +162,13 @@
       catalogRevision++;
     }
   }
-  function apply(ram: boolean) {
+  function install() {
     if (!preview) return;
     const selected = preview.prepared.plan.mods
       .filter((mod) => !mod.manifest.id.startsWith("core."))
       .map((mod) => mod.manifest.id);
     // whatever happened, a plan is prepared again for the goggles as they are now
     void app.install(selected, {
-      ram,
       marketplace: preview,
       downgrade: !!preview.downgrade,
     }).finally(() => {
@@ -185,11 +185,11 @@
       <span class="eyebrow">Marketplace</span>
       <h2>{installed.length ? "Install or remove mods" : "Install mods"}</h2>
       <p class="muted">
-        Check mods to install or keep them, uncheck installed mods to remove them, then review the plan.
+        Check mods to install or keep them, uncheck installed mods to remove them, then review the changes.
       </p>
     </div>
     {#if !app.status?.installed}<ExperimentalWarning />{/if}
-    <p class="note info">
+    <p class="note warn">
       Mods run with device privileges. Check each repository or ZIP before
       installing. Settings and data are kept.
     </p>
@@ -297,7 +297,7 @@
       <div class="heading">
         <span class="eyebrow">Next step</span>
         <h2 id="review-heading">Review changes</h2>
-        <p class="small muted">Check the exact plan before anything is installed.</p>
+        <p class="small muted">See exactly what changes before anything is installed.</p>
       </div>
       <div class="row">
         <button
@@ -309,7 +309,7 @@
             snapshotLoading ||
             !!snapshotError}
         >
-          Preview
+          Review
         </button>
         {#if app.status?.installed}<button
             class="ghost"
@@ -323,7 +323,7 @@
           </button>{/if}
       </div>
       {#if error}<ErrorNote
-          title="Could not prepare the preview"
+          title="Could not prepare the review"
           text={error}
           ondismiss={() => {
             error = "";
@@ -333,6 +333,7 @@
       {#if app.claimError !== null}<UsbClaimNote scroll />{/if}
       {#if app.error}<ErrorNote
           text={app.error}
+          report
           ondismiss={() => {
             app.error = null;
           }}
@@ -340,7 +341,7 @@
         />{/if}
     </section>
   {:else}
-    <section class="card options" aria-label="Prepared plan">
+    <section class="card options" aria-label="Review">
       {#if preview.downgrade}
         <p class="note warn" role="alert">
           Platform downgrade: {preview.downgrade.from} → {preview.downgrade.to}.
@@ -353,32 +354,21 @@
         trustedIds={preview.trustedIds}
         currentVersion={preview.snapshot?.version ?? null}
         downgrade={!!preview.downgrade}
-        endsTry={!!preview.snapshot?.ram}
       />
+      <InstallSpace plan={preview.prepared.plan} />
+      {#if preview.localBuild && preview.bootStart}<p class="note warn">
+          Start at power-on stays on, so this local build also starts at the next power-on. To have a restart bring back
+          the stock goggles, turn it off in the overview first.
+        </p>{/if}
       <div class="row">
         <button
           class:primary={!preview.downgrade}
           class:danger={!!preview.downgrade}
-          onclick={() => apply(false)}
-          disabled={busy ||
-            adding ||
-            !!app.busy}
+          onclick={install}
+          disabled={busy || adding || !!app.busy}
         >
-          {preview.downgrade
-            ? "Downgrade permanently"
-            : preview.snapshot?.ram
-              ? "End try and install permanently"
-              : "Install permanently"}
+          {preview.downgrade ? "Downgrade permanently" : "Install"}
         </button>
-        {#if app.backend.ram}<button
-          onclick={() => apply(true)}
-          disabled={busy ||
-            adding ||
-            !!app.busy ||
-            !fitsRamInstall(preview.prepared.plan)}
-        >
-          Try until restart
-        </button>{/if}
         <button
           class="ghost"
           onclick={() => {
@@ -389,13 +379,10 @@
           Cancel
         </button>
       </div>
-      {#if !fitsRamInstall(preview.prepared.plan)}<ErrorNote
-          title="Too large for a temporary install"
-          text="This plan exceeds the RAM install size limit."
-        />{/if}
       {#if app.claimError !== null}<UsbClaimNote scroll />{/if}
       {#if app.error}<ErrorNote
           text={app.error}
+          report
           ondismiss={() => {
             app.error = null;
           }}

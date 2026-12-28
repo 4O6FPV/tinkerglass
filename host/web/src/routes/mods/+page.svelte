@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { app, localModIds, localMods } from "#web/app.svelte.ts";
   import ModCatalog from "#web/components/ModCatalog.svelte";
+  import ErrorNote from "#web/components/ErrorNote.svelte";
 
   const locals = $derived(
     localMods.map(({ id, directory }) => ({
@@ -24,10 +25,7 @@
 
 <section class="wrap stack page">
   <h1>Mods</h1>
-  {#if localModIds.length && app.live.error}<div>
-      <p role="alert">Local mod details: {app.live.error}</p>
-      <button onclick={() => loadLocalMods()}>Retry</button>
-    </div>{/if}
+  {#if localModIds.length && app.live.error}<ErrorNote title="Could not load the local mod details" text={app.live.error} onretry={() => loadLocalMods()} />{/if}
   <ModCatalog {locals} browseAllWhenDisconnected />
 </section>
 

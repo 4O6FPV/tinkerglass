@@ -632,7 +632,7 @@ static int session(int boot, int detach, int handover) {
     if (boot && !x.rc[0]) {
         idx_free(&x);
         tgc_log('I', "tgd", "boot: current version has no boot rc, leaving stock UI");
-        if (!tgd_is_ram() && tgd_arm(0, err, sizeof err) < 0) tgc_log('W', "tgd", "boot: %s", err);
+        if (tgd_arm(0, err, sizeof err) < 0) tgc_log('W', "tgd", "boot: %s", err);
         return 0;
     }
     /* the same tree every time: create what is missing, fix modes and labels */

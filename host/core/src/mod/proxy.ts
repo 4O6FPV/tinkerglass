@@ -59,9 +59,18 @@ function validCount(value: unknown): value is number {
 }
 
 export function modProxyArchiveUrl(proxy: string, source: ModSource, tag: string, id: string, digest: string): string {
+  return `${variantUrl(proxy, source, tag, id, digest)}/archive`;
+}
+
+/** The screenshot at `index` of the variant's manifest.images. */
+export function modProxyImageUrl(proxy: string, source: ModSource, tag: string, id: string, digest: string, index: number): string {
+  return `${variantUrl(proxy, source, tag, id, digest)}/images/${index}`;
+}
+
+function variantUrl(proxy: string, source: ModSource, tag: string, id: string, digest: string): string {
   if (!validTag(tag) || !/^[a-z][a-z0-9_]{1,31}$/.test(id) || !/^[0-9a-f]{64}$/.test(digest))
     throw new Error("invalid mod variant");
-  return `${modProxyUrl(proxy)}${repoPath(source)}/-/releases/${encodeURIComponent(tag)}/mods/${encodeURIComponent(id)}/variants/${digest}/archive`;
+  return `${modProxyUrl(proxy)}${repoPath(source)}/-/releases/${encodeURIComponent(tag)}/mods/${encodeURIComponent(id)}/variants/${digest}`;
 }
 
 async function responseJson(response: Response, max = 1024 * 1024): Promise<unknown> {
@@ -350,7 +359,7 @@ export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: 
   }
   if (usable) return usable;
   const reasons = `no usable variant for ${options.modId}: ${rejected.map(({ sha256, error }) => `${sha256}: ${error.message}`).join("; ")}`;
-  throw rejected.every(({ error }) => error instanceof IncompatibleModError) ? new IncompatibleModError(reasons) : new Error(reasons);
+  throw rejected.every(({ error }) => error instanceof IncompatibleModError) ? new IncompatibleModError(reasons) : new UntrustedModError(reasons);
 
   async function downloadCandidate(selected: (typeof candidates)[number]): Promise<GitHubRelease> {
     const response = await request(`${base}${path}/-/releases/${encodeURIComponent(selectedTag)}/mods/${encodeURIComponent(selected.id)}/variants/${selected.sha256}/archive`);
@@ -365,7 +374,7 @@ export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: 
     const release = positiveId(releaseId);
     const asset = positiveId(assetId);
     if (release === null || asset === null) throw new Error("mod proxy returned invalid release identity");
-    const archive = await boundedBody(response, device.limits.ram_bytes);
+    const archive = await boundedBody(response, device.limits.archive_bytes);
     const verified = await verifyModReleaseIdentity(source, {
       schema: 1, source: source.url, tag: resolved, releaseId: release, assetId: asset, sha256,
     }, archive);

@@ -100,13 +100,13 @@ export async function fetchGitHubMod(source: ModSource, transport: GitHubModTran
   const asset = candidates[0];
   if (typeof asset.id !== "number" || !Number.isSafeInteger(asset.id) || asset.id <= 0 ||
       asset.state !== "uploaded" || typeof asset.size !== "number" || !Number.isSafeInteger(asset.size) ||
-      asset.size < 0 || asset.size > device.limits.ram_bytes ||
+      asset.size < 0 || asset.size > device.limits.archive_bytes ||
       !(asset.digest === null || typeof asset.digest === "string" && /^sha256:[0-9a-f]{64}$/.test(asset.digest)))
     throw new Error("invalid GitHub release asset metadata");
   const download = await transport.asset(source, release.tag_name, asset.id, name);
   if (!download.ok) throw new Error(`GitHub release download failed: HTTP ${download.status}`);
   validateAssetUrl(download, source, asset.id, transport.allowApiAsset);
-  const archive = await boundedBody(download, device.limits.ram_bytes);
+  const archive = await boundedBody(download, device.limits.archive_bytes);
   if (archive.length !== asset.size) throw new Error("GitHub release asset size mismatch");
   const digest = await sha256Hex(archive);
   if (asset.digest && asset.digest !== `sha256:${digest}`) throw new Error("GitHub release asset digest mismatch");

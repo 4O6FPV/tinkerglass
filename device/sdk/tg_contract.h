@@ -5,9 +5,9 @@
 #define TG_NAME "tinkerglass"
 #define TG_PLATFORM "zv902"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 7
+#define TG_SDK_MINOR 9
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.7.0"
+#define TG_SDK_VERSION "1.9.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -28,6 +28,7 @@
 #define TG_PATH_RUN_UI "/data/tinkerglass/run/ui"
 #define TG_PATH_TMP "/data/tinkerglass/tmp"
 #define TG_PATH_SHELL_TMP "/data/local/tmp"
+#define TG_PATH_RAM_TMP "/tmp"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
 #define TG_PATH_STOCK_BACKGROUND "/system/etc/extern_bitmap/background_disconnect.jpg"
 #define TG_PATH_DJI_LIB_DIR "/system/lib64"
@@ -90,6 +91,7 @@
 #define TG_FILE_BRIDGE_LOG "bridge.log"
 #define TG_FILE_SCREENCAST_LOCK "bridge.lock"
 #define TG_FILE_POPUP "display/popup"
+#define TG_FILE_POPUP_FRAME "tinkerglass-popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
 #define TG_FILE_OVERLAY "display/overlay"
 #define TG_FILE_OVERLAY_LOCK "display/overlay.lock"
@@ -152,7 +154,7 @@
 #define TG_LIMIT_STOP_TIMEOUT_MS 5000
 #define TG_LIMIT_MAX_FILES 512
 #define TG_LIMIT_MAX_PATH 200
-#define TG_LIMIT_RAM_BYTES 33554432
+#define TG_LIMIT_ARCHIVE_BYTES 33554432
 #define TG_LIMIT_SCREENCAP_SCALES_COUNT 3
 #define TG_LIMIT_SCREENCAP_SCALES { 1, 2, 4 }
 #define TG_LIMIT_SCREENCAST_FPS_MAX 30
@@ -186,7 +188,7 @@
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
 #define TG_LIMIT_SETTINGS_STRINGS 6
-#define TG_LIMIT_POPUP_SLIDE_MS 220
+#define TG_LIMIT_POPUP_SLIDE_MS 160
 #define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
 
 #define TG_KEY_BACK_DEV "event0"
@@ -202,6 +204,17 @@
 #define TG_KEY_RIGHT_DEV "event3"
 #define TG_KEY_RIGHT_CODE 105
 #define TG_BYPASS_KEY_CODE 158
+#define TG_MOTION_TOUCH_DEV "ext_touch"
+#define TG_MOTION_BACK_DEV "ext_key"
+#define TG_MOTION_WHEEL_DEV "wheel_keys"
+#define TG_MOTION_BACK_CODE 158
+#define TG_MOTION_UP_CODE 104
+#define TG_MOTION_DOWN_CODE 109
+#define TG_MOTION_LEFT_CODE 102
+#define TG_MOTION_RIGHT_CODE 107
+#define TG_MOTION_CLICK_CODE 333
+#define TG_MOTION_CCW_CODE 335
+#define TG_MOTION_CW_CODE 336
 
 
 /* usb: DJI's ids and modes, and the tinkerglass USB mode */

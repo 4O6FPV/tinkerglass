@@ -2,7 +2,7 @@
 // from $TG_UI_KEYS; device paths live under a temporary $TG_ROOT.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
@@ -146,9 +146,9 @@ test("Apply shows Applied on the title line until the next key", () => {
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, `${RAIL},OK,RIGHT,DOWN,DOWN,OK,BACK,BACK`, join(dir, "f-%02d.ppm"));
   assert.equal(conf(r), "picture=Aurora\n");
-  assert.equal(notePixels(join(dir, "f-07.ppm")), 0, "nothing before Apply");
-  assert.ok(notePixels(join(dir, "f-08.ppm")) > 1000, "the note after Apply");
-  assert.equal(notePixels(join(dir, "f-09.ppm")), 0, "gone at the next key");
+  assert.equal(notePixels(join(dir, "f-06.ppm")), 0, "nothing before Apply");
+  assert.ok(notePixels(join(dir, "f-07.ppm")) > 1000, "the note after Apply");
+  assert.equal(notePixels(join(dir, "f-08.ppm")), 0, "gone at the next key");
 });
 
 // a frame's pixel at x, y as [r, g, b]
@@ -261,9 +261,9 @@ test("the note goes when its time is up, without a key; page, selection and valu
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, `${RAIL},OK,RIGHT,DOWN,DOWN,OK,TIMEOUT,BACK,BACK`, join(dir, "f-%02d.ppm"));
   assert.equal(conf(r), "picture=Aurora\n");
-  assert.ok(notePixels(join(dir, "f-08.ppm")) > 1000, "the note after Apply");
-  assert.equal(notePixels(join(dir, "f-09.ppm")), 0, "gone after the timeout");
-  const before = readFileSync(join(dir, "f-08.ppm")), after = readFileSync(join(dir, "f-09.ppm"));
+  assert.ok(notePixels(join(dir, "f-07.ppm")) > 1000, "the note after Apply");
+  assert.equal(notePixels(join(dir, "f-08.ppm")), 0, "gone after the timeout");
+  const before = readFileSync(join(dir, "f-07.ppm")), after = readFileSync(join(dir, "f-08.ppm"));
   const off = before.length - 1920 * 1080 * 3, row = 1920 * 3;
   assert.ok(before.subarray(off + 230 * row).equals(after.subarray(off + 230 * row)), "the same page below the title line");
 });
@@ -274,8 +274,8 @@ test("an Apply that cannot be saved shows Not applied in red", () => {
   mkdirSync(join(r, "data/tinkerglass/config/background.conf"));
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, `${RAIL},OK,RIGHT,DOWN,DOWN,OK,BACK,BACK`, join(dir, "f-%02d.ppm"));
-  assert.equal(notePixels(join(dir, "f-08.ppm")), 0, "not the accent");
-  const px = pixels(join(dir, "f-08.ppm"));
+  assert.equal(notePixels(join(dir, "f-07.ppm")), 0, "not the accent");
+  const px = pixels(join(dir, "f-07.ppm"));
   let red = 0;
   for (let y = 136; y < 206; y++) for (let x = 1300; x < 1554; x++) if (px(x, y).join() === "229,83,75") red++;
   assert.ok(red > 1000, "a red pill");
@@ -287,13 +287,13 @@ test("a long title ends before the note and inside the pane", () => {
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, `${RAIL},OK,RIGHT,DOWN,DOWN,OK,TIMEOUT,BACK,BACK`, join(dir, "f-%02d.ppm"));
   const bright = ([red, green, blue]: number[]) => red >= 0xc0 && green >= 0xc0 && blue >= 0xc0;
-  const noted = pixels(join(dir, "f-08.ppm"));
+  const noted = pixels(join(dir, "f-07.ppm"));
   let pill = 1554;
   for (let x = 900; x < 1554; x++) if (noted(x, 168).join() === "95,212,196") { pill = x; break; }
   assert.ok(pill < 1500, "the note is there");
   for (let y = 128; y < 206; y++)
     for (let x = pill - 20; x < pill; x++) assert.ok(!bright(noted(x, y)), `title at ${x},${y}, the note starts at ${pill}`);
-  const plain = pixels(join(dir, "f-09.ppm"));
+  const plain = pixels(join(dir, "f-08.ppm"));
   for (let y = 128; y < 206; y++)
     for (let x = 1554; x < 1920; x++) assert.ok(!bright(plain(x, y)), `title at ${x},${y}, past the pane`);
 });
@@ -339,6 +339,36 @@ test("the popup goes to core.display, which also answers screenshots", () => {
   assert.ok(existsSync(join(r, "data/tinkerglass/run/display/screencap.req")), "left for core.display");
   const pop = join(r, "data/tinkerglass/run/display/popup");
   assert.ok(!existsSync(pop), "removed when the app closed");
+});
+
+test("the popup's frames are in RAM behind a link, or on /data where RAM takes none", async () => {
+  for (const ram of [true, false]) {
+    const r = root();
+    const pop = join(r, "data/tinkerglass/run/display/popup");
+    const frame = join(r, device.paths.ram_tmp, device.files.popup_frame);
+    if (ram) mkdirSync(dirname(frame));
+    // what a crashed app left, of either kind, is replaced
+    if (ram) { writeFileSync(frame, "old"); writeFileSync(pop, "old"); }
+    else symlinkSync(frame, pop);
+    const p = spawn(BIN, [], {
+      env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: "-", TG_UI_FONTS: join(REPO, "device/lib/ui/font") },
+      stdio: ["pipe", "ignore", "inherit"],
+    });
+    try {
+      const until = Date.now() + 10_000;
+      while (!((statSync(pop, { throwIfNoEntry: false })?.size ?? 0) > 1e6)) {   // it is replaced meanwhile
+        assert.ok(Date.now() < until && p.exitCode === null, "the frame file appears");
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      assert.equal(lstatSync(pop).isSymbolicLink(), ram);
+      assert.equal(existsSync(frame), ram);
+    } finally {
+      p.stdin.end("EXIT\n");
+      await new Promise((done) => (p.exitCode === null ? p.on("exit", done) : done(0)));
+    }
+    assert.throws(() => lstatSync(pop), "removed when the app closed");
+    assert.ok(!existsSync(frame));
+  }
 });
 
 test("a live setting is marked in the schema and saved without a reload", () => {
@@ -457,8 +487,8 @@ test("Power off asks first, then requests power-off from the running session", a
 test("confirmation dialogs do not show navigation hints", () => {
   const dir = mkdtempSync(join(TMP, "dialog-"));
   run(root(), `${SYSTEM},OK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
-  assert.equal(count(join(dir, "f-07.ppm"), 640, 584, 1280, 614, [0x1c, 0x2d, 0x30]), 0);
-  assert.equal(count(join(dir, "f-07.ppm"), 640, 584, 1280, 614, [0xa3, 0xb5, 0xb7]), 0);
+  assert.equal(count(join(dir, "f-06.ppm"), 640, 584, 1280, 614, [0x1c, 0x2d, 0x30]), 0);
+  assert.equal(count(join(dir, "f-06.ppm"), 640, 584, 1280, 614, [0xa3, 0xb5, 0xb7]), 0);
 });
 
 test("Stop asks first: Back keeps the mods running, OK stops them", () => {
@@ -794,7 +824,7 @@ test("the strings set in the web app sit at the pane's foot, however few rows ar
   const header = (fields: number) => {
     const dir = mkdtempSync(join(TMP, "pin-"));
     run(root(undefined, bundle(page(fields))), `${RAIL},OK`, join(dir, "f-%02d.ppm"));
-    const px = pixels(join(dir, "f-04.ppm"));
+    const px = pixels(join(dir, "f-03.ppm"));
     for (let y = 300; y < 1080; y++) {
       let n = 0;
       for (let x = 710; x < 1000; x++) { const [r, g, b] = px(x, y); n += +(g > 150 && b > 140 && g - r > 70); }
@@ -816,7 +846,7 @@ test("rows hidden below are counted right under the last row shown, not in the k
   const marker = (fields: number) => {
     const dir = mkdtempSync(join(TMP, "more-"));
     run(root(undefined, bundle(page(fields))), `${RAIL},OK`, join(dir, "f-%02d.ppm"));
-    const px = pixels(join(dir, "f-04.ppm"));
+    const px = pixels(join(dir, "f-03.ppm"));
     const lines: number[] = [];
     for (let y = 300; y < 1000; y++) {
       let n = 0;
@@ -1068,12 +1098,12 @@ test("navigation hints render keycaps on the rail, settings page and dropdown", 
   });
   run(root(undefined, bundle(picker)), `${RAIL},OK,OK,BACK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
   const chip = [0x1c, 0x2d, 0x30];
-  assert.ok(count(join(dir, "f-01.ppm"), 690, 947, 800, 984, chip) > 500, "rail arrow keycaps");
-  assert.ok(count(join(dir, "f-04.ppm"), 690, 947, 800, 984, chip) > 500, "settings arrow keycaps");
-  assert.ok(count(join(dir, "f-05.ppm"), 1056, 851, 1119, 881, chip) > 500, "dropdown arrow keycaps");
+  assert.ok(count(join(dir, "f-00.ppm"), 690, 947, 800, 984, chip) > 500, "rail arrow keycaps");
+  assert.ok(count(join(dir, "f-03.ppm"), 690, 947, 800, 984, chip) > 500, "settings arrow keycaps");
+  assert.ok(count(join(dir, "f-04.ppm"), 1056, 851, 1119, 881, chip) > 500, "dropdown arrow keycaps");
   const muted = [0xa3, 0xb5, 0xb7];
-  assert.ok(count(join(dir, "f-01.ppm"), 760, 955, 778, 959, muted) > 0, "Categories begins with a capital");
-  assert.ok(count(join(dir, "f-04.ppm"), 760, 955, 778, 959, muted) > 0, "Change begins with a capital");
+  assert.ok(count(join(dir, "f-00.ppm"), 760, 955, 778, 959, muted) > 0, "Categories begins with a capital");
+  assert.ok(count(join(dir, "f-03.ppm"), 760, 955, 778, 959, muted) > 0, "Change begins with a capital");
 });
 
 test("the rail's mark is the SVG's: two lenses, the front one with a dot, a teal to blue gradient, the back one faded", () => {
@@ -1092,10 +1122,10 @@ test("the rail previews a category while it has the keys, and Right opens it", (
   const r = withMenu();
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, "DOWN,DOWN,BACK", join(dir, "f-%02d.ppm"));
-  // f-1 is the rail on Home, f-2 the rail on Mods: the title follows the rail
+  // f-0 is the rail on Home, f-1 the rail on Mods: the title follows the rail
   const TITLE = [0xe8, 0xf1, 0xf1];
-  const home = count(join(dir, "f-01.ppm"), 690, 130, 1300, 205, TITLE);
-  const apps = count(join(dir, "f-02.ppm"), 690, 130, 1300, 205, TITLE);
+  const home = count(join(dir, "f-00.ppm"), 690, 130, 1300, 205, TITLE);
+  const apps = count(join(dir, "f-01.ppm"), 690, 130, 1300, 205, TITLE);
   assert.notEqual(home, apps, "the title follows the rail");
   assert.ok(home > 100 && apps > 100);
 });
@@ -1381,6 +1411,17 @@ test("the last category and its row come back on the next open", () => {
   assert.equal(screens(r, "", true)[0].title, "Home", "the layout with Apps and Settings is not restored: its tabs moved");
   writeFileSync(remember(r), "4 2 0 0 0 0 0\n");
   assert.equal(screens(r, "", true)[0].title, "Info", "Info, the fifth tab, comes back");
+});
+
+test("a console still saving its category does not overwrite that of the next one", async () => {
+  const r = withMenu(), dir = dirname(remember(r));
+  // the older console, held up by the storage in its save: Info
+  const old = spawn("flock", [dir, "sh", "-c", 'echo; sleep 0.7; echo "4 2 0 0 0 0 0" > "$0"', remember(r)], { stdio: ["ignore", "pipe", "inherit"] });
+  const gone = new Promise((done) => old.once("exit", done));
+  await new Promise((has) => old.stdout.once("data", has));
+  run(r, `${RAIL},BACK,BACK`, undefined, true);
+  await gone;
+  assert.match(readFileSync(remember(r), "utf8"), /^1 2 /, "Mods, the newer choice");
 });
 
 const INFO = "DOWN,DOWN,DOWN,DOWN";   // Home -> Info, on the rail

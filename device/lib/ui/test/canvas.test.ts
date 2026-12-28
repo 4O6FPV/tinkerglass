@@ -36,7 +36,7 @@ test("a canvas starts transparent, draws with the fonts, presents nothing and ta
   });
   assert.equal(p.status, 0, p.stdout + p.stderr);
   // straight alpha over transparency keeps the colour's own alpha (the overlay card premultiplies)
-  assert.equal(p.stdout, "palette=5fd4c4/112233 corner=40/20 styled=0/1 invalid=0\nblank=0 text_w=1 drawn=1 half_alpha=128 present=-1 key=1\n");
+  assert.equal(p.stdout, "palette=5fd4c4/112233 corner=40/20 styled=0/1 invalid=0\nblank=0 text_w=1 drawn=1 half_alpha=128 present=-1 key=1\noutline_diffs=0\n");
   assert.deepEqual(readdirSync(join(run, "display")), [], "no lease, no popup");
 });
 
@@ -44,6 +44,17 @@ test("no fonts: NULL", () => {
   const p = spawnSync(BIN, [], { env: { ...process.env, TG_ROOT: TMP, TG_UI_FONTS: join(TMP, "none") }, encoding: "utf8" });
   assert.equal(p.status, 1);
   assert.equal(p.stdout, "open failed\n");
+});
+
+test("a popup opened while core.display clears stale lock files keeps its own", () => {
+  const root = join(TMP, "race"), run = join(root, "data/tinkerglass/run");
+  mkdirSync(join(run, "display"), { recursive: true });
+  mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
+  const p = spawnSync(BIN, ["race"], {
+    env: { ...process.env, TG_ROOT: root, TG_RUN_ROOT: run, TG_UI_FONTS: join(REPO, "device/lib/ui/font") },
+    encoding: "utf8",
+  });
+  assert.equal(p.stdout, "quiet=held removed=held checked=held taken=refused\n", p.stderr);
 });
 
 test("scroll mode: sel is how many rows are above, none while the rail has the keys; the rest is counted", () => {

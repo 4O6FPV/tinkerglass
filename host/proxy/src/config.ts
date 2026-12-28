@@ -47,10 +47,10 @@ export function parseConfig(value: unknown, env: Record<string, string | undefin
   const refreshSeconds = value.refreshSeconds === undefined ? 3600 : value.refreshSeconds;
   if (typeof refreshSeconds !== "number" || !Number.isSafeInteger(refreshSeconds) || refreshSeconds < 0 || refreshSeconds > 2147483)
     throw new Error("config refreshSeconds must be an integer from 0 to 2147483");
-  const maxArchiveBytes = value.maxArchiveBytes === undefined ? device.limits.ram_bytes : value.maxArchiveBytes;
+  const maxArchiveBytes = value.maxArchiveBytes === undefined ? device.limits.archive_bytes : value.maxArchiveBytes;
   if (typeof maxArchiveBytes !== "number" || !Number.isSafeInteger(maxArchiveBytes) || maxArchiveBytes <= 0 ||
-      maxArchiveBytes > device.limits.ram_bytes)
-    throw new Error(`config maxArchiveBytes must be 1..${device.limits.ram_bytes}`);
+      maxArchiveBytes > device.limits.archive_bytes)
+    throw new Error(`config maxArchiveBytes must be 1..${device.limits.archive_bytes}`);
   if (env.TG_PROXY_ADMIN_PUBLIC_KEY !== undefined && env.TG_PROXY_ADMIN_PUBLIC_KEY_FILE !== undefined)
     throw new Error("set only one of TG_PROXY_ADMIN_PUBLIC_KEY and TG_PROXY_ADMIN_PUBLIC_KEY_FILE");
   const envAdminPublicKey = env.TG_PROXY_ADMIN_PUBLIC_KEY_FILE !== undefined

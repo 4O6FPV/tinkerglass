@@ -168,7 +168,7 @@ function goggles(opts?: Parameters<typeof fakeDevice>[0]): Fake {
   return g;
 }
 const install = async (g: Fake, version: string, mods: string[], bootStart = false, more: object = {}) =>
-  N3.install(g.g, await fixture(version), { mods, bootStart }, { ...quiet, firmware: FW, target: "vendor", service: g.service, ...more });
+  N3.install(g.g, await fixture(version), { mods, bootStart }, { ...quiet, firmware: FW, service: g.service, ...more });
 const vendor = (g: Fake) => [...g.dev.files.keys()].filter((f) => f.startsWith("/vendor/")).sort();
 
 test("an install writes the programs and boot files to /vendor and the rest to /data, and leaves DJI's library alone", async () => {
@@ -335,9 +335,8 @@ test("uninstall removes the boot trigger also when our run folder is gone", asyn
   assert.ok(!g.dev.files.has("/data/local/tmp/tinkerglass-host.out"), "and its answer file is removed");
 });
 
-test("an install is refused before it changes anything: RAM, the kill switch, no service channel", async () => {
+test("an install is refused before it changes anything: the kill switch, no service channel", async () => {
   const g = goggles(), before = g.changes();
-  await assert.rejects(install(g, "0.1.0", [], false, { target: "ram" }), /RAM install is not supported/);
   await assert.rejects(install(g, "0.1.0", [], false, { service: undefined }), /installing needs the goggles' dji_services channel/);
   assert.equal(g.changes(), before);
   await install(g, "0.1.0", []);

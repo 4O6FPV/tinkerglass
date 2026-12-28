@@ -1,9 +1,9 @@
 import { authorNames, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
 import type { Bundle } from "#core/bundle.ts";
-import { device, platformName } from "#core/contract.ts";
+import { device, KNOWN_PLATFORMS, platformName } from "#core/contract.ts";
 import { compareModCounts, type KnownMod } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
-import type { InstalledMod } from "#core/mod/installed.ts";
+import { installedFrom, type InstalledMod } from "#core/mod/installed.ts";
 import { isTrusted, matchesTrust, TRUST_POLICY, type ModTrust, type TrustRole } from "#core/mod/trust.ts";
 import { compare, gt, prerelease, rcompare, satisfies, valid } from "semver";
 
@@ -89,22 +89,56 @@ export function localChangeText(change: LocalChange, next: string, installed: st
   return { note: `Update available: ${next} (installed: ${installed})`, install: `Install ${next}` };
 }
 
-/** The goggles models a release's archive is for. */
-const goggles = ({ manifest }: { manifest?: Manifest }): string =>
-  manifest?.schema === 3 ? Object.keys(manifest.platforms).map(platformName).join(", ") : "";
+/** The goggles models a release's archive is for, in the contract's order; none for a manifest that names none. */
+export const releasePlatforms = (manifest: Manifest | undefined): string[] =>
+  manifest?.schema === 3 ? KNOWN_PLATFORMS.filter((id) => id in manifest.platforms) : [];
 
-/** Dropdown entries: the releases of one mod (newest first), then its local checkout / installed local build. */
+const goggles = ({ manifest }: { manifest?: Manifest }): string => releasePlatforms(manifest).map(platformName).join(", ");
+
+/** A manifest that names no goggles fits any filter: nothing says where it does not run. */
+export function fitsPlatforms(manifest: Manifest | undefined, wanted: readonly string[]): boolean {
+  const named = releasePlatforms(manifest);
+  return !wanted.length || !named.length || named.some((id) => wanted.includes(id));
+}
+
+/** The releases fitting the platform filter, per mod ID; all of a mod none of whose releases fit, so that it still
+ *  counts as listed (the card is hidden by fitsPlatforms). */
+export function onPlatforms<T extends { id: string; manifest?: Manifest }>(releases: T[], wanted: readonly string[]): T[] {
+  const fitting = new Set(releases.filter((release) => fitsPlatforms(release.manifest, wanted)).map((release) => release.id));
+  return releases.filter((release) => !fitting.has(release.id) || fitsPlatforms(release.manifest, wanted));
+}
+
+export function platformOptions(releases: { manifest?: Manifest }[]): VersionOption[] {
+  const listed = new Set(releases.flatMap((release) => releasePlatforms(release.manifest)));
+  return KNOWN_PLATFORMS.filter((id) => listed.has(id)).map((id) => ({ value: id, label: platformName(id) }));
+}
+
+/** The release to show after choosing a platform: of the same tag, else the newest stable one (`releases` is newest first). */
+export function releaseForPlatform<T extends { tag: string; version: string; manifest?: Manifest; yanked?: string }>(
+  releases: T[], platform: string, tag: string,
+): T | undefined {
+  const fitting = releases.filter((release) => releasePlatforms(release.manifest).includes(platform));
+  const usable = fitting.filter((release) => release.yanked === undefined);
+  return usable.find((release) => release.tag === tag) ?? usable.find((release) => !prerelease(release.version)) ?? usable[0] ?? fitting[0];
+}
+
+/** Dropdown entries: the releases of one mod (newest first), then its local checkout / installed local build. With
+ *  `platform`, only the releases for it, their labels without goggles names (another dropdown names them). */
 export function versionOptions(
   releases: (Pick<KnownMod, "tag" | "version" | "sha256"> & { yanked?: string; manifest?: Manifest })[],
   isInstalled: (release: Pick<KnownMod, "tag" | "sha256">) => boolean,
   local?: { manifest?: Manifest; sha256?: string },
   installedLocal?: Pick<InstalledMod, "version" | "local">,
+  platform?: string,
 ): VersionOption[] {
+  if (platform) releases = releases.filter((mod) => releasePlatforms(mod.manifest).includes(platform));
   const latest = releases.find((mod) => mod.yanked === undefined && !prerelease(mod.version));
   const options = releases.map((mod): VersionOption => {
     const notes = [mod === latest ? "latest" : "", isInstalled(mod) ? "installed" : ""].filter(Boolean);
-    const variants = releases.filter((other) => other.tag === mod.tag).map(goggles);
-    const variant = variants.length < 2 ? "" : ` · ${goggles(mod) && new Set(variants).size === variants.length ? goggles(mod) : mod.sha256}`;
+    const same = releases.filter((other) => other.tag === mod.tag);
+    const variants = same.map(goggles);
+    const named = !platform && !!goggles(mod) && new Set(variants).size === variants.length;
+    const variant = same.length < 2 ? "" : ` · ${named ? goggles(mod) : mod.sha256}`;
     return { value: modVariantKey(mod), label: `v${mod.version}${notes.length ? ` (${notes.join(", ")})` : ""}${variant}` };
   });
   if (local && installedLocal?.local && isSameLocalBuild(installedLocal, local)) {
@@ -162,11 +196,19 @@ export function marketplaceSelection(
   };
 }
 
+/** Installed as an alpha release from the same repository: its other alpha releases are offered too. */
+const isInstalledAlpha = (mod: KnownMod, installed: InstalledMod[]): boolean =>
+  installed.some(({ id, release }) => id === mod.id && !!release &&
+    release.identity.source === mod.source.url && modMaturity(release.manifest) === "alpha");
+
+/** `showAlpha` false leaves out alpha releases, except of mods installed as alpha. */
 export function catalogChoices<T extends KnownMod & { trusted: boolean }>(
   mods: T[], installed: InstalledMod[], allowUntrusted: boolean, platform: string, firmware: string, allowUnknown = false, sdk = device.sdk,
+  showAlpha = true,
 ): T[] {
-  const permitted = mods.filter((mod) => allowUntrusted || mod.trusted);
-  const compatible = compatibleReleases(permitted, platform, firmware, allowUnknown, sdk);
+  const permitted = mods.filter((mod) => allowUntrusted || mod.trusted || installedFrom(installed, mod.source.url, mod.id));
+  const listed = showAlpha ? permitted : permitted.filter((mod) => modMaturity(mod.manifest) !== "alpha" || isInstalledAlpha(mod, installed));
+  const compatible = compatibleReleases(listed, platform, firmware, allowUnknown, sdk);
   const selected = new Set(compatible);
   return mods.filter((mod) => selected.has(mod) || permitted.includes(mod) && isInstalledRelease(mod, installed))
     .sort((a, b) => rcompare(a.version, b.version) || a.tag.localeCompare(b.tag));

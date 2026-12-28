@@ -43,7 +43,7 @@ are never modified, and one click puts the goggles back the way they were.
 
 - **Non-destructive on-device runtime:** A 50 KB launcher/supervisor (`tgd`), preload loader, and isolated mod directories. `/system` is never written and stock files remain untouched. On any startup or health-check failure, tinkerglass rolls back to the previous version or falls back cleanly to the stock menu.
 - **Zero-install web app:** Connect via WebUSB, install in one click, and manage mods from an overview. Advanced tools (terminal, remote screen, raw status) live behind Developer mode. Works offline as an installable PWA.
-- **Scriptable CLI (`tg`):** Build, push RAM-only tries, stream unified logs, inspect status, and test pull requests from the terminal. Every command supports `--json`.
+- **Scriptable CLI (`tg`):** Build and install the working tree, stream unified logs, inspect status, and test pull requests from the terminal. Every command supports `--json`.
 
 ## Mods
 
@@ -60,19 +60,18 @@ The marketplace instructions below apply only to web-app builds that include the
 The production web app may not include it yet.
 
 Install trusted mods from the catalog in the web app: connect the goggles, select a mod, then
-**Preview** and **Install**.
+**Review** and **Install**.
 
 In the web app, to install a mod from a repository URL, turn on Developer mode and then
 **Show and install untrusted mods** (this page session only); that setting is also needed for
-untrusted mods and ZIP files. On freshly connected goggles the app opens the install screen,
+untrusted mods and ZIP files that are not installed yet (installed mods stay and update without it). On freshly connected goggles the app opens the install screen,
 which has no Developer settings, and **Cancel** is missing until something is installed.
-Install (or try) a first selection, which always includes the core; then open **More** in the
+Install a first selection, which always includes the core; then open **More** in the
 Overview, turn on **Developer mode**, tick **Show and install untrusted mods**, and return
 with **Mods** → **Add or remove mods**.
 
-The setting does not add a local checkout. A checkout must be placed in `mods-external/` and
-built by the local development server (`pnpm tg web`) with the Android NDK; it can only be tried
-until restart. See [Local mod checkouts](docs/dev.md#local-mod-checkouts).
+A checkout in `mods-external/` shows up in the catalogue of a local `tg web`, or install it
+with `tg dev push`. Start at power-on stays as it is; `--no-boot-start` turns it off first. See [Local mod checkouts](docs/dev.md#local-mod-checkouts).
 
 A mod is trusted when a verified attestation shows it was built in the `tinkerglass-org`
 organization or attested by a maintainer. Trust does not guarantee that a mod is safe.
@@ -84,7 +83,7 @@ monitoring).
 
 1. Power on the goggles (firmware `01.00.1600`) and connect them over USB.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `tg web` locally, see below).
-3. Click **Connect**, select the mods you want (see [Mods](#mods): the preselection does not install everything), then **Install** (or **Try** for a RAM-only session). In web-app builds that include the marketplace, **Preview** the selection first. The web app uses a configured mod proxy.
+3. Click **Connect**, select the mods you want (see [Mods](#mods): the preselection does not install everything), then **Install** (in web-app builds that include the marketplace: **Review**, then **Install**). Every install is permanent, but the mods start at power-on only once you turn that on in the overview; until then a restart brings back the stock goggles. The web app uses a configured mod proxy.
 
 The `tg` CLI is on [npmjs.com](https://www.npmjs.com/package/tinkerglass). Each version carries its own device bundle and web app,
 so it needs only [Node.js](https://nodejs.org) 24 or newer (it comes with npm) and `adb` to talk to the goggles:
@@ -94,7 +93,7 @@ npm i -g tinkerglass            # Puts `tg` on PATH (or without installing: npx 
 
 tg doctor                       # Checks this computer's tools and the goggles
 tg adb                          # Turns on ADB over USB (the goggles on, plugged in)
-tg install                      # Installs this version with its default mods
+tg install                      # Shows what it installs, asks, then installs this version
 tg web                          # This version's web app at http://localhost:5199/app/
 
 npm i -g tinkerglass@latest     # Update
@@ -117,7 +116,7 @@ The code is hosted on [github.com/tinkerglass-org](https://github.com/tinkerglas
 pnpm install            # Requires Node.js >= 24
 pnpm tg doctor          # Check local tools (adb, Android NDK, gh)
 pnpm tg web             # Build platform and start the dev app at http://localhost:5173/app/
-pnpm tg dev push        # Build and push the working tree to RAM on the goggles
+pnpm tg dev push --no-boot-start   # Install the working tree; a restart brings back the stock goggles
 pnpm tg logs -f         # Follow unified device, bridge, and kernel logs
 pnpm tg dev test        # Run host test suite (tgd safety, install flow, planner, DUML)
 ```
@@ -125,12 +124,13 @@ pnpm tg dev test        # Run host test suite (tgd safety, install flow, planner
 Development stays on a checkout with [pnpm](https://pnpm.io): `pnpm tg <command>` runs this tree's copy of `tg`; the docs write `tg`.
 The installed `tg` talks to the goggles (`tg status`, `install`, `config`, `logs`, …; `--pr=<n>` needs the [GitHub CLI](https://cli.github.com)).
 What builds from source (`tg dev build|pack|panel|proto|schema|test`, `tg web --build|--bundle|--base|--local-proxy`,
-`tg dev push` or `tg install` with named mods) needs a checkout; a bare `tg dev push` tries the bundle it carries in RAM.
+`tg dev push` with local mods) needs a checkout; a bare `tg dev push` installs the bundle it carries.
 
 Documentation: [Development & releases](docs/dev.md) · [Writing a mod](docs/mods.md) · [Architecture](docs/architecture.md) · [Safety & hardware status](docs/safety.md) · [Agent instructions](AGENTS.md)
 
-Pull requests are welcome. Every PR is built by CI, and `tg dev push --pr=<n>` tries its
-bundle on your goggles without installing anything.
+Pull requests are welcome. Every PR is built by CI, and `tg dev push --pr=<n>` installs its
+bundle on your goggles permanently. Add `--no-boot-start` to turn start at power-on off first, so
+that a restart brings back the stock goggles.
 
 <details>
 <summary><b>Repository layout</b></summary>

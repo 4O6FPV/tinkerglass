@@ -94,11 +94,6 @@ export interface Plan {
   bootStart: boolean;       // arm boot start after the install
 }
 
-// tgd reserves the remaining tmpfs space for staging and rollback.
-export function fitsRamInstall(plan: Pick<Plan, "files">): boolean {
-  return plan.files.reduce((sum, file) => sum + file.data.length, 0) <= Math.floor(device.limits.ram_bytes / 3);
-}
-
 /** One line per menu entry: id, priority, label, subtitle, icon, run, args. */
 export function menuText(mods: BundleMod[]): string {
   const clean = (s: string) => s.replace(/[\t\r\n]/g, " ").trim();

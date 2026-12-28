@@ -118,7 +118,7 @@ async function goggles(): Promise<Fake> {
     dev, root: dev.root, g: await link(dev),
     // the link in use follows reconnects, as tg and the app keep it
     opts: (extra = {}) => ({
-      firmware: fw, target: "vendor", log: quiet,
+      firmware: fw, log: quiet,
       reconnect: () => link(dev), reconnected: (g) => { f.g = g; }, ...extra,
     }),
   };
@@ -146,7 +146,7 @@ async function commitOnly(f: Fake, version: string) {
 const tgdCli = (f: Fake, ...args: string[]) => spawnSync(TGD, args, { env: fakeEnv(f.root), encoding: "utf8" });
 const tgLog = (f: Fake) => readFileSync(join(f.root, "data/tinkerglass/log/tinkerglass.log"), "utf8");
 
-test("marketplace install, local RAM composition and removal preserve provenance and configuration", async () => {
+test("marketplace install, local composition and removal preserve provenance and configuration", async () => {
   const f = await goggles();
   const base = await bundle("0.1.1");
   const usbd = new TextEncoder().encode("usbd");
@@ -202,11 +202,10 @@ test("marketplace install, local RAM composition and removal preserve provenance
     async () => release, undefined, { sources: [gammaSource], readLatest: async () => gamma });
   assert.deepEqual(localPlan.changes.map((change) => [change.id, change.action]),
     [["alpha", "keep"], ["gamma", "add"], ["beta", "add-local"]]);
-  const localTry = await install(localF.g, localPlan.bundle, { mods: ["alpha", "gamma", "beta"], bootStart: false },
-    localF.opts({ target: "ram" }));
-  assert.equal(localTry.ok, true, localTry.error);
+  const localInstall = await install(localF.g, localPlan.bundle, { mods: ["alpha", "gamma", "beta"], bootStart: false },
+    localF.opts());
+  assert.equal(localInstall.ok, true, localInstall.error);
   const localSnapshot = await readInstalled(localF);
-  assert.equal(localSnapshot?.ram, true);
   assert.equal(localSnapshot?.mods.find((mod) => mod.id === "alpha")?.release?.identity.sha256, release.digest);
   assert.equal(localSnapshot?.mods.find((mod) => mod.id === "gamma")?.release?.identity.sha256, gamma.digest);
   assert.equal(localSnapshot?.mods.find((mod) => mod.id === "beta")?.release, null);
@@ -215,16 +214,12 @@ test("marketplace install, local RAM composition and removal preserve provenance
   assert.deepEqual(repeated.changes.map((change) => [change.id, change.action]),
     [["alpha", "keep"], ["gamma", "keep"], ["beta", "replace-with-local"]]);
   assert.ok(localSnapshot);
-  const temporary = await planMarketplace(platform, localSnapshot, [], ["gamma"], fw.version,
+  const removeGamma = await planMarketplace(platform, localSnapshot, [], ["gamma"], fw.version,
     async () => release, async () => release,
     [], (mod) => readInstalledLocalMod(localSnapshot, mod, (path) => localF.dev.pull(path)));
-  const priorCommands = localF.dev.commands.length;
-  const temporaryResult = await install(localF.g, temporary.bundle, { mods: ["alpha", "beta"], bootStart: false },
-    localF.opts({ target: "ram" }));
-  assert.equal(temporaryResult.ok, true, temporaryResult.error);
-  assert.equal((await readInstalled(localF))?.ram, true);
+  const removed = await install(localF.g, removeGamma.bundle, { mods: ["alpha", "beta"], bootStart: false }, localF.opts());
+  assert.equal(removed.ok, true, removed.error);
   assert.deepEqual((await readInstalled(localF))?.mods.map((mod) => mod.id).sort(), ["alpha", "beta"]);
-  assert.ok(!localF.dev.commands.slice(priorCommands).some((cmd) => cmd.includes("mount -o remount,rw /vendor")));
   writeFileSync(join(f.root, "data/tinkerglass/config/alpha.conf"), "value=kept\n");
   const removal = await planMarketplace(platform, snapshot, [], ["alpha"], fw.version, async () => release, async () => release);
   const second = await install(f.g, removal.bundle, { mods: [], bootStart: false }, f.opts());
@@ -274,17 +269,16 @@ test("ZIP mod installs unpacked panel and retains it through another install", a
     meta: { ...platform.meta, mods: [...platform.meta.mods, { manifest: beta, files: [betaFile] }] } };
   const readLocal = (mod: typeof installed.mods[number]) =>
     readInstalledLocalMod(installed, mod, (path) => f.dev.pull(path));
-  const ramPlan = await planLocalMods(localBundle, installed, ["beta"], fw.version, unexpected, readLocal);
-  assert.equal(ramPlan.changes[0].to.localSha256, local.sha256);
-  const ramTry = await install(f.g, ramPlan.bundle, { mods: ["alpha", "beta"], bootStart: false },
-    f.opts({ target: "ram" }));
-  assert.equal(ramTry.ok, true, ramTry.error);
-  const ramSnapshot = await readInstalled(f);
-  assert.ok(ramSnapshot?.ram);
-  const retained = ramSnapshot.mods.find((mod) => mod.id === "alpha");
+  const localPlan = await planLocalMods(localBundle, installed, ["beta"], fw.version, unexpected, readLocal);
+  assert.equal(localPlan.changes[0].to.localSha256, local.sha256);
+  const pushed = await install(f.g, localPlan.bundle, { mods: ["alpha", "beta"], bootStart: false }, f.opts());
+  assert.equal(pushed.ok, true, pushed.error);
+  const pushedSnapshot = await readInstalled(f);
+  assert.ok(pushedSnapshot);
+  const retained = pushedSnapshot.mods.find((mod) => mod.id === "alpha");
   assert.ok(retained?.local);
   assert.equal(retained.local.sha256, local.sha256);
-  assert.deepEqual((await readInstalledLocalMod(ramSnapshot, retained, (path) => f.dev.pull(path))).mod.panel.get("index.html"), html);
+  assert.deepEqual((await readInstalledLocalMod(pushedSnapshot, retained, (path) => f.dev.pull(path))).mod.panel.get("index.html"), html);
 });
 
 test("install preflight rejects before changing device state", async () => {
@@ -568,7 +562,7 @@ test("a firmware without a boot trigger installs the rc but does not arm", async
   assert.equal((await status(f))?.armed, false);
 });
 
-test("install with --boot-start arms boot start and plants the trigger", async () => {
+test("an install with boot start on arms boot start and plants the trigger", async () => {
   const f = await goggles();
   const res = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: true }, f.opts());
   assert.equal(res.ok, true, res.error);
@@ -626,6 +620,22 @@ test("boot never|off|on, stop and start: the kill switch and boot start, no step
   assert.deepEqual(await mode(), { never: true, armed: false, trigger: false, running: false });
 });
 
+test("an install with the kill switch on writes nothing; boot start turned off meanwhile stays off", async () => {
+  const f = await goggles();
+  await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: true }, f.opts());
+  await setBootMode(f.g, "never");
+  await assert.rejects(install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts()), /the kill switch is on/);
+  assert.equal((await status(f))?.version, "0.1.0");
+  await setBootMode(f.g, "on");
+  const other = await link(f.dev);
+  let off: Promise<string> | undefined;
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: true },
+    f.opts({ step: (s) => { if (s === "health") off = setBootMode(other, "off"); } }));
+  await off;
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual([res.status?.version, res.status?.armed, res.status?.boot_trigger], ["0.2.0", false, false]);
+});
+
 test("rollback swaps back to the previous version; the answer says what is current", async () => {
   const f = await goggles();
   const a = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
@@ -639,38 +649,12 @@ test("rollback swaps back to the previous version; the answer says what is curre
   assert.equal((await status(f))?.dir, a.plan.dir);
 });
 
-test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the contract mode", async () => {
+test("an install leaves the directory tree fine; data dirs get the contract mode", async () => {
   const f = await goggles();
-  mkdirSync(join(f.root, "vendor/tinkerglass"));
-  const res = await install(f.g, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, f.opts({ target: "ram" }));
+  const res = await install(f.g, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, f.opts());
   assert.equal(res.ok, true, res.error);
-  const s = await status(f);
-  assert.equal(s?.ram, true);
-  assert.equal(s?.tree, null);
-  assert.ok(!existsSync(join(f.root, "mounts/remount.log")), "/vendor never remounted");
+  assert.equal((await status(f))?.tree, null);
   assert.equal((statSync(join(f.root, "data/tinkerglass")).mode & 0o777).toString(8), "771");
-  assert.match((await f.g.link.leaveRam()).message, /^RAM try ended/);
-  assert.equal(await status(f), null, "nothing on /vendor below it");
-});
-
-test("RAM try over an installed version does not remount vendor or change boot start; RAM and /vendor never switch in place", async () => {
-  const f = await goggles();
-  const first = await install(f.g, await bundle("0.1.0"), { mods: ["background"], bootStart: true }, f.opts());
-  assert.equal(first.ok, true, first.error);
-  const before = await status(f);
-  const remounts = readFileSync(join(f.root, "mounts/remount.log"), "utf8");
-  const lines: string[] = [];
-  const result = await install(f.g, await bundle("0.2.0"), { mods: ["background"], bootStart: false }, f.opts({ target: "ram", log: (s) => lines.push(s) }));
-  assert.equal(result.ok, true, result.error);
-  assert.ok(lines.some((l) => /moves between RAM and \/vendor: stopping/.test(l)), lines.join("\n"));
-  const after = await status(f);
-  assert.equal(after?.ram, true);
-  assert.equal(after?.version, "0.2.0");
-  assert.equal(after?.armed, before?.armed);
-  assert.equal(after?.boot_trigger, before?.boot_trigger);
-  assert.equal(readFileSync(join(f.root, "mounts/remount.log"), "utf8"), remounts);
-  await uninstall(f.g, false, { log: quiet });
-  assert.ok(!existsSync(join(f.root, "vendor/tinkerglass")));
 });
 
 test("the mods count as running at the loader's early report; settle still waits for tgd's check", async () => {

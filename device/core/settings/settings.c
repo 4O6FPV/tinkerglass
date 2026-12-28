@@ -2,11 +2,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -1170,11 +1172,24 @@ static void remember_load(console_t *c) {
     memcpy(c->sel, sel, sizeof sel);
 }
 
-static void remember_save(const console_t *c) {
-    char p[TGC_PATH_MAX], b[128];
+/* Aside, while the popup goes: a console opened again at once reads it, and the storage holds even an unsynced
+ * write for up to 1 s now and then. That console's own save waits for this one (the lock, on the folder), so
+ * the newer choice stays. What a power cut leaves of the file, remember_load takes or skips. */
+static void *remember_save(void *console) {
+    const console_t *c = console;
+    char p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_SETTINGS_REMEMBER);
-    snprintf(b, sizeof b, "%d 2 %d %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3], c->sel[4]);
-    tgc_write_str(p, b);
+    snprintf(tmp, sizeof tmp, "%s.tmp.%d", p, (int)getpid());
+    char dir[TGC_PATH_MAX];
+    int turn = open(tgc_path(dir, sizeof dir, TG_PATH_RUN), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    while (turn >= 0 && flock(turn, LOCK_EX) < 0 && errno == EINTR) {}
+    FILE *f = fopen(tmp, "we");
+    if (!f) goto out;
+    fprintf(f, "%d 2 %d %d %d %d %d\n", c->tab, c->sel[0], c->sel[1], c->sel[2], c->sel[3], c->sel[4]);
+    if (fclose(f) != 0 || rename(tmp, p) < 0) unlink(tmp);
+out:
+    if (turn >= 0) close(turn);
+    return NULL;
 }
 
 static int save_live(modset_t *m, field_t *fd) {
@@ -1339,6 +1354,20 @@ static int apply_page(console_t *c, modset_t *m) {
     return 0;
 }
 
+static void field_changed(console_t *c, modset_t *m, int i) {
+    field_t *fd = &m->f[i];
+    if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
+    c->follow = i;   /* rows above it may come or go */
+}
+
+/* the step nearest to `at` thousandths of the slider's bar */
+static void slide_to(field_t *f, int at) {
+    int64_t offset = ((int64_t)f->max - f->min) * at;   /* in thousandths */
+    int64_t v = f->min + (offset + 500ll * f->step) / (1000ll * f->step) * f->step;
+    if (at >= 1000 || v > f->max) v = f->max;
+    snprintf(f->value, sizeof f->value, "%d", (int)v);
+}
+
 static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) {
     field_t *fd = &m->f[i];
     int picker = key == TG_UI_OK && fd->kind == TG_ITEM_PICKER;
@@ -1349,8 +1378,7 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
         if (to < 0) return to == -2;
         snprintf(fd->value, sizeof fd->value, "%s", fd->opt[to]);
     } else if (key == TG_UI_LEFT || key == TG_UI_RIGHT || key == TG_UI_OK) change(fd, key == TG_UI_LEFT ? -1 : 1);
-    if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
-    c->follow = i;   /* rows above it may come or go */
+    field_changed(c, m, i);
     return 0;
 }
 
@@ -1461,14 +1489,53 @@ static int system_key(tg_ui *ui, console_t *c, int i) {
     return c->action != ACT_NONE;
 }
 
+static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key);
+
+static void switch_tab(console_t *c, int tab) {
+    if (tab == c->tab) return;
+    c->tab = tab;
+    if (g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
+    if (scrolls(c)) enter_info();
+}
+
+/* The pointer selects what it is over; a click on it is OK, on a choice's left arrow Left, on a
+ * slider's bar that value. A category is chosen by clicking it. */
+static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
+    tg_ui_target t = tg_ui_hit(ui);
+    if (t.zone == TG_UI_TAB && key == TG_UI_CLICK) {
+        if (c->page >= 0) {                  /* leaving the page saves it, as Back does */
+            if (apply_page(c, &g_mods[c->page]) < 0) return 0;
+            c->page = -1;
+        }
+        switch_tab(c, t.index);
+        c->content = 0;
+        return 0;
+    }
+    if (t.zone == TG_UI_NOWHERE && key == TG_UI_CLICK)   /* beside the card: close, as Back would */
+        return c->page < 0 || apply_page(c, &g_mods[c->page]) == 0;
+    if (t.zone != TG_UI_ITEM || t.index >= f->n) return 0;
+    c->content = 1;
+    *selection(c) = t.index;
+    anchor_selection(c, f);
+    if (key != TG_UI_CLICK) return 0;
+    int kind = f->it[t.index].kind;
+    if (kind == TG_ITEM_SLIDER) {            /* only its bar sets it */
+        if (c->page >= 0 && t.part == TG_UI_TRACK && g_rows[t.index].what == ROW_FIELD) {
+            modset_t *m = &g_mods[c->page];
+            slide_to(&m->f[g_rows[t.index].i], t.at);
+            field_changed(c, m, g_rows[t.index].i);
+        }
+        return 0;
+    }
+    return handle_key(ui, c, f, kind == TG_ITEM_CHOICE && t.part == TG_UI_PREV ? TG_UI_LEFT : TG_UI_OK);
+}
+
 static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     if (key == TG_UI_EXIT) return 1;
+    if (key == TG_UI_POINT || key == TG_UI_CLICK) return pointer_key(ui, c, f, key);
     if (!c->content) {
-        int was = c->tab;
-        if (key == TG_UI_UP) c->tab = (c->tab - 1 + NTABS) % NTABS;
-        if (key == TG_UI_DOWN) c->tab = (c->tab + 1) % NTABS;
-        if (c->tab != was && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
-        if (c->tab != was && scrolls(c)) enter_info();
+        if (key == TG_UI_UP) switch_tab(c, (c->tab - 1 + NTABS) % NTABS);
+        if (key == TG_UI_DOWN) switch_tab(c, (c->tab + 1) % NTABS);
         int enter = scrolls(c) ? tg_ui_pane_more(ui) > 0 : tg_ui_move(f->it, f->n, 0, 0) >= 0;
         if ((key == TG_UI_RIGHT || key == TG_UI_OK) && enter) {
             c->content = 1;
@@ -1561,6 +1628,16 @@ static void publish_close(const console_t *c) {
     if (*c->launch && tg_request_publish(c->launch) < 0) tgc_log('E', "settings", "cannot start the app: %s", strerror(errno));
 }
 
+typedef struct { console_t c; frame_t f; int64_t polled; } first_t;
+
+static void draw_first(tg_ui *ui, void *ctx) {
+    first_t *s = ctx;
+    refresh(ui, &s->c);
+    s->polled = tgc_mono_ms();
+    g_drawn = 0;
+    render(ui, &s->c, &s->f);
+}
+
 int main(int argc, char **argv) {
     tgc_log('I', "settings", "start");
     g_sources[0].label = "tinkerglass";
@@ -1572,16 +1649,17 @@ int main(int argc, char **argv) {
     link_apps();
     sort_mods();
     sort_home();
-    tg_ui *ui = tg_ui_open_popup("settings");
+    static first_t s = { .c = { .page = -1, .follow = -1, .action = ACT_NONE } };
+    remember_load(&s.c);
+    tg_ui *ui = tg_ui_open_popup_drawn("settings", draw_first, &s);
     if (!ui) return 1;
-    console_t c = { .page = -1, .follow = -1, .action = ACT_NONE };
+    console_t c = s.c;
+    frame_t frame = s.f;
     tg_ui_key_sounds(ui);
+    tg_ui_pointer(ui, 1);
     if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
-    remember_load(&c);
-    frame_t frame;
-    int draw = 1;
-    refresh(ui, &c);
-    int64_t polled = tgc_mono_ms();
+    int draw = 0;
+    int64_t polled = s.polled;
     for (;;) {
         if (draw) render(ui, &c, &frame);
         int interval = refresh_interval();
@@ -1595,7 +1673,7 @@ int main(int argc, char **argv) {
                 break;
             }
             draw = 1;
-            g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas */
+            g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas; a hover */
         }
         if (key == TG_UI_NONE || tgc_mono_ms() - polled >= interval) {
             draw |= refresh(ui, &c);
@@ -1628,8 +1706,12 @@ int main(int argc, char **argv) {
         tg_ui_present(ui);
         usleep(600000);
     }
-    remember_save(&c);
+    tg_ui_hide(ui);
+    pthread_t save;
+    int aside = pthread_create(&save, NULL, remember_save, &c) == 0;
     tg_ui_close(ui);
     publish_close(&c);
+    if (aside) pthread_join(save, NULL);
+    else remember_save(&c);
     return 0;
 }

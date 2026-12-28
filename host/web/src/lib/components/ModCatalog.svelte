@@ -2,26 +2,34 @@
   import { onMount, tick, untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
-  import { device, targetPlatform } from "#core/contract.ts";
+  import { PREVIEW_PR } from "#web/site.ts";
+  import { device, KNOWN_PLATFORMS, platformName, targetPlatform } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
-  import type { InstalledMod } from "#core/mod/installed.ts";
+  import { installedFrom, type InstalledMod } from "#core/mod/installed.ts";
   import {
     listKnownMods,
+    proxiedImageUrls,
     type CatalogMod,
     type KnownMod,
   } from "#web/mod-proxy.ts";
+  import { modSource } from "#core/mod/source.ts";
   import {
     availableUpdates,
     catalogChoices,
     catalogReleases,
     compatibleManifest,
     filterMods,
-    hasLocalUpdate,
     INSTALLED_LOCAL_VERSION,
+    fitsPlatforms,
+    hasLocalUpdate,
     isInstalledRelease,
     isSameLocalBuild,
     localChange,
     localChangeText,
+    onPlatforms,
+    platformOptions,
+    releaseForPlatform,
+    releasePlatforms,
     type LocalChange,
     needsReplacement,
     isUntrustedItem,
@@ -81,6 +89,9 @@
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
   const platform = $derived(app.fw?.platform ?? targetPlatform());
+  // the /mods page without goggles lists every platform's releases: platform and version are chosen apart
+  const offline = $derived(browseAllWhenDisconnected && !firmwareVersion);
+  let chosenPlatforms = $state<Record<string, string>>({});
   const sdk = $derived(app.bundle?.meta.sdk ?? device.sdk);
   let variants = $state<Record<string, string>>({});
   // the repository a card shows for a mod ID that more than one repository lists
@@ -94,14 +105,15 @@
   let origin = $state<("local" | "remote" | "installed" | "updates")[]>([]);
   let status = $state<ModMaturity[]>([]);
   let trust = $state<TrustRole[]>([]);
+  let platformFilter = $state<string[]>([]);
   let sort = $state<"name" | "stars" | "downloads" | "attestations" | "author">(
-    "name",
+    "stars",
   );
   let loadRevision = 0;
   /** the mod whose details show in a dialog over the catalogue */
   let details = $state<ModDetailsTarget | null>(null);
   const permitted = $derived(
-    mods.filter((mod) => app.allowUntrusted || mod.trusted),
+    mods.filter((mod) => app.allowUntrusted || mod.trusted || installedFrom(installed, mod.source.url, mod.id)),
   );
   const choices = $derived(
     catalogChoices(
@@ -112,11 +124,15 @@
       firmwareVersion,
       browseAllWhenDisconnected,
       sdk,
+      app.devMode || PREVIEW_PR !== undefined,
     ),
   );
+  // the platform filter narrows each card's releases, not just the cards
+  const wantedPlatforms = $derived(offline ? platformFilter : []);
+  const listed = $derived(onPlatforms(choices, wantedPlatforms));
   const choicesByMod = $derived.by(() => {
     const map = new Map<string, CatalogMod[]>();
-    for (const choice of choices) {
+    for (const choice of listed) {
       const key = modSelectionKey(choice);
       const list = map.get(key);
       if (list) list.push(choice);
@@ -163,6 +179,11 @@
       !selectedLocal.includes(id) &&
       !selected.some((key) => key.endsWith(`\0${id}`))
     );
+  }
+  function installedImages({ id, release }: InstalledMod): string[] {
+    if (!release) return [];
+    const { source, tag, sha256 } = release.identity;
+    return proxiedImageUrls(modSource(source), tag, id, sha256, release.manifest.images);
   }
   // a local build counts as chosen when picked, or when it is installed and nothing else replaces it
   function localActive(id: string): boolean {
@@ -213,17 +234,10 @@
     if (localActive(mod.id)) onselect?.(mod, false);
     else onversion?.(mod);
   }
-  // installed before the marketplace or built for another tinkerglass version (both without a release), or installed
-  // locally without Developer mode: replaced by a marketplace release, or removed
+  // installed before the marketplace or built for another tinkerglass version (both without a release): replaced by a
+  // marketplace release, or removed
   const legacyIds = $derived(
     new Set(installed.filter(needsReplacement).map((mod) => mod.id)),
-  );
-  const localUntrustedIds = $derived(
-    new Set(
-      installed
-        .filter((mod) => !!mod.local && !app.allowUntrusted && !locals.some((item) => item.id === mod.id))
-        .map((mod) => mod.id),
-    ),
   );
   const localMods = $derived(
     locals.filter(
@@ -241,7 +255,7 @@
   // one release per repository and mod ID
   const releases = $derived(
     loaded && !error
-      ? catalogReleases(choices, {
+      ? catalogReleases(listed, {
           ...variants,
           ...installedVariants,
           ...selectedVariants,
@@ -279,7 +293,7 @@
       ...(onselectInstalled
         ? installed
             .filter((mod) =>
-              needsReplacement(mod) || localUntrustedIds.has(mod.id)
+              needsReplacement(mod)
                 ? !remote.some((item) => item.id === mod.id) &&
                   !localMods.some((item) => item.id === mod.id)
                 : !(mod.local && localMods.some((item) => item.id === mod.id)) &&
@@ -338,7 +352,7 @@
         item.kind === "installed" ||
         (item.kind === "remote" &&
           installed.some((mod) => mod.id === item.mod.id && (!!mod.release || (!!item.local && !!mod.local)))) ||
-        (item.kind === "remote" && (legacyIds.has(item.mod.id) || localUntrustedIds.has(item.mod.id))) ||
+        (item.kind === "remote" && legacyIds.has(item.mod.id)) ||
         (item.kind === "local" &&
           installed.some((mod) => mod.id === item.mod.id))
       );
@@ -371,7 +385,8 @@
   const shownUntrusted = (item: ListedMod) =>
     isUntrustedItem(item) && !(item.kind === "remote" && item.local && localActive(item.mod.id));
   const visible = $derived(
-    filterMods(stateFiltered, query, "all", status, sort, "all", trust, shownUntrusted, (item) => shownBuild(item).manifest),
+    filterMods(stateFiltered, query, "all", status, sort, "all", trust, shownUntrusted, (item) => shownBuild(item).manifest)
+      .filter((item) => fitsPlatforms(shownBuild(item).manifest, wantedPlatforms)),
   );
   const trustedVisible = $derived(visible.filter((item) => !shownUntrusted(item)));
   const untrustedVisible = $derived(visible.filter(shownUntrusted));
@@ -382,7 +397,7 @@
         ? `installed:${item.mod.id}`
         : `remote:${item.mod.id}`;
   // switching to a local checkout or another repository can move a card between the lists, which draws it anew
-  function keepFocus(item: ListedMod, dropdown: "version" | "repository") {
+  function keepFocus(item: ListedMod, dropdown: "version" | "repository" | "platform") {
     const card = encodeURIComponent(itemKey(item));
     void tick().then(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
@@ -402,9 +417,10 @@
     !!query.trim() ||
       origin.length > 0 ||
       status.length > 0 ||
-      trust.length > 0,
+      trust.length > 0 ||
+      wantedPlatforms.length > 0,
   );
-  // a legacy, incompatible or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
+  // a legacy or incompatible mod starts out migrating to its marketplace release
   const preselected = new Set<string>();
   $effect(() => {
     if (!onselect || loading || error) return;
@@ -412,7 +428,7 @@
       if (
         item.kind !== "remote" ||
         item.mod.yanked !== undefined ||
-        (!legacyIds.has(item.mod.id) && !localUntrustedIds.has(item.mod.id)) ||
+        !legacyIds.has(item.mod.id) ||
         preselected.has(item.mod.id)
       )
         continue;
@@ -439,14 +455,12 @@
   function migration(
     item: ListedMod,
     isSelected: boolean,
-  ): "migrate" | "remove" | "unlisted" | "local-untrusted" | "incompatible" | undefined {
+  ): "migrate" | "remove" | "unlisted" | "incompatible" | undefined {
     const id = item.mod.id;
     if (removed.includes(id)) return "remove";
     if (item.kind === "installed" && item.mod.incompatible) return "incompatible";
     if (legacyIds.has(id))
       return !isSelected ? "remove" : item.kind === "installed" ? "unlisted" : "migrate";
-    if (localUntrustedIds.has(id))
-      return !isSelected ? "remove" : item.kind === "installed" ? "local-untrusted" : "migrate";
     return undefined;
   }
   function itemSelected(item: ListedMod): boolean {
@@ -510,6 +524,7 @@
     origin = [];
     status = [];
     trust = [];
+    platformFilter = [];
   }
 
   async function load() {
@@ -570,11 +585,19 @@
     bind:selected={status}
     options={[
       { value: "stable", label: "Stable" },
-      { value: "alpha", label: "Alpha" },
+      ...(app.devMode || PREVIEW_PR !== undefined ? [{ value: "alpha" as const, label: "Alpha" }] : []),
       { value: "beta", label: "Beta" },
       { value: "eol", label: "End of life" },
     ]}
   />
+  {#if offline}
+    <MultiSelect
+      label="Platform"
+      placeholder="All platforms"
+      bind:selected={platformFilter}
+      options={KNOWN_PLATFORMS.map((id) => ({ value: id, label: platformName(id) }))}
+    />
+  {/if}
   <MultiSelect
     label="Trust"
     placeholder="Any"
@@ -707,6 +730,8 @@
       id={item.mod.id}
       manifest={shown.manifest}
       local
+      platformBadges={offline}
+      images={[]}
       selected={isSelected}
       versions={versionOptions([], () => false, item.mod, installedLocal)}
       versionValue={shown.build === "installed" ? INSTALLED_LOCAL_VERSION : LOCAL_VERSION}
@@ -740,6 +765,7 @@
       version={item.mod.version}
       manifest={shownBuild(item).manifest}
       local={!!item.mod.local}
+      images={installedImages(item.mod)}
       selected={isSelected}
       {disabled}
       migration={migration(item, isSelected)}
@@ -757,9 +783,26 @@
     {@const info = detailsOf(item, shown.build)}
     {@const localSelected = shown.build !== "release"}
     {@const isSelected = itemSelected(item)}
+    {@const shownPlatforms = releasePlatforms(item.mod.manifest)}
+    {@const fittingPlatforms = shownPlatforms.filter((id) => wantedPlatforms.includes(id))}
+    {@const chosenPlatform = !offline ? undefined
+      : shownPlatforms.includes(chosenPlatforms[key]) && (!wantedPlatforms.length || wantedPlatforms.includes(chosenPlatforms[key]))
+        ? chosenPlatforms[key] : fittingPlatforms[0] ?? shownPlatforms[0]}
+    {@const offered = (offline ? platformOptions(versions) : [])
+      .filter(({ value }) => !wantedPlatforms.length || wantedPlatforms.includes(value))}
     <AvailableMod
       id={item.mod.id}
       manifest={shown.manifest}
+      images={localSelected ? [] : proxiedImageUrls(item.mod.source, item.mod.tag, item.mod.id, item.mod.sha256, item.mod.manifest.images)}
+      platformBadges={offline}
+      platforms={offered.length > 1 ? offered : []}
+      platform={chosenPlatform}
+      onplatform={(id) => {
+        keepFocus(item, "platform");
+        chosenPlatforms = { ...chosenPlatforms, [key]: id };
+        const mod = releaseForPlatform(versions, id, item.mod.tag);
+        if (mod) chooseVersion(mod);
+      }}
       source={localSelected ? undefined : item.mod.source}
       tag={localSelected ? undefined : item.mod.tag}
       stars={item.mod.stars}
@@ -777,6 +820,7 @@
           ),
         item.local,
         installedLocal,
+        chosenPlatform,
       )}
       versionValue={shown.build === "checkout"
         ? LOCAL_VERSION
@@ -884,8 +928,8 @@
   <div class="untrusted-head">
     <h3>Untrusted ({untrustedVisible.length})</h3>
     <p class="small muted">
-      Not built in the {TRUST_POLICY.org} organization or trusted by maintainers; shown because
-      untrusted mods are allowed in Developer settings.
+      Not built in the {TRUST_POLICY.org} organization or trusted by maintainers. Installed ones
+      stay{app.allowUntrusted ? "; the others are shown because untrusted mods are allowed in Developer settings" : ""}.
     </p>
   </div>
   <ul class="mods" aria-label="Untrusted mods">
@@ -899,7 +943,10 @@
 <style>
   .catalog-controls {
     display: grid;
-    grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(135px, 1fr));
+    /* one row however many filters are shown */
+    grid-auto-flow: column;
+    grid-template-columns: minmax(150px, 2fr);
+    grid-auto-columns: minmax(0, 1fr);
     gap: 12px;
   }
   .catalog-controls label {
@@ -968,6 +1015,7 @@
   }
   @media (max-width: 700px) {
     .catalog-controls {
+      grid-auto-flow: row;
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .catalog-controls label:first-child {

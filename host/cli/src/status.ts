@@ -84,7 +84,6 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
   else {
     const notes = [
       ...(s.boot_trigger === false ? ["NO TRIGGER planted: tg boot on"] : []),
-      ...(s.ram ? ["from the /vendor install; the temporary install has no boot rc"] : []),
     ];
     row("boot start", tag(s.boot_trigger === false ? "warn" : "ok", `armed, ${failedStarts(s)}/${s.attempts_max} failed starts`), ...notes);
   }
@@ -95,17 +94,17 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
   row("version", s.version ?? "?");
   row("directory", s.dir ?? "no current version");
   row("tgd", s.tgd);
-  if (s.ram) row("temporary", tag("warn", "in RAM"), "a restart brings back what is on /vendor");
   if (s.other_versions.length) row("other", s.other_versions.join(", "));
 
   const mods = s.mods ?? [];
-  const grid = (items: { id: string; version: string }[]) => {
+  const name = (m: { id: string; local?: boolean }) => (m.local ? `${m.id}*` : m.id);
+  const grid = (items: NonNullable<TgdStatus["mods"]>) => {
     if (!items.length) return [" ".repeat(INDENT) + dim("none")];
-    const idW = Math.max(...items.map((m) => m.id.length)), verW = Math.max(...items.map((m) => m.version.length));
+    const idW = Math.max(...items.map((m) => name(m).length)), verW = Math.max(...items.map((m) => m.version.length));
     const cols = Math.max(1, Math.floor((width - INDENT + 2) / (idW + 1 + verW + 2)));
     const out: string[] = [];
     for (let i = 0; i < items.length; i += cols) {
-      const cells = items.slice(i, i + cols).map((m, j, a) => `${m.id.padEnd(idW)} ${dim(j === a.length - 1 ? m.version : m.version.padEnd(verW))}`);
+      const cells = items.slice(i, i + cols).map((m, j, a) => `${name(m).padEnd(idW)} ${dim(j === a.length - 1 ? m.version : m.version.padEnd(verW))}`);
       out.push(" ".repeat(INDENT) + cells.join("  "));
     }
     return out;

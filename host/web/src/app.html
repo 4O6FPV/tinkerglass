@@ -6,6 +6,8 @@
     <link rel="icon" href="%sveltekit.assets%/favicon.svg" />
     <link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
     <script>try{var t=localStorage.getItem("tg.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}</script>
+    <!-- dismissed banners (lib/notices.ts): hide the prerendered ones before the first paint -->
+    <script>try{var c="";for(var i=0;i<localStorage.length;i++){var m=/^tg\.dismissed\.([\w.-]+)$/.exec(localStorage.key(i));if(m)c+='[data-notice="'+m[1]+'"]{display:none}';}var s=document.createElement("style");s.textContent=c;document.head.appendChild(s);}catch{}</script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

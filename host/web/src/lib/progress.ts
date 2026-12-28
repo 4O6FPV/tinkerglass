@@ -1,4 +1,4 @@
-// Progress and remaining time of an install, update, try or restart, from what is measured
+// Progress and remaining time of an install, update or restart, from what is measured
 // (upload bytes per second, the goggles' own clock for the UI start, the settle wait tgd logs)
 // and from what is fixed (the contract's health_check_s). Only the short host round trips use
 // typical durations. Unknown stays unknown: `remainingS` is null until it can be told.
