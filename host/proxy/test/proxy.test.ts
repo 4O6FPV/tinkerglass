@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, randomFillSync, sign } from "node:crypto";
 import fs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -28,6 +28,7 @@ import { discordNotifier, MAX_AGE_MS, MAX_PENDING } from "../src/notify.ts";
 import { RateLimiter } from "../src/rate-limit.ts";
 import { serveProxy } from "../src/server.ts";
 import { Store } from "../src/store.ts";
+import { thumbnails } from "../src/thumbnail.ts";
 
 const BASE = "http://proxy.test";
 const METADATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, must-revalidate";
@@ -297,7 +298,7 @@ test("repository catalog returns a RepoList and old routes are unavailable", asy
     const reordered = await (await h.call("/repos")).json() as { repos: { url: string }[] };
     assert.deepEqual(reordered.repos.map((repo) => repo.url),
       ["https://github.com/other/repo", "https://github.com/owner/any-name"]);
-    assert.deepEqual(reordered, listing);
+    assert.ok(validate(reordered), JSON.stringify(validate.errors));
     const before = h.gh.calls.length;
     assert.equal((await h.call("/mods")).status, 404);
     assert.equal((await h.call("/mods/github.com/owner/any-name", { method: "POST" })).status, 404);
@@ -419,11 +420,12 @@ test("repository mod downloads sum cached releases and variants", async () => {
   } finally { await h.done(); }
 });
 
-test("catalog metadata stays unchanged when downloads and attestations change", async () => {
+test("catalog metadata carries stars and each variant's download and attestation counts", async () => {
   const zip = await archive("1.0.0");
   const digest = await sha256Hex(zip);
+  const identity = { issuer: "https://token.actions.githubusercontent.com", repository: "https://github.com/owner/any-name", ref: "refs/tags/v1.0.0" };
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
-    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY }, verifyUpload: async () => ({ verified: true, identity }) });
   const release = `${REPO}/-/releases/v1.0.0`;
   const paths = ["/repos", REPO, `${REPO}/-/releases`, `${release}/mods`, `${release}/mods/alpha/variants`];
   const snapshot = () => Promise.all(paths.map(async (path) => {
@@ -436,9 +438,16 @@ test("catalog metadata stays unchanged when downloads and attestations change", 
     const repo = await announced.json() as { releases: { mods: { alpha: object[] } }[] };
     assert.ok(!Object.hasOwn(repo, "firstSeen"));
     assert.ok(!Object.hasOwn(repo, "lastSeen"));
-    for (const field of ["firstSeen", "lastSeen", "downloads", "attestations"])
+    for (const field of ["firstSeen", "lastSeen"])
       assert.ok(!Object.hasOwn(repo.releases[0].mods.alpha[0], field), field);
-    const before = await snapshot();
+    const listed = async () => {
+      const [{ stars, releases }] = (await (await h.call("/repos")).json() as {
+        repos: { stars: number; releases: { mods: { alpha: { downloads: number; attestations: object[] }[] } }[] }[];
+      }).repos;
+      const { downloads, attestations } = releases[0].mods.alpha[0];
+      return { stars, downloads, attestations };
+    };
+    assert.deepEqual(await listed(), { stars: 7, downloads: 0, attestations: [] });
     const response = await h.call(`${release}/mods/alpha/variants/${digest}/archive`);
     assert.equal(response.status, 200);
     await response.arrayBuffer();
@@ -446,7 +455,9 @@ test("catalog metadata stays unchanged when downloads and attestations change", 
       method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(digest)),
     });
     assert.equal(upload.status, 200);
-    assert.deepEqual(await snapshot(), before);
+    // the upload is listed condensed: the statement's type and the verified signer
+    assert.deepEqual(await listed(), { stars: 7, downloads: 1, attestations: [{ type: "https://example/p", ...identity }] });
+    await snapshot();
     assert.deepEqual(await (await h.call(`${release}/mods/alpha/downloads`)).json(), { downloads: 1 });
     const set = await (await h.call(attestations(digest))).json() as { bundles: unknown[] };
     assert.equal(set.bundles.length, 1);
@@ -506,6 +517,11 @@ test("cached release, mod and variant listings support GET and HEAD without cont
       assert.equal(head.body, null);
       assert.equal(head.headers.get("content-type"), get.headers.get("content-type"));
       assert.equal(head.headers.get("cache-control"), METADATA_CACHE_CONTROL);
+      const etag = get.headers.get("etag")!;
+      assert.match(etag, /^"sha256-[0-9a-f]{64}"$/);
+      const unchanged = await h.call(path, { headers: { "if-none-match": `W/${etag}` } });
+      assert.equal(unchanged.status, 304, path);
+      assert.equal(unchanged.body, null);
       assert.equal(head.headers.get("access-control-allow-origin"), "*");
       assert.equal((await h.call(path, { method: "POST" })).status, 405);
       assert.equal((await h.call(path, { method: "OPTIONS" })).status, 204);
@@ -649,6 +665,57 @@ test("release images are stored per variant and fetched by ordered index", async
     assert.equal((await h.call(imageRoute(secondDigest))).status, 404);
     assert.equal(existsSync(join(h.dir, "sha256", firstImageDigest)), false);
     assert.equal(existsSync(join(h.dir, "sha256", secondImageDigest)), false);
+  } finally { await h.done(); }
+});
+
+test("screenshots are scaled down on request, and served as they are when that cannot be done", async (t) => {
+  const sharp = await import("sharp").then((module) => module.default, () => undefined);
+  if (!sharp) return t.skip("the optional sharp is not installed");
+  const noise = randomFillSync(Buffer.alloc(1280 * 720 * 3));
+  const turned = new Uint8Array(await sharp(noise, { raw: { width: 1280, height: 720, channels: 3 } })
+    .jpeg({ quality: 100 }).withMetadata({ orientation: 6 }).toBuffer());
+  const large = new Uint8Array(await sharp(noise, { raw: { width: 1280, height: 720, channels: 3 } }).png().toBuffer());
+  const broken = new TextEncoder().encode("not an image");
+  const zip = await archive("1.0.0", "alpha", { zv902: "1.0.1600" },
+    [{ path: "screenshots/large.png", bytes: large }, { path: "screenshots/broken.png", bytes: broken },
+      { path: "screenshots/turned.jpg", bytes: turned }]);
+  const releases: Release[] = [{ tag: "v1.0.0", id: 1, assetId: 11, zip }];
+  const h = await harness({ "owner/any-name": releases }, {
+    env: { TG_PROXY_ADMIN_PUBLIC_KEY: ADMIN_PUBLIC_KEY },
+  });
+  const route = `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${await sha256Hex(zip)}/images`;
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    const small = await h.call(`${route}/0?width=640`);
+    assert.equal(small.headers.get("content-type"), "image/webp");
+    const bytes = new Uint8Array(await small.arrayBuffer());
+    assert.equal((await sharp(bytes).metadata()).width, 640);
+    assert.equal(small.headers.get("content-length"), String(bytes.length));
+    assert.equal((await h.call(`${route}/0?width=640`, { headers: { "if-none-match": small.headers.get("etag")! } })).status, 304);
+    assert.deepEqual(new Uint8Array(await (await h.call(`${route}/0`)).arrayBuffer()), large);
+    assert.deepEqual(new Uint8Array(await (await h.call(`${route}/1?width=640`)).arrayBuffer()), broken);
+    // kept in the store under its own digest: served by the next process, and gone with its screenshot
+    const blob = join(h.dir, "sha256", await sha256Hex(bytes));
+    assert.equal(existsSync(blob), true);
+    const reopened = h.open();
+    const again = await reopened.handle(new Request(`${BASE}${route}/0?width=640`));
+    assert.deepEqual(new Uint8Array(await again.arrayBuffer()), bytes);
+    await reopened.close();
+    const upright = new Uint8Array(await (await h.call(`${route}/2?width=640`)).arrayBuffer());
+    const { width, height } = await sharp(upright).metadata();
+    assert.deepEqual([width, height], [640, 1138], "turned as the camera held it");
+    // another screenshot with the thumbnail's very bytes: deleting it must leave the thumbnail
+    releases.push({ tag: "v1.0.1", id: 2, assetId: 12, zip: await archive("1.0.1", "alpha", { zv902: "1.0.1600" },
+      [{ path: "screenshots/same.webp", bytes }]) });
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.1`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.1`, {
+      method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` },
+    })).status, 204);
+    assert.equal(existsSync(blob), true);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, {
+      method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` },
+    })).status, 204);
+    assert.equal(existsSync(blob), false);
   } finally { await h.done(); }
 });
 
@@ -1076,7 +1143,7 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
         `${BASE}${REPO}/-/releases/v1.0.0/mods/alpha/downloads`))).json(), { downloads: 4 });
       assert.deepEqual(await (await proxy.handle(new Request(`${BASE}${REPO}/-/stars`))).json(), { stars: 7 });
       assert.equal(Object.hasOwn(listing, "latest"), false);
-      assert.equal(Object.hasOwn(listing.releases[0].mods.alpha[0], "downloads"), false);
+      assert.equal((listing.releases[0].mods.alpha[0] as { downloads?: number }).downloads, 4);
       assert.equal(Object.hasOwn(listing.releases[0].mods.alpha[0], "yanked"), false);
       assert.equal(listing.releases[0].mods.alpha[0].sha256, digest);
       const set = await (await proxy.handle(new Request(`${BASE}${attestations(digest)}`))).json() as {
@@ -1692,15 +1759,12 @@ test("serves, counts downloads, handles ETag, HEAD and cache headers", async () 
     assert.equal(head.headers.get("x-mod-sha256"), sha);
     assert.equal(head.headers.get("x-mod-release-id"), "1");
     assert.equal(head.headers.get("x-mod-asset-id"), "11");
-    const mod = await (await h.call(REPO)).json() as { releases: { mods: { alpha: { manifest: { id: string } }[] } }[] };
-    assert.ok(!Object.hasOwn(mod, "downloads"));
-    assert.ok(!Object.hasOwn(mod, "stars"));
+    const mod = await (await h.call(REPO)).json() as {
+      stars: number | null; releases: { mods: { alpha: { manifest: { id: string }; downloads: number }[] } }[];
+    };
+    assert.equal(mod.stars, 7);
+    assert.equal(mod.releases[0].mods.alpha[0].downloads, 2);
     assert.deepEqual(await (await h.call(`${REPO}/-/releases/v1.0.0/mods/alpha/downloads`)).json(), { downloads: 2 });
-    assert.ok(!Object.hasOwn(mod.releases[0].mods.alpha[0], "downloads"));
-    const listing = await (await h.call("/repos")).json() as { repos: { releases: { mods: { alpha: object[] } }[] }[] };
-    assert.ok(!Object.hasOwn(listing.repos[0], "downloads"));
-    assert.ok(!Object.hasOwn(listing.repos[0], "stars"));
-    assert.ok(!Object.hasOwn(listing.repos[0].releases[0].mods.alpha[0], "downloads"));
     assert.equal(mod.releases[0].mods.alpha[0].manifest.id, "alpha");
     assert.equal((await h.call("/health")).status, 200);
     assert.equal((await h.call("/repos/", { method: "DELETE" })).status, 405);
@@ -2875,6 +2939,20 @@ test("failed server bind closes the proxy store", async (t) => {
     rmSync(firstDir, { recursive: true, force: true });
     rmSync(secondDir, { recursive: true, force: true });
   }
+});
+
+test("a thumbnail that cannot be saved leaves the original to serve and is tried again", async () => {
+  let saves = 0;
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64");
+  const serve = thumbnails({
+    thumbnail: () => undefined,
+    openBlob: async () => ({ read: async (target: Buffer) => { png.copy(target); return { buffer: target }; }, close: async () => {} }),
+    saveThumbnail: () => { saves++; throw new Error("EFBIG"); },
+  } as unknown as Store);
+  const row = { sha256: "a".repeat(64), size: png.length, media_type: "image/png" } as Parameters<typeof serve>[0];
+  assert.equal(await serve(row), undefined);
+  assert.equal(await serve(row), undefined);
+  if (await import("sharp").then(() => true, () => false)) assert.equal(saves, 2);
 });
 
 test("store repin is idempotent and rejects stale mappings without leaving negative asset ids", () => {

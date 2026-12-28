@@ -97,23 +97,6 @@ int plat_is_tmpfs(const char *path) {
     return statfs(path, &st) == 0 && (unsigned long)st.f_type == TMPFS_MAGIC_;
 }
 
-int plat_mount_tmpfs(const char *path, long bytes) {
-    char opts[64];
-    snprintf(opts, sizeof opts, "mode=%o,size=%ld", TG_TREE_VENDOR_MODE, bytes);
-    /* not nosuid: the kernel refuses a domain change on exec from a nosuid mount, and a RAM try
-     * must run in the boot domain like /vendor (which isn't nosuid either). No setuid files:
-     * tgd sets every mode itself (0755/0644). */
-    if (mount("tmpfs", path, "tmpfs", MS_NODEV, opts) == 0) return 0;
-    tgc_log('E', "tgd", "mount tmpfs on %s failed: %s", path, strerror(errno));
-    return -1;
-}
-
-int plat_umount(const char *path) {
-    if (umount2(path, MNT_DETACH | UMOUNT_NOFOLLOW) == 0) return 0;
-    tgc_log('E', "tgd", "umount %s failed: %s", path, strerror(errno));
-    return -1;
-}
-
 long long plat_free_bytes(const char *mountpoint) {
     struct statvfs st;
     if (statvfs(mountpoint, &st) < 0) return LLONG_MAX;
@@ -257,57 +240,16 @@ int plat_get_label(const char *path, char *out, size_t n) {
     return -1;
 }
 
-/* path is a real (host) path; the marker and the underlay are named after the device path */
-static void mount_file(char *out, size_t n, const char *path, const char *suffix) {
-    char abs[TGC_PATH_MAX];
-    const char *root = getenv("TG_ROOT");
-    const char *dev = path;
-    if (root && *root && !strncmp(path, root, strlen(root))) dev = path + strlen(root);
-    snprintf(abs, sizeof abs, "/mounts%s%s", dev, suffix);
-    tgc_path(out, n, abs);
-}
-
 int plat_is_tmpfs(const char *path) {
-    char p[TGC_PATH_MAX];
-    mount_file(p, sizeof p, path, ".tmpfs");
-    return tgc_exists(p);
+    (void)path;
+    return getenv("TG_TEST_TMPFS") != NULL;
 }
 
-int plat_mount_tmpfs(const char *path, long bytes) {
-    char p[TGC_PATH_MAX], under[TGC_PATH_MAX], dir[TGC_PATH_MAX];
-    if (getenv("TG_TEST_MOUNT_FAIL")) return -1;
-    mount_file(p, sizeof p, path, ".tmpfs");
-    mount_file(under, sizeof under, path, ".under");
-    snprintf(dir, sizeof dir, "%s", p);
-    *strrchr(dir, '/') = 0;
-    tgc_mkdirs(dir, 0755);
-    if (rename(path, under) < 0 || mkdir(path, 0755) < 0) return -1;
-    char v[32];
-    const char *test = getenv("TG_TEST_RAM_BYTES");
-    snprintf(v, sizeof v, "%ld\n", test ? atol(test) : bytes);
-    return tgc_write_str(p, v);
-}
-
-/* A tmpfs takes its content with it; what it covered shows again. */
-int plat_umount(const char *path) {
-    char p[TGC_PATH_MAX], under[TGC_PATH_MAX];
-    mount_file(p, sizeof p, path, ".tmpfs");
-    mount_file(under, sizeof under, path, ".under");
-    if (!tgc_exists(p) || tgc_rm_rf(path) < 0) return -1;
-    if (tgc_exists(under) && rename(under, path) < 0) return -1;
-    return unlink(p);
-}
-
-/* `hidden`: a simulated tmpfs counts as what it hides (for the filesystem below it) */
-static long long tree_bytes(const char *p, int hidden) {
+static long long tree_bytes(const char *p) {
     struct stat st;
     if (lstat(p, &st) < 0) return 0;
     if (!S_ISDIR(st.st_mode)) return S_ISREG(st.st_mode) ? st.st_size : 0;
     char c[TGC_PATH_MAX];
-    if (hidden && plat_is_tmpfs(p)) {
-        mount_file(c, sizeof c, p, ".under");
-        return tree_bytes(c, 1);
-    }
     DIR *d = opendir(p);
     if (!d) return 0;
     long long sum = 0;
@@ -315,21 +257,17 @@ static long long tree_bytes(const char *p, int hidden) {
     while ((e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         snprintf(c, sizeof c, "%s/%s", p, e->d_name);
-        sum += tree_bytes(c, 1);
+        sum += tree_bytes(c);
     }
     closedir(d);
     return sum;
 }
 
 long long plat_free_bytes(const char *mountpoint) {
-    char p[TGC_PATH_MAX], m[TGC_PATH_MAX];
+    char p[TGC_PATH_MAX];
     tgc_path(p, sizeof p, mountpoint);
-    if (plat_is_tmpfs(p)) {
-        mount_file(m, sizeof m, p, ".tmpfs");
-        return tgc_read_long(m, 0) - tree_bytes(p, 0);
-    }
     const char *cap = getenv("TG_TEST_VENDOR_BYTES");
-    if (cap) return atoll(cap) - tree_bytes(p, 1);
+    if (cap) return atoll(cap) - tree_bytes(p);
     struct statvfs st;
     if (statvfs(p, &st) < 0) return LLONG_MAX;
     return (long long)st.f_bavail * (long long)st.f_frsize;

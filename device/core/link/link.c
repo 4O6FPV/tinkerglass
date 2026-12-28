@@ -701,7 +701,6 @@ int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *
     case tinkerglass_control_v1_Request_revert_tag: do_revert(&c, &q->body.revert, r); break;
     case tinkerglass_control_v1_Request_rollback_tag: do_rollback(&c, r); break;
     case tinkerglass_control_v1_Request_uninstall_tag: do_uninstall(&c, &q->body.uninstall, r); break;
-    case tinkerglass_control_v1_Request_leave_ram_tag: do_leave_ram(&c, r); break;
     case tinkerglass_control_v1_Request_switch_version_tag: do_switch(r); break;
     case tinkerglass_control_v1_Request_usb_tag: do_usb(&c, &q->body.usb, r); break;
     case tinkerglass_control_v1_Request_journal_tag: do_journal(&q->body.journal); break;
@@ -924,7 +923,10 @@ int main(int argc, char **argv) {
     sigaction(SIGUSR1, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    if (g_adb) _exit(serve_socket(argv[2]));
+    if (g_adb) {
+        tgc_never_to_off();
+        _exit(serve_socket(argv[2]));
+    }
 
     char lock[TGC_PATH_MAX];
     tgc_join(lock, sizeof lock, TG_PATH_RUN, TG_FILE_LINK_LOCK);

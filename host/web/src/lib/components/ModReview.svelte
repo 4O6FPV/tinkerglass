@@ -3,13 +3,11 @@
   import { changeAction, platformAction, reviewWarnings } from "#web/mod-review.ts";
   import Icon from "./Icon.svelte";
 
-  let { prepared, localIds = [], trustedIds = [], currentVersion = null, downgrade = false, endsTry = false }: {
+  let { prepared, localIds = [], trustedIds = [], currentVersion = null, downgrade = false }: {
     prepared: LocalPlan | MarketplacePlan; localIds?: string[]; trustedIds?: string[];
     /** tinkerglass' version on the goggles, null when it is not installed */
     currentVersion?: string | null;
     downgrade?: boolean;
-    /** a temporary install is running: a persistent install ends it first */
-    endsTry?: boolean;
   } = $props();
   const platform = $derived(platformAction(currentVersion, prepared.plan.version, downgrade));
   const platformLabels = { install: "Install", keep: "Keep", update: "Update", downgrade: "Downgrade" };
@@ -39,7 +37,7 @@
     <div class="versions">
       <span><span class="muted small">Current</span> {currentVersion ?? "Not installed"}</span>
       <span aria-hidden="true">→</span>
-      <span><span class="muted small">Planned</span> {prepared.plan.version}</span>
+      <span><span class="muted small">New</span> {prepared.plan.version}</span>
     </div>
   </li>
 {/snippet}
@@ -55,13 +53,13 @@
     <div class="versions">
       <span><span class="muted small">Current</span> {change.from?.version ?? "Not installed"}</span>
       <span aria-hidden="true">→</span>
-      <span><span class="muted small">Planned</span> {change.to?.version ?? "Removed"}</span>
+      <span><span class="muted small">New</span> {change.to?.version ?? "Removed"}</span>
     </div>
     {#if change.to?.capabilities.length}<p class="small"><strong>Declared behavior:</strong> {change.to.capabilities.join("; ")}</p>{/if}
     {#if change.to?.panel}<p class="small muted">Includes a web panel</p>{/if}
     <details>
       <summary>Source and verification</summary>
-      {#each [{ label: "Current", value: change.from }, { label: "Planned", value: change.to }] as item (item.label)}
+      {#each [{ label: "Current", value: change.from }, { label: "New", value: change.to }] as item (item.label)}
         {#if item.value}
           <div class="source">
             <strong>{item.label}</strong>
@@ -69,7 +67,7 @@
               <span>{item.value.identity.source} · {item.value.identity.tag}</span>
               <code>sha256:{item.value.identity.sha256}</code>
             {:else if item.value.localSha256}
-              <span>{item.label === "Planned" && localIds.includes(change.id) ? "Local directory" : "Local archive"}</span><code>sha256:{item.value.localSha256}</code>
+              <span>{item.label === "New" && localIds.includes(change.id) ? "Local directory" : "Local archive"}</span><code>sha256:{item.value.localSha256}</code>
             {:else}
               <span>{item.label === "Current" ? "Legacy or local source unknown" : "Local directory"}</span>
             {/if}
@@ -82,7 +80,7 @@
 
 <div class="review">
   <div class="review-header">
-    <div><span class="eyebrow">Prepared plan</span><h3>Confirm changes</h3></div>
+    <div><span class="eyebrow">Review</span><h3>What changes</h3></div>
     <span class="small muted mono">{prepared.plan.dir}</span>
   </div>
   {#if warnings.experimental.length}
@@ -99,21 +97,8 @@
       <span>{warnings.untrusted.join(", ")} {warnings.untrusted.length === 1 ? "does" : "do"} not come from the tinkerglass organization or a maintainer. Review their sources; mods run with device privileges.</span>
     </div>
   {/if}
-  {#if endsTry || platform !== "keep" || changed.length}
-    <ul class="changes" aria-label="Planned changes">
-      {#if endsTry}
-        <li class="change">
-          <div class="change-head">
-            <div class="title"><strong>Temporary install</strong><span class="small muted">first step</span></div>
-            <span class="pill warn">End</span>
-          </div>
-          <p class="small muted">
-            Installing persistently first ends the running temporary install: the stock UI returns,
-            then this plan is applied. If the install fails, the goggles keep what was on them
-            before the temporary install.
-          </p>
-        </li>
-      {/if}
+  {#if platform !== "keep" || changed.length}
+    <ul class="changes" aria-label="Changes">
       {#if platform !== "keep"}{@render platformCard()}{/if}
       {#each changed as change (change.id)}{@render modChange(change)}{/each}
     </ul>

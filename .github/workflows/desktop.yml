@@ -1,0 +1,88 @@
+# The desktop app's installers (host/desktop), each an artifact of its own, from the npm package of the calling run (artifact
+# "npm-package": the CLI and the site with its device bundles, so nothing is compiled again). Called by ci.yml and release.yml.
+# The files the updater reads (latest*.yml, *.blockmap) are the artifacts desktop-update-*.
+name: Desktop
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-x64, runner: ubuntu-latest, app: linux-unpacked, exe: tinkerglass, resources: resources }
+          - { system: windows-x64, runner: windows-latest, app: win-unpacked, exe: tinkerglass.exe, resources: resources }
+          - { system: macos-arm64, runner: macos-latest, app: mac-arm64/tinkerglass.app/Contents, exe: MacOS/tinkerglass, resources: Resources }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir host/desktop install --frozen-lockfile
+      - run: pnpm --dir host/desktop exec tsc -p .
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: out/npm
+      - run: node host/desktop/build.mjs
+        env:
+          # the macOS app is signed ad hoc, without a secret; electron-builder signs nothing in a pull request otherwise
+          CSC_FOR_PULL_REQUEST: "true"
+      - run: ls -l out/desktop/dist
+      # as the `tg` command that the app installs runs it
+      - name: The CLI in the app runs, with its native modules
+        env:
+          ELECTRON_RUN_AS_NODE: "1"
+          APP: out/desktop/dist/${{ matrix.app }}
+        run: |
+          tg="$APP/${{ matrix.resources }}/app/dist/tg.js"
+          test "$("$APP/${{ matrix.exe }}" "$tg" --version | tr -d '\r')" = "$(node -p 'require("./out/npm/package.json").version')"
+          "$APP/${{ matrix.exe }}" -e 'const r = require("module").createRequire(require("path").resolve(process.argv[1])); r("usb"); if (process.platform === "win32") r("koffi").load("winusb.dll");' "$tg"
+      - name: The window opens and shows the site
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; flags=--no-sandbox; fi
+          $run "out/desktop/dist/${{ matrix.app }}/${{ matrix.exe }}" $flags --remote-debugging-port=9222 & pid=$!
+          for i in $(seq 40); do
+            if curl -s http://127.0.0.1:9222/json | grep -q '"title": "tinkerglass — app"'; then kill $pid; exit 0; fi
+            sleep 1
+          done
+          curl -s http://127.0.0.1:9222/json; echo "::error::no window with the app"; exit 1
+      # an app whose signature does not match is "damaged" to macOS once it was downloaded
+      - name: The app in the dmg is validly signed
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/desktop/dist/tinkerglass-${{ matrix.system }}.dmg
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/dmg/tinkerglass.app"
+      # each installer as the file it is, not in a zip: the file's name is the artifact's
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with: { path: "out/desktop/dist/*.AppImage", archive: false, if-no-files-found: error, retention-days: 14 }
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with: { path: "out/desktop/dist/*.deb", archive: false, if-no-files-found: error, retention-days: 14 }
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with: { path: "out/desktop/dist/tinkerglass-*.exe", archive: false, if-no-files-found: error, retention-days: 14 }
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with: { path: "out/desktop/dist/*.dmg", archive: false, if-no-files-found: error, retention-days: 14 }
+      # what the installed app's updater reads from a release
+      - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
+        with:
+          name: desktop-update-${{ matrix.system }}
+          path: |
+            out/desktop/dist/latest*.yml
+            out/desktop/dist/*.blockmap
+          if-no-files-found: error
+          retention-days: 14

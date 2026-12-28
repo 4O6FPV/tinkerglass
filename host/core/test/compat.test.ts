@@ -168,7 +168,6 @@ test("N3 and G3 compatibility profiles come from the contract", () => {
   assert.equal(n3.firmware, "01.00.0900");
   assert.equal(n3.enforcing, true);
   assert.equal(n3.flatVendor, true);
-  assert.equal(n3.ram, false);
   assert.equal(n3.usbMode, false);
   const n3_1300 = getCompatProfile("n3", "01.00.1300");
   assert.deepEqual([n3_1300.platform, n3_1300.firmware, n3_1300.enforcing, n3_1300.flatVendor, n3_1300.bootStart], ["zv300", "01.00.1300", true, true, true]);

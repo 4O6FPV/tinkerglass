@@ -57,7 +57,7 @@ const TITLES: Record<string, string> = {
 };
 
 const API = "https://api.github.com";
-const MAX_BYTES = device.limits.ram_bytes;
+const MAX_BYTES = device.limits.archive_bytes;
 const SHARED_WORKFLOW = `https://github.com/${TRUST_POLICY.org}/tinkerglass/.github/workflows/mod-release.yml@`;
 
 const record = (value: unknown): value is Record<string, unknown> =>

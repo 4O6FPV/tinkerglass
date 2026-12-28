@@ -6,6 +6,7 @@
   "platforms": {
     "zv902": {
       "name": "DJI Goggles 3",
+      "short": "G3",
       "latest": "01.00.1600",
       "selinux_state": ["0x17b6648", "0x17e6888"],
       "$comment_adb": "adb_cmd_id: the DUML command that enables ADB; scan_cmd_ids: what the host tries next when it does not (Developer mode).",
@@ -32,6 +33,7 @@
     },
     "zv300": {
       "name": "DJI Goggles N3",
+      "short": "N3",
       "latest": "01.00.0900",
       "$comment_latest": "All known N3 formal versions (01.00.0112 through 01.00.1300) are supported. 01.00.0900 remains the default/simplest entry (one-shot dji_blackbox ADB enable); 01.00.1000 and later use the root-ADB fallback (DCS/sys_perf root path and sys_perf dji_services channel) because their dji_blackbox 19/31 handler rejects commands (status 0xd6).",
       "install": "vendor_flat",

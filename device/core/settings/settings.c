@@ -701,6 +701,18 @@ static int request(const char *dir, const char *file, const char *what) {
     return 1;
 }
 
+/* Start at power-on off, as `tgd disarm`; the trigger left in /cache is removed by the next tgd boot. */
+static int boot_start_off(void) {
+    char p[TGC_PATH_MAX];
+    tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_ARMED);
+    if (unlink(p) < 0 && errno != ENOENT) {
+        tgc_log('E', "settings", "cannot remove %s: %s", p, strerror(errno));
+        return 0;
+    }
+    tgc_log('I', "settings", "start at power-on off");
+    return 1;
+}
+
 /* A launch request for core.menu (tg_request.h); publish 0: only prepared, path names it. */
 static int request_launch(const char *id, int publish, char *path, size_t n) {
     char prefix[TGC_PATH_MAX], line[TXT + 2];
@@ -1480,7 +1492,7 @@ static int system_key(tg_ui *ui, console_t *c, int i) {
         else tgc_log('E', "settings", "cannot request the %s: %s", off ? "power-off" : "reboot", strerror(errno));
         if (c->action == ACT_NONE) c->note = off ? "Not powered off" : "Not rebooted";
     } else {
-        int off = action == ACT_OFF && request(TG_PATH_STATE, TG_FILE_DISABLED, "disabled\n");
+        int off = action == ACT_OFF && boot_start_off();
         int stop = request(TG_PATH_RUN, TG_FILE_STOP_REQ, "stop\n");
         if (stop) c->action = action == ACT_OFF && !off ? ACT_STOP_ONLY : action;
         else c->note = off ? "Off at power-on, not stopped" : action == ACT_OFF ? "Not turned off" : "Not stopped";
@@ -1698,7 +1710,7 @@ int main(int argc, char **argv) {
         tg_ui_present(ui);
         usleep(800000);
     } else if (c.action == ACT_STOP_ONLY) {
-        tg_ui_message(ui, "Stopping mods…", "The switch that keeps tinkerglass off at power-on could not be set.");
+        tg_ui_message(ui, "Stopping mods…", "Start at power-on could not be turned off.");
         tg_ui_present(ui);
         usleep(2500000);
     } else if (c.reload) {

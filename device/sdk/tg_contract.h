@@ -10,6 +10,10 @@
 #define TG_SDK_VERSION "1.9.0"
 #define TG_INDEX_FORMAT 1
 
+#define TG_MOD_PROXY "https://api.tinkerglass.org"
+#define TG_FIRMWARE_BUILDS_COUNT 2
+#define TG_FIRMWARE_BUILDS { "10.00.67.17", "1.0.1600" }
+
 #define TG_PATH_VENDOR_MOUNT "/vendor"
 #define TG_PATH_VENDOR_ROOT "/vendor/tinkerglass"
 #define TG_PATH_CURRENT "/vendor/tinkerglass/current"
@@ -154,7 +158,7 @@
 #define TG_LIMIT_STOP_TIMEOUT_MS 5000
 #define TG_LIMIT_MAX_FILES 512
 #define TG_LIMIT_MAX_PATH 200
-#define TG_LIMIT_RAM_BYTES 33554432
+#define TG_LIMIT_ARCHIVE_BYTES 33554432
 #define TG_LIMIT_SCREENCAP_SCALES_COUNT 3
 #define TG_LIMIT_SCREENCAP_SCALES { 1, 2, 4 }
 #define TG_LIMIT_SCREENCAST_FPS_MAX 30

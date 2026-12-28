@@ -36,7 +36,7 @@ test("an install of the wrong model's bundle stops before it touches the goggles
     const dev: Device = { label: "fake", firmware, permissive: true,
       async sh(cmd) { touched.push(cmd); return { out: "", code: 0 }; }, async push(p) { touched.push(p); }, async pull(p) { touched.push(p); return new Uint8Array(); } };
     await assert.rejects(backendOf(firmware).install(dev, bundle(theirs), { mods: [], bootStart: false },
-      { firmware, target: "vendor", log: () => {}, service: async () => { throw new Error("opened the service channel"); } }), /this tinkerglass build is for/);
+      { firmware, log: () => {}, service: async () => { throw new Error("opened the service channel"); } }), /this tinkerglass build is for/);
     assert.deepEqual(touched, [], ours);
   }
 });

@@ -59,6 +59,11 @@ int tgc_copy_file(const char *src, const char *dst, mode_t mode);
 #define TGC_SESSION_FMT "mode=%s tgd=%d ui=%d started=%lld healthy=%d dir=%s version=%s"
 #define TGC_HEALTH_FMT "pid=%d loaded=%d expected=%d frames=%ld t=%d"
 
+/* TEMPORARY, remove in 0.6.0: v0.4.0 could set start at power-on to "never" (state/disabled, next to
+ * an `armed` that stayed). It is off now. A trigger left in /cache is removed by the next tgd boot.
+ * -1: the markers could not be removed, so it still counts as off. */
+int tgc_never_to_off(void);
+
 /* 1 if a session (tgd start/boot) currently holds the session lock. */
 int tgc_session_running(void);
 

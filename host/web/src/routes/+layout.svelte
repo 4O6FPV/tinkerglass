@@ -1,26 +1,44 @@
 <script lang="ts">
   import "../app.css";
   import { onMount } from "svelte";
+  import { afterNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
+  import Banner from "#web/components/Banner.svelte";
   import Icon from "#web/components/Icon.svelte";
   import UpdateNotice from "#web/components/UpdateNotice.svelte";
   import { connection } from "#web/connection.svelte.ts";
+  import { desktopBridge } from "#web/desktop.ts";
   import { firmwareWarning } from "#web/firmware.ts";
+  import { noticeId } from "#web/notices.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
   import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
   import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
   import { theme } from "#web/theme.svelte.ts";
+  import { trayLines } from "#web/tray.ts";
   import { updates } from "#web/update.svelte.ts";
   import firmware from "../../../../contract/firmware.json";
   let { children } = $props();
 
+  // the desktop app's window: its menu says where to go, its tray shows the goggles' state
+  const desktop = desktopBridge();
+  let inApp = $state(false);   // set after mount: the prerendered page is the website's
+  const DESKTOP_PAGES = { app: "/app", mods: "/mods", about: "/about", settings: "/app/settings" } as const;
+  $effect(() => { desktop?.setStatus({ lines: app.g ? trayLines(app.status) : [], busy: app.writing }); });
   onMount(() => {
     const stopTheme = theme.start();
     updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
     updates.busy = () => !!app.busy;
     void updates.start();
+    if (desktop) {
+      document.documentElement.dataset.desktop = "";
+      inApp = true;
+      desktop.onNavigate(({ go, theme: mode }) => {
+        if (go) void goto(resolve(DESKTOP_PAGES[go]));
+        if (mode) theme.set(mode);
+      });
+    }
     return stopTheme;
   });
   // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed: the
@@ -33,13 +51,18 @@
     addEventListener("beforeunload", guard);
     return () => removeEventListener("beforeunload", guard);
   });
-  // phones: the firmware warning stays on screen, its explanation opens on a tap
-  let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
-  let fwNoticeOpen = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
   const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected));
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
   const running = $derived(connection.connected && app.running && !app.lost);
+  // in the app the page scrolls by itself, not the window, which SvelteKit puts back to the top
+  let main: HTMLElement;
+  afterNavigate(({ to }) => { if (inApp && !to?.url.hash) main.scrollTop = 0; });
+  /** The app's menu opens under its button. */
+  const openMenu = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    desktop?.showMenu(Math.round(r.left), Math.round(r.bottom + 4));
+  };
 </script>
 
 <svelte:head>
@@ -53,47 +76,71 @@
   {/if}
 </svelte:head>
 
+{#snippet themeButton()}
+  <button
+    type="button"
+    class="theme-btn ghost"
+    onclick={() => theme.cycle()}
+    aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+    title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+  >
+    <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
+  </button>
+{/snippet}
+
 <div class="banners">
+  {#if inApp}
+    <header class="bar">
+      <nav class="row" aria-label="Pages">
+        <a class="home" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}><Icon name="goggles" size={18} /> Goggles
+          {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}</a>
+        <a href={resolve("/app/settings")} aria-current={here("/app/settings/")}><Icon name="settings" size={18} /> Settings</a>
+      </nav>
+      <div class="tools">
+        {#each [["github", "GitHub", REPO_URL], ["discord", "Discord", DISCORD_URL], ["globe", "Website", SITE_URL]] as const as [icon, label, url] (icon)}
+          <a class="theme-btn out" href={url} target="_blank" rel="noopener" aria-label={label} title={label}><Icon name={icon} size={18} /></a>
+        {/each}
+        {@render themeButton()}
+        <button type="button" class="theme-btn ghost more" onclick={openMenu} aria-haspopup="menu" aria-label="More" title="More"><Icon name="more" size={20} /></button>
+      </div>
+    </header>
+  {/if}
+  {#snippet unreviewed()}
+    <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change.</span>
+  {/snippet}
   {#if SOURCE === "preview"}
-    <div class="preview" role="alert">
-      <div class="wrap">
-        <div class="pv-top"><Icon name="alert" size={18} /><span class="pv-head">
+    <Banner id={IS_DEV ? "dev-build" : noticeId("preview-pr", PREVIEW_PR ?? "unknown")} tone="warn" more="More..."
+      children={IS_DEV ? undefined : unreviewed}>
+      {#snippet title(why)}
+        <span class="pv-head">
           {#if IS_DEV}
             <strong>Development build: latest main branch, not a release.</strong>
+            <span class="pv-sub">This build may be unstable; use <a href={SITE_URL}>tinkerglass.org</a> for normal use.</span>
           {:else}
-            <strong>Unchecked code: a preview of
+            <span><strong>Unchecked code: a preview of
               {#if PREVIEW_URL}<a href={PREVIEW_URL} target="_blank" rel="noopener">pull request #{PREVIEW_PR}</a>{:else}a pull request{PREVIEW_PR ? ` (#${PREVIEW_PR})` : ""}{/if}.</strong>
+              {@render why()}</span>
             {#if PREVIEW_TITLE}<span class="pv-title" title={PREVIEW_TITLE}>{PREVIEW_TITLE}</span>{/if}
           {/if}
-        </span></div>
-        {#if IS_DEV}
-          <span class="pv-body">This build may be unstable; use <a href={SITE_URL}>tinkerglass.org</a> for normal use. "Try" runs it until the goggles restart.</span>
-          <!-- Temporary notice during the mod marketplace rollout; remove once settled. -->
-          <span class="pv-body pv-note"><strong>Temporary notice:</strong> Expect occasional issues and breakage here while the mod marketplace is being rolled out. The current state is already on <a href={SITE_URL}>tinkerglass.org</a>, so please use that instead.</span>
-        {:else}
-          <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change. "Try" runs it until the goggles restart.</span>
-        {/if}
-      </div>
-    </div>
+        </span>
+      {/snippet}
+    </Banner>
   {/if}
   <!-- Temporary notice until firmware 01.00.1700 is supported; remove once verified. -->
-  <div class="fw-advisory" role="alert" data-testid="fw-1700-warning">
-    <details class="wrap fw-advisory-in" bind:open={fwNoticeOpen}>
-      <summary><Icon name="alert" size={20} /><strong>Do not update DJI Goggles 3 to firmware 01.00.1700 yet</strong><span class="why">Why?</span></summary>
-      <span class="fw-advisory-body">tinkerglass is tested on firmware {firmware.platforms.zv902.latest} only. Firmware 01.00.1700 is not supported yet — stay on {firmware.platforms.zv902.latest} and do not update with DJI Fly or DJI Assistant 2 until support is announced.</span>
-    </details>
-  </div>
+  <Banner id="zv902-fw-01.00.1700-advisory" tone="bad" testid="fw-1700-warning"
+    title="Do not update DJI Goggles 3 to firmware 01.00.1700 yet">
+    tinkerglass is tested on firmware {firmware.platforms.zv902.latest} only. Firmware 01.00.1700 is not supported yet — stay on {firmware.platforms.zv902.latest} and do not update with DJI Fly or DJI Assistant 2 until support is announced.
+  </Banner>
   {#if fwWarn}
-    <div class="fw" role="alert" data-testid="fw-warning">
-      <details class="wrap fw-in" bind:open={explain}>
-        <summary><Icon name="alert" size={24} /><strong>{fwWarn.title}: mods may not work</strong><span class="why">Why?</span></summary>
-        <span>{fwWarn.body}</span>
-      </details>
-    </div>
+    <!-- per platform and version: another untested firmware warns again -->
+    <Banner id={noticeId("fw-untested", connection.fw?.platform ?? "unknown", connection.fw?.version || "unknown")}
+      tone="warn" testid="fw-warning" title={`${fwWarn.title}: mods may not work`}>
+      {fwWarn.body}
+    </Banner>
   {/if}
 </div>
 
-<header class="top">
+{#if !inApp}<header class="top">
   <div class="wrap top-in">
     <a class="brand" href={resolve("/")}>
       <!-- the two-lens mark of docs/images/mark.svg, in the theme's colours -->
@@ -110,20 +157,12 @@
     <nav class="row">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
       <a class="hide-xs" href={resolve("/about")} aria-current={here("/about/")}>About</a>
-      <button
-        type="button"
-        class="theme-btn ghost"
-        onclick={() => theme.cycle()}
-        aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
-        title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
-      >
-        <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
-      </button>
+      {@render themeButton()}
     </nav>
   </div>
-</header>
+</header>{/if}
 
-<main>{@render children()}</main>
+<main bind:this={main}>{@render children()}</main>
 
 <footer>
   <div class="wrap foot">
@@ -132,6 +171,7 @@
         <h3>tinkerglass</h3>
         <ul>
           <li><a href={resolve("/app")}>App</a></li>
+          <li><a href="{resolve("/")}#desktop">Desktop app</a></li>
           <li><a href={resolve("/mods")}>Mods</a></li>
           <li><a href={resolve("/about")}>About, credits and licenses</a></li>
         </ul>
@@ -152,7 +192,7 @@
         </ul>
       </div>
     </div>
-    <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
+    <!-- toolya's attribution must stay in the footer and on the About page, which the desktop app shows instead (its AGPL section 7(b) term, see NOTICE) -->
     <p class="fine muted">
       <span>
         tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
@@ -168,33 +208,12 @@
 <style>
   /* stay on screen while scrolling, on every page */
   .banners { position: sticky; top: 0; z-index: 10; }
-  .preview { background: var(--warn-soft); color: var(--ink); font-size: 15px; padding-block: 8px; border-bottom: 3px solid var(--warn); }
-  .preview a { color: inherit; text-decoration: underline; }
-  .preview .pv-top { padding-block: 4px; display: flex; gap: 8px; align-items: center; color: var(--ink); }
-  .preview .pv-top :global(svg) { color: var(--warn); flex: none; }
-  .preview span { display: block; padding-bottom: 4px; }
-  /* always shown (the banner does not collapse), lined up with the text next to the icon */
-  .preview .pv-body { padding-left: 26px; }
-  .preview .pv-note { margin-left: 26px; padding-left: 0; margin-top: 4px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+  a:is(:global(.warn) *) { color: inherit; text-decoration: underline; }
+  .pv-body { display: block; padding-bottom: 4px; }
   /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
-  .preview .pv-head { display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
-  .preview .pv-title { padding-bottom: 0; font-size: 0.93em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .fw { background: var(--warn); color: var(--surface); padding-block: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.15); }
-  .fw summary { display: flex; gap: 12px; align-items: center; font-weight: inherit; list-style: none; }
-  .fw summary::-webkit-details-marker { display: none; }
-  .fw summary :global(svg) { flex: none; }
-  .fw .why { margin-left: auto; padding: 0 0 0 8px; font-size: 13.5px; text-decoration: underline; }
-  .fw details[open] .why { display: none; }
-  .fw strong { font-size: 16.5px; }
-  .fw span { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 36px; }
-  .fw-advisory { background: var(--bad-soft); color: var(--ink); font-size: 14.5px; padding-block: 10px; border-bottom: 3px solid var(--bad); }
-  .fw-advisory summary { display: flex; gap: 10px; align-items: center; font-weight: inherit; list-style: none; }
-  .fw-advisory summary::-webkit-details-marker { display: none; }
-  .fw-advisory summary :global(svg) { color: var(--bad); flex: none; }
-  .fw-advisory .why { margin-left: auto; padding: 0 0 0 8px; font-size: 13.5px; text-decoration: underline; color: var(--bad); }
-  .fw-advisory details[open] .why { display: none; }
-  .fw-advisory strong { font-size: 15.5px; }
-  .fw-advisory-body { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 30px; }
+  .pv-head { display: flex; flex-direction: column; min-width: 0; }
+  .pv-sub { font-size: 14px; font-weight: 400; }
+  .pv-title { font-size: 0.93em; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .top { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px) saturate(1.4); }
   /* brand left, the app in the middle, the rest right: three columns, so nothing moves between pages */
   .top-in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding-block: 12px; }
@@ -203,6 +222,14 @@
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
   nav a:hover { color: var(--ink); background: var(--accent-soft); }
   nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+  /* the desktop app's header */
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .bar a { display: inline-flex; align-items: center; gap: 8px; }
+  .bar .dot { color: var(--ok); }
+  .tools { display: flex; align-items: center; gap: 2px; }
+  .bar .theme-btn { justify-content: center; color: var(--ink); }
+  .bar .out:hover { background: var(--accent-soft); }
+  .bar .more :global(svg) { stroke-width: 3; }
   .theme-btn { width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 8px; color: var(--muted); }
   .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
     background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
@@ -230,22 +257,16 @@
   .fine { width: 100%; max-width: none; font-size: 12.5px; padding-top: 16px; border-top: 1px solid var(--line); }
   .fine > span { display: block; max-width: 90ch; margin-inline: auto; text-align: center; }
   @media (max-width: 600px) {
-    .preview { font-size: 14px; padding-block: 4px; }
-    .fw { padding-block: 10px; }
-    .fw strong { font-size: 15px; }
-    .fw span { font-size: 13.5px; }
-    .fw summary { min-height: 44px; }
-    .fw-advisory { padding-block: 6px; }
-    .fw-advisory strong { font-size: 14.5px; }
-    .fw-advisory-body { font-size: 13.5px; }
-    .fw-advisory summary { min-height: 44px; }
     .top-in { padding-block: 8px; gap: 8px; }
     /* touch targets: the brand and the nav links get the full 44 px row; the brand shrinks to its mark */
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
     .brand { font-size: 0; gap: 0; }
     nav a { padding-inline: 10px; }
+    .bar { padding: 4px 8px; }
     .theme-btn { width: 44px; height: 44px; }
     .app { padding-inline: 18px; }
   }
+  /* no room for these; the footer links to GitHub and Discord, too */
+  @media (max-width: 480px) { .bar .out { display: none; } }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
 </style>

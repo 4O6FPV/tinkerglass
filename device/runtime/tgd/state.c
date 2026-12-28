@@ -51,6 +51,12 @@ int tgd_current_dir(char *out, int n) {
     return 0;
 }
 
+int tgd_in_ram_try(void) {
+    char root[TGC_PATH_MAX];
+    tgc_path(root, sizeof root, TG_PATH_VENDOR_ROOT);
+    return plat_is_tmpfs(root);
+}
+
 int tgd_version_path(char *out, size_t n) {
     char cur[128];
     if (tgd_current_dir(cur, sizeof cur) < 0 || !cur[0]) return -1;
@@ -181,7 +187,6 @@ void tgd_status_fill(tgd_status *st) {
     } else if (cur[0]) {
         SET(st->index_error, err);
     }
-    st->ram = tgd_is_ram();
 
     /* other version dirs (a previous one waits for finalize/rollback) */
     P(p, TG_PATH_VENDOR_ROOT);
@@ -198,8 +203,8 @@ void tgd_status_fill(tgd_status *st) {
     if ((st->has_boot_trigger = boot_trigger_readable())) st->boot_trigger = boot_trigger_present();
     PJ(p, TG_PATH_STATE, TG_FILE_ARMED);
     st->armed = tgc_exists(p);
-    PJ(p, TG_PATH_STATE, TG_FILE_DISABLED);
-    st->disabled = tgc_exists(p);
+    PJ(p, TG_PATH_STATE, TG_FILE_DISABLED);   /* tgc_never_to_off */
+    if (tgc_exists(p)) st->armed = false;
     PJ(p, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     st->attempts = (uint32_t)tgc_read_long(p, 0);
     st->attempts_max = TG_LIMIT_BOOT_ATTEMPTS_MAX;
@@ -230,9 +235,3 @@ void tgd_status_fill(tgd_status *st) {
     st->vendor_ro = ro == 1;
 }
 
-
-int tgd_is_ram(void) {
-    char root[TGC_PATH_MAX];
-    P(root, TG_PATH_VENDOR_ROOT);
-    return plat_is_tmpfs(root);
-}

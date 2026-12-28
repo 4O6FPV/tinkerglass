@@ -1,8 +1,14 @@
 // Why the goggles are on USB but not usable: on Windows, libusb (the `usb`
 // package, and Chrome's WebUSB) can only open an interface bound to WinUSB.
-// DJI Assistant and similar tools bind the DUML interfaces to libusb-win32
-// (libusb0) instead; node-usb's WebUSB layer then drops the device silently.
+// DJI Assistant binds the DUML interfaces to libusb-win32 (libusb0) instead:
+// libusb0.ts opens those.
 import { spawnSync } from "node:child_process";
+
+/** The way to a driver that works: DJI's own, which tg and the desktop app use. */
+export const DRIVER_HELP = "Install DJI Assistant 2, which brings the driver, then replug the goggles. If that does not help, give the interface WinUSB with Zadig (https://zadig.akeo.ie; see docs/dev.md).";
+
+/** Whether a service is DJI Assistant's driver: `libusb0`, or `libusb0_device` in some versions. */
+export const isUsb0 = (service: string): boolean => /^libusb0(_device)?$/i.test(service);
 
 export interface UsbInterfaceDriver { iface: number | null; service: string }
 
@@ -33,10 +39,8 @@ export function explainUnopenable(vid: number, pid: number, iface: number, openE
   const head = `the goggles are on USB but Windows does not let libusb open them (${openError})`;
   if (!mine) return `${head}. Interface ${iface} has no driver entry${list ? ` (interfaces: ${list})` : ""}; see docs/dev.md (Windows).`;
   if (/^winusb$/i.test(mine.service)) return `${head}, although interface ${iface} uses WinUSB (interfaces: ${list}). Unplug and replug the goggles.`;
-  const what = /^libusb0/i.test(mine.service) ? "libusb-win32 (libusb0, usually installed by DJI Assistant)" : mine.service || "no driver";
-  return `${head}: interface ${iface} (DUML) uses ${what}, but needs WinUSB. ` +
-    `Zadig (https://zadig.akeo.ie): Options → List All Devices, pick "BULK Interface (Interface ${iface})", choose WinUSB, Replace Driver; then replug. ` +
-    `See docs/dev.md (Windows). Interfaces: ${list}`;
+  if (isUsb0(mine.service)) return `${head}; interface ${iface} uses DJI Assistant's driver (libusb0), which did not answer either. Close DJI Assistant, then unplug and replug the goggles.`;
+  return `${head}: interface ${iface} (DUML) uses ${mine.service || "no driver"}. ${DRIVER_HELP} Interfaces: ${list}`;
 }
 
 function hex4(n: number): string {

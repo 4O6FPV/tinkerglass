@@ -1,37 +1,51 @@
 import {
   announceProxiedMod, downloadProxiedMod, fetchProxiedAttestations, listKnownMods as listMods,
-  modProxyArchiveUrl, type KnownMod, type ModVariantSelection, type ProxiedDownloadOptions,
+  modProxyArchiveUrl, modProxyImageUrl, type KnownMod, type ModVariantSelection, type ProxiedDownloadOptions,
 } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
 import { device, targetPlatform } from "#core/contract.ts";
 import { compatibleManifest } from "#web/mod-catalog.ts";
-import { assessTrust, isTrusted, NO_TRUST, untrustedError, type ModTrust } from "#core/mod/trust.ts";
-
-export type CatalogMod = KnownMod & { trust: ModTrust; trusted: boolean };
+import { assessTrust, isTrusted, NO_TRUST, summaryTrust, untrustedError, type AttestationSummary, type ModTrust } from "#core/mod/trust.ts";
+import { cachedAttestations, clearAttestationMemory, forgetAttestations } from "./attestation-cache.ts";
 
 const MAX_TRUST_CACHE = 500;
-const TRUST_CONCURRENCY = 6;
 const trustCache = new Map<string, Promise<ModTrust>>();
 
-/** Clear cached attestation verification results (intended for tests). */
+/** Clear attestations and verification results held in memory (intended for tests). */
 export function clearTrustCache(): void {
   trustCache.clear();
+  clearAttestationMemory();
 }
 
 /** What the marketplace's attestations of an archive prove, verified here and not taken from the marketplace. */
-export async function trustOf(source: ModSource, tag: string, id: string, digest: string, attestations?: number): Promise<ModTrust> {
-  const verify = async () =>
-    (await assessTrust(await loadAttestations(source, tag, id, digest), source, tag, digest)).trust;
-  if (attestations === undefined) return verify();
-  if (!attestations) return NO_TRUST;
-  const key = `${proxyUrl()}\0${source.url}\0${tag}\0${id}\0${digest}\0${attestations}`;
+export async function trustOf(
+  source: ModSource, tag: string, id: string, digest: string, listed?: AttestationSummary[],
+): Promise<ModTrust> {
+  let partial = false;
+  const verify = async () => {
+    const bundles = await loadAttestations(source, tag, id, digest, listed);
+    partial = !!listed && bundles.length < listed.length;
+    return (await assessTrust(bundles, source, tag, digest)).trust;
+  };
+  if (!listed) return verify();
+  const prefix = `${proxyUrl()}\0${source.url}\0${tag}\0${id}\0${digest}\0`;
+  if (!listed.length) {
+    for (const key of trustCache.keys()) if (key.startsWith(prefix)) trustCache.delete(key);
+    await loadAttestations(source, tag, id, digest, listed);
+    return NO_TRUST;
+  }
+  const key = prefix + JSON.stringify(listed);
   const cached = trustCache.get(key);
   if (cached) return cached;
   if (trustCache.size >= MAX_TRUST_CACHE) {
     const oldest = trustCache.keys().next().value;
     if (oldest !== undefined) trustCache.delete(oldest);
   }
-  const pending = verify().catch((error) => {
+  const pending: Promise<ModTrust> = verify().then((trust) => {
+    // the listing is ahead of the bundles served: this verdict may miss one
+    if (partial && trustCache.get(key) === pending) trustCache.delete(key);
+    return trust;
+  }, (error) => {
     if (trustCache.get(key) === pending) trustCache.delete(key);
     throw error;
   });
@@ -57,26 +71,30 @@ async function marketplaceRequest<T>(request: () => Promise<T>): Promise<T> {
   }
 }
 
-export const listKnownMods = async (): Promise<CatalogMod[]> => {
-  const mods = await marketplaceRequest(() => listMods(proxyUrl(), true));
-  const out = new Array<CatalogMod>(mods.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(TRUST_CONCURRENCY, mods.length) }, async () => {
-    while (next < mods.length) {
-      const index = next++;
-      const mod = mods[index];
-      // attestations the marketplace cannot serve or that do not check out leave the mod untrusted
-      const trust = await trustOf(mod.source, mod.tag, mod.id, mod.sha256, mod.attestations).catch(() => NO_TRUST);
-      out[index] = { ...mod, trust, trusted: isTrusted(trust) };
-    }
+export type CatalogMod = KnownMod & { trust: ModTrust; trusted: boolean };
+
+/** Lists the marketplace's mods, or one repository's, without verifying any: trust here is what their listed
+ *  attestations claim, for filtering. The details page and installs verify. */
+export const listKnownMods = async (only?: ModSource): Promise<CatalogMod[]> =>
+  (await marketplaceRequest(() => listMods(proxyUrl(), true, only))).map((mod) => {
+    const trust = summaryTrust(mod.attestations ?? [], mod.source, mod.tag);
+    return { ...mod, trust, trusted: isTrusted(trust) };
   });
-  await Promise.all(workers);
-  return out;
-};
 export const proxiedArchiveUrl = (source: ModSource, tag: string, id: string, digest: string) =>
   modProxyArchiveUrl(proxyUrl(), source, tag, id, digest);
-export const loadAttestations = (source: ModSource, tag: string, id: string, digest: string) =>
-  marketplaceRequest(() => fetchProxiedAttestations(proxyUrl(), source, tag, id, digest));
+export const proxiedImageUrls = (source: ModSource, tag: string, id: string, digest: string, images: string[] = [], width?: number) =>
+  // a proxy without thumbnails ignores the query and serves the original
+  images.map((_, index) => modProxyImageUrl(proxyUrl(), source, tag, id, digest, index) + (width ? `?width=${width}` : ""));
+/** An archive's bundles. With `listed` (the listing's summaries), they are cached and fetched only when needed. */
+export const loadAttestations = (source: ModSource, tag: string, id: string, digest: string, listed?: AttestationSummary[]) =>
+  marketplaceRequest(async () => {
+    const load = () => fetchProxiedAttestations(proxyUrl(), source, tag, id, digest);
+    if (!listed) return load();
+    const url = modProxyArchiveUrl(proxyUrl(), source, tag, id, digest).replace(/archive$/, "attestations");
+    if (listed.length) return cachedAttestations(url, listed, digest, load);
+    await forgetAttestations(url);
+    return [];
+  });
 export const downloadBrowserMod = async (
   source: ModSource, tag?: string, allowUntrusted = false,
   variant: Partial<Pick<ModVariantSelection, "id" | "sha256">> & Pick<ProxiedDownloadOptions, "compatibility" | "installed"> = {},
@@ -110,7 +128,7 @@ export async function addBrowserRepository(
   if (!firmware) throw new Error("Connect goggles with a known firmware version before adding a repository.");
   const proxy = proxyUrl();
   const tag = await marketplaceRequest(() => announceProxiedMod(proxy, source));
-  const mods = await marketplaceRequest(() => listMods(proxy, true));
+  const mods = await marketplaceRequest(() => listMods(proxy, true, source));
   const releaseMods = mods.filter((item) => item.source.url === source.url && item.tag === tag);
   const compatible = releaseMods.filter((mod) => mod.yanked === undefined &&
     compatibleManifest(mod.manifest, platform, firmware, false, sdk));

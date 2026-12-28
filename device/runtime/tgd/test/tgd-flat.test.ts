@@ -88,7 +88,7 @@ test("a boot start runs the flat files in the stock UI's place, SELinux untouche
   const v = (path: string) => join(g.dir, path);
   assert.match(g.read("/ui.log"), new RegExp(` preload=${v("/vendor/tg_loader.so")}:${v("/vendor/tg_core_display.so")}:${v("/vendor/tg_demo.so")} expect=2 current=${CURRENT}\n`));
   const s = g.tgd("status");
-  assert.deepEqual([s.installed, s.version, s.dir, s.stock_ui, s.armed, s.boot_trigger, s.attempts, s.ram, s.usb], [true, "0.1.0", CURRENT, "stopped", true, true, "0 of 2", false, "off at boot start, not active now"]);
+  assert.deepEqual([s.installed, s.version, s.dir, s.stock_ui, s.armed, s.boot_trigger, s.attempts, s.usb], [true, "0.1.0", CURRENT, "stopped", true, true, "0 of 2", "off at boot start, not active now"]);
   assert.deepEqual(s.mods, ["core.display 1.0.0 (core)", "demo 1.0.0"]);
   assert.equal(g.lastBoot(), "ok");
   const mem = readFileSync(join(g.dir, "dev/mem"));
@@ -98,10 +98,10 @@ test("a boot start runs the flat files in the stock UI's place, SELinux untouche
   assert.deepEqual([g.tgd("status").stock_ui, g.tgd("status").session.running], ["running", false]);
 });
 
-test("the gates: off, the kill switch, BACK, another firmware, used-up attempts, a charger boot leave the stock UI alone", async () => {
+test("the gates: off, 0.4.0's never, BACK, another firmware, used-up attempts, a charger boot leave the stock UI alone", async () => {
   const cases: [string, (g: Goggles) => void, string | RegExp, boolean][] = [
     ["off", (g) => g.tgd("disarm"), "", false],
-    ["kill switch", (g) => g.tgd("safe", "on"), "", false],
+    ["never", (g) => g.put(`${STATE}/disabled`, "disabled\n"), "", false],
     ["BACK", (g) => { g.env.TG_TEST_KEY_HELD = String(device.keys.BACK.code); }, "bypassed: BACK at power-on", true],
     ["firmware", (g) => g.put("/props/ro.build.display.id", "another"), /^skipped: firmware build changed/, false],
     ["attempts", (g) => g.put(`${STATE}/attempts`, "2\n"), /^paused/, false],
@@ -199,6 +199,6 @@ test("the settings app's requests: a reload keeps the session, a reboot goes thr
 
 test("what the hosts do on this layout is not in this tgd", () => {
   const g = goggles();
-  for (const args of [["commit", "/data/tinkerglass/stage"], ["uninstall"], ["rollback"], ["leave-ram"], ["usb", "on"]])
+  for (const args of [["commit", "/data/tinkerglass/stage"], ["uninstall"], ["rollback"], ["usb", "on"]])
     assert.equal(spawnSync(TGD, args, { env: g.env }).status, 2, args[0]);
 });
