@@ -218,7 +218,7 @@ static int st_ready(tg_ui *ui) {
 }
 
 static const char *const ITEM_KIND[] = { "submenu", "toggle", "choice", "slider", "action", "header", "picker",
-                                         "hero", "live", "row", "alert", "note", "filter", "bar", "log", "meter" };
+                                         "hero", "live", "row", "alert", "note", "filter", "bar", "log", "meter", "tile" };
 
 void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
     if (!st_ready(ui)) return;
