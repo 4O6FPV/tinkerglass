@@ -16,16 +16,15 @@ const manifest = (version: string) => validateManifest({
   platforms: { zv902: "^1.0.0" }, build: { preload: { src: ["main.c"] } },
 });
 const repo = (url: string, sha: string) => ({
-  url, releases: [{ tag: "v1.0.0", releaseId: 1, mods: { alpha: [{ assetId: 1, sha256: sha, size: 1, manifest: manifest("1.0.0") }] } }],
+  url, stars: 1, releases: [{ tag: "v1.0.0", releaseId: 1, mods: { alpha: [{
+    assetId: 1, sha256: sha, size: 1, downloads: 1, attestations: [], manifest: manifest("1.0.0"),
+  }] } }],
 });
 
 const json = (value: unknown) => Response.json(value);
 globalThis.fetch = async (input) => {
   const url = new URL(String(input));
   if (url.pathname === "/repos") return json({ repos: [repo(A, digest("a")), repo(B, digest("b"))] });
-  if (url.pathname.endsWith("/-/stars")) return json({ stars: 1 });
-  if (url.pathname.endsWith("/downloads")) return json({ downloads: 1 });
-  if (url.pathname.endsWith("/attestations")) return json({ bundles: [], githubIds: [] });
   return new Response("not found", { status: 404 });
 };
 

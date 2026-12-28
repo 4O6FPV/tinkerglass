@@ -14,7 +14,7 @@ export type ModDetailsTarget =
 
 export type ModDetails = {
   manifest: Manifest; origin: string; source?: ModSource; tag?: string; id?: string; digest?: string;
-  stars?: number | null; downloads?: number; attestations?: number; yanked?: string; trust?: ModTrust;
+  stars?: number | null; downloads?: number; attestations?: number; listed?: KnownMod["attestations"]; yanked?: string; trust?: ModTrust;
   versions?: { tag: string; version: string; sha256: string; manifest: Manifest }[];
   /** variant keys of the releases of this mod that are installed on the connected goggles */
   installedVariants?: string[];
@@ -23,7 +23,9 @@ export type ModDetails = {
 
 export async function loadModDetails(target: ModDetailsTarget, deps: {
   locals: { id: string; directory: string }[]; platform: string; firmware: string;
-  listKnownMods: () => Promise<(KnownMod & { trust?: ModTrust })[]>; loadBundle: () => Promise<Bundle>;
+  listKnownMods: () => Promise<KnownMod[]>; loadBundle: () => Promise<Bundle>;
+  /** verifies the attestations of the variant shown */
+  verify?: (mod: KnownMod) => Promise<ModTrust>;
   installedSnapshot: () => Promise<InstalledMods | null>; currentBundle: () => Bundle | null;
 }): Promise<ModDetails> {
   checkTarget(target);
@@ -39,9 +41,11 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
     const snapshot = await deps.installedSnapshot().catch(() => null);
     const installedVariants = (snapshot?.mods ?? []).flatMap((item) => item.id === mod.id && item.release?.identity.source === mod.source.url
       ? [modVariantKey(item.release.identity)] : []);
+    // attestations that cannot be fetched say nothing about the mod: no verdict is shown, their list says why
+    const trust = await deps.verify?.(mod).catch(() => undefined);
     return { manifest: mod.manifest, origin: "Remote", installedVariants, source: mod.source, tag: mod.tag, id: mod.id, digest: mod.sha256,
-      stars: mod.stars, downloads: mod.downloads, attestations: mod.attestations, yanked: mod.yanked,
-      ...(mod.trust ? { trust: mod.trust } : {}),
+      stars: mod.stars, downloads: mod.downloads, attestations: mod.attestations?.length, listed: mod.attestations, yanked: mod.yanked,
+      ...(trust ? { trust } : {}),
       versions: compatible.filter((item) => item.id === mod.id)
         .map(({ tag, version, sha256, manifest }) => ({ tag, version, sha256, manifest })) };
   }

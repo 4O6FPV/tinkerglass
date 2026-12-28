@@ -686,7 +686,7 @@
       tag={item.mod.tag}
       stars={item.mod.stars}
       downloads={item.mod.downloads}
-      attestations={localSelected ? null : item.mod.attestations}
+      attestations={localSelected ? null : item.mod.attestations?.length}
       trust={localSelected ? undefined : item.mod.trust}
       origin={localSelected ? undefined : sourceLabel(item.mod) ?? undefined}
       replaces={replacedOwner(item.mod, installed) ?? undefined}

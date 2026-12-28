@@ -7,7 +7,7 @@
   import { app, localMods } from "#web/app.svelte.ts";
   import { modVariantKey, safeModLink, spdxLicenseUrl, versionOptions } from "#web/mod-catalog.ts";
   import { loadModDetails, type ModDetails, type ModDetailsTarget } from "#web/mod-details.ts";
-  import { listKnownMods, proxiedArchiveUrl, proxiedImageUrls } from "#web/mod-proxy.ts";
+  import { listKnownMods, proxiedArchiveUrl, proxiedImageUrls, trustOf } from "#web/mod-proxy.ts";
   import ImageCarousel from "#web/components/ImageCarousel.svelte";
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import ModFacts from "#web/components/ModFacts.svelte";
@@ -36,6 +36,14 @@
   const homepage = $derived(safeModLink(manifest?.links?.homepage));
   const issues = $derived(safeModLink(manifest?.links?.issues));
 
+  // the bundles loaded after all: give the header the verdict it could not get
+  function showTrust() {
+    const shown = detail;
+    if (!shown || shown.trust || !shown.source || !shown.tag || !shown.id || !shown.digest) return;
+    trustOf(shown.source, shown.tag, shown.id, shown.digest, shown.listed)
+      .then((trust) => { shown.trust = trust; }, () => {});
+  }
+
   $effect(() => {
     const current = target;
     void retry;
@@ -48,6 +56,7 @@
       platform: app.fw?.platform ?? targetPlatform(),
       firmware: app.fw?.version ?? "",
       listKnownMods,
+      verify: (mod) => trustOf(mod.source, mod.tag, mod.id, mod.sha256, mod.attestations),
       loadBundle: () => app.loadBundle(),
       installedSnapshot: () => app.installedSnapshot(),
       currentBundle: () => app.bundle,
@@ -234,7 +243,7 @@
     {#if detail.digest && detail.source && detail.tag && detail.id}
       <ModAttestations source={detail.source} id={detail.id} digest={detail.digest}
         archiveUrl={proxiedArchiveUrl(detail.source, detail.tag, detail.id, detail.digest)}
-        repoUrl={detail.source.url} tag={detail.tag} />
+        repoUrl={detail.source.url} tag={detail.tag} listed={detail.listed} onloaded={showTrust} />
     {/if}
   {/if}
 </section>
