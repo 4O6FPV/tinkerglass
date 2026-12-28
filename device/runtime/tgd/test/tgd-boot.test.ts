@@ -155,6 +155,22 @@ describe("boot", () => {
     for (const f of ["armed", "disabled"]) assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state", f)), f);
   });
 
+  test("0.4.0's never that cannot be removed still counts as off, and arm refuses", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    const armed = join(r.dir, "data/tinkerglass/state/armed");
+    writeFileSync(join(r.dir, "data/tinkerglass/state/disabled"), "disabled\n");
+    rmSync(armed); mkdirSync(armed);   // unlink fails on a directory
+    assert.equal(tgd(r, "status").armed, false);
+    await exited(session(r, "boot"));
+    assert.deepEqual([ctl(r), read(r, "ui.log"), triggerPresent(r)], ["", "", false]);
+    assert.match(String(tgd(r, "arm").error), /old kill switch/);
+    rmSync(armed, { recursive: true });
+    assert.equal(tgd(r, "arm").ok, true);
+    assert.equal(existsSync(join(r.dir, "data/tinkerglass/state/disabled")), false);
+    assert.equal(tgd(r, "status").armed, true);
+  });
+
   test("the armed marker removed (Turn off permanently): the boot removes the trigger and leaves the stock UI alone", async () => {
     const r = makeRoot();
     installArmed(r);

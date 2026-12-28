@@ -592,9 +592,8 @@ static int session(int boot, int detach, int handover) {
         }
         tgc_log('I', "tgd", "boot: started in %s, %s s after power-on", ctx[0] ? ctx : "unknown domain", up);
     }
-    tgc_never_to_off();
     statef(p, sizeof p, TG_FILE_ARMED);
-    int armed = tgc_exists(p);
+    int armed = tgc_never_to_off() == 0 && tgc_exists(p);
     if (boot && !armed) {
         boot_trigger_remove();
         return 0;

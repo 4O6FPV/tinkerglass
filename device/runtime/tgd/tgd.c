@@ -204,6 +204,7 @@ int tgd_arm(int on, char *err, size_t n) {
     char rc[TGC_PATH_MAX];
     P(rc, TG_PATH_BOOT_RC);
     if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
+    if (tgc_never_to_off() < 0) { snprintf(err, n, "cannot remove the old kill switch: %s", strerror(errno)); return -1; }
     char a[TGC_PATH_MAX];
     PJ(a, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     if (tgc_write_long(a, 0) < 0 || tgc_write_str(p, "armed\n") < 0) {
