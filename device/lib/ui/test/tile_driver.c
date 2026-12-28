@@ -62,6 +62,27 @@ int main(void) {
     tg_ui_pane(ui, &s);
     if (!hit_of(ui, PINS, TG_UI_WHOLE)) return fail("selecting a pinned row left the grid scrolled", s.sel, 0);
 
+    /* a tile run split by the pin: the six tiles below it fit, so selecting the last must not scroll */
+    tg_ui_screen run = { .tabs = &tab, .ntabs = 1, .focus = 1, .items = items + PINS, .n = 7, .pinned_top = 1, .sel = 6 };
+    tg_ui_pane(ui, &run);
+    for (int i = 1; i < 7; i++)
+        if (!hit_of(ui, i, TG_UI_WHOLE)) return fail("a tile that fits scrolled away with the selection", i, 0);
+
+    /* both ends pinned with an apply bar: the selected tile still shows, the pins give way */
+    static tg_ui_item all[2 + 9 + TILES + 1];
+    int n = 0;
+    all[n++] = items[0];
+    all[n++] = items[1];
+    for (int i = 0; i < TILES; i++) all[n++] = items[PINS + i];
+    for (int i = 0; i < 9; i++) all[n++] = (tg_ui_item){ .label = "reading", .value = "1", .kind = TG_ITEM_ROW };
+    all[n++] = (tg_ui_item){ .label = "Apply", .kind = TG_ITEM_BAR };
+    tg_ui_screen both = { .tabs = &tab, .ntabs = 1, .focus = 1, .items = all, .n = n, .pinned_top = 2, .pinned = 9, .sel = 2 };
+    for (int sel = 2; sel < 2 + TILES; sel++) {
+        both.sel = sel;
+        tg_ui_pane(ui, &both);
+        if (!hit_of(ui, sel, TG_UI_WHOLE)) return fail("the selected tile has no room between the pins", sel, 0);
+    }
+
     puts("ok");
     tg_ui_close(ui);
     return 0;
