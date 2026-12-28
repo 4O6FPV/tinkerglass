@@ -67,6 +67,8 @@ export interface UsbHolders {
 /** Mods' programs for the PC (panels' launchHost); a program is named by the number `launch` answers. */
 export interface DesktopPrograms {
   /** gets it from the mod's release when it is not there yet, and asks the user the first time a mod wants to run one */
+  prepare(program: ModProgram): Promise<void>;
+  /** starts it, prepared or not */
   launch(program: ModProgram, args: string[]): Promise<number>;
   read(id: number, stream: "stdout" | "stderr"): Promise<Uint8Array | null>;
   write(id: number, bytes: Uint8Array | null): Promise<void>;

@@ -101,10 +101,14 @@
     const programs = desktopBridge()?.programs, program = installedProgram(mod);
     if (!programs || !program) return {};
     return {
-      launchHost: async (args) => {
+      launchHost: async (args, open) => {
         current();
         if (app.busy) throw new Error(`app busy: ${app.busy}`);
-        const id = await programs.launch($state.snapshot(program), args);
+        const wanted = $state.snapshot(program);
+        await programs.prepare(wanted);   // a download can outlast the panel
+        if (!open()) throw new Error("panel closed");
+        current();
+        const id = await programs.launch(wanted, args);
         return {
           read: (stream) => programs.read(id, stream), write: (bytes) => programs.write(id, bytes),
           exited: programs.exited(id), kill: () => programs.kill(id),

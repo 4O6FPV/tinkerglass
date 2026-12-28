@@ -527,6 +527,32 @@ test("a panel runs its mod's program on the PC: arguments, output on request, in
   await assert.rejects(new PanelSession(manifest, ops).request("host.launch", { args: [] }), /only in the desktop app/);
 });
 
+test("a panel closed while its program downloads tells the launch so; repeated kills are one", async () => {
+  const { manifest, ops } = programFixture();
+  let kills = 0, killed!: () => void, downloaded!: () => void, wasOpen: boolean | undefined;
+  const download = new Promise<void>((done) => { downloaded = done; }), ended = new Promise<void>((done) => { killed = done; });
+  const slow = new PanelSession(manifest, { ...ops, launchHost: async (_, open) => {
+    await download;
+    wasOpen = open();
+    throw new Error("panel closed");
+  } });
+  const launch = slow.request("host.launch", { args: [] });
+  await slow.close();
+  downloaded();
+  await assert.rejects(launch, /panel closed/);
+  assert.equal(wasOpen, false);
+
+  const session = new PanelSession(manifest, { ...ops, launchHost: async () => ({
+    read: async () => null, write: async () => {}, exited: new Promise<null>(() => {}), kill: () => { kills++; return ended; },
+  }) });
+  await session.request("host.launch", { args: [] });
+  const both = [session.request("host.kill", { run: 1 }), session.request("host.kill", { run: 1 })];
+  killed();
+  await Promise.all(both);
+  await session.request("host.kill", { run: 7 });
+  assert.equal(kills, 1);
+});
+
 function programFixture() {
   const manifest = validateManifest({
     schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test", platforms: { zv902: "1.0.1600" }, sdk: "^1.7.0",

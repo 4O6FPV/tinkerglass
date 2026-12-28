@@ -8,7 +8,7 @@ const usb0 = (method: keyof Usb0Ops) => (...args: unknown[]) => ipcRenderer.invo
 const program = (method: keyof DesktopPrograms) => (...args: unknown[]) => ipcRenderer.invoke("program", method, ...args);
 
 const bridge: DesktopBridge = {
-  programs: { launch: program("launch"), read: program("read"), write: program("write"), exited: program("exited"), kill: program("kill") },
+  programs: { prepare: program("prepare"), launch: program("launch"), read: program("read"), write: program("write"), exited: program("exited"), kill: program("kill") },
   ...(process.platform === "win32" ? {
     usb0: { list: usb0("list"), open: usb0("open"), close: usb0("close"), control: usb0("control"), write: usb0("write"), read: usb0("read") },
   } : {}),

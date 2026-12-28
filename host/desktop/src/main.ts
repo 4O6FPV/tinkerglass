@@ -259,7 +259,7 @@ function answerPage(): void {
   for (const [name, answer] of Object.entries(answers)) ipcMain.handle(name, (_, arg) => (answer as (arg: unknown) => unknown)(arg));
   ipcMain.handle("program", (_, method: keyof DesktopPrograms, ...args: unknown[]) => {
     const answers: Record<keyof DesktopPrograms, unknown> = {
-      launch: programs.launch, read: programs.read, write: programs.write, exited: programs.exited, kill: programs.kill,
+      prepare: programs.prepare, launch: programs.launch, read: programs.read, write: programs.write, exited: programs.exited, kill: programs.kill,
     };
     if (!Object.hasOwn(answers, method)) throw new Error("unknown request");
     return (answers[method] as (...args: unknown[]) => unknown).apply(programs, args);

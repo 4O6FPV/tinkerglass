@@ -39,10 +39,16 @@ export class Programs implements DesktopPrograms {
     this.ensure = ensure;
   }
 
+  private async path(p: ModProgram): Promise<string> {
+    if (!await this.allow(p)) throw new Error(`${p.name} was not allowed to run its program`);
+    return this.ensure(p);
+  }
+
+  async prepare(p: ModProgram): Promise<void> { await this.path(p); }
+
   async launch(p: ModProgram, args: string[]): Promise<number> {
     const { endings } = this;
-    if (!await this.allow(p)) throw new Error(`${p.name} was not allowed to run its program`);
-    const path = await this.ensure(p);
+    const path = await this.path(p);
     if (endings !== this.endings) throw new Error("the window was closed");
     const c = programCommand(path, args, this.tg);
     const child = spawn(c.command, c.args, { env: c.env, stdio: "pipe", windowsHide: true });

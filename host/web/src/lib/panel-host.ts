@@ -42,8 +42,8 @@ export interface PanelOperations {
   launch(index: number, args: string[]): Promise<{ pid: number }>;
   openStream(pid: number): Promise<PanelStream>;
   startCapture(opts: PanelCaptureOptions): Promise<PanelCaptureSource>;
-  /** only in the desktop app, for a mod with a program */
-  launchHost?(args: string[]): Promise<PanelProgram>;
+  /** Only in the desktop app, for a mod with a program. `open`: whether the panel still is, asked before the program starts. */
+  launchHost?(args: string[], open: () => boolean): Promise<PanelProgram>;
 }
 
 type Emit = (message: Record<string, unknown>, transfer: Transferable[]) => void;
@@ -116,7 +116,7 @@ export class PanelSession {
   /** The capture whose start is waiting for the browser, and whether the panel stopped it meanwhile. */
   private captureOpening: number | null = null;
   private captureCancelled = false;
-  private program: { run: number; program: PanelProgram; ended: boolean; busy: Set<string> } | null = null;
+  private program: { run: number; program: PanelProgram; ended: boolean; busy: Set<string>; kill?: Promise<unknown> } | null = null;
   private programStarting = false;
   private runs = 0;
 
@@ -286,7 +286,7 @@ export class PanelSession {
         this.programStarting = true;
         try {
           await this.program?.program.kill();   // has ended; what it wrote is let go
-          const program = await this.ops.launchHost(args as string[]);
+          const program = await this.ops.launchHost(args as string[], () => !this.closed);
           if (this.closed) { await program.kill(); throw new Error("panel closed"); }
           const started: NonNullable<PanelSession["program"]> = { run: ++this.runs, program, ended: false, busy: new Set() };
           this.program = started;
@@ -309,7 +309,7 @@ export class PanelSession {
       case "host.exited":
         return this.withProgram(params.run, "exited", (p) => p.exited);
       case "host.kill":
-        if (this.program?.run === params.run) await this.program!.program.kill();
+        if (this.program?.run === params.run) await (this.program!.kill ??= this.program!.program.kill());
         return null;
       default:
         throw new Error("unknown panel operation");
