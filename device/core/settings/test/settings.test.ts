@@ -506,9 +506,10 @@ test("Turn off reports what it could not do: the console stays to retry a failed
   const OFF = `${SYSTEM},DOWN,DOWN,DOWN,OK,LEFT,OK`;   // the danger dialog's focus starts on Cancel
   const r = root();
   mkdirSync(tg(r, "state"));
+  writeFileSync(tg(r, "state/armed"), "armed\n");
   mkdirSync(tg(r, "run/stop.req"));   // a directory where the request goes: the write fails
   const s = screens(r, `${OFF},BACK,BACK`);
-  assert.ok(existsSync(tg(r, "state/disabled")), "off at power-on");
+  assert.ok(!existsSync(tg(r, "state/armed")), "off at power-on");
   assert.deepEqual(s.map((x) => x.note).filter(Boolean), ["Off at power-on, not stopped"]);
   assert.deepEqual([s.at(-1)!.title, s.at(-1)!.content], ["System", false], "still open: the first Back went to the rail");
   rmSync(tg(r, "run/stop.req"), { recursive: true });
@@ -516,10 +517,11 @@ test("Turn off reports what it could not do: the console stays to retry a failed
   assert.ok(existsSync(tg(r, "run/stop.req")), "the retry stops the mods");
   assert.ok(again.at(-1)!.content, "and closes the console: the Backs after it are never read");
 
-  const r2 = root();                   // no state directory: the marker cannot be written
+  const r2 = root();                   // a directory where the marker is: it cannot be removed
+  mkdirSync(tg(r2, "state/armed"), { recursive: true });
   run(r2, `${OFF},BACK,BACK`);
-  assert.ok(existsSync(tg(r2, "run/stop.req")) && !existsSync(tg(r2, "state/disabled")));
-  assert.match(readFileSync(tg(r2, "log/tinkerglass.log"), "utf8"), /cannot write .*state\/disabled/);
+  assert.ok(existsSync(tg(r2, "run/stop.req")));
+  assert.match(readFileSync(tg(r2, "log/tinkerglass.log"), "utf8"), /cannot remove .*state\/armed/);
 });
 
 // mods as their mod.json would declare them: a program with a switch and a status card, PC Display, and a
