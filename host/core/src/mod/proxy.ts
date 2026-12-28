@@ -111,13 +111,11 @@ async function request(url: string, method: "GET" | "POST" = "GET"): Promise<Res
     throw new Error(`cannot reach the mod proxy at ${url}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   if (!response.ok) {
-    const text = new TextDecoder().decode(await boundedBody(response, 4096));
     let message = `HTTP ${response.status}`;
     try {
-      const value: unknown = JSON.parse(text);
-      if (value && typeof value === "object" && "error" in value && typeof value.error === "string")
-        message = value.error;
-    } catch { message += `: ${text.slice(0, 200)}`; }
+      const value = await responseJson(response, 4096);
+      if (record(value) && typeof value.error === "string") message = value.error;
+    } catch { /* not the proxy's own answer, but the page of a server in front of it */ }
     throw new ModProxyHttpError(response.status, `mod proxy: ${message}`);
   }
   return response;

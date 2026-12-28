@@ -222,6 +222,7 @@ Newest first.
   row is selected on the Goggles N3 main sidebar.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
+- An outage of the mod proxy is reported as such (`mod proxy: HTTP 502`), no longer as `response exceeds size limit`.
 
 ### SDK 1.8.0
 
