@@ -909,6 +909,7 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     }
     if (it->kind == TG_ITEM_LIVE || it->kind == TG_ITEM_ROW) { draw_reading(ui, it, r, focused); return; }
     if (it->kind == TG_ITEM_METER) { draw_meter(ui, it, r); return; }
+    if (it->kind == TG_ITEM_TILE) { draw_tile(ui, it, r, focused); return; }
     if (it->kind == TG_ITEM_ALERT) { draw_alert(ui, it, r, focused); return; }
     if (it->kind == TG_ITEM_LOG) { draw_log(ui, it, r, focused); return; }
     int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
@@ -1105,8 +1106,8 @@ static int rows_fit(const tg_ui_item *items, int n, int first, int height) {
 
 /* whether the list may stay scrolled to `first`: the target's row still shows. Under the pointer
  * it must not move, or the pointer would be on another row each time. */
-static int stays(const tg_ui_item *items, int n, int first, int target, int height) {
-    int i = 0, used = 0;
+static int stays(const tg_ui_item *items, int n, int from, int first, int target, int height) {
+    int i = from, used = 0;
     while (i < n && i < first) i = next_row(items, n, i);
     if (i != first || target < first) return 0;
     for (; i < n; i = next_row(items, n, i)) {
@@ -1120,6 +1121,7 @@ static int stays(const tg_ui_item *items, int n, int first, int target, int heig
 static const char *pane_keys(const tg_ui_item *it) {
     switch (it->kind) {
     case TG_ITEM_HERO:
+    case TG_ITEM_TILE:
     case TG_ITEM_LIVE: return it->keys;
     case TG_ITEM_SUBMENU: return "OK  open";
     case TG_ITEM_TOGGLE: return "OK  switch";
@@ -1329,8 +1331,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         if (!s->scroll) first = first_visible(s->items, n, top_pin, target, bottom - body_top);
     }
     if (ui->pointing && !rows_fit(s->items, n, top_pin, bottom - body_top) &&
-        stays(s->items, n, ui->scroll_first, target, bottom - body_top) &&
-        ui->scroll_first >= top_pin) first = ui->scroll_first;
+        stays(s->items, n, top_pin, ui->scroll_first, target, bottom - body_top)) first = ui->scroll_first;
     ui->scroll_first = first;
     int y = body_top, end = body_top, more = 0;
     for (int i = first; i < n;) {

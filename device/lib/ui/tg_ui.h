@@ -166,7 +166,7 @@ typedef struct {
     uint32_t dot;
     int danger;
     const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
-    const char *keys;     /* hero and live only: the key hint ("OK  switch"), which makes it selectable; NULL: read-only */
+    const char *keys;     /* hero, tile and live: the key hint ("OK  switch"); on hero and live it makes the item selectable, NULL: read-only */
 } tg_ui_item;
 
 #define TG_UI_DOT_GREY  0xff6b7b7eu
