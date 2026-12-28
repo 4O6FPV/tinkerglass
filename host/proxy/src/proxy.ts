@@ -7,7 +7,8 @@ import type { ModSource } from "../../core/src/mod/source.ts";
 import { parseAttestationBundle } from "../../core/src/mod/attestation.ts";
 import { verifyAttestation } from "../../core/src/sigstore.ts";
 import {
-  assessBundle, githubMaintainers, isTrusted, NO_TRUST, TRUST_POLICY, trustSummary, type ModTrust, type TrustPolicy,
+  assessBundle, githubMaintainers, isTrusted, NO_TRUST, summarizeBundle, TRUST_POLICY, trustSummary,
+  type AttestationSummary, type ModTrust, type TrustPolicy,
 } from "../../core/src/mod/trust.ts";
 import { bundleId, canonicalJson, logIndexes, MAX_BUNDLE_BYTES } from "./attest.ts";
 import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./config.ts";
@@ -437,14 +438,36 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     return repaired;
   }
 
-  function view(key: string) {
+  // a bundle's ID is its hash, so what it summarizes to never changes; verified once per run
+  const summaries = new Map<string, Promise<AttestationSummary>>();
+  function summarize(digest: string, id: string): Promise<AttestationSummary> {
+    const key = `${digest}/${id}`;
+    let summary = summaries.get(key);
+    if (!summary) {
+      summary = Promise.resolve().then(() => summarizeBundle(store.readBundle(id), digest, verifyUpload)).catch((error) => {
+        summaries.delete(key);
+        log(`attestation ${key}: ${error instanceof Error ? error.message : error}`);
+        return { type: "" };
+      });
+      summaries.set(key, summary);
+    }
+    return summary;
+  }
+
+  async function view(key: string) {
     const mod = store.mod(key);
     if (!mod) return undefined;
+    const rows = store.releases(key);
+    const attested = new Map(await Promise.all([...new Set(rows.map((r) => r.sha256))].map(async (digest) =>
+      [digest, await Promise.all(store.bundleIds(digest).map((id) => summarize(digest, id)))] as const)));
     const releases = new Map<string, {
       tag: string; releaseId: number;
-      mods: Record<string, { assetId: number; sha256: string; size: number; manifest: unknown; yanked?: string }[]>;
+      mods: Record<string, {
+        assetId: number; sha256: string; size: number; manifest: unknown;
+        downloads: number; attestations: AttestationSummary[]; yanked?: string;
+      }[]>;
     }>();
-    for (const r of store.releases(key)) {
+    for (const r of rows) {
       let release = releases.get(r.tag);
       if (!release) {
         release = { tag: r.tag, releaseId: r.release_id, mods: Object.create(null) };
@@ -452,10 +475,11 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       }
       (release.mods[r.mod_id] ??= []).push({
         assetId: r.asset_id, sha256: r.sha256, size: r.size, manifest: JSON.parse(r.manifest) as unknown,
+        downloads: r.downloads, attestations: attested.get(r.sha256)!,
         ...(r.yanked !== null ? { yanked: r.yanked } : {}),
       });
     }
-    return { url: mod.url, releases: [...releases.values()] };
+    return { url: mod.url, stars: mod.stars, releases: [...releases.values()] };
   }
 
   function attestationSet(digest: string, after?: string) {
@@ -569,7 +593,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const upstream = await ref.forge.release(ref.path);
         try { checkTag(upstream.tag); } catch { throw new ProxyError(422, "release tag is not a stable SemVer version"); }
         const rows = await resolve(ref, upstream.tag, true, beforeUpstream, upstream);
-        return jsonResponse(200, { tag: upstream.tag, repo: view(ref.key) });
+        return jsonResponse(200, { tag: upstream.tag, repo: await view(ref.key) });
       }
       if (tail.length === 2 && tail[0] === "releases") {
         if (request.method === "DELETE") {
@@ -585,7 +609,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const ref = makeRef(host, rest.slice(0, dash));
         beforeUpstream();
         await resolve(ref, tag, true, beforeUpstream);
-        return jsonResponse(200, view(ref.key));
+        return jsonResponse(200, await view(ref.key));
       }
       if (tail.length === 4 && tail[0] === "releases" && tail[2] === "mods") {
         allow(request, ["DELETE"]);
@@ -647,7 +671,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       if (tail.length > 1) checkTag(tail[1]);
       if (tail.length === 5 && !MOD_ID.test(tail[3])) throw new ProxyError(400, "invalid mod id");
       const ref = makeRef(host, rest.slice(0, dash));
-      const mod = view(ref.key);
+      const mod = await view(ref.key);
       if (!mod) throw new ProxyError(404, "mod not found");
       if (tail.length === 1) return metadataResponse({ releases: mod.releases });
       const release = mod.releases.find((r) => r.tag === tail[1]);
@@ -668,7 +692,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       return deletedResponse();
     }
     allow(request, ["GET"]);
-    const v = view(ref.key);
+    const v = await view(ref.key);
     if (!v) throw new ProxyError(404, "mod not found");
     return metadataResponse(v);
   }
@@ -821,7 +845,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           allow(request, ["GET"]);
           const repos = store.mods().filter((m) => m.host === GITHUB_HOST);
           repos.sort((a, b) => a.url < b.url ? -1 : a.url > b.url ? 1 : 0);
-          return metadataResponse({ repos: repos.map((repo) => view(repo.key)!) });
+          return metadataResponse({ repos: await Promise.all(repos.map(async (repo) => (await view(repo.key))!)) });
         }
         return repoRoute(request, segments.slice(1), beforeUpstream);
     }

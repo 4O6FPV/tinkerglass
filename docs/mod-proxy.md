@@ -55,7 +55,7 @@ The former `POST /repos/<forge>/<path>[?tag=<tag>]` is removed.
 
 | Route | Result |
 |---|---|
-| `GET /repos` | `RepoList`: `{ repos: Repo[] }`, sorted by URL |
+| `GET /repos` | `RepoList`: `{ repos: Repo[] }`, sorted by URL. Each `Repo` carries its `stars`, each variant its `downloads` and `attestations`, so a catalogue needs no further request. `attestations` condenses each bundle to `{ type, issuer, subject, signer, repository, ref }` (identity only where the proxy verified it): enough to filter by trust, not to verify |
 | `GET /repos/<forge>/<path>` | one `Repo`; 404 if never seen (no forge contact) |
 | `DELETE /repos/<forge>/<path>` | delete repository and its releases (needs `cache:delete`) |
 | `POST /repos/<forge>/<path>/-/releases/<tag>` | announce: fetch, verify and cache the entire release; returns the `Repo` |

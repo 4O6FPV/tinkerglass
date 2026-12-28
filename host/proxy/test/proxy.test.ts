@@ -298,7 +298,7 @@ test("repository catalog returns a RepoList and old routes are unavailable", asy
     const reordered = await (await h.call("/repos")).json() as { repos: { url: string }[] };
     assert.deepEqual(reordered.repos.map((repo) => repo.url),
       ["https://github.com/other/repo", "https://github.com/owner/any-name"]);
-    assert.deepEqual(reordered, listing);
+    assert.ok(validate(reordered), JSON.stringify(validate.errors));
     const before = h.gh.calls.length;
     assert.equal((await h.call("/mods")).status, 404);
     assert.equal((await h.call("/mods/github.com/owner/any-name", { method: "POST" })).status, 404);
@@ -420,11 +420,12 @@ test("repository mod downloads sum cached releases and variants", async () => {
   } finally { await h.done(); }
 });
 
-test("catalog metadata stays unchanged when downloads and attestations change", async () => {
+test("catalog metadata carries stars and each variant's download and attestation counts", async () => {
   const zip = await archive("1.0.0");
   const digest = await sha256Hex(zip);
+  const identity = { issuer: "https://token.actions.githubusercontent.com", repository: "https://github.com/owner/any-name", ref: "refs/tags/v1.0.0" };
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
-    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY }, verifyUpload: async () => ({ verified: true, identity }) });
   const release = `${REPO}/-/releases/v1.0.0`;
   const paths = ["/repos", REPO, `${REPO}/-/releases`, `${release}/mods`, `${release}/mods/alpha/variants`];
   const snapshot = () => Promise.all(paths.map(async (path) => {
@@ -437,9 +438,16 @@ test("catalog metadata stays unchanged when downloads and attestations change", 
     const repo = await announced.json() as { releases: { mods: { alpha: object[] } }[] };
     assert.ok(!Object.hasOwn(repo, "firstSeen"));
     assert.ok(!Object.hasOwn(repo, "lastSeen"));
-    for (const field of ["firstSeen", "lastSeen", "downloads", "attestations"])
+    for (const field of ["firstSeen", "lastSeen"])
       assert.ok(!Object.hasOwn(repo.releases[0].mods.alpha[0], field), field);
-    const before = await snapshot();
+    const listed = async () => {
+      const [{ stars, releases }] = (await (await h.call("/repos")).json() as {
+        repos: { stars: number; releases: { mods: { alpha: { downloads: number; attestations: object[] }[] } }[] }[];
+      }).repos;
+      const { downloads, attestations } = releases[0].mods.alpha[0];
+      return { stars, downloads, attestations };
+    };
+    assert.deepEqual(await listed(), { stars: 7, downloads: 0, attestations: [] });
     const response = await h.call(`${release}/mods/alpha/variants/${digest}/archive`);
     assert.equal(response.status, 200);
     await response.arrayBuffer();
@@ -447,7 +455,9 @@ test("catalog metadata stays unchanged when downloads and attestations change", 
       method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(digest)),
     });
     assert.equal(upload.status, 200);
-    assert.deepEqual(await snapshot(), before);
+    // the upload is listed condensed: the statement's type and the verified signer
+    assert.deepEqual(await listed(), { stars: 7, downloads: 1, attestations: [{ type: "https://example/p", ...identity }] });
+    await snapshot();
     assert.deepEqual(await (await h.call(`${release}/mods/alpha/downloads`)).json(), { downloads: 1 });
     const set = await (await h.call(attestations(digest))).json() as { bundles: unknown[] };
     assert.equal(set.bundles.length, 1);
@@ -1133,7 +1143,7 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
         `${BASE}${REPO}/-/releases/v1.0.0/mods/alpha/downloads`))).json(), { downloads: 4 });
       assert.deepEqual(await (await proxy.handle(new Request(`${BASE}${REPO}/-/stars`))).json(), { stars: 7 });
       assert.equal(Object.hasOwn(listing, "latest"), false);
-      assert.equal(Object.hasOwn(listing.releases[0].mods.alpha[0], "downloads"), false);
+      assert.equal((listing.releases[0].mods.alpha[0] as { downloads?: number }).downloads, 4);
       assert.equal(Object.hasOwn(listing.releases[0].mods.alpha[0], "yanked"), false);
       assert.equal(listing.releases[0].mods.alpha[0].sha256, digest);
       const set = await (await proxy.handle(new Request(`${BASE}${attestations(digest)}`))).json() as {
@@ -1749,15 +1759,12 @@ test("serves, counts downloads, handles ETag, HEAD and cache headers", async () 
     assert.equal(head.headers.get("x-mod-sha256"), sha);
     assert.equal(head.headers.get("x-mod-release-id"), "1");
     assert.equal(head.headers.get("x-mod-asset-id"), "11");
-    const mod = await (await h.call(REPO)).json() as { releases: { mods: { alpha: { manifest: { id: string } }[] } }[] };
-    assert.ok(!Object.hasOwn(mod, "downloads"));
-    assert.ok(!Object.hasOwn(mod, "stars"));
+    const mod = await (await h.call(REPO)).json() as {
+      stars: number | null; releases: { mods: { alpha: { manifest: { id: string }; downloads: number }[] } }[];
+    };
+    assert.equal(mod.stars, 7);
+    assert.equal(mod.releases[0].mods.alpha[0].downloads, 2);
     assert.deepEqual(await (await h.call(`${REPO}/-/releases/v1.0.0/mods/alpha/downloads`)).json(), { downloads: 2 });
-    assert.ok(!Object.hasOwn(mod.releases[0].mods.alpha[0], "downloads"));
-    const listing = await (await h.call("/repos")).json() as { repos: { releases: { mods: { alpha: object[] } }[] }[] };
-    assert.ok(!Object.hasOwn(listing.repos[0], "downloads"));
-    assert.ok(!Object.hasOwn(listing.repos[0], "stars"));
-    assert.ok(!Object.hasOwn(listing.repos[0].releases[0].mods.alpha[0], "downloads"));
     assert.equal(mod.releases[0].mods.alpha[0].manifest.id, "alpha");
     assert.equal((await h.call("/health")).status, 200);
     assert.equal((await h.call("/repos/", { method: "DELETE" })).status, 405);
