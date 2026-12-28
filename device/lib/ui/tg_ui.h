@@ -144,7 +144,6 @@ enum tg_ui_item_kind {
     TG_ITEM_HEADER,
     TG_ITEM_PICKER,
     TG_ITEM_HERO,         /* a compact live card: consecutive heroes share the row */
-    TG_ITEM_TILE,         /* a catalog card: up to three share a row, squarish */
     TG_ITEM_LIVE,         /* one line of a status list: icon, label, reading */
     TG_ITEM_ROW,          /* a slim reading: icon, label, value, tag; not selectable */
     TG_ITEM_ALERT,        /* a slim selectable line: level chip, text, time, an open chevron */
@@ -155,6 +154,7 @@ enum tg_ui_item_kind {
     TG_ITEM_METER,        /* a read-only reading tile: icon, label, value, detail; a usage bar of pos within
                            * min..max when max > min, filled in `dot` (0: the accent); two in a row stand
                            * side by side; not selectable */
+    TG_ITEM_TILE,         /* a catalog card: up to three share a row, squarish */
 };
 typedef struct {
     const char *label;

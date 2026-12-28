@@ -1079,9 +1079,9 @@ static int next_row(const tg_ui_item *items, int n, int i) {
     return i;
 }
 
-static int first_visible(const tg_ui_item *items, int n, int target, int height) {
-    int first = 0, used = 0;
-    for (int i = 0; i < n && i <= target; i = next_row(items, n, i)) {
+static int first_visible(const tg_ui_item *items, int n, int from, int target, int height) {
+    int first = from, used = 0;
+    for (int i = from; i < n && i <= target; i = next_row(items, n, i)) {
         used += item_h(&items[i]);
         while (used > height && first < i) {
             used -= item_h(&items[first]) + item_gap(&items[first]);
@@ -1299,8 +1299,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     part(ui);
     draw_head(ui, s, c, px, pw);
     ui->row_box_ok = 0;
-    /* draw the head-pinned rows above the scroll area; they use the same per-kind handlers as the
-     * scroll loop but are never grouped across the pin boundary */
+    /* the head-pinned rows, one per line, with their controls under the pointer like any row */
     if (top_pin) {
         int ty = top;
         for (int i = 0; i < top_pin; i++) {
@@ -1309,11 +1308,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
             pb r = { px, ty, pw, h };
             part(ui);
             pane_row(ui, it, r, i == s->sel && s->focus == 1);
-            if (selectable(it)) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i);
-            if (i == s->sel) {
-                ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
-                ui->row_box_ok = 1;
-            }
+            if (selectable(it)) hit_row(ui, r.x, r.y, r.w, r.h, i);
             ty += h + (i + 1 < top_pin ? item_gap(it) : 0);
         }
     }
@@ -1321,8 +1316,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     int sel = s->focus && !s->scroll ? s->sel : -1;
     /* the top pin never claims the scroll focus; target the first scrollable row otherwise */
     int target = sel >= n ? n - 1 : sel < top_pin ? top_pin : sel;
-    int first = s->scroll ? top_pin : first_visible(s->items, n, target, bottom - body_top);
-    if (first < top_pin) first = top_pin;
+    int first = s->scroll ? top_pin : first_visible(s->items, n, top_pin, target, bottom - body_top);
     for (int k = s->scroll && s->focus ? s->sel : 0; k > 0; k--) {
         int next = first < n ? next_row(s->items, n, first) : n;
         if (next >= n) break;
@@ -1332,10 +1326,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     int mark_h = tg_ui_line_height(ui, TG_FONT_SMALL) + 8;
     if (!rows_fit(s->items, n, first, bottom - body_top)) {
         bottom -= mark_h;
-        if (!s->scroll) {
-            first = first_visible(s->items, n, target, bottom - body_top);
-            if (first < top_pin) first = top_pin;
-        }
+        if (!s->scroll) first = first_visible(s->items, n, top_pin, target, bottom - body_top);
     }
     if (ui->pointing && !rows_fit(s->items, n, top_pin, bottom - body_top) &&
         stays(s->items, n, ui->scroll_first, target, bottom - body_top) &&
@@ -1370,10 +1361,6 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
                 pb r = { px + j * (tw + P_TILE_GAP), y, tw, h };
                 part(ui);
                 draw_tile(ui, &s->items[i + j], r, i + j == sel);
-                if (i + j == sel) {
-                    ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
-                    ui->row_box_ok = 1;
-                }
                 if (selectable(&s->items[i + j])) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i + j);
             }
             end = y + h;
@@ -1418,7 +1405,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         snprintf(m, sizeof m, "···  %d more", more);
         tg_ui_text(ui, TG_FONT_SMALL, px + (pw - tg_ui_text_width(ui, TG_FONT_SMALL, m)) / 2, end + 6, m, C_ACCENT);
     }
-    if (first > 0) tg_ui_text(ui, TG_FONT_SMALL, px + pw / 2, top - 28, "···", C_MUTED);
+    if (first > 0 && !top_pin) tg_ui_text(ui, TG_FONT_SMALL, px + pw / 2, top - 28, "···", C_MUTED);
     for (int i = n, py = pin_y; i < rows; i++) {
         const tg_ui_item *it = &s->items[i];
         pb r = { px, py, pw, item_h(it) };
