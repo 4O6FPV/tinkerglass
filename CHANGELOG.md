@@ -46,6 +46,11 @@ Newest first.
 - The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.
+- The dev web app shows when a local checkout is newer than its installed build or was rebuilt, with the same
+  badge, Keep and Install buttons and "Update all" as for releases, and notices a rebuild while the page is open.
+- A mod's details open in a dialog over the catalogue, so the selection stays; a card describes the version
+  its dropdown shows.
+- After a lost connection the web app only picks up the same goggles again; others are a new Connect.
 - Mods installed from a local build are marked: an asterisk in `tg status` (`local` on each
   mod with `--json`), a Local badge in the web app.
 - The logs tab keeps a fixed height, stays at its newest line and colours warnings and errors.

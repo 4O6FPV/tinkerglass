@@ -5,7 +5,7 @@ import { modSource } from "../../core/src/mod/source.ts";
 import type { Bundle } from "../../core/src/bundle.ts";
 import type { InstalledMods } from "../../core/src/mod/installed.ts";
 import type { KnownMod } from "../../core/src/mod/proxy.ts";
-import { availableUpdates, catalogChoices, catalogReleases, compatibleManifest, compatibleReleases, filterMods, isInstalledRelease, isLegacyMod, isUntrustedItem, marketplaceSelection, needsReplacement, mergeRepositories, fitsPlatforms, onPlatforms, platformOptions, releaseForPlatform, modSelectionKey, modVariantKey, replacedOwner, repositoryOptions, sourceLabel, spdxLicenseUrl, versionOptions, type ListedMod } from "../src/lib/mod-catalog.ts";
+import { availableUpdates, catalogChoices, catalogReleases, compatibleManifest, compatibleReleases, filterMods, hasLocalUpdate, INSTALLED_LOCAL_VERSION, localChange, localChangeText, updateBadge, isInstalledRelease, isLegacyMod, isSameLocalBuild, isUntrustedItem, LOCAL_VERSION, localCheckoutSha256, marketplaceSelection, needsReplacement, mergeRepositories, modSelectionKey, modVariantKey, replacedOwner, repositoryOptions, sourceLabel, spdxLicenseUrl, versionOptions, fitsPlatforms, onPlatforms, platformOptions, releaseForPlatform, type ListedMod } from "../src/lib/mod-catalog.ts";
 import { changeAction, platformAction, reviewWarnings } from "../src/lib/mod-review.ts";
 import { loadModDetails, type ModDetailsTarget } from "../src/lib/mod-details.ts";
 import { highlightJson } from "../src/lib/json-highlight.ts";
@@ -49,7 +49,7 @@ test("version options mark the latest and installed releases and append the loca
     ["v2.0.0 (latest) · DJI Goggles 3", "v2.0.0 · DJI Goggles N3"], "two archives of one release are told apart by the goggles");
   const builds = [on(newest, "a", { zv902: "1.0.1600" }), on(newest, "d", { zv300: "1.0.900" }), on(old, "c", { zv902: "1.0.1600" })];
   assert.deepEqual(platformOptions(builds).map((o) => o.value), ["zv902", "zv300"]);
-  assert.deepEqual(versionOptions(builds, () => false, undefined, "zv300").map((o) => o.label), ["v2.0.0 (latest)"]);
+  assert.deepEqual(versionOptions(builds, () => false, undefined, undefined, "zv300").map((o) => o.label), ["v2.0.0 (latest)"]);
   assert.equal(releaseForPlatform(builds, "zv300", "v1.0.0")?.sha256, builds[1].sha256, "no build of the tag: the newest");
   assert.equal(releaseForPlatform(builds, "zv902", "v1.0.0")?.sha256, builds[2].sha256, "the same tag");
   const other = { ...builds[0], id: "beta" };
@@ -59,6 +59,89 @@ test("version options mark the latest and installed releases and append the loca
   const origin: ListedMod = { kind: "remote", mod: newest, local: { id: "alpha", directory: "alpha" } };
   assert.equal(filterMods([origin], "", "local", "all", "name").length, 1);
   assert.equal(filterMods([origin], "", "remote", "all", "name").length, 1);
+});
+
+test("local checkout update detection distinguishes identical, version-bumped, and same-version rebuilt builds", () => {
+  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  const sha = "a".repeat(64);
+  const sha2 = "b".repeat(64);
+  const bundle: Bundle = {
+    source: "local",
+    files: new Map([
+      ["mods/alpha/release.json", encode({ schema: 1, local: true, sha256: sha, mod: {} })],
+      ["mods/nonlocal/release.json", encode({ schema: 1, local: false, sha256: sha, mod: {} })],
+      ["mods/badjson/release.json", new TextEncoder().encode("{not-json")],
+    ]),
+    meta: { schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0", runtime: { files: [] }, mods: [] },
+  };
+  assert.equal(localCheckoutSha256(bundle, "alpha"), sha);
+  assert.equal(localCheckoutSha256(bundle, "nonlocal"), undefined);
+  assert.equal(localCheckoutSha256(bundle, "missing"), undefined);
+  assert.equal(localCheckoutSha256(bundle, "badjson"), undefined);
+  assert.equal(localCheckoutSha256(null, "alpha"), undefined);
+  assert.equal(localCheckoutSha256({ ...bundle, meta: { ...bundle.meta, platform: "zv902" } }, "alpha", "zv902"), sha);
+  assert.equal(localCheckoutSha256({ ...bundle, meta: { ...bundle.meta, platform: "zv902" } }, "alpha", "other"), undefined);
+
+  const installedSame = { id: "alpha", version: "0.3.0", local: { sha256: sha, meta: { schema: 1 as const, sdk: "1.0.0", manifest: manifest("alpha", "0.3.0"), files: [] } } };
+  const installedOld = { id: "alpha", version: "0.2.1", local: { sha256: sha, meta: { schema: 1 as const, sdk: "1.0.0", manifest: manifest("alpha", "0.2.1"), files: [] } } };
+  const installedRemote = { id: "alpha", version: "0.2.1", release: { identity: { schema: 1 as const, source: "https://github.com/owner/example", tag: "v0.2.1", sha256: sha, releaseId: 1, assetId: 2 }, manifest: manifest("alpha", "0.2.1"), files: [] } };
+
+  const checkout030 = { manifest: manifest("alpha", "0.3.0"), sha256: sha2 };
+  const checkoutSame = { manifest: manifest("alpha", "0.3.0"), sha256: sha };
+
+  assert.equal(isSameLocalBuild(installedSame, checkoutSame), true);
+  assert.equal(isSameLocalBuild(installedSame, checkout030), false);
+  assert.equal(isSameLocalBuild(installedRemote, checkoutSame), false);
+
+  assert.equal(hasLocalUpdate(installedSame, checkoutSame), false);
+  assert.equal(hasLocalUpdate(installedOld, checkout030), true);
+  assert.equal(hasLocalUpdate(installedSame, checkout030), true);
+  assert.equal(hasLocalUpdate(installedRemote, checkout030), false);
+  assert.equal(hasLocalUpdate(installedOld, { manifest: manifest("alpha", "0.3.0") }), true);
+  assert.equal(hasLocalUpdate(installedSame, { manifest: manifest("alpha", "0.3.0") }), false);
+
+  // a checkout older than the installed local build is a different build, not an update
+  const checkout020 = { manifest: manifest("alpha", "0.2.0"), sha256: sha2 };
+  assert.equal(localChange(installedSame, checkout020), "older");
+  assert.equal(hasLocalUpdate(installedSame, checkout020), false);
+  assert.equal(localChange(installedSame, { manifest: manifest("alpha", "0.2.0") }), "older");
+  assert.equal(localChange(installedOld, checkout030), "update");
+  assert.equal(localChange(installedSame, checkout030), "rebuild");
+  assert.equal(localChange(installedSame, checkoutSame), undefined);
+  assert.equal(localChange(installedRemote, checkout030), undefined);
+  assert.equal(updateBadge({ version: "0.2.0", chosen: false, local: "older" }), "older local build");
+  assert.equal(updateBadge({ version: "0.3.0", chosen: true, local: "rebuild" }), "updating to rebuilt 0.3.0");
+  assert.equal(updateBadge({ version: "0.4.0", chosen: false }), "0.4.0 available");
+  assert.deepEqual(localChangeText("older", "0.2.0", "0.3.0"), { note: "Older local build: 0.2.0 (installed: 0.3.0)", install: "Install 0.2.0" });
+  assert.deepEqual(localChangeText("update", "0.3.0", "0.2.1"), { note: "Update available: 0.3.0 (installed: 0.2.1)", install: "Install 0.3.0" });
+
+  assert.deepEqual(
+    versionOptions([], () => false, checkoutSame, installedSame),
+    [{ value: LOCAL_VERSION, label: "v0.3.0 (local, installed)" }],
+  );
+  assert.deepEqual(
+    versionOptions([], () => false, checkout030, installedOld),
+    [
+      { value: LOCAL_VERSION, label: "v0.3.0 (local)" },
+      { value: INSTALLED_LOCAL_VERSION, label: "v0.2.1 (installed, local)" },
+    ],
+  );
+  assert.deepEqual(
+    versionOptions([], () => false, checkout030, installedSame),
+    [
+      { value: LOCAL_VERSION, label: "v0.3.0 (local, rebuilt)" },
+      { value: INSTALLED_LOCAL_VERSION, label: "v0.3.0 (installed, local)" },
+    ],
+  );
+  // no digest for the checkout (no release.json, or a bundle for another model): the same version is the installed build
+  const checkoutNoDigest = { manifest: manifest("alpha", "0.3.0") };
+  assert.equal(isSameLocalBuild(installedSame, checkoutNoDigest), true);
+  assert.equal(isSameLocalBuild(installedOld, checkoutNoDigest), false);
+  assert.equal(localChange(installedSame, checkoutNoDigest), undefined);
+  assert.deepEqual(
+    versionOptions([], () => false, checkoutNoDigest, installedSame),
+    [{ value: LOCAL_VERSION, label: "v0.3.0 (local, installed)" }],
+  );
 });
 
 test("catalog filters and sorts metadata without treating missing stars as zero", () => {
@@ -240,7 +323,7 @@ test("license links use SPDX license pages only for single identifiers", () => {
 test("mod details reject route parameters no link produces", async () => {
   const deps = { locals: [], listKnownMods: async () => [], currentBundle: () => null, installedSnapshot: async () => null,
     platform: "zv902", firmware: "1.0.1600",
-    loadBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
+    loadLocalBundle: async (): Promise<Bundle> => { throw new Error("unreachable"); } };
   const targets: ModDetailsTarget[] = [
     { kind: "local", directory: "." }, { kind: "local", directory: ".." }, { kind: "local", directory: "../example" },
     { kind: "installed", id: "x" }, { kind: "installed", id: "" },
@@ -263,7 +346,7 @@ test("catalog and details preserve same-tag variant digests", async () => {
   const incompatible = { ...first, manifest: { ...base, platforms: { zv902: "^2.0.0" } } };
   const deps = { locals: [], platform: "zv902", firmware: "1.0.1600", listKnownMods: async () => [incompatible, second],
     currentBundle: () => null, installedSnapshot: async () => null,
-    loadBundle: async (): Promise<Bundle> => ({ source: "local", files: new Map(), meta: {
+    loadLocalBundle: async (): Promise<Bundle> => ({ source: "local", files: new Map(), meta: {
       schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0", runtime: { files: [] }, mods: [],
     } }) };
   const target = { kind: "remote" as const, source: source.url, tag: first.tag, id: first.id };
@@ -302,7 +385,7 @@ test("mod details resolve the exact source, checkout, or installed version", asy
     { id: "alpha", version: "1.0.0", release: null },
   ] };
   const deps = { locals: [{ id: "alpha", directory: "checkout-name" }], platform: "zv902", firmware: "1.0.1600",
-    listKnownMods: async () => [incompatible, mod, older], loadBundle: async () => bundle,
+    listKnownMods: async () => [incompatible, mod, older], loadLocalBundle: async () => bundle,
     currentBundle: () => bundle, installedSnapshot: async () => snapshot };
   assert.equal((await loadModDetails({ kind: "remote", source: source.url }, deps)).manifest.version, "2.0.0");
   // only the shown release is verified, and a verification that fails leaves the page without a verdict
@@ -310,7 +393,7 @@ test("mod details resolve the exact source, checkout, or installed version", asy
   const unchecked = await loadModDetails({ kind: "remote", source: source.url }, { ...deps,
     verify: async (shown) => { verified.push(shown.tag); throw new Error("cannot reach the marketplace"); } });
   assert.deepEqual([verified, unchecked.tag, unchecked.trust], [["v2.0.0"], "v2.0.0", undefined]);
-  const noBundle = { ...deps, loadBundle: async (): Promise<Bundle> => { throw new Error("bundle unavailable"); } };
+  const noBundle = { ...deps, loadLocalBundle: async (): Promise<Bundle> => { throw new Error("bundle unavailable"); } };
   assert.equal((await loadModDetails({ kind: "remote", source: source.url }, noBundle)).manifest.version, "2.0.0");
   await assert.rejects(loadModDetails({ kind: "local", directory: "checkout-name" }, noBundle), /bundle unavailable/);
   assert.equal((await loadModDetails({ kind: "remote", source: source.url }, { ...deps, firmware: "" })).manifest.version, "3.0.0");
@@ -323,6 +406,10 @@ test("mod details resolve the exact source, checkout, or installed version", asy
   assert.deepEqual(otherDetails.versions?.map(({ tag }) => tag), ["v2.0.0", "v1.0.0"]);
   await assert.rejects(loadModDetails({ kind: "remote", source: source.url, tag: "v4.0.0" }, deps), /not in the marketplace/);
   assert.equal((await loadModDetails({ kind: "local", directory: "checkout-name" }, deps)).manifest.version, "1.0.0");
+  // a checkout shows what the live bundle (the catalogue's source) holds, not the page's static build
+  const rebuilt: Bundle = { ...bundle, meta: { ...bundle.meta, mods: [{ manifest: manifest("alpha", "1.1.0"), files: [] }] } };
+  assert.equal((await loadModDetails({ kind: "local", directory: "checkout-name" }, { ...deps, loadLocalBundle: async () => rebuilt })).manifest.version, "1.1.0");
+  await assert.rejects(loadModDetails({ kind: "local", directory: "checkout-name" }, { ...deps, loadLocalBundle: async () => null }), /missing/);
   assert.equal((await loadModDetails({ kind: "installed", id: "alpha" }, deps)).manifest.version, "1.0.0");
   await assert.rejects(loadModDetails({ kind: "remote", source: "https://github.com/other/example" }, deps), /not in the marketplace/);
   await assert.rejects(loadModDetails({ kind: "local", directory: "alpha" }, deps), /not available/);

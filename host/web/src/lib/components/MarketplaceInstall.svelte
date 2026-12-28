@@ -8,6 +8,7 @@
   import {
     DEFAULT_MODS,
     isLegacyMod,
+    localCheckoutSha256,
     marketplaceSelection,
     modSelectionKey,
     modVariantKey,
@@ -37,8 +38,9 @@
     localMods.map(({ id, directory }) => ({
       id,
       directory,
-      manifest: app.bundle?.meta.mods.find((mod) => mod.manifest.id === id)
+      manifest: app.localBundle?.meta.mods.find((mod) => mod.manifest.id === id)
         ?.manifest,
+      sha256: localCheckoutSha256(app.localBundle, id, app.fw?.platform),
     })),
   );
   const selected = $derived(selectedMods.map(modSelectionKey));
@@ -50,21 +52,26 @@
   const sources = $derived([
     ...new Set(selectedMods.map((mod) => mod.source.url)),
   ]);
-
   async function loadInstalled() {
     snapshotLoading = true;
     snapshotError = "";
     try {
       snapshot = await app.installedSnapshot();
+      // a plan is only valid for the installed mods it was prepared for
+      preview = null;
     } catch (e) {
       snapshotError = e instanceof Error ? e.message : String(e);
     } finally {
       snapshotLoading = false;
     }
   }
+  // a rebuild while the page is open shows when the user comes back to it
+  const loadLocalMods = (ifChanged = false) => {
+    if (localMods.length) void app.loadLiveBundle(ifChanged).catch(() => {});
+  };
   onMount(() => {
     void loadInstalled();
-    if (localMods.length) void app.loadBundle().catch(() => {});
+    loadLocalMods();
   });
   onDestroy(() => {
     void app.releaseMarketplace();
@@ -134,8 +141,8 @@
   }
   function keepVersion(id: string) {
     selectedMods = selectedMods.filter((mod) => mod.id !== id);
-    remove = remove.filter((item) => item !== id);
     selectedLocal = selectedLocal.filter((item) => item !== id);
+    remove = remove.filter((item) => item !== id);
     preview = null;
   }
   async function prepare() {
@@ -160,12 +167,17 @@
     const selected = preview.prepared.plan.mods
       .filter((mod) => !mod.manifest.id.startsWith("core."))
       .map((mod) => mod.manifest.id);
+    // whatever happened, a plan is prepared again for the goggles as they are now
     void app.install(selected, {
       marketplace: preview,
       downgrade: !!preview.downgrade,
+    }).finally(() => {
+      preview = null;
     });
   }
 </script>
+
+<svelte:window onfocus={() => loadLocalMods(true)} />
 
 <div class="install-page">
   <header class="card intro">
@@ -205,6 +217,11 @@
         to remove it instead.
       </p>
     {/if}
+    {#if localMods.length && app.live.error}<ErrorNote
+        title="Could not load the local mods"
+        text={app.live.error}
+        onretry={() => loadLocalMods()}
+      />{/if}
     {#if snapshotLoading}<p class="small muted" role="status">
         Loading installed mods…
       </p>
