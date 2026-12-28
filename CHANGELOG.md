@@ -119,13 +119,13 @@ Newest first.
 
 ### Goggles N3
 
-- Goggles N3 firmware `01.00.0112` through `01.00.1300` is supported. `01.00.1000` and later
-  (`1000`, `1100`, `1300`) reject `dji_blackbox` commands with status `0xd6` (firmware path
+- Goggles N3 firmware `01.00.0900` and `01.00.1500` is supported; the versions from `01.00.0112` to
+  `01.00.1300` are recognised but untested. `01.00.1000` and later reject `dji_blackbox` commands with status `0xd6` (firmware path
   whitelist), so `tg adb` falls back to the stock DCS/sys_perf root path and the host's
   `dji_services` channel (install, start, uninstall, boot start) uses a temporary file-driven
   sys_perf service loop under `/data/tinkerglass/tmp` over root ADB (no network listener);
   `01.00.0112` through `01.00.0900` keep the `dji_blackbox` path.
-- Goggles N3 (`zv300`, supported firmware `01.00.0112`–`01.00.1300`) core support on the enforcing flat backend: executables
+- Goggles N3 (`zv300`) core support on the flat backend: executables
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
   in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
   `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
@@ -181,8 +181,7 @@ Newest first.
 
 - Goggles N3: firmware 01.00.1500 is supported (root ADB through the DCS/sys_perf path, sys_perf
   dji_services channel, flat install and `tg dev push`, start at power-on, all validated live on
-  01.00.1500); older firmwares stay recognised but only 01.00.0900 and the newest are supported,
-  and mods can require the newest alone.
+  01.00.1500). Mods can require the newest firmware alone.
 - Goggles N3 on 01.00.1500: permissive like the Goggles 3, by another mechanism. Before an install or
   a start, and at power-on, init loads a patched copy of the unit's own SELinux policy, because the N3
   kernel denies /dev/mem and the stock policy denies setenforce to everyone. A power-on start skipped by
