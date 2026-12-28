@@ -86,7 +86,7 @@ test("catalog sorts proxy downloads and stars independently, including zero and 
   const remote = (id: string, downloads: number, stars: number | null): ListedMod => ({
     kind: "remote", mod: { id, name: id, summary: m.summary, version: m.version, manifest: { ...m, id, name: id },
       source: modSource(`https://github.com/owner/${id}`), tag: "v1.0.0", sha256: "a".repeat(64),
-      downloads, stars, attestations: id === "alpha" ? 2 : id === "gamma" ? 1 : 0 },
+      downloads, stars, attestations: Array.from({ length: id === "alpha" ? 2 : id === "gamma" ? 1 : 0 }, () => ({ type: "t" })) },
   });
   const mods: ListedMod[] = [remote("alpha", 1, 9), remote("beta", 3, 0), remote("gamma", 0, null)];
   assert.deepEqual(filterMods(mods, "", "all", "all", "attestations").map((item) => item.mod.id), ["alpha", "gamma", "beta"]);
@@ -305,6 +305,11 @@ test("mod details resolve the exact source, checkout, or installed version", asy
     listKnownMods: async () => [incompatible, mod, older], loadBundle: async () => bundle,
     currentBundle: () => bundle, installedSnapshot: async () => snapshot };
   assert.equal((await loadModDetails({ kind: "remote", source: source.url }, deps)).manifest.version, "2.0.0");
+  // only the shown release is verified, and a verification that fails leaves the page without a verdict
+  const verified: string[] = [];
+  const unchecked = await loadModDetails({ kind: "remote", source: source.url }, { ...deps,
+    verify: async (shown) => { verified.push(shown.tag); throw new Error("cannot reach the marketplace"); } });
+  assert.deepEqual([verified, unchecked.tag, unchecked.trust], [["v2.0.0"], "v2.0.0", undefined]);
   const noBundle = { ...deps, loadBundle: async (): Promise<Bundle> => { throw new Error("bundle unavailable"); } };
   assert.equal((await loadModDetails({ kind: "remote", source: source.url }, noBundle)).manifest.version, "2.0.0");
   await assert.rejects(loadModDetails({ kind: "local", directory: "checkout-name" }, noBundle), /bundle unavailable/);
@@ -327,9 +332,11 @@ test("mod details resolve the exact source, checkout, or installed version", asy
     manifest: released, files: [], identity: { schema: 1, source: source.url, tag: "v2.0.0",
       releaseId: 1, assetId: 2, sha256: mod.sha256 },
   } }] };
-  const installed = await loadModDetails({ kind: "installed", id: "alpha" }, deps);
+  const installed = await loadModDetails({ kind: "installed", id: "alpha" }, { ...deps,
+    verify: async (shown) => ({ provenance: true, org: shown.id === "alpha" && shown.sha256 === mod.sha256, maintainer: false }) });
   assert.equal(installed.manifest.version, "2.0.0");
   assert.equal(installed.tag, "v2.0.0");
+  assert.deepEqual([installed.id, installed.trust?.org], ["alpha", true], "an installed release is verified too");
   snapshot = { ...snapshot, mods: [{ id: "alpha", version: "2.0.0", release: null }] };
   await assert.rejects(loadModDetails({ kind: "installed", id: "alpha" }, deps), /No metadata/);
   snapshot = null;

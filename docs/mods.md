@@ -243,8 +243,8 @@ The web detail page loads a release's bundles and verifies each in the browser (
 DSSE signature, the Fulcio certificate chain and the Rekor signed entry timestamp, against the pinned
 Sigstore public-good trust root. Build provenance is shown as readable rows. Bundles from other Sigstore
 instances (such as GitHub's own for private repositories) show as not verified. Each bundle also shows what it vouches
-for. The cards' badge counter is the cached bundle count; the "Trusted" or "Untrusted" chip is the verification result,
-the same one installs use.
+for. The cards' badge counter and trust filter go by the attestations the listing condenses, unverified; the "Trusted"
+or "Untrusted" chip on a mod's page is the verification result, the same one installs use.
 
 ## Web panels
 

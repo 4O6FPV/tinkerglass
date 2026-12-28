@@ -459,6 +459,7 @@
         { "$ref": "#/components/parameters/ModId" },
         { "name": "sha256", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Digest" } },
         { "name": "index", "in": "path", "required": true, "description": "Zero-based image order from manifest.images.", "schema": { "type": "integer", "minimum": 0 } },
+        { "name": "width", "in": "query", "description": "640 asks for a WebP scaled down to that width; the original is served when it cannot be scaled (or the proxy lacks the image library). Other values are ignored.", "schema": { "type": "integer" } },
         { "name": "If-None-Match", "in": "header", "description": "Matching image ETags return 304.", "schema": { "type": "string" } }
       ],
       "get": {
@@ -805,14 +806,29 @@
         },
         "additionalProperties": true
       },
+      "AttestationSummary": {
+        "type": "object",
+        "required": ["type"],
+        "description": "A condensed Sigstore bundle. The identity fields come from the signing certificate and are present only when the proxy verified the bundle.",
+        "properties": {
+          "type": { "type": "string", "description": "Predicate type of the statement." },
+          "issuer": { "type": "string" },
+          "subject": { "type": "string", "description": "Email of a person who signed in; absent for workflows." },
+          "signer": { "type": "string", "description": "Build Signer URI: the workflow that signed." },
+          "repository": { "type": "string" },
+          "ref": { "type": "string" }
+        }
+      },
       "Variant": {
         "type": "object",
-        "required": ["assetId", "sha256", "size", "manifest"],
+        "required": ["assetId", "sha256", "size", "manifest", "downloads", "attestations"],
         "properties": {
           "assetId": { "type": "integer", "minimum": 1 },
           "sha256": { "$ref": "#/components/schemas/Digest" },
           "size": { "type": "integer", "minimum": 0 },
           "manifest": { "$ref": "#/components/schemas/Manifest" },
+          "downloads": { "type": "integer", "minimum": 0, "description": "Archive downloads of this variant served by the proxy." },
+          "attestations": { "type": "array", "items": { "$ref": "#/components/schemas/AttestationSummary" }, "description": "One summary per cached bundle of the archive digest, for filtering only; not a verification result." },
           "yanked": { "type": "string", "description": "Persistent per-variant yank reason; archive fetches return 410." }
         }
       },
@@ -927,9 +943,10 @@
       },
       "Repo": {
         "type": "object",
-        "required": ["url", "releases"],
+        "required": ["url", "stars", "releases"],
         "properties": {
           "url": { "type": "string", "format": "uri" },
+          "stars": { "type": ["integer", "null"], "minimum": 0, "description": "Cached GitHub stars; null when none were recorded." },
           "releases": { "type": "array", "items": { "$ref": "#/components/schemas/Release" } }
         }
       }

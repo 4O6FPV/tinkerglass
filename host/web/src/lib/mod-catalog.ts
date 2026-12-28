@@ -241,7 +241,7 @@ export function filterMods(
     if (origins && !origins.some((wanted) => wanted === itemOrigin || wanted === "local" && hasLocal)) return false;
     const manifest = kind === "installed" ? mod.release?.manifest ?? mod.local?.meta.manifest : mod.manifest;
     if (statuses && (!manifest || !statuses.includes(modMaturity(manifest)))) return false;
-    const count = kind === "remote" ? mod.attestations : 0;
+    const count = kind === "remote" ? mod.attestations?.length : 0;
     if (attested === "yes" && !count || attested === "no" && count) return false;
     if (trusts && !(kind === "remote" && mod.trust && trusts.some((wanted) => matchesTrust(mod.trust!, wanted)))) return false;
     const text = [
@@ -257,7 +257,7 @@ export function filterMods(
     const group = Number(untrusted(a)) - Number(untrusted(b));
     if (group) return group;
     if (sort === "attestations") {
-      const order = compareModCounts(a.kind === "remote" ? a.mod.attestations : null, b.kind === "remote" ? b.mod.attestations : null);
+      const order = compareModCounts(a.kind === "remote" ? a.mod.attestations?.length ?? null : null, b.kind === "remote" ? b.mod.attestations?.length ?? null : null);
       if (order) return order;
     }
     if (sort === "stars" || sort === "downloads") {
