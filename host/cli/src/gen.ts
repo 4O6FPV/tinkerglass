@@ -10,6 +10,7 @@ import { FLAT_INDEX, flatBinName } from "../../core/src/flat.ts";
 import { parse, valid } from "semver";
 import device from "../../../contract/device.json" with { type: "json" };
 import firmware from "../../../contract/firmware.json" with { type: "json" };
+import proxy from "../../../contract/mod-proxy.json" with { type: "json" };
 
 export const HEADER_PATH = "device/sdk/tg_contract.h";
 
@@ -44,6 +45,15 @@ export function genHeader(platform: string = targetPlatform()): string {
     `#define TG_INDEX_FORMAT ${device.index_format}`,
     "",
   ];
+  // the firmware versions a mod's release must name to run here: the build it reports and its formal version
+  const verified = ((firmware.platforms as Record<string, { firmware?: Record<string, { build?: string }> }>)[platform]?.firmware) ?? {};
+  const builds = Object.entries(verified)
+    .filter(([, f]) => f.build)
+    .flatMap(([formal, f]) => [str(f.build!), str(formal.split(".").map((part) => String(Number(part))).join("."))]);
+  L.push(`#define TG_MOD_PROXY ${str(proxy.public_url)}`);
+  L.push(`#define TG_FIRMWARE_BUILDS_COUNT ${builds.length}`);
+  L.push(`#define TG_FIRMWARE_BUILDS { ${builds.join(", ")} }`);
+  L.push("");
   for (const [k, v] of Object.entries(devicePaths)) L.push(`#define TG_PATH_${up(k)} ${str(v)}`);
   L.push("");
   for (const [k, v] of Object.entries(files)) if (!k.startsWith("$")) L.push(`#define TG_FILE_${up(k)} ${str(v)}`);

@@ -36,6 +36,35 @@ const bundle = (mods: BundleMod[], version = "0.2.0"): Bundle => ({
   source: "local",
 });
 
+test("an older core-only platform bundle is still composed by a newer host", async () => {
+  // the tgd the bundle carries commits the index, so the host's SDK is not what the platform must match
+  const older = { ...bundle([]), meta: { ...bundle([]).meta, sdk: "1.0.0" } };
+  assert.equal((await composeMods(older, [])).meta.sdk, "1.0.0");
+  // a newer or other-major platform SDK is still refused
+  const newer = { ...bundle([]), meta: { ...bundle([]).meta, sdk: `${device.sdk.split(".")[0]}.99.0` } };
+  await assert.rejects(composeMods(newer, []), /unsupported platform SDK/);
+  const otherMajor = { ...bundle([]), meta: { ...bundle([]).meta, sdk: `${Number(device.sdk.split(".")[0]) + 1}.0.0` } };
+  await assert.rejects(composeMods(otherMajor, []), /unsupported platform SDK/);
+});
+
+test("a release is checked against the platform's SDK, not only this host's", async () => {
+  // readModRelease compares against this host (1.6.0), so 1.1.0 passes there; the platform a 1.0.0
+  // bundle is composed into runs a loader that refuses it, and that must not wait until commit
+  const lib = strToU8("library"), path = "mods/alpha/alpha.so";
+  const meta: ModReleaseMeta = {
+    schema: 1, sdk: "1.1.0", manifest: mod("alpha").manifest,
+    files: [{ path, size: lib.length, sha256: await sha256Hex(lib), mode: "0644", label: "lib" }],
+  };
+  const archive = writeModRelease(meta, new Map([[path, lib]]));
+  const release = { source: githubModSource("https://github.com/owner/example"), tag: "v1.0.0", releaseId: 1, assetId: 2,
+    digest: await sha256Hex(archive), archive, mod: await readModRelease(archive, "v1.0.0") };
+  const older = { ...bundle([]), meta: { ...bundle([]).meta, sdk: "1.0.0" } };
+  await assert.rejects(composeMods(older, [release]), /built for SDK 1\.1\.0, but the selected platform is 1\.0\.0/);
+  await assert.rejects(composeLocalMods(older, [{ sha256: release.digest, mod: release.mod }]), /built for SDK 1\.1\.0/);
+  // the same release composes into a platform that can load it
+  assert.equal((await composeMods(bundle([]), [release])).meta.mods.at(-1)?.manifest.id, "alpha");
+});
+
 test("schema 3 validates platform and mod version constraints", () => {
   assert.throws(() => mod("example", { sdk: "not a range" }), /SemVer range/);
   assert.throws(() => mod("example", { version: "1" }), /version/);

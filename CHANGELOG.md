@@ -85,6 +85,12 @@ Newest first.
   this off with `tg_ui_motion(ui, 0)`.
 - `tg_ui_pointer` and `tg_ui_hit` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer as
   `TG_UI_POINT` and `TG_UI_CLICK` with the `tg_ui_pane` target under it.
+- [tg_contract.h](device/sdk/tg_contract.h) carries the public mod proxy's URL (`TG_MOD_PROXY`) and
+  the firmware matrix (`TG_FIRMWARE_BUILDS`: the build the goggles report, then its formal version,
+  per pair), next to the platform id `TG_PLATFORM`, so a mod on the goggles can check a release
+  against its `platforms` and `sdk` without a host.
+- An install built with an older SDK of the same major still commits and rolls back; a newer SDK
+  or another major is refused. A bundle's index names the bundle's SDK, not the host's.
 
 ### core.settings 1.9.0
 
