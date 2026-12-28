@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { isStableTag, readModRelease } from "../../core/src/mod/release.ts";
@@ -6,7 +7,8 @@ import type { ModSource } from "../../core/src/mod/source.ts";
 import { parseAttestationBundle } from "../../core/src/mod/attestation.ts";
 import { verifyAttestation } from "../../core/src/sigstore.ts";
 import {
-  assessBundle, githubMaintainers, isTrusted, NO_TRUST, TRUST_POLICY, trustSummary, type ModTrust, type TrustPolicy,
+  assessBundle, githubMaintainers, isTrusted, NO_TRUST, summarizeBundle, TRUST_POLICY, trustSummary,
+  type AttestationSummary, type ModTrust, type TrustPolicy,
 } from "../../core/src/mod/trust.ts";
 import { bundleId, canonicalJson, logIndexes, MAX_BUNDLE_BYTES } from "./attest.ts";
 import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./config.ts";
@@ -14,6 +16,7 @@ import { attestationsOf, GITHUB_HOST, makeForge, type Forge, type ForgeAsset, ty
 import { ProxyError } from "./http.ts";
 import { discordNotifier, type AnnouncementKind } from "./notify.ts";
 import { RateLimitError, RateLimiter } from "./rate-limit.ts";
+import { THUMBNAIL_WIDTH, thumbnails } from "./thumbnail.ts";
 import {
   ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE, YANKS_WRITE_SCOPE, readAdminPublicKey, verifyAdminToken,
   type AdminTokenScope,
@@ -76,8 +79,18 @@ function deletedResponse(): Response {
 const METADATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, must-revalidate";
 
 function metadataResponse(body: unknown): Response {
-  return jsonResponse(200, body, { "cache-control": METADATA_CACHE_CONTROL });
+  const text = JSON.stringify(body);
+  return new Response(text, { status: 200, headers: {
+    "content-type": "application/json", "cache-control": METADATA_CACHE_CONTROL,
+    etag: `"sha256-${createHash("sha256").update(text).digest("hex")}"`,
+  } });
 }
+
+/** Whether an If-None-Match header names this ETag (weak comparison: a CDN may weaken it). */
+const etagMatches = (header: string | null, etag: string): boolean => !!header && header.split(",").some((t) => {
+  const value = t.trim().replace(/^W\//, "");
+  return value === "*" || value === etag;
+});
 
 async function readLimited(request: Request, max: number): Promise<Uint8Array> {
   const length = request.headers.get("content-length");
@@ -109,6 +122,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   if (prefix && !/^\/[^?#]*$/.test(prefix)) throw new Error("--prefix must be an absolute path");
   const dir = options.dir ?? defaultDir(env);
   const store = new Store(dir);
+  const thumbnail = thumbnails(store);
   const maintainers = options.maintainers ?? githubMaintainers(TRUST_POLICY);
   const verifyUpload = options.verifyUpload ?? verifyAttestation;
   const master = new AbortController();
@@ -424,14 +438,36 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     return repaired;
   }
 
-  function view(key: string) {
+  // a bundle's ID is its hash, so what it summarizes to never changes; verified once per run
+  const summaries = new Map<string, Promise<AttestationSummary>>();
+  function summarize(digest: string, id: string): Promise<AttestationSummary> {
+    const key = `${digest}/${id}`;
+    let summary = summaries.get(key);
+    if (!summary) {
+      summary = Promise.resolve().then(() => summarizeBundle(store.readBundle(id), digest, verifyUpload)).catch((error) => {
+        summaries.delete(key);
+        log(`attestation ${key}: ${error instanceof Error ? error.message : error}`);
+        return { type: "" };
+      });
+      summaries.set(key, summary);
+    }
+    return summary;
+  }
+
+  async function view(key: string) {
     const mod = store.mod(key);
     if (!mod) return undefined;
+    const rows = store.releases(key);
+    const attested = new Map(await Promise.all([...new Set(rows.map((r) => r.sha256))].map(async (digest) =>
+      [digest, await Promise.all(store.bundleIds(digest).map((id) => summarize(digest, id)))] as const)));
     const releases = new Map<string, {
       tag: string; releaseId: number;
-      mods: Record<string, { assetId: number; sha256: string; size: number; manifest: unknown; yanked?: string }[]>;
+      mods: Record<string, {
+        assetId: number; sha256: string; size: number; manifest: unknown;
+        downloads: number; attestations: AttestationSummary[]; yanked?: string;
+      }[]>;
     }>();
-    for (const r of store.releases(key)) {
+    for (const r of rows) {
       let release = releases.get(r.tag);
       if (!release) {
         release = { tag: r.tag, releaseId: r.release_id, mods: Object.create(null) };
@@ -439,10 +475,11 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       }
       (release.mods[r.mod_id] ??= []).push({
         assetId: r.asset_id, sha256: r.sha256, size: r.size, manifest: JSON.parse(r.manifest) as unknown,
+        downloads: r.downloads, attestations: attested.get(r.sha256)!,
         ...(r.yanked !== null ? { yanked: r.yanked } : {}),
       });
     }
-    return { url: mod.url, releases: [...releases.values()] };
+    return { url: mod.url, stars: mod.stars, releases: [...releases.values()] };
   }
 
   function attestationSet(digest: string, after?: string) {
@@ -495,8 +532,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         "x-mod-release-id": String(row.release_id), "x-mod-asset-id": String(row.asset_id),
         "cache-control": "public, max-age=0, s-maxage=300, must-revalidate",
       };
-      const match = request.headers.get("if-none-match");
-      if (match && match.split(",").some((t) => { const v = t.trim().replace(/^W\//, ""); return v === "*" || v === etag; }))
+      if (etagMatches(request.headers.get("if-none-match"), etag))
         return new Response(null, { status: 304, headers });
       headers["content-length"] = String(row.size);
       if (request.method === "HEAD") return new Response(null, { status: 200, headers });
@@ -522,20 +558,18 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (!Number.isSafeInteger(index)) throw new ProxyError(400, "invalid mod id or image index");
     const row = store.releaseImage(ref.key, tag, modId, variantSha256, index);
     if (!row) throw new ProxyError(404, "mod image not found");
-    const file = await store.openBlob(row.sha256);
-    if (!file) throw new Error(`image blob ${row.sha256} missing or corrupt`);
+    const served = (new URL(request.url).searchParams.get("width") === String(THUMBNAIL_WIDTH)
+      ? await thumbnail(row) : undefined) ?? row;
+    const file = await store.openBlob(served.sha256);
+    if (!file) throw new Error(`image blob ${served.sha256} missing or corrupt`);
     let streaming = false;
     try {
-      const etag = `"sha256-${row.sha256}"`;
+      const etag = `"sha256-${served.sha256}"`;
       const headers = {
-        "content-type": row.media_type, "content-length": String(row.size), etag,
+        "content-type": served.media_type, "content-length": String(served.size), etag,
         "cache-control": "public, max-age=0, s-maxage=300, must-revalidate",
       };
-      const match = request.headers.get("if-none-match");
-      if (match && match.split(",").some((t) => {
-        const value = t.trim().replace(/^W\//, "");
-        return value === "*" || value === etag;
-      })) return new Response(null, { status: 304, headers });
+      if (etagMatches(request.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
       if (request.method === "HEAD") return new Response(null, { status: 200, headers });
       const stream = file.createReadStream({ start: 0 });
       const body = Readable.toWeb(stream, {
@@ -559,7 +593,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const upstream = await ref.forge.release(ref.path);
         try { checkTag(upstream.tag); } catch { throw new ProxyError(422, "release tag is not a stable SemVer version"); }
         const rows = await resolve(ref, upstream.tag, true, beforeUpstream, upstream);
-        return jsonResponse(200, { tag: upstream.tag, repo: view(ref.key) });
+        return jsonResponse(200, { tag: upstream.tag, repo: await view(ref.key) });
       }
       if (tail.length === 2 && tail[0] === "releases") {
         if (request.method === "DELETE") {
@@ -575,7 +609,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const ref = makeRef(host, rest.slice(0, dash));
         beforeUpstream();
         await resolve(ref, tag, true, beforeUpstream);
-        return jsonResponse(200, view(ref.key));
+        return jsonResponse(200, await view(ref.key));
       }
       if (tail.length === 4 && tail[0] === "releases" && tail[2] === "mods") {
         allow(request, ["DELETE"]);
@@ -637,7 +671,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       if (tail.length > 1) checkTag(tail[1]);
       if (tail.length === 5 && !MOD_ID.test(tail[3])) throw new ProxyError(400, "invalid mod id");
       const ref = makeRef(host, rest.slice(0, dash));
-      const mod = view(ref.key);
+      const mod = await view(ref.key);
       if (!mod) throw new ProxyError(404, "mod not found");
       if (tail.length === 1) return metadataResponse({ releases: mod.releases });
       const release = mod.releases.find((r) => r.tag === tail[1]);
@@ -658,7 +692,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       return deletedResponse();
     }
     allow(request, ["GET"]);
-    const v = view(ref.key);
+    const v = await view(ref.key);
     if (!v) throw new ProxyError(404, "mod not found");
     return metadataResponse(v);
   }
@@ -811,7 +845,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           allow(request, ["GET"]);
           const repos = store.mods().filter((m) => m.host === GITHUB_HOST);
           repos.sort((a, b) => a.url < b.url ? -1 : a.url > b.url ? 1 : 0);
-          return metadataResponse({ repos: repos.map((repo) => view(repo.key)!) });
+          return metadataResponse({ repos: await Promise.all(repos.map(async (repo) => (await view(repo.key))!)) });
         }
         return repoRoute(request, segments.slice(1), beforeUpstream);
     }
@@ -853,6 +887,10 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         response = jsonResponse(500, { error: "internal error" });
       }
     }
+    const etag = response.headers.get("etag");
+    if (etag && response.headers.get("cache-control") === METADATA_CACHE_CONTROL &&
+        etagMatches(request.headers.get("if-none-match"), etag))
+      response = new Response(null, { status: 304, headers: response.headers });
     if (request.method === "HEAD" && response.body)
       response = new Response(null, { status: response.status, headers: response.headers });
     for (const [k, v] of Object.entries(CORS)) response.headers.set(k, v);

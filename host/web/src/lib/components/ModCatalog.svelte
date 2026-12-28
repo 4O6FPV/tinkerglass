@@ -183,7 +183,7 @@
   function installedImages({ id, release }: InstalledMod): string[] {
     if (!release) return [];
     const { source, tag, sha256 } = release.identity;
-    return proxiedImageUrls(modSource(source), tag, id, sha256, release.manifest.images);
+    return proxiedImageUrls(modSource(source), tag, id, sha256, release.manifest.images, 640);
   }
   // a local build counts as chosen when picked, or when it is installed and nothing else replaces it
   function localActive(id: string): boolean {
@@ -793,7 +793,7 @@
     <AvailableMod
       id={item.mod.id}
       manifest={shown.manifest}
-      images={localSelected ? [] : proxiedImageUrls(item.mod.source, item.mod.tag, item.mod.id, item.mod.sha256, item.mod.manifest.images)}
+      images={localSelected ? [] : proxiedImageUrls(item.mod.source, item.mod.tag, item.mod.id, item.mod.sha256, item.mod.manifest.images, 640)}
       platformBadges={offline}
       platforms={offered.length > 1 ? offered : []}
       platform={chosenPlatform}
@@ -807,7 +807,7 @@
       tag={localSelected ? undefined : item.mod.tag}
       stars={item.mod.stars}
       downloads={item.mod.downloads}
-      attestations={localSelected ? null : item.mod.attestations}
+      attestations={localSelected ? null : item.mod.attestations?.length}
       trust={localSelected ? undefined : item.mod.trust}
       origin={localSelected ? undefined : sourceLabel(item.mod) ?? undefined}
       replaces={replacedOwner(item.mod, installed) ?? undefined}

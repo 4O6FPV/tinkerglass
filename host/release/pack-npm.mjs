@@ -36,8 +36,8 @@ const [version] = versions;
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "dist"), { recursive: true });
 
-// `usb` (libusb) and `koffi` (the Windows WinUSB link) are native and installed beside it; vite and the svelte plugin build panels, which only a checkout does
-const external = ["usb", "koffi", "vite", "@sveltejs/vite-plugin-svelte"];
+// `usb` (libusb), `koffi` (the Windows WinUSB link) and `sharp` (the mod proxy's thumbnails) are native and installed beside it; vite and the svelte plugin build panels, which only a checkout does
+const external = ["usb", "koffi", "sharp", "vite", "@sveltejs/vite-plugin-svelte"];
 await build({
   entryPoints: [join(root, "host/cli/src/main.ts")],
   outfile: join(out, "dist/tg.js"),
