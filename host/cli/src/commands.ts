@@ -30,7 +30,7 @@ import { collectDiagnostics, formatDiagnosticsFilename, type DiagnosticsSink } f
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { adbAvailable, connectDevice, type AdbDevice } from "./adb.ts";
+import { adbAvailable, adbKillServer, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
 import { Argument, Command, Option } from "commander";
 import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
@@ -656,6 +656,33 @@ deviceOptions(program.command("boot").description("start at power-on: on = at ev
     });
   }));
 
+program.command("permissive").description("SELinux mode until the next restart, over plain root ADB: on = permissive (the goggles' own policy patched with setenforce for the root shell, loaded by init; a restart restores the stock policy and enforcing), off = back to enforcing with the stock policy, status = what the goggles say")
+  .addOption(serialOption())
+  .addArgument(new Argument("<mode>").choices(["on", "off", "status"]).argOptional())
+  .action(act<{ serial?: string; verbose?: boolean }>(async (r) => {
+    const mode = (r.args[0] ?? "status") as "on" | "off" | "status";
+    const dev = await connectDevice(r.opts.serial);
+    const out = r.out;
+    if (mode === "status") {
+      const { permissiveState } = await import("../../core/src/permissive.ts");
+      const state = await permissiveState(dev);
+      out(state === "permissive"
+        ? "Permissive (a restart makes the goggles enforcing again)"
+        : state === "enforcing"
+          ? "Enforcing (a stock policy, or one without setenforce for the root shell)"
+          : "unknown: getenforce said neither permissive nor enforcing (root ADB connected?)",
+        { ok: true, state });
+      return 0;
+    }
+    const { makePermissive, restoreEnforcing } = await import("../../core/src/permissive.ts");
+    const log = progress(r);
+    const opts = { log };
+    if (mode === "on") await makePermissive(dev, opts);
+    else await restoreEnforcing(dev, opts);
+    out(mode === "on" ? "permissive until the next restart" : "enforcing; the staged policy files are gone", { ok: true, mode });
+    return 0;
+  }));
+
 deviceOptions(program.command("start").description("start the mods exactly as at boot (stock UI's SELinux domain, permissive), wait until healthy; a running session reloads its UI instead (no stock UI in between, no settle wait)"))
   .option("--full", "stop a running session and start anew")
   .action(act<DeviceOpts & { full?: boolean }>((r) => withGoggles(r, async ({ g: g0, dev, firmware, o }) => {
@@ -1065,6 +1092,9 @@ program.command("adb").description("enable root ADB over USB (DUML)")
     // wait until the goggles are back in ADB mode
     let up = false, last: Error | null = null;
     for (let i = 0; i < 20 && !up; i++) {
+      // the server can hold the pre-switch USB transport and keep reporting the new device
+      // offline; restart it once, halfway through the wait
+      if (i === 10) { await adbKillServer().catch(() => undefined); await sleep(2000); continue; }
       try { await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform); up = true; } catch (e) { last = e as Error; await sleep(1000); }
     }
     if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);

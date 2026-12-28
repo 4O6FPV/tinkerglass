@@ -96,8 +96,11 @@ is not user data). The session never uses it. The host still runs a copy of a le
 
 ### Two layouts, two backends
 
-The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, because no address of
-its `selinux_state` is known, and there that tree cannot be created: the root shell (`su`) may remount
+The tree above is the Goggles 3's. The Goggles N3 (`zv300`) has no known address of its
+`selinux_state`, so nothing flips its enforce byte at boot or in a session; `tg permissive on`
+(instead) loads a patched copy of the unit's own policy through init for a host that needs permissive
+([permissive.ts](../host/core/src/permissive.ts)), and without it the goggles run enforcing. There
+that tree cannot be created: the root shell (`su`) may remount
 `/vendor` but not write in it, and `dji_services` may write files there but not create directories. So its
 libraries, programs, boot rc and boot starter are flat `/vendor/tg_*` files: `su` remounts and
 puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
