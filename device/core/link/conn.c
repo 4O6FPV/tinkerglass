@@ -300,6 +300,7 @@ static int refuse(iface *f, const tinkerglass_control_v1_Hello *h, const server_
 /* The reader's: waits while QUEUE requests wait already (a client that sends more than that
  * unanswered holds up its own connection). -1 once the connection ends. */
 static int queue_put(iface *f, const uint8_t *b, size_t n) {
+    int64_t at = tgc_mono_ms();   /* before any wait for a slot: SetClock counts the time from here */
     pthread_mutex_lock(&f->qmu);
     while (f->qn == QUEUE && !f->qclosed) pthread_cond_wait(&f->qcv, &f->qmu);
     int ok = !f->qclosed;
@@ -307,6 +308,7 @@ static int queue_put(iface *f, const uint8_t *b, size_t n) {
         qmsg *m = &f->q[(f->qhead + f->qn) % QUEUE];
         memcpy(m->b, b, n);
         m->len = n;
+        m->at = at;
         f->qn++;
         pthread_cond_broadcast(&f->qcv);
     }
@@ -315,7 +317,7 @@ static int queue_put(iface *f, const uint8_t *b, size_t n) {
 }
 
 /* The worker's: the next request, or -1 once the connection ends (what still waits is dropped). */
-static int queue_get(iface *f, uint8_t *b, size_t *n) {
+static int queue_get(iface *f, uint8_t *b, size_t *n, int64_t *at) {
     pthread_mutex_lock(&f->qmu);
     while (!f->qn && !f->qclosed) pthread_cond_wait(&f->qcv, &f->qmu);
     int ok = f->qn > 0 && !f->qclosed;
@@ -323,6 +325,7 @@ static int queue_get(iface *f, uint8_t *b, size_t *n) {
         qmsg *m = &f->q[f->qhead];
         memcpy(b, m->b, m->len);
         *n = m->len;
+        *at = m->at;
         f->qhead = (f->qhead + 1) % QUEUE;
         f->qn--;
         pthread_cond_broadcast(&f->qcv);
@@ -360,7 +363,8 @@ static void *worker(void *arg) {
     static __thread server_msg out;
     int bad = 0, early = 0;
     size_t len;
-    while (queue_get(f, buf, &len) == 0) {
+    int64_t at;
+    while (queue_get(f, buf, &len, &at) == 0) {
         if (len && buf[0] == 0x0a) {     /* the reader's test, so the counts match even if it does not decode */
             pthread_mutex_lock(&f->smu);
             f->hellos_taken++;
@@ -415,7 +419,7 @@ static void *worker(void *arg) {
         }
         case tinkerglass_control_v1_ClientMessage_request_tag:
             out.which_body = tinkerglass_control_v1_ServerMessage_response_tag;
-            if (handle_request(f, &in.body.request, &out.body.response)) continue;   /* its thread answers */
+            if (handle_request(f, &in.body.request, &out.body.response, at)) continue;   /* its thread answers */
             break;
         default:
             continue;                    /* a newer client's message this server does not know */

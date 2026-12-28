@@ -11,6 +11,7 @@
   import { modIcon } from "#web/mod-icons.ts";
   import Logs from "./Logs.svelte";
   import SystemStats from "./SystemStats.svelte";
+  import Clock from "./Clock.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
   import ErrorNote from "./ErrorNote.svelte";
@@ -279,6 +280,7 @@
         </div>
       </div>
       {#if app.devMode}<Developer />{/if}
+      <Clock />
       <SystemStats {info} />
       <div class="card danger-zone">
         <h3>Uninstall</h3>

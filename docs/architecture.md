@@ -120,7 +120,10 @@ so hosts use the server they push over ADB (`tinkerglass_link --socket`, a build
 serves with SELinux enforcing, as `su`: it may not execute the programs in `/vendor`, so it runs a copy of
 `tgd` below `/data/tinkerglass/current`, and it can't read whether the `/cache` trigger is planted
 (`boot_trigger` is absent from the status). A start and everything that writes `/cache` goes to
-`/vendor/tg_tgd` through `dji_services` ([flatsession.ts](../host/core/src/flatsession.ts)).
+`/vendor/tg_tgd` through `dji_services` ([flatsession.ts](../host/core/src/flatsession.ts)), and so does
+setting the clock (`tgd clock`): as `su` the server can't send DJI's bus messages (01.00.0900: DJI's
+`dji_mb_ctrl` may not create its lock in `/tmp`, DJI's bus library gets no client, and a private
+`/tmp` may not be mounted).
 
 There is one set of files on the N3, replaced in place ([flatinstall.ts](../host/core/src/flatinstall.ts)).
 `flat.index` is removed first and written last: without it `tgd` leaves the stock menu alone and
@@ -573,6 +576,7 @@ the tags fetched and fails without them, locally it skips with a note.
 | `launch` | an app, as a tap in the menu starts it (below) |
 | `power` | reboot, or switch off as the power button does: the session does it, as for `tgd power` (`run/power.req`; it stops the apps, the hub and the link first, so the answer comes before the link closes; `CODE_NO_UI` when no session runs) |
 | `start`, `stop`, `boot`, `rollback`, `uninstall`, `usb`, `journal` | `tgd start`, `stop`, `arm`/`disarm`/`safe`, `rollback`, `uninstall [--purge]`, `usb on|off|switch`, `journal` (below) |
+| `set_clock` | `tgd clock`, which runs core.hub's clock program (the one mods use through `tg_clock.h`) with the time as right when the request arrived (the goggles' uptime then) |
 | `new_stage`, `commit`, `settle`, `revert`, `switch_version` | the install: a stage in the temp folder, the stage's own `tgd commit`, `tgd settle`/`revert` with the receipt's id, and `run/switch.req` for a running session |
 | `shell_exec`, `shell_open`/`input`/`resize`/`close` | root shell for developer tools (one-shot commands and an interactive PTY, streaming output in `ShellData` events): used by the web root terminal, remote screen, file pull, `tg dev shell`/`snap`/`key`/`open`, `tg ui`, `tg logs --all` and `tg screencast --serve`/`--stop`. Each `shell_exec` runs in a process group and a thread of its own, so the interface keeps answering (the web app's status poll included) and its answer may overtake earlier ones; at most `limits.link_shell_execs_max` (4) at once (`CODE_BUSY` beyond), killed with its group at the deadline its client chose (`timeout_ms`, `CODE_TIMEOUT`, also while the client reads none of its output; 0: none, as `tg dev shell <cmd>` sends; the host's helpers use `limits.link_shell_exec_ms`, 60 s, and wait a little longer) or when its client leaves or says Hello again. The answer comes when the command's output ends: a command that leaves a child in the background redirects its output (`foo >/dev/null 2>&1 &`), or the answer waits for the deadline |
 

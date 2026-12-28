@@ -110,6 +110,7 @@ message Request {
     SwitchVersion switch_version = 22;
     Usb usb = 23;
     Journal journal = 24;
+    SetClock set_clock = 25;
     ShellExec shell_exec = 32;
     ShellOpen shell_open = 33;
     ShellInput shell_input = 34;
@@ -483,6 +484,15 @@ message UsbState {
 // A line in the goggles' log, for what a host did ("install v… by web 0.4.0").
 message Journal {
   string text = 1;
+}
+
+// Set the goggles' clock and time zone: `tgd clock`, which runs core.hub's program (the one mods use
+// through tg_clock.h). The time is taken as right when the server receives the request; the program
+// reads the clock back. Code OK: set; FAILED: tgd's line says why (the time may be set when no
+// confirmation came).
+message SetClock {
+  int64 utc_ms = 1;                 // UTC milliseconds
+  sint32 zone_min = 2;              // minutes east of UTC; the goggles keep whole hours
 }
 
 // ---- files ------------------------------------------------------------------------------------

@@ -37,6 +37,7 @@ import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
 import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
+import { setClock, type ClockReading } from "#core/clock.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
@@ -765,6 +766,7 @@ class App {
       return false;
     }
     connection.connected = true;
+    this.clock = null;   // maybe other goggles
     this.startHealth();
     if (!this.fw?.version && this.status?.build.current) {
       const platform = this.fw?.platform ?? detectPlatform(this.status.build.current) ?? targetPlatform();
@@ -820,6 +822,7 @@ class App {
     this.stage = "reading";
     this.log(`connected (${dev.label})`);
     connection.connected = true;
+    this.clock = null;   // maybe other goggles
     this.startHealth();
     this.noteFw(dev);
     const g = await this.overAdb(dev);
@@ -953,6 +956,7 @@ class App {
   private async restore(skipLink = false): Promise<boolean> {
     if (this.disconnected || this.restoring) return false;
     this.restoring = true;
+    this.clock = null;   // the goggles may have restarted since it was read
     const same = this.usb ?? undefined;
     try {
       const d = skipLink ? undefined : await this.tinkerglassDevice(same);
@@ -1308,6 +1312,15 @@ class App {
     if (!this.fw?.version || (d.firmware && d.firmware.platform !== this.fw.platform)) this.setFw(d.firmware ?? this.fw);
   }
 
+  /** the goggles' clock when it was last read or set; null: not known */
+  clock = $state<ClockReading | null>(null);
+
+  /** Set the goggles' clock to this device's time and time zone. */
+  syncClock = () => this.guard("Setting the clock", async () => {
+    this.clock = null;
+    this.clock = await setClock(this.g!, this.fw, this.session());
+  });
+
   /** Enter the tinkerglass USB mode now (no power-on start needed; it lasts until the goggles
    *  restart). ADB ends with the switch; the goggles come back as the same USB device, which the
    *  browser already has access to, and the page reconnects (the link once the mods run). */
@@ -1417,6 +1430,7 @@ class App {
     this.disconnected = true;
     this.error = null;
     this.status = null;
+    this.clock = null;
     this.fwAccepted = false;
     connection.connected = false;
     this.setFw(null);
