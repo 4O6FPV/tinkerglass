@@ -246,9 +246,10 @@ export function refuseKilled(s: TgdStatus | null): void {
   if (s?.disabled) throw new Error("the kill switch is on (start at power-on is set to never): turn it off first");
 }
 
-/** Whether start at power-on was turned off since `before`, here or by another client: an install must not turn it on again. */
-export async function bootTurnedOff(c: Conn, before: TgdStatus | null, opts: InstallOpts): Promise<boolean> {
-  return opts.bootStartWanted?.() === false || !!before?.armed && (await c.status().catch(() => null))?.armed === false;
+/** Whether start at power-on was turned off between `before` and `now`, here or by another client: an
+ *  install must not turn it on again. */
+export function bootTurnedOff(before: TgdStatus | null, now: TgdStatus | null, opts: Pick<InstallOpts, "bootStartWanted">): boolean {
+  return opts.bootStartWanted?.() === false || !!before?.armed && !now?.armed;
 }
 
 export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
@@ -342,10 +343,10 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     if (plan.bootStart && before?.armed && failedStarts(before) >= before.attempts_max)
       log(`boot start had paused after ${failedStarts(before)} starts that never became healthy; this install arms it again`);
     // start at power-on may have been turned off while the check ran (turning it on waits for it)
-    const arm = plan.bootStart && !await bootTurnedOff(c, before, opts);
-    if (plan.bootStart && !arm) log("start at power-on was turned off during the install: leaving it off");
-    let settled: string;
+    let arm = false, settled: string;
     try {
+      arm = plan.bootStart && !bootTurnedOff(before, await c.status(), opts);
+      if (plan.bootStart && !arm) log("start at power-on was turned off during the install: leaving it off");
       settled = await (await c.live()).link.settle(dir, installId, arm, opts.detail);
     } catch (e) {
       const error = `${plan.dir} started healthy but was not settled: ${(e as Error).message}`;

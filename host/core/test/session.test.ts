@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { bootStartNote, bootStartPause, bootStartState, bootStartText, failedStarts, installBootStart, lastBoot } from "../src/bootstart.ts";
 import { device } from "../src/contract.ts";
 import { SessionMode } from "../src/gen/tinkerglass-control.ts";
-import { bootUnconfirmed, enterUsbMode, uninstall, usbSwitchWanted } from "../src/install.ts";
+import { bootTurnedOff, bootUnconfirmed, enterUsbMode, uninstall, usbSwitchWanted } from "../src/install.ts";
 import type { LinkGoggles } from "../src/goggles.ts";
 import type { TgdStatus } from "../src/tgd.ts";
 import { isRunning, sessionPhase, sessionView, settleLeft, waitHealthy } from "../src/session.ts";
@@ -194,6 +194,11 @@ test("a stop over the USB link: a session still reporting running a moment is wa
 test("the boot setting after a settle: confirmed only by a status that shows it", () => {
   assert.match(bootUnconfirmed(null, false)!, /unknown: no status/);
   assert.match(bootUnconfirmed(null, true)!, /unknown: no status/);
+  const on = st({ armed: true });
+  assert.equal(bootTurnedOff(on, on, {}), false);
+  assert.equal(bootTurnedOff(on, on, { bootStartWanted: () => false }), true);
+  assert.equal(bootTurnedOff(on, st({ armed: false }), {}), true);
+  assert.equal(bootTurnedOff(on, null, {}), true, "an unknown state is no reason to turn it on");
   assert.equal(bootUnconfirmed(st({ armed: false }), false), null);
   assert.equal(bootUnconfirmed(st({ armed: true }), true), null);
   assert.match(bootUnconfirmed(st({ armed: false }), true)!, /boot start off/);

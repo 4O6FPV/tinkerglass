@@ -145,7 +145,13 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         opts.step?.("finish");
         // the new version runs: nothing from here on undoes the install
         await sweepFlat(dev(c), fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
-        let boot = (sel.bootStart || wasArmed) && fw.bootStart && !await bootTurnedOff(c, before, opts);
+        const now = await c.status().catch(() => null);
+        if (!now || now.disabled) {   // arm() would lift the kill switch
+          const error = `${plan.dir} started healthy, but start at power-on ${now ? "was set to never meanwhile" : "could not be read"}: it stays as it is`;
+          log(error);
+          return { ok: false, plan, status: now, rolledBack: false, error };
+        }
+        let boot = (sel.bootStart || wasArmed) && fw.bootStart && !bootTurnedOff(before, now, opts);
         if (boot) await arm(c, fw, run, true).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
         if (!boot) await arm(c, fw, run, false).catch((e: unknown) => log(`warning: could not turn start at power-on off: ${message(e)}`));
         const st = await c.status().catch(() => null), unconfirmed = bootUnconfirmed(st, boot);

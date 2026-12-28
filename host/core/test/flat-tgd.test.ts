@@ -115,8 +115,14 @@ test("start at power-on and the kill switch", async () => {
   assert.deepEqual(await state(), [false, false, false, false]);
   await N3.setBootMode(g, "on", o);
   assert.deepEqual(await state(), [true, false, true, false]);
+  // set to never by someone else while the install runs: it stays, armed marker and all
+  const never = await N3.install(g, await bundle("0.2.0"), { mods: ["demo"], bootStart: true }, { ...o, firmware: dev.firmware, healthTimeoutMs: 15000,
+    step: (step) => { if (step === "finish") writeFileSync(join(root, "data/tinkerglass/state/disabled"), "disabled\n"); } });
+  assert.match(String(never.error), /started healthy, but start at power-on was set to never/);
+  assert.deepEqual((await state()).slice(0, 2), [true, true]);
+  await N3.setBootMode(g, "on", o);
   // turned off by someone else while the install runs: it stays off
-  const res = await N3.install(g, await bundle("0.2.0"), { mods: ["demo"], bootStart: true }, { ...o, firmware: dev.firmware, healthTimeoutMs: 15000,
+  const res = await N3.install(g, await bundle("0.3.0"), { mods: ["demo"], bootStart: true }, { ...o, firmware: dev.firmware, healthTimeoutMs: 15000,
     step: (step) => { if (step === "finish") rmSync(join(root, "data/tinkerglass/state/armed")); } });
   assert.equal(res.ok, true, res.error);
   assert.equal(res.status?.armed, false);
