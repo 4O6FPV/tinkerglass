@@ -4,6 +4,12 @@
   import { DISCORD_URL, REPO_URL, RUN_URL, SOURCE, VERSION } from "#web/site.ts";
   import firmware from "../../../../contract/firmware.json";
 
+  const n3Firmware = Object.entries(firmware.platforms.zv300.firmware)
+    .filter(([, entry]) => entry.status === "supported")
+    .map(([version]) => version)
+    .sort()
+    .join(", ");
+
   const features: { icon: IconName; title: string; text: string }[] = [
     { icon: "monitor", title: "PC Display", text: "Use the goggles as a monitor for your computer, with head tracking." },
     { icon: "image", title: "Your own home screen", text: "Put a picture of your choice, or one of the built-in looks, behind the menu." },
@@ -143,7 +149,7 @@
   <div class="card need">
     <h3>What you need</h3>
     <ul>
-      <li>DJI Goggles 3 with firmware {firmware.platforms.zv902.latest} (do not update to 01.00.1700 yet). DJI Goggles N3: experimental, firmware {Object.keys(firmware.platforms.zv300.firmware).sort().join(", ")}.</li>
+      <li>DJI Goggles 3 with firmware {firmware.platforms.zv902.latest} (do not update to 01.00.1700 yet). DJI Goggles N3: experimental, firmware {n3Firmware}.</li>
       <li>Chrome or Edge on a computer, or Chrome on Android, and a USB-C cable. iPhone and iPad can't connect (iOS has no WebUSB).</li>
       <li>On Windows: the <a href="#desktop">desktop app</a> instead of a browser, and DJI Assistant 2 installed, whose USB driver it uses (or, as a fallback, WinUSB with <a href="https://zadig.akeo.ie">Zadig</a>)</li>
     </ul>

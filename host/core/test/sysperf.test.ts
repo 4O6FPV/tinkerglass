@@ -216,6 +216,7 @@ test("openSysPerfService arms hooks, starts the file loop, probes dji_services, 
   await ch.close();
   assert.equal(files.has(`${base}.ready`), false, "close removes the ready file");
   assert.equal(files.has(`${base}.sh`), false, "close removes the script");
+  assert.equal(files.has(`${base}.stop`), true, "close keeps the stop marker for delayed hook launches");
   assert.equal(dev.cleanupCalls >= 1, true);
 });
 

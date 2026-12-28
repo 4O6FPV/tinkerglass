@@ -31,7 +31,7 @@ import { collectDiagnostics, formatDiagnosticsFilename, type DiagnosticsSink } f
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { adbAvailable, adbKillServer, connectDevice, type AdbDevice } from "./adb.ts";
+import { adbAvailable, adbDevices, adbKillServer, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
 import { Argument, Command, Option } from "commander";
 import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
@@ -1139,11 +1139,17 @@ program.command("adb").description("enable root ADB over USB (DUML)")
     // wait until the goggles are back in ADB mode
     let up = false;
     let last: Error | null = null;
+    let keptSharedServer = false;
     for (let i = 0; i < 20 && !up; i++) {
       // the server can hold the pre-switch USB transport and keep reporting the new device
-      // offline; restart it once, halfway through the wait
+      // offline; restart it once, halfway through the wait, but never drop other devices
       if (i === 10) {
-        await adbKillServer().catch(() => undefined);
+        const devices = await adbDevices().catch(() => []);
+        const others = ser !== undefined
+          ? devices.filter((device) => device.serial !== ser)
+          : devices.length > 1 ? devices : [];
+        if (others.length === 0) await adbKillServer().catch(() => undefined);
+        else keptSharedServer = true;
         await sleep(2000);
         continue;
       }
@@ -1155,7 +1161,10 @@ program.command("adb").description("enable root ADB over USB (DUML)")
         await sleep(1000);
       }
     }
-    if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
+    if (!up) {
+      const shared = keptSharedServer ? " (kept the shared adb server running for other devices)" : "";
+      throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}${shared}`);
+    }
 
     let message: string;
     if (res.alreadyEnabled) message = "ADB already enabled";

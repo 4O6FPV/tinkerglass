@@ -123,6 +123,21 @@ export async function ensurePermissive(dev: Device, log: Log, policy?: UnitPolic
   }
 }
 
+async function restoreStockPolicy(dev: Device): Promise<void> {
+  // After a power-on load, init knows only the power-on rc, not the restore action in this one.
+  await pushFile(dev, RC, new TextEncoder().encode(RC_TEXT), 0o600);
+  const load = await dev.sh(`setprop ctl.loadrc ${shq(RC)}`);
+  if (load.code !== 0) {
+    throw new Error(`could not have init read the restore .rc: ${load.out.trim().slice(-200) || `exit ${load.code}`}`);
+  }
+  await sleep(1000); // init has to know the .rc before the property triggers it
+  const restore = await dev.sh(`setprop ${PROP} 2`);
+  if (restore.code !== 0) {
+    throw new Error(`could not ask init to restore the stock policy: ${restore.out.trim().slice(-200) || `exit ${restore.code}`}`);
+  }
+  await sleep(2000); // init copies the policy asynchronously
+}
+
 /** Back to enforcing with the stock policy, without a restart. */
 export async function restoreEnforcing(dev: Device, log: Log): Promise<void> {
   const permissive = await permissiveState(dev) === "permissive";
@@ -137,8 +152,7 @@ export async function restoreEnforcing(dev: Device, log: Log): Promise<void> {
       throw new Error(`setenforce 1 failed: ${back.out.trim().slice(-200) || `exit ${back.code}`}`);
     }
   }
-  await dev.sh(`setprop ${PROP} 2`);
-  await sleep(2000);
+  await restoreStockPolicy(dev);
   await clean(dev);
   log("enforcing with the stock policy; the staged files are gone");
 }

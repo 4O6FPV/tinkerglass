@@ -99,7 +99,8 @@ export function sysPerfServiceScript(cfg: SysPerfConfig, base: string): string {
     "  fi",
     "  total=$((total + 1))",
     "done",
-    'rm -f "$SELF" "$B".in "$B".in.* "$B".out.* "$READY" "$STOP"',
+    // keep "$STOP" so a delayed duplicate hook cannot start a second loop after this one exits
+    'rm -f "$SELF" "$B".in "$B".in.* "$B".out.* "$READY"',
     'rmdir "$LOCK" 2>/dev/null',
     "exit 0",
   ].join("\n") + "\n";
@@ -258,9 +259,7 @@ function createFileChannel(dev: Device, base: string, pollMs: number): LocalChan
       .catch(() => undefined);
     await waitUntilReadyFilesGone(dev, `${base}.ready`, 40);
     const stillReady = await readReadyState(dev, `${base}.ready`);
-    if (!stillReady || stillReady.code !== 0) {
-      await bounded(dev.sh(`rm -rf ${shq(base)}.*`), 2000, "cleanup timed out").catch(() => undefined);
-    }
+    if (!stillReady || stillReady.code !== 0) await removeServiceFiles(dev, base);
   }
 
   return { runRaw, run, close };
@@ -305,19 +304,21 @@ async function waitForReadyFile(
   }
 }
 
+function removeServiceFiles(dev: Device, base: string): Promise<unknown> {
+  // Keep the stop marker: a queued hook may start the script a moment later and must see it.
+  return bounded(
+    dev.sh(`rm -rf ${shq(base)}.in* ${shq(base)}.out.* ${shq(base)}.sh ${shq(base)}.ready ${shq(base)}.lock`),
+    2000,
+    "cleanup timed out",
+  ).catch(() => undefined);
+}
+
 async function stopServiceLoop(dev: Device, base: string, scriptPath: string, stopPath: string, readyPath: string): Promise<void> {
   await bounded(dev.sh(`touch ${shq(stopPath)}; rm -f ${shq(scriptPath)}`), 2000, "cleanup timed out")
     .catch(() => undefined);
   await waitUntilReadyFilesGone(dev, readyPath, 20);
   const stillReady = await readReadyState(dev, readyPath);
-  if (!stillReady || stillReady.code !== 0) {
-    // Keep the stop marker: a queued hook may start the script a moment later and must see it.
-    await bounded(
-      dev.sh(`rm -rf ${shq(base)}.in* ${shq(base)}.out.* ${shq(base)}.sh ${shq(base)}.ready ${shq(base)}.lock`),
-      2000,
-      "cleanup timed out",
-    ).catch(() => undefined);
-  }
+  if (!stillReady || stillReady.code !== 0) await removeServiceFiles(dev, base);
 }
 
 /** Open a dji_services command channel over the goggles' root ADB and the stock sys_perf monitor. */

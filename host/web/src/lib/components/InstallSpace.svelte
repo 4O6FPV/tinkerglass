@@ -9,6 +9,7 @@
   let bytes = $state<{ vendor: number; data: number } | null>(null);
   let failed = $state(false);
   const rows = $derived(bytes ? storageEstimate(bytes, disks) : []);
+  const partial = $derived(!!app.fw?.policyLoad);
 
   // Changing the selection only recalculates the plan, never the device readings.
   $effect(() => {
@@ -37,7 +38,7 @@
 
 {#if bytes}
   <p class="small space">
-    Install size <strong>{formatKb(Math.ceil((bytes.vendor + bytes.data) / 1024))}</strong>
+    Install size{#if partial} <span class="muted">(policy file not counted)</span>{/if} <strong>{formatKb(Math.ceil((bytes.vendor + bytes.data) / 1024))}</strong>
     {#if rows.length === 1}
       {#if rows[0].freeKb !== undefined}<span class="muted">{formatKb(rows[0].freeKb)} free on the goggles</span>{/if}
     {:else}
