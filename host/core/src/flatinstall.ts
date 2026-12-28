@@ -132,7 +132,15 @@ export async function installFlat(
 
 /** Return to the version read before a failed install. */
 export async function rollbackFlat(dev: Device, fw: FirmwareInfo, previous: FlatSnapshot, runService: ServiceRunner, log: Log = () => {}): Promise<void> {
+  const keep = new Set(previous.files.map((file) => file.dest));
+  const cfg = layout(fw);
+  const extraPolicyFiles = fw.policyLoad
+    ? [cfg.boot_policy_rc, cfg.policy].filter((dest) => !keep.has(dest))
+    : [];
   await writeFlat(dev, fw, previous, await unchangedVendorFiles(dev, previous.files), [], runService, log);
+  if (extraPolicyFiles.length > 0) {
+    await shOk(dev, `rm -f ${extraPolicyFiles.map(shq).join(" ")} && sync`);
+  }
 }
 
 /** Our files in /vendor that `keep` does not name, a cut-off push's temporary ones included. The

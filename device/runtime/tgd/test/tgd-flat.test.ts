@@ -120,7 +120,19 @@ test("the gates: off, 0.4.0's never, BACK, another firmware, used-up attempts, a
 
 /** Firmware whose installs carry the permissive policy (01.00.1500): init's side of its rc. */
 const POLICY_ASKED = `/props/${FLAT.policy_property}`, ENFORCE = "/sys/fs/selinux/enforce";
-const withPolicy = (g: Goggles) => { g.put(FLAT.boot_policy_rc!, "rc"); g.put(ENFORCE, "1"); };
+const withPolicy = (g: Goggles) => {
+  const policy = "patched-policy";
+  g.put(FLAT.boot_policy_rc!, "rc");
+  g.put(FLAT.policy!, policy);
+  g.put(ENFORCE, "1");
+  const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+  const index = g.read(`${CURRENT}/flat.index`).trimEnd().split("\n");
+  index.push(
+    `file data ${FLAT.boot_policy_rc} 0644 ${hash("rc")} 2`,
+    `file data ${FLAT.policy} 0644 ${hash(policy)} ${policy.length}`,
+  );
+  g.put(`${CURRENT}/flat.index`, index.join("\n") + "\n");
+};
 
 test("the permissive policy: the trigger only has init read its rc, and tgd asks for the load after every gate", async () => {
   const g = goggles();
@@ -134,6 +146,19 @@ test("the permissive policy: the trigger only has init read its rc, and tgd asks
   g.put(ENFORCE, "0");
   await until("healthy", () => g.lastBoot() === "ok");
   assert.match(g.log(), /boot: SELinux permissive/);
+  g.tgd("stop");
+  await ended(c);
+});
+
+test("a leftover policy rc not named by the installed index cannot authorize the load", async () => {
+  const g = goggles();
+  g.put(FLAT.boot_policy_rc!, "leftover rc");
+  g.put(FLAT.policy!, "leftover policy");
+  assert.equal(g.tgd("arm").ok, true);
+  assert.ok(!g.read(BLOCK).includes(FLAT.boot_policy_rc!), "the trigger does not have init read an unindexed rc");
+  const c = g.session("boot");
+  await until("healthy", () => g.lastBoot() === "ok");
+  assert.equal(g.has(POLICY_ASKED), false, "tgd does not trigger an unindexed policy");
   g.tgd("stop");
   await ended(c);
 });

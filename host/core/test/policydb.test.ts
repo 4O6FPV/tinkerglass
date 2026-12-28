@@ -45,21 +45,39 @@ const ids = Object.fromEntries(TYPES.map((t, i) => [t, i + 1])) as Record<string
 const mask = (perms: string[], table: Record<string, number>) =>
   perms.reduce((m, p) => m | (1 << (table[p] - 1)), 0);
 
-/** One class datum: its own perms over the common file's, no constraints, no validatetrans. */
-function clazz(b: Buf, name: string, value: number, own: Record<string, number>, common: boolean) {
+/** One class datum: its own perms over the common file's, no validatetrans. */
+function clazz(
+  b: Buf,
+  name: string,
+  value: number,
+  own: Record<string, number>,
+  common: boolean,
+  constraintVersion?: number,
+) {
   const all = { ...(common ? COMMON_FILE : {}), ...own };
-  b.u32s(name.length, common ? "file".length : 0, value, Object.keys(all).length, Object.keys(all).length, 0);
+  b.u32s(name.length, common ? "file".length : 0, value, Object.keys(all).length, Object.keys(all).length, constraintVersion ? 1 : 0);
   b.str(name);
   if (common) b.str("file");
   for (const [p, v] of Object.entries(all)) b.symbol(p, v);
+  if (constraintVersion !== undefined) {
+    b.u32s(1, 1);                 // permissions covered, one expression
+    b.u32s(5, 0, 0);              // CEXPR_NAMES, attr, op
+    bitmap(b, [1]);               // the name set
+    if (constraintVersion >= 29) {
+      bitmap(b, [1]);             // type-set types
+      bitmap(b, []);              // type-set negated types
+      b.u32s(0);                  // type-set flags
+    }
+  }
   b.u32s(0);              // validatetrans count
   b.u32s(0, 0, 0, 0);     // default user, role, range, type
 }
 
 /** The minimum kernel policy the patcher parses: real types and classes, one xperms entry. */
-function policy(file = FILE): Uint8Array {
+function policy(file = FILE, opts: { version?: number; constraintVersion?: number } = {}): Uint8Array {
+  const version = opts.version ?? 30;
   const b = new Buf();
-  b.u32s(0xf97cff8c, 8).str("SE Linux").u32s(30, 1, 8, 7);
+  b.u32s(0xf97cff8c, 8).str("SE Linux").u32s(version, 1, 8, 7);
   bitmap(b, [0, 1, 2]);           // policy capabilities
   bitmap(b, []);                  // permissive map: empty
 
@@ -68,7 +86,7 @@ function policy(file = FILE): Uint8Array {
   for (const [p, v] of Object.entries(COMMON_FILE)) b.symbol(p, v);
 
   b.u32s(3, 3);                   // classes: security, file, dir
-  clazz(b, "security", 1, SECURITY, false);
+  clazz(b, "security", 1, SECURITY, false, opts.constraintVersion);
   clazz(b, "file", 7, file, true);
   clazz(b, "dir", 8, DIR, true);
 
@@ -151,6 +169,15 @@ test("patching a patched policy merges instead of appending", () => {
   const masks = re.entries.filter((e) => e.source === ids.su && e.target === ids.kernel && e.klass === 1)
     .map((e) => maskOf(twice, e.datum));
   assert.deepEqual(masks, [0x40 | 0x80], "setenforce merged into the stock rule, idempotently");
+});
+
+test("constraints read the type-set payload only from policy version 29", () => {
+  for (const version of [28, 29]) {
+    const p = readPolicydb(policy(FILE, { version, constraintVersion: version }));
+    assert.equal(p.version, version);
+    assert.equal(p.classes.get("security")?.perms.get("setenforce"), 8);
+    assert.equal(p.avtabCount, 3);
+  }
 });
 
 test("refuses what it cannot patch", () => {

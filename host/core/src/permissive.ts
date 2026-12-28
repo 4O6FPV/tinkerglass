@@ -5,7 +5,7 @@
 // root ADB shell may set, and an rc `copy` into selinuxfs, which init may do), then `setenforce 0`
 // as su. It lives in RAM only: a restart restores the stock policy and enforcing.
 import { devPath } from "./contract.ts";
-import { pushFile, shq, sleep, type Device } from "./device.ts";
+import { pushFile, shOk, shq, sleep, type Device } from "./device.ts";
 import { patchPolicyPermissive } from "./policydb.ts";
 
 type Log = (s: string) => void;
@@ -17,10 +17,15 @@ const DIR = devPath("tmp", "selinux");
 const PATCHED = `${DIR}/policy`;
 const STOCK = `${DIR}/stock`;
 const RC = `${DIR}/permissive.rc`;
+const RESTORE_WAIT_MS = 5000;
 
 const RC_TEXT = `on property:${PROP}=1
     copy ${PATCHED} /sys/fs/selinux/load
 on property:${PROP}=2
+    copy ${STOCK} /sys/fs/selinux/load
+`;
+
+const RESTORE_RC_TEXT = `on property:${PROP}=2
     copy ${STOCK} /sys/fs/selinux/load
 `;
 
@@ -37,15 +42,28 @@ export async function readUnitPolicy(dev: Device): Promise<UnitPolicy> {
 
 export type PermissiveState = "permissive" | "enforcing" | "unknown";
 
+interface PolicyProbe {
+  state: PermissiveState;
+  /** The patched policy grants the root shell read access to selinuxfs; the stock policy denies it. */
+  readable: boolean;
+}
+
+async function probePolicy(dev: Device): Promise<PolicyProbe> {
+  const result = await dev.sh("getenforce 2>&1");
+  if (result.code !== 0) return { state: "enforcing", readable: false };
+  if (/permissive/i.test(result.out)) return { state: "permissive", readable: true };
+  if (/enforcing/i.test(result.out)) return { state: "enforcing", readable: true };
+  return { state: "unknown", readable: true };
+}
+
 /** The stock policy denies reading the mode, so a refused `getenforce` means enforcing. */
 export async function permissiveState(dev: Device): Promise<PermissiveState> {
-  const result = await dev.sh("getenforce 2>&1");
-  if (result.code !== 0 || /enforcing/i.test(result.out)) return "enforcing";
-  return /permissive/i.test(result.out) ? "permissive" : "unknown";
+  return (await probePolicy(dev)).state;
 }
 
 async function preparePolicyDir(dev: Device): Promise<void> {
-  await dev.sh(`rm -rf ${shq(DIR)}; mkdir -p ${shq(DIR)}`);
+  // The ADB shell's umask is 000: chmod the staging directory so only root can replace its files.
+  await shOk(dev, `rm -rf ${shq(DIR)}; mkdir -p ${shq(DIR)} && chmod 700 ${shq(DIR)}`);
 }
 
 async function stagePolicyFiles(dev: Device, { stock, patched }: UnitPolicy): Promise<void> {
@@ -79,11 +97,60 @@ async function loadPatchedPolicy(dev: Device): Promise<void> {
   }
 }
 
-const clean = (dev: Device) => dev.sh(`setprop ${PROP} 0; rm -rf ${shq(DIR)}`);
+async function cleanStagedPolicy(dev: Device): Promise<void> {
+  const result = await dev.sh(`setprop ${PROP} 0; rm -rf ${shq(DIR)}`);
+  if (result.code !== 0) {
+    throw new Error(`could not remove the staged policy: ${result.out.trim().slice(-200) || `exit ${result.code}`}`);
+  }
+}
 
-async function rollbackPolicy(dev: Device): Promise<void> {
-  await dev.sh(`setprop ${PROP} 2`).catch(() => undefined);
-  await clean(dev).catch(() => undefined);
+async function waitForStockPolicy(dev: Device): Promise<boolean> {
+  const deadline = Date.now() + RESTORE_WAIT_MS;
+  for (;;) {
+    const probe = await probePolicy(dev);
+    if (probe.state === "enforcing" && !probe.readable) return true;
+    if (Date.now() >= deadline) return false;
+    await sleep(200);
+  }
+}
+
+async function restoreStockPolicy(dev: Device, stock?: Uint8Array): Promise<void> {
+  const stockBytes = stock ?? await dev.pull(STOCK_POLICY);
+  if (stockBytes.length === 0) throw new Error("the stock SELinux policy is empty");
+
+  await preparePolicyDir(dev);
+  await pushFile(dev, STOCK, stockBytes, 0o600);
+  await pushFile(dev, RC, new TextEncoder().encode(RESTORE_RC_TEXT), 0o600);
+
+  const load = await dev.sh(`setprop ctl.loadrc ${shq(RC)}`);
+  if (load.code !== 0) {
+    throw new Error(`could not have init read the restore .rc: ${load.out.trim().slice(-200) || `exit ${load.code}`}`);
+  }
+  await sleep(1000); // init has to know the .rc before the property triggers it
+  const restore = await dev.sh(`setprop ${PROP} 2`);
+  if (restore.code !== 0) {
+    throw new Error(`could not ask init to restore the stock policy: ${restore.out.trim().slice(-200) || `exit ${restore.code}`}`);
+  }
+  if (!(await waitForStockPolicy(dev))) {
+    throw new Error("the stock policy did not take; the staged stock policy stays for a retry");
+  }
+}
+
+async function rollbackPolicy(dev: Device, stock: Uint8Array): Promise<void> {
+  let probe = await probePolicy(dev);
+  if (probe.state === "unknown") throw new Error("cannot tell the SELinux mode of the goggles during rollback");
+
+  if (probe.state === "permissive") {
+    const back = await dev.sh("setenforce 1");
+    if (back.code !== 0) {
+      throw new Error(`could not return to enforcing: ${back.out.trim().slice(-200) || `exit ${back.code}`}`);
+    }
+    probe = await probePolicy(dev);
+    if (probe.state !== "enforcing") throw new Error("the goggles stayed permissive during rollback");
+  }
+
+  if (probe.readable) await restoreStockPolicy(dev, stock);
+  await cleanStagedPolicy(dev);
 }
 
 /** Makes the goggles permissive until their next restart. Throws when they stay enforcing.
@@ -108,7 +175,13 @@ export async function makePermissive(dev: Device, log: Log, policy?: UnitPolicy)
     await loadPatchedPolicy(dev);
     log("permissive; a restart restores the stock policy and enforcing mode");
   } catch (error) {
-    await rollbackPolicy(dev);
+    try {
+      await rollbackPolicy(dev, unitPolicy.stock);
+    } catch (rollbackError) {
+      const first = error instanceof Error ? error.message : String(error);
+      const second = rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+      throw new Error(`${first}; rollback failed: ${second}`, { cause: error });
+    }
     throw error;
   }
 }
@@ -123,36 +196,25 @@ export async function ensurePermissive(dev: Device, log: Log, policy?: UnitPolic
   }
 }
 
-async function restoreStockPolicy(dev: Device): Promise<void> {
-  // After a power-on load, init knows only the power-on rc, not the restore action in this one.
-  await pushFile(dev, RC, new TextEncoder().encode(RC_TEXT), 0o600);
-  const load = await dev.sh(`setprop ctl.loadrc ${shq(RC)}`);
-  if (load.code !== 0) {
-    throw new Error(`could not have init read the restore .rc: ${load.out.trim().slice(-200) || `exit ${load.code}`}`);
-  }
-  await sleep(1000); // init has to know the .rc before the property triggers it
-  const restore = await dev.sh(`setprop ${PROP} 2`);
-  if (restore.code !== 0) {
-    throw new Error(`could not ask init to restore the stock policy: ${restore.out.trim().slice(-200) || `exit ${restore.code}`}`);
-  }
-  await sleep(2000); // init copies the policy asynchronously
-}
-
 /** Back to enforcing with the stock policy, without a restart. */
 export async function restoreEnforcing(dev: Device, log: Log): Promise<void> {
-  const permissive = await permissiveState(dev) === "permissive";
-  if ((await dev.sh(`test -f ${shq(STOCK)}`)).code !== 0) {
-    if (permissive) throw new Error("cannot switch back: no staged stock policy (restart the goggles)");
+  const probe = await probePolicy(dev);
+  if (probe.state === "unknown") {
+    throw new Error("cannot tell the SELinux mode of the goggles (getenforce said neither permissive nor enforcing)");
+  }
+  if (probe.state === "enforcing" && !probe.readable) {
     log("enforcing; no policy of ours was loaded");
     return;
   }
-  if (permissive) {
+
+  if (probe.state === "permissive") {
     const back = await dev.sh("setenforce 1");
     if (back.code !== 0) {
       throw new Error(`setenforce 1 failed: ${back.out.trim().slice(-200) || `exit ${back.code}`}`);
     }
   }
+
   await restoreStockPolicy(dev);
-  await clean(dev);
+  await cleanStagedPolicy(dev);
   log("enforcing with the stock policy; the staged files are gone");
 }

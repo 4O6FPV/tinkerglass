@@ -58,10 +58,18 @@
  * that itself (ctl.* needs permissive), only set the property its action waits for. */
 #define TG_BOOT_PAYLOAD_POLICY TG_BOOT_PAYLOAD_("/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_POLICY_RC "; ")
 
+/* Only a policy rc named by the committed flat.index may authorize the load: an update cut off
+ * or rolled back can leave the files behind while the restored index does not include them. */
 static int has_policy_rc(void) {
-    char p[TGC_PATH_MAX];
+    char p[TGC_PATH_MAX], idxp[TGC_PATH_MAX], err[160];
     P(p, TG_PATH_BOOT_POLICY_RC);
-    return tgc_exists(p);
+    if (!tgc_exists(p)) return 0;
+    idx_t x;
+    PJ(idxp, TG_PATH_CURRENT, TG_FILE_INDEX);
+    if (idx_read(&x, idxp, err, sizeof err) < 0) return 0;
+    int has = idx_find(&x, TG_PATH_BOOT_POLICY_RC) != NULL;
+    idx_free(&x);
+    return has;
 }
 #endif
 

@@ -14,6 +14,8 @@ const AVTAB_ALLOWED = 0x0001;
 const AVTAB_XPERMS = 0x0f00;
 /** The only constraint expression with a payload. */
 const CEXPR_NAMES = 5;
+/** Policy versions from here on carry the type-set payload of a CEXPR_NAMES constraint. */
+const POLICYDB_CONSTRAINT_NAMES_VERSION = 29;
 const EBITMAP_MAPSIZE = 64;
 /** An allow rule: its u16 key (source, target, class, specified) and u32 permission mask. */
 const AVTAB_ENTRY_BYTES = 12;
@@ -135,8 +137,8 @@ function readPermissions(cursor: Cursor, count: number): Map<string, number> {
 
 /** A constraint chain inside a class datum: per node the permission mask it covers and an
  *  expression count, then nodes of three u32 each, the NAMES ones followed by a type set (two
- *  bitmaps and flags). */
-function readConstraints(cursor: Cursor, count: number): void {
+ *  bitmaps and flags) from policy version 29 on. */
+function readConstraints(cursor: Cursor, count: number, version: number): void {
   for (let i = 0; i < count; i++) {
     cursor.u32(); // the permissions the constraint covers
     const expressionCount = cursor.u32();
@@ -146,9 +148,11 @@ function readConstraints(cursor: Cursor, count: number): void {
       cursor.skip(2); // attr, op
       if (expressionType === CEXPR_NAMES) {
         readEbitmap(cursor); // the name set
-        readEbitmap(cursor); // the type set's types
-        readEbitmap(cursor); // the type set's negated types
-        cursor.u32(); // type set flags
+        if (version >= POLICYDB_CONSTRAINT_NAMES_VERSION) {
+          readEbitmap(cursor); // the type set's types
+          readEbitmap(cursor); // the type set's negated types
+          cursor.u32(); // type set flags
+        }
       }
     }
   }
@@ -164,7 +168,7 @@ function readCommon(cursor: Cursor, out: Symbols): void {
   out.commons.set(readName(cursor, len), readPermissions(cursor, count));
 }
 
-function readClass(cursor: Cursor, out: Symbols): void {
+function readClass(cursor: Cursor, out: Symbols, version: number): void {
   const len = cursor.u32();
   const commonLen = cursor.u32();
   const value = cursor.u32();
@@ -176,8 +180,8 @@ function readClass(cursor: Cursor, out: Symbols): void {
   const inherited = common === null ? new Map<string, number>() : out.commons.get(common);
   if (!inherited) throw new Error(`class ${key} inherits unknown common ${common}`);
   out.classes.set(key, { value, perms: new Map([...inherited, ...readPermissions(cursor, count)]) });
-  readConstraints(cursor, constraintCount);
-  readConstraints(cursor, cursor.u32()); // validatetrans
+  readConstraints(cursor, constraintCount, version);
+  readConstraints(cursor, cursor.u32(), version); // validatetrans
   cursor.skip(4); // default user, role, range, type
 }
 
@@ -230,7 +234,7 @@ function readCategory(cursor: Cursor): void {
 }
 
 /** The symbol tables in file order. */
-const SYMBOL_TABLES: ReadonlyArray<(cursor: Cursor, out: Symbols) => void> = [
+const SYMBOL_TABLES: ReadonlyArray<(cursor: Cursor, out: Symbols, version: number) => void> = [
   readCommon,
   readClass,
   readRole,
@@ -241,7 +245,7 @@ const SYMBOL_TABLES: ReadonlyArray<(cursor: Cursor, out: Symbols) => void> = [
   readCategory,
 ];
 
-function readSymbols(cursor: Cursor): Symbols {
+function readSymbols(cursor: Cursor, version: number): Symbols {
   const out: Symbols = { commons: new Map(), classes: new Map(), types: new Map() };
   for (const readTable of SYMBOL_TABLES) {
     const nprim = cursor.u32();
@@ -249,7 +253,7 @@ function readSymbols(cursor: Cursor): Symbols {
     if (nprim > 65535 || nel > 1_000_000) {
       throw new Error(`symbol table ${readTable.name} counts ${nprim}/${nel}`);
     }
-    for (let i = 0; i < nel; i++) readTable(cursor, out);
+    for (let i = 0; i < nel; i++) readTable(cursor, out, version);
   }
   return out;
 }
@@ -266,7 +270,7 @@ export function readPolicydb(bytes: Uint8Array): Policydb {
   cursor.u32(); // ocon count
   readEbitmap(cursor); // policy capabilities
   readEbitmap(cursor); // permissive domains
-  const { types, classes } = readSymbols(cursor);
+  const { types, classes } = readSymbols(cursor, version);
 
   const nelOffset = cursor.off;
   const avtabCount = cursor.u32();
