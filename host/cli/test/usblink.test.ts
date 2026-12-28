@@ -102,6 +102,9 @@ describe("winusb-pipe", () => {
     assert.ok(openWinUsbInterface(backend(["link0"]), opts));
     assert.deepEqual(opened, ["link1"]);
     assert.equal(openWinUsbInterface(backend(["link0", "link1"]), opts), null);
+    // a mod's program leaves the first to the web app
+    assert.ok(openWinUsbInterface(backend([]), { ...opts, lastFirst: true }));
+    assert.deepEqual(opened, ["link1", "link1"]);
   });
 });
 
