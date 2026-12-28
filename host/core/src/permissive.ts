@@ -44,8 +44,11 @@ export async function permissiveState(dev: Device): Promise<PermissiveState> {
   return /permissive/i.test(result.out) ? "permissive" : "unknown";
 }
 
-async function stagePolicy(dev: Device, { stock, patched }: UnitPolicy): Promise<void> {
+async function preparePolicyDir(dev: Device): Promise<void> {
   await dev.sh(`rm -rf ${shq(DIR)}; mkdir -p ${shq(DIR)}`);
+}
+
+async function stagePolicyFiles(dev: Device, { stock, patched }: UnitPolicy): Promise<void> {
   await pushFile(dev, PATCHED, patched, 0o600);
   await pushFile(dev, STOCK, stock, 0o600);
   // init ignores an .rc others could write
@@ -98,8 +101,9 @@ export async function makePermissive(dev: Device, log: Log, policy?: UnitPolicy)
   if (!policy) log("reading the goggles' own SELinux policy…");
   const unitPolicy = policy ?? await readUnitPolicy(dev);
 
-  await stagePolicy(dev, unitPolicy);
+  await preparePolicyDir(dev);
   try {
+    await stagePolicyFiles(dev, unitPolicy);
     log("loading the patched policy, then switching to permissive…");
     await loadPatchedPolicy(dev);
     log("permissive; a restart restores the stock policy and enforcing mode");
