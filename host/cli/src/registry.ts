@@ -249,7 +249,9 @@ export async function run(argv: string[], out?: Out): Promise<number> {
     for (const a of argv) if (a.startsWith("-") && a.includes("=")) msg = msg.split(a).join(a.slice(0, a.indexOf("=")));
     if (e instanceof CommanderError && e.code === "commander.unknownCommand" && found.cmd === program && found.unknown && /^[a-z][a-z0-9_]+$/.test(found.unknown))
       msg += ` (a mod's program runs with tg run ${found.unknown})`;
-    output(json)(`error: ${msg}`, { ok: false, error: msg });
+    // `tg run mod > file`: stdout is the program's
+    if (!out && found.cmd.parent === program && found.cmd.name() === "run") process.stderr.write(`error: ${msg}\n`);
+    else output(json)(`error: ${msg}`, { ok: false, error: msg });
     return e instanceof CommanderError && e.code === "commander.unknownCommand" ? 2 : 1;
   } finally {
     capture = undefined;

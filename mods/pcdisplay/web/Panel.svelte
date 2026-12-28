@@ -78,7 +78,7 @@
 </script>
 
 <div class="stack tight">
-  <p class="small muted">A quick way to try it: streams a screen or window of this computer to the goggles. For daily use (lower latency, any GPU, opentrack output) use the tinkerglass desktop app.</p>
+  <p class="small muted">A quick way to try it: streams a screen or window of this computer to the goggles. For daily use (lower latency, any GPU, opentrack output) update PC Display to a release with its own PC program, which the tinkerglass desktop app starts.</p>
   <p class="small muted">Only one of the two can stream at a time.</p>
   {#if !capture && !handle}
     <div class="note warn small">
