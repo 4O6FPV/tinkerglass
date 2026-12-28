@@ -155,6 +155,10 @@ test("one way to start them all: a file of the archive, tg's Node or a command, 
   mkdirSync(join(dir, "node_modules/usb"), { recursive: true });
   writeFileSync(join(dir, "node_modules/usb/index.js"), 'exports.own = "its";');
   assert.deepEqual(await run(["node", "./main.mjs"], []), [0, `${cwd} its its tg's\n`]);
+  // the archive's own folder: Node takes the main of its package.json
+  writeFileSync(join(dir, "package.json"), '{ "main": "main.mjs" }');
+  assert.deepEqual(await run(["node", "./"], ["x"]), [0, `${cwd} its its tg's x\n`]);
+  await assert.rejects(run(["node", "./.."], []), /has no \.\/\.\./);
 });
 
 test("tg dev host packs host/index.ts, or takes the mod's own archive; packing the mod pins it", async (t) => {

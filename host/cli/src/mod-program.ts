@@ -32,11 +32,11 @@ function checkFile({ file, run, sha256 }: HostFile): void {
 }
 /** `run` with the paths of its files in `dir`. All of them are there: neither `..` nor a link leads out of it. */
 function runIn(dir: string, { file, run }: HostFile): string[] {
-  const root = realpathSync(dir) + sep;
+  const root = realpathSync(dir), inside = (path: string) => path === root || path.startsWith(root + sep);
   return run.map((arg) => {
     if (!arg.startsWith("./")) return arg;
     const path = join(dir, arg);
-    if (!existsSync(path) || !realpathSync(path).startsWith(root)) throw new Error(`${file} has no ${arg}`);
+    if (!existsSync(path) || !inside(realpathSync(path))) throw new Error(`${file} has no ${arg}`);
     return path;
   });
 }
