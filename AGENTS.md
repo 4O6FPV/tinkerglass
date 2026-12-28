@@ -53,7 +53,7 @@ tg dev key DOWN OK --snap=ui.png   # raw buttons + screenshot: DJI's own UI only
 tg dev open pcdisplay              # start a mod's app as a menu tap does (no key sequences)
 tg dev shell <cmd>                 # stderr and exit code shown
 tg dev push [mod...] [--pr=<n>] --yes --no-boot-start # install the working tree or a PR bundle
-tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off|never | tg dev usb on|off
+tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off | tg dev usb on|off
 # sessions run exactly as at boot (same core code in tg and the app): dji_services, SELinux
 # permissive
 ```

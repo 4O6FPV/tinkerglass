@@ -79,8 +79,7 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
   const health = s.session.health;
   if (s.session.running && health) row("modules", `${health.loaded}/${health.expected} loaded; ${health.frames} frames in ${health.seconds} s`);
   row("stock UI", s.stock_ui || "?");
-  if (s.disabled) row("boot start", tag("bad", "NEVER"), "the kill switch: no session starts, at power-on or by hand, until tg boot on or off");
-  else if (!s.armed) row("boot start", s.boot_start_installed ? tag("off", "installed, not armed") : tag("off", "off"));
+  if (!s.armed) row("boot start", s.boot_start_installed ? tag("off", "installed, not armed") : tag("off", "off"));
   else {
     const notes = [
       ...(s.boot_trigger === false ? ["NO TRIGGER planted: tg boot on"] : []),

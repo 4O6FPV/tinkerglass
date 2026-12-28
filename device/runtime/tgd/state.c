@@ -203,8 +203,6 @@ void tgd_status_fill(tgd_status *st) {
     if ((st->has_boot_trigger = boot_trigger_readable())) st->boot_trigger = boot_trigger_present();
     PJ(p, TG_PATH_STATE, TG_FILE_ARMED);
     st->armed = tgc_exists(p);
-    PJ(p, TG_PATH_STATE, TG_FILE_DISABLED);
-    st->disabled = tgc_exists(p);
     PJ(p, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     st->attempts = (uint32_t)tgc_read_long(p, 0);
     st->attempts_max = TG_LIMIT_BOOT_ATTEMPTS_MAX;

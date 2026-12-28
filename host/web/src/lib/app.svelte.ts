@@ -1293,17 +1293,6 @@ class App {
       return this.backend.start(g, o);
     })));
 
-  /** The kill switch: "never" stops a running session (over the USB link the link ends with
-   *  it); off lifts it and starts the mods. */
-  safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.changing(on, async (g) => {
-    this.log(await this.backend.setBootMode(g, on ? "never" : this.status?.armed ? "on" : "off", this.session()));
-    if (!on) await this.watched("restart", "Starting the mods", () => this.backend.start(g, this.session()));
-    else {
-      if (this.status?.session.running) this.ended = true;
-      if (!g.link.lost) this.status = await g.status();
-    }
-  }));
-
   remove = (purge: boolean) => this.guard("Uninstalling", () => this.changing(true, async (g) => {
     this.status = (await this.backend.uninstall(g, purge, this.session())).status;
     this.screen = "install";

@@ -70,10 +70,8 @@ export function bootStartState(s: TgdStatus | null, firmwareHasTrigger: boolean)
 /** An install keeps a boot start that is on. `off` (`tg dev push --no-boot-start`): it is turned off
  *  before anything is written, so a restart brings back the stock goggles. */
 export function installBootStart(s: TgdStatus | null, off: boolean): { bootStart: boolean; turnOff: boolean } {
-  const armed = !!s?.armed, turnOff = armed && off;
-  // turning it off would also lift the kill switch
-  if (turnOff && s?.disabled) throw new Error("start at power-on is set to never (tg boot never): run tg boot off first");
-  return { bootStart: armed && !off, turnOff };
+  const armed = !!s?.armed;
+  return { bootStart: armed && !off, turnOff: armed && off };
 }
 
 /** status.last_boot ("<ISO time> <what>") as { at, text, tone } for display. */

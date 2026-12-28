@@ -25,7 +25,6 @@ export interface TinkerglassCheck {
   currentTarget: string | null;
   version: string | null;
   armed: boolean;
-  disabled: boolean;
   attempts: string | null;
   lastBoot: string | null;
   lastCrash: string | null;
@@ -697,7 +696,6 @@ export async function collectDiagnostics(
       'if [ ! -e "$p" ]; then echo NONE; elif [ ! -r "$p" ]; then echo UNREADABLE; else cat "$p" 2>/dev/null; echo; fi',
     mark("STATE_FLAGS"),
     `[ -e "\${R}/${relPath(device.paths.state)}/armed" ] && echo ARMED || true`,
-    `[ -e "\${R}/${relPath(device.paths.state)}/disabled" ] && echo DISABLED || true`,
     mark("STATE_ATTEMPTS"),
     `cat "\${R}/${relPath(device.paths.state)}/attempts" 2>/dev/null || true; echo`,
     mark("STATE_LAST_BOOT"),
@@ -884,7 +882,6 @@ export async function collectDiagnostics(
     currentTarget,
     version: extractVersion(capturedText.get("tinkerglass/index") ?? null, currentTarget),
     armed: stateFlags.has("ARMED") || addedPaths.has("tinkerglass/state/armed"),
-    disabled: stateFlags.has("DISABLED") || addedPaths.has("tinkerglass/state/disabled"),
     attempts: nonEmpty(tgSec.STATE_ATTEMPTS) ?? stateText("attempts"),
     lastBoot: nonEmpty(tgSec.STATE_LAST_BOOT) ?? stateText("last_boot"),
     lastCrash: nonEmpty(tgSec.STATE_LAST_CRASH) ?? stateText("last_crash"),

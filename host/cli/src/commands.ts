@@ -404,7 +404,7 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
     if (warning) prepared.plan.warnings.push(warning);
   }
   // an install keeps a boot start that is on, unless --no-boot-start
-  const status = await g.status(), armed = !!status?.armed, never = !!status?.disabled;
+  const status = await g.status(), armed = !!status?.armed;
   const { bootStart, turnOff } = installBootStart(status, opts.bootStart === false);
   let turnedOff = false;
   const lines = reviewLines(prepared, i.version, turnOff ? "on, turned off before the install (tg boot on)"
@@ -438,8 +438,7 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
       if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(live)))
         throw new Error("installed set changed before installation");
       const now = await live.status();
-      if (!!now?.armed !== armed || !!now?.disabled !== never)   // turning it off would lift a kill switch set since
-        throw new Error("boot start changed before installation");
+      if (!!now?.armed !== armed) throw new Error("boot start changed before installation");
       // before anything is written: a build that hangs the goggles must not be the one that boots
       if (turnOff) {
         phase(await backend.setBootMode(live, "off", { ...base, service }));
@@ -630,7 +629,7 @@ deviceOptions(dev.command("usb").description("tinkerglass USB mode: two link int
     });
   }));
 
-deviceOptions(program.command("boot").description("start at power-on: on = at every normal power-on (also re-arms after it paused itself), off = only when started (tg start, the app), never = the kill switch: no session at all, at power-on or by hand, until on or off"))
+deviceOptions(program.command("boot").description("start at power-on: on = at every normal power-on (also re-arms after it paused itself), off = only when started (tg start, the app)"))
   .addArgument(new Argument("<mode>").choices(BOOT_MODES))
   .action(act<DeviceOpts>(async (r) => {
     const mode = r.args[0] as BootMode;
@@ -639,7 +638,6 @@ deviceOptions(program.command("boot").description("start at power-on: on = at ev
     const res = { ok: true, message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw) }) };
     if (mode === "on") await usbIfWanted(g, o(r.out));
     r.out(mode === "on" ? ARMED_NOTE
-      : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until tg boot on or off"
       : "boot start off (the trigger is removed)", res);
     return 0;
     });

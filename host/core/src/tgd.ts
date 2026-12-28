@@ -18,7 +18,6 @@ export interface TgdStatus {
    *  that stay enforcing) */
   boot_trigger: boolean | null;
   armed: boolean;
-  disabled: boolean;
   attempts: number;
   attempts_max: number;
   build: { current: string; installed: string | null };
@@ -55,7 +54,6 @@ export function fromLink(s: LinkTgdStatus): TgdStatus {
     boot_start_installed: s.bootStartInstalled,
     boot_trigger: s.bootTrigger ?? null,
     armed: s.armed,
-    disabled: s.disabled,
     attempts: s.attempts,
     attempts_max: s.attemptsMax,
     usb: { enabled: !!s.usb?.enabled, active: !!s.usb?.active, restart: !!s.usb?.restart },

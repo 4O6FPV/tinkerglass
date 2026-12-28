@@ -210,7 +210,6 @@ message TgdStatus {
   bool boot_start_installed = 11;
   optional bool boot_trigger = 12;  // the /cache trigger is planted; absent: not readable (goggles that stay enforcing)
   bool armed = 13;
-  bool disabled = 14;               // the kill switch (`tgd safe on`)
   uint32 attempts = 15;             // failed boot starts in a row
   uint32 attempts_max = 16;
   UsbMode usb = 17;
@@ -221,7 +220,7 @@ message TgdStatus {
   TgdSession session = 22;
   string stock_ui = 23;             // init's state of the stock UI service
   optional bool vendor_ro = 24;     // absent: unknown
-  reserved 10;
+  reserved 10, 14;
 }
 
 message InstalledMod {
@@ -372,7 +371,7 @@ message Power {
 // the staged bundle's for Commit. The answer comes when tgd ended; `message` is its
 // line. While it runs the server sends Progress events for the request: tgd's log lines, and
 // whether /vendor or the boot trigger is being written (`writing`). Requests that end the session
-// this server belongs to (Stop, SetBoot NEVER) are answered
+// this server belongs to (Stop) are answered
 // first with CODE_ENDING on a connection the session serves (the USB link interfaces),
 // then done; the connection closes with the session. Revert and Uninstall, whose result a host
 // needs, are refused there with CODE_NO_UI while a session runs (the host stops it, then sends
@@ -390,7 +389,7 @@ enum BootMode {
   BOOT_MODE_UNSPECIFIED = 0;
   BOOT_MODE_ON = 1;                 // start at every normal power-on (also re-arms a paused one)
   BOOT_MODE_OFF = 2;                // only when started from a host or the menu
-  BOOT_MODE_NEVER = 3;              // the kill switch: no session at all; a running one stops
+  reserved 3;
 }
 
 message SetBoot {

@@ -7,7 +7,7 @@ import { device, type FirmwareInfo } from "./contract.ts";
 import { shq, shOk } from "./device.ts";
 import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { domainTgd, endOldLauncher } from "./flatsession.ts";
-import { bootTurnedOff, bootUnconfirmed, Conn, refuseKilled, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
+import { bootTurnedOff, bootUnconfirmed, Conn, reloadSession, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
 import { makeFlatPlan } from "./flat.ts";
 import { makePlan } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
@@ -53,28 +53,13 @@ async function launch(c: Conn, fw: FirmwareInfo, run: ServiceRunner, o: SessionO
 
 const PARTS = { usbMode: false, rollback: false } as const;
 
-/** Turns start at power-on on or off; no step in between opens anything (install.ts, setBootMode). */
-async function arm(c: Conn, fw: FirmwareInfo, run: ServiceRunner, on: boolean): Promise<string> {
-  const tgd = async (args: string) => domainTgd(dev(c), fw.flat!, run, args), never = !!(await c.status())?.disabled;
-  if (!on) {
-    const said = await tgd("disarm");
-    if (never) await tgd("safe off");
-    return said;
-  }
-  try {
-    if (never) await tgd("safe off");
-    return await tgd("arm");
-  } catch (e) {
-    if (never) await setBootMode(c.g, "never").catch(() => {});
-    throw e;
-  }
-}
+/** Turns start at power-on on or off. */
+const arm = (c: Conn, fw: FirmwareInfo, run: ServiceRunner, on: boolean) => domainTgd(dev(c), fw.flat!, run, on ? "arm" : "disarm");
 
 export const flatBackend = (fw: FirmwareInfo): Backend => {
   const start: Backend["start"] = async (g, o) => {
     const c = new Conn(g, o), s = await c.status();
     needInstall(s);
-    refuseKilled(s);
     return withService(o, "starting the mods", async (run) => {
       await stopRunning(c, o.log);
       return launch(c, fw, run, o);
@@ -93,7 +78,6 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
     reload: (g, o) => reloadSession(g, o, () => start(g, o)),
 
     async setBootMode(g, mode: BootMode, o) {
-      if (mode === "never") return setBootMode(g, mode, o.detail);
       if (mode === "on" && !fw.bootStart) throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
       needInstall(await g.status());
       return withService(o, "changing start at power-on", (run) => arm(new Conn(g, { log: () => {}, ...o }), fw, run, mode === "on"));
@@ -106,7 +90,6 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
       await opts.preflight?.();
       await assertNoOtherMods(dev(c));
       const before = await c.status();
-      refuseKilled(before);   // the start after the install would be refused
       return withService(opts, "installing", async (run) => {
         opts.step?.("prepare");
         const previous = await readFlatSnapshot(dev(c), fw, log);
@@ -146,8 +129,8 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         // the new version runs: nothing from here on undoes the install
         await sweepFlat(dev(c), fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
         const now = await c.status().catch(() => null);
-        if (!now || now.disabled) {   // arm() would lift the kill switch
-          const error = `${plan.dir} started healthy, but start at power-on ${now ? "was set to never meanwhile" : "could not be read"}: it stays as it is`;
+        if (!now) {
+          const error = `${plan.dir} started healthy, but start at power-on could not be read: it stays as it is`;
           log(error);
           return { ok: false, plan, status: now, rolledBack: false, error };
         }
