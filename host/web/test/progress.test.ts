@@ -93,12 +93,15 @@ test("firmware warning: whenever connected goggles run anything but the tested f
   assert.match(firmwareWarning(firmwareInfo(null), true)!.title, /Unknown firmware/);
   assert.equal(firmwareWarning(firmwareInfo("01.00.1500"), false), null, "not connected: no warning");
   assert.equal(firmwareWarning(null, true), null, "not read yet");
-  assert.equal(firmwareWarning(firmwareInfo("01.00.1300", "zv300"), true), null);
-  assert.equal(firmwareWarning(firmwareInfo("01.00.1100", "zv300"), true), null);
-  assert.equal(firmwareWarning(firmwareInfo("01.00.0112", "zv300"), true), null);
+  // older N3 firmwares are recognised but untested: the warning suggests the supported ones
+  const n3Old = firmwareWarning(firmwareInfo("01.00.1300", "zv300"), true)!;
+  assert.match(n3Old.title, /Untested firmware 01\.00\.1300/);
+  assert.match(n3Old.body, /supports firmware 01\.00\.0900 and 01\.00\.1500/);
+  assert.equal(firmwareWarning(firmwareInfo("01.00.0900", "zv300"), true), null, "0900 stays supported");
+  assert.equal(firmwareWarning(firmwareInfo("01.00.1500", "zv300"), true), null, "the latest is supported");
   const n3Unknown = firmwareWarning(firmwareInfo("01.00.9999", "zv300"), true)!;
-  assert.match(n3Unknown.body, /supports firmware 01\.00\.0112/);
-  assert.match(n3Unknown.body, /and 01\.00\.1300/);
+  assert.match(n3Unknown.body, /supports firmware 01\.00\.0900/);
+  assert.match(n3Unknown.body, /and 01\.00\.1500/);
 });
 
 test("a restart (no steps from the core) moves on with the session's phase", () => {

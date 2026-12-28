@@ -17,7 +17,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const baseManifest = (extra: Record<string, unknown> = {}): Manifest => validateManifest({
   schema: 3, sdk: "^1.0.0", id: "demo", name: "Demo", version: "1.0.0", summary: "test",
-  platforms: { zv300: "1.0.900" },
+  platforms: { zv300: "1.0.1500" },
   build: { preload: { src: ["main.c"] } },
   ...extra,
 });
@@ -165,7 +165,7 @@ const demoPreload = (data: Uint8Array) => artifact("mods/demo/demo.so", data);
 test("N3 and G3 compatibility profiles come from the contract", () => {
   const n3 = getCompatProfile("n3");
   assert.equal(n3.platform, "zv300");
-  assert.equal(n3.firmware, "01.00.0900");
+  assert.equal(n3.firmware, "01.00.1500");
   assert.equal(n3.enforcing, true);
   assert.equal(n3.flatVendor, true);
   assert.equal(n3.usbMode, false);
@@ -192,7 +192,7 @@ test("manifest rules gate the target platform, firmware range and SDK", () => {
   const wrongRange = checkManifest(baseManifest({ platforms: { zv300: "1.0.1600" } }), { target: "n3" });
   assert.equal(wrongRange.ok, false);
   assert.equal(wrongRange.issues[0].rule, "manifest.platform-range");
-  assert.match(wrongRange.issues[0].message, /does not include firmware 01\.00\.0900/);
+  assert.match(wrongRange.issues[0].message, /does not include firmware 01\.00\.1500/);
 
   const wrongSdk = checkManifest(baseManifest({ sdk: "^2.0.0" }), { target: "n3" });
   assert.equal(wrongSdk.ok, false);
@@ -224,7 +224,7 @@ test("legacy schema 2 manifests warn rather than block", () => {
   assert.equal(r.ok, true);
   assert.deepEqual(ruleIds(r), ["manifest.legacy", "manifest.legacy"]);
   assert.match(r.issues[0].message, /cannot declare platforms\.zv300/);
-  assert.match(r.issues[1].message, /does not include 01\.00\.0900/);
+  assert.match(r.issues[1].message, /does not include 01\.00\.1500/);
 });
 
 test("source rules catch N3 hazards, strip comments and skip tests", () => {
