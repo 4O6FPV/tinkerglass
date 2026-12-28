@@ -53,6 +53,13 @@ function rcFile(dir: string): string {
   return rc.join("\n") + "\n";
 }
 
+/** The permissive copy of the unit's own policy: pulled from the connected goggles and patched,
+ *  never from another unit or firmware. Throws when the pull or the patch does not hold. */
+export async function patchedPolicyFor(dev: Device): Promise<{ stock: Uint8Array; patched: Uint8Array }> {
+  const stock = await dev.pull(STOCK_POLICY);
+  return { stock, patched: patchPolicyPermissive(stock) };
+}
+
 /** Make the connected goggles permissive until their next restart. Throws when anything along
  *  the chain does not hold, leaving the goggles enforcing (a partial stage cannot load). */
 export async function makePermissive(dev: Device, opts: PermissiveOpts = {}): Promise<void> {
@@ -64,9 +71,8 @@ export async function makePermissive(dev: Device, opts: PermissiveOpts = {}): Pr
   if (before === "unknown") throw new Error("cannot tell the SELinux mode of the goggles (getenforce said neither permissive nor enforcing)");
 
   log("pulling the goggles' own SELinux policy…");
-  const stock = await dev.pull(STOCK_POLICY);
+  const { stock, patched } = await patchedPolicyFor(dev);
   log("patching it (su gets setenforce and selinuxfs)…");
-  const patched = patchPolicyPermissive(stock);
 
   await dev.sh(`rm -rf ${shq(dir)}; mkdir -p ${shq(dir)}`);
   try {
@@ -95,6 +101,21 @@ export async function makePermissive(dev: Device, opts: PermissiveOpts = {}): Pr
     await dev.sh(`setprop ${PROP} 2`).catch(() => undefined);
     await clean(dev, dir).catch(() => undefined);
     throw e;
+  }
+}
+
+/** What a session start does before it launches (flatbackend.launch): the N3's server cannot
+ *  switch SELinux as the Goggles 3's does — no selinux_state address, and the stock policy lets
+ *  only this method through — so the host switches it with the policy method above, as its own
+ *  server does on the Goggles 3 before it serves. Already permissive costs one `getenforce`.
+ *  A switch that does not take is a warning, not a refusal: the flat session is validated under
+ *  enforcing too, so a start goes on (parity with what works today) and the log says why. */
+export async function ensurePermissive(dev: Device, opts: PermissiveOpts = {}): Promise<void> {
+  const log = opts.log ?? (() => {});
+  try {
+    await makePermissive(dev, { ...opts, log });
+  } catch (e) {
+    log(`warning: the goggles stay enforcing: ${e instanceof Error ? e.message : e}`);
   }
 }
 

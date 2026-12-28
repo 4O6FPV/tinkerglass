@@ -177,14 +177,20 @@ Newest first.
 ### Added
 
 - Goggles N3: firmware 01.00.1500 is supported (root ADB through the DCS/sys_perf path, sys_perf
-  dji_services channel, flat install and `tg dev push`, all validated live on 01.00.1500); older
-  firmwares stay recognised but only 01.00.0900 and the newest are supported, and mods can require
-  the newest alone.
-- CLI: `tg permissive on|off|status` switches the Goggles N3 between permissive and enforcing until
-  their next restart, by pulling the unit's own SELinux policy, patching it in TypeScript
-  (policydb.ts, cross-checked against libsepol) and having init load it — no kernel-memory writes
-  (the stock policy denies setenforce to everyone, including init) and nothing written outside
-  `/data/tinkerglass/tmp/selinux`. A restart restores the stock policy and enforcing mode.
+  dji_services channel, flat install and `tg dev push`, start at power-on, all validated live on
+  01.00.1500); older firmwares stay recognised but only 01.00.0900 and the newest are supported,
+  and mods can require the newest alone.
+- Goggles N3: permissive like the Goggles 3, by another mechanism — every session start (from a
+  host or at power-on) loads a patched copy of the unit's own SELinux policy: the stock policy
+  denies setenforce to everyone, even init, and the N3 kernel denies /dev/mem, so the Goggles 3
+  byte-write has no equivalent there. The patcher is TypeScript (policydb.ts, cross-checked
+  against libsepol), the policy installs as a versioned file, the boot rc that loads it lives
+  under /data (an rc from /vendor runs in the restricted vendor_init subcontext, which may not
+  load policies). A restart restores the stock policy and enforcing mode; nothing is written to
+  /system, /vendor or the kernel's memory. CLI: `tg permissive on|off|status` does the same by
+  hand.
+- CLI: the adb server is restarted halfway through `tg adb`'s wait for the post-switch device,
+  which the server would otherwise keep reporting offline.
 - Mod proxy: `discordWebhookUrl` (or `TG_PROXY_DISCORD_WEBHOOK_URL`) posts new mods, new versions and mods that became trusted to a Discord channel ([docs/mod-proxy.md](docs/mod-proxy.md)).
 - CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
 - Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.

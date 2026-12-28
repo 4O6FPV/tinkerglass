@@ -1,5 +1,7 @@
-// The backend of the Goggles N3 (see backend.ts): SELinux stays enforcing there, so the host's server
-// can't run tgd in the session's domain or write /vendor. The host writes the files itself, flat into
+// The backend of the Goggles N3 (see backend.ts): the host's server cannot run tgd in the
+// session's domain or write /vendor, and SELinux switches not through the enforce byte (the N3
+// kernel denies /dev/mem) but through a policy load at every launch (permissive.ts) and at
+// power-on (the boot policy rc). The host writes the files itself, flat into
 // /vendor through dji_services and the rest to /data/tinkerglass/current, and gives a start and the
 // boot trigger to the tgd there (flatsession.ts). Everything else goes through the server.
 import type { Backend, HostOpts } from "./backend.ts";
@@ -40,6 +42,10 @@ async function stopRunning(c: Conn, log: (s: string) => void): Promise<void> {
 }
 
 async function launch(c: Conn, fw: FirmwareInfo, run: ServiceRunner, o: SessionOpts, launched = () => {}): Promise<SessionResult> {
+  // every start switches to permissive first, as the hosts' server does on the Goggles 3; the N3
+  // way is the policy load (permissive.ts), and it only warns when it cannot take
+  const { ensurePermissive } = await import("./permissive.ts");
+  await ensurePermissive(dev(c), { log: o.log });
   o.log("starting the mods…");
   await c.live();
   await domainTgd(dev(c), fw.flat!, run, "start --detach");

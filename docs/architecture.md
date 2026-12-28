@@ -96,10 +96,16 @@ is not user data). The session never uses it. The host still runs a copy of a le
 
 ### Two layouts, two backends
 
-The tree above is the Goggles 3's. The Goggles N3 (`zv300`) has no known address of its
-`selinux_state`, so nothing flips its enforce byte at boot or in a session; `tg permissive on`
-(instead) loads a patched copy of the unit's own policy through init for a host that needs permissive
-([permissive.ts](../host/core/src/permissive.ts)), and without it the goggles run enforcing. There
+The tree above is the Goggles 3's. The Goggles N3 (`zv300`) runs permissive like the Goggles 3,
+but by another mechanism, because its kernel denies `/dev/mem` and no `selinux_state` address is
+known: every session start switches (the Goggles 3 write the enforce byte instead). A start from
+a host calls [permissive.ts](../host/core/src/permissive.ts) first; a power-on start loads the
+same patched policy from an rc under `/data` (`install_flat.boot_policy_rc`) a moment before the
+session service starts — init parses that rc in its own context, because an rc from `/vendor`
+runs in the restricted `vendor_init` subcontext, which SELinux does not allow to load policies
+(seen live on 01.00.1500: the same copy failed from `/vendor`, succeeded from `/data`).
+The install writes the permissive copy of the unit's own policy as a versioned file
+(`install_flat.policy`) through the same plan as everything else. There
 that tree cannot be created: the root shell (`su`) may remount
 `/vendor` but not write in it, and `dji_services` may write files there but not create directories. So its
 libraries, programs, boot rc and boot starter are flat `/vendor/tg_*` files: `su` remounts and

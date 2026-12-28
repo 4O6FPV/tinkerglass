@@ -41,7 +41,7 @@ const COMMON_FILE: Record<string, number> = { read: 1, write: 2 };
 const SECURITY: Record<string, number> = { compute_av: 1, setenforce: 8 };
 const FILE: Record<string, number> = { getattr: 5, open: 26 };
 const DIR: Record<string, number> = { getattr: 5, search: 23, open: 25 };
-const TYPES = ["kernel", "su", "filler_a", "filler_b", "selinuxfs"];
+const TYPES = ["kernel", "su", "init", "filler_a", "filler_b", "selinuxfs"];
 const ids = Object.fromEntries(TYPES.map((t, i) => [t, i + 1])) as Record<string, number>;
 
 const mask = (perms: string[], table: Record<string, number>) =>
@@ -119,25 +119,26 @@ test("reads the symbols and locates the avtab", () => {
   assert.equal(p.avtabEnd, p.nelOffset + 4 + 42 + 12 + 12);
 });
 
-test("appends and merges the three su rules with the right masks", () => {
+test("appends and merges the su rules with the right masks", () => {
   const stock = policy();
   const patched = patchPolicyPermissive(stock);
   const re = readPolicydb(patched);
   // the stock policy already has a su->kernel:security rule, so setenforce merges into it;
-  // the selinuxfs file and dir rules are appended
-  assert.equal(re.avtabCount, 5);
-  assert.equal(patched.length, stock.length + 2 * 12);
-  const labels = (f: Uint8Array, e: { target: number; klass: number; datum: number }) => ({
-    target: [...re.types].find(([, v]) => v === e.target)?.[0],
-    klass: [...re.classes].find(([, c]) => c.value === e.klass)?.[0],
-    mask: maskOf(f, e.datum),
-  });
+  // init's setenforce rule and the selinuxfs file and dir rules are appended
+  assert.equal(re.avtabCount, 6);
+  assert.equal(patched.length, stock.length + 3 * 12);
   const security = re.entries.filter((e) => e.source === ids.su && e.target === ids.kernel && e.klass === 1).map((e) => maskOf(patched, e.datum));
   assert.deepEqual(security, [0x40 | mask(["setenforce"], SECURITY)]);
-  const last = re.entries.slice(-2).map((e) => labels(patched, e));
+  const last = re.entries.slice(-3).map((e) => ({
+    target: [...re.types].find(([, v]) => v === e.target)?.[0],
+    source: [...re.types].find(([, v]) => v === e.source)?.[0],
+    klass: [...re.classes].find(([, c]) => c.value === e.klass)?.[0],
+    mask: maskOf(patched, e.datum),
+  }));
   assert.deepEqual(last, [
-    { target: "selinuxfs", klass: "file", mask: mask(["open", "read", "write", "getattr"], { ...COMMON_FILE, ...FILE }) },
-    { target: "selinuxfs", klass: "dir", mask: mask(["search", "read", "open", "getattr"], { ...COMMON_FILE, ...DIR }) },
+    { source: "init", target: "kernel", klass: "security", mask: mask(["setenforce"], SECURITY) },
+    { target: "selinuxfs", source: "su", klass: "file", mask: mask(["open", "read", "write", "getattr"], { ...COMMON_FILE, ...FILE }) },
+    { target: "selinuxfs", source: "su", klass: "dir", mask: mask(["search", "read", "open", "getattr"], { ...COMMON_FILE, ...DIR }) },
   ]);
   assert.equal(mask(["setenforce"], SECURITY), 0x80);
   // everything after the avtab (the trailing section) is byte-identical
@@ -148,7 +149,7 @@ test("patching a patched policy merges instead of appending", () => {
   const once = patchPolicyPermissive(policy());
   const twice = patchPolicyPermissive(once);
   const re = readPolicydb(twice);
-  assert.equal(re.avtabCount, 5, "no new entries on the second patch");
+  assert.equal(re.avtabCount, 6, "no new entries on the second patch");
   const masks = re.entries.filter((e) => e.source === ids.su && e.target === ids.kernel && e.klass === 1)
     .map((e) => maskOf(twice, e.datum));
   assert.deepEqual(masks, [0x40 | 0x80], "setenforce merged into the stock rule, idempotently");

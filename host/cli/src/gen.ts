@@ -20,14 +20,14 @@ const str = (s: string | number) => JSON.stringify(s);
 interface PlatformContract {
   selinux_state?: string[];
   limits?: Record<string, number>;
-  install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; data_current: string };
+  install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; boot_policy_rc?: string; policy?: string; data_current: string };
 }
 
 /** The platform contract as C defines. A platform with the flat layout has its own paths and limits
  *  (firmware.json) in place of device.json's, and TG_FLAT, which picks tgd's flat variant. */
 export function genHeader(platform: string = targetPlatform()): string {
   const own = (firmware.platforms as Record<string, PlatformContract>)[platform], flat = own?.install_flat;
-  const devicePaths = flat ? { ...device.paths, current: flat.data_current, boot_rc: flat.boot_rc } : device.paths;
+  const devicePaths = flat ? { ...device.paths, current: flat.data_current, boot_rc: flat.boot_rc, ...(flat.policy ? { policy: flat.policy } : {}), ...(flat.boot_policy_rc ? { boot_policy_rc: flat.boot_policy_rc } : {}) } : device.paths;
   const files = flat ? { ...device.files, index: FLAT_INDEX } : device.files;
   const sdk = parse(device.sdk);
   if (!sdk || valid(device.sdk) !== device.sdk) throw new Error(`contract device.sdk must be a SemVer version: ${device.sdk}`);

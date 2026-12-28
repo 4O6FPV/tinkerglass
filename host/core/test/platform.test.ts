@@ -143,7 +143,7 @@ test("all known N3 firmware versions resolve and select the right service channe
     ["01.00.1000", "10.00.62.24", "32056", "01.00.1000", "sys_perf", "untested", true],
     ["01.00.1100", "10.00.62.25", "35808", "01.00.1100", "sys_perf", "untested", true],
     ["01.00.1300", "10.00.67.15", "38448", "01.00.1300", "sys_perf", "untested", true],
-    ["01.00.1500", "10.00.69.07", "41539", "01.00.1500", "sys_perf", "supported", false],
+    ["01.00.1500", "10.00.69.07", "41539", "01.00.1500", "sys_perf", "supported", true],
   ];
   for (const [formal, build, incremental, byBuild, channel, status, bootStart] of rows) {
     const fw = firmwareInfo(formal, "zv300");

@@ -43,15 +43,30 @@
 
 /* The whole payload, built from the contract at compile time. `: upgrade_test`
  * is the marker the stock code looks for (a no-op shell builtin). No pause
- * between the two setprops: init parses the rc inside the ctl.loadrc request,
+ * between the setprops: init parses the rc inside the ctl.loadrc request,
  * before setprop returns (decompiled /init; on hardware both happen in the
  * same millisecond), and every millisecond between the stock reader deleting
  * the trigger and `tgd boot` planting it again is a window in which an
  * interrupted boot (power-on from charger mode) loses it. */
-#define TG_BOOT_PAYLOAD                                                          \
-    "/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_RC                            \
-    "; /system/bin/setprop " TG_INIT_BOOT_TRIGGER_PROPERTY " 1; : "              \
+#ifdef TG_FLAT
+/* The flat layout loads a second rc from /data before the trigger fires: policies may be
+ * loaded only by init in its own context, and an .rc that init parses from /vendor runs in
+ * the restricted vendor_init subcontext, whose copy to /sys/fs/selinux/load SELinux refuses —
+ * seen live on an N3 01.00.1500 — while the same copy from this /data rc succeeds. That rc's
+ * trigger action loads the permissive copy of the unit's own policy before the service below
+ * starts (the Goggles 3 instead clear SELinux's enforce byte at boot; the N3 kernel denies
+ * /dev/mem). */
+#define TG_BOOT_PAYLOAD                                                       \
+    "/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_RC                         \
+    "; /system/bin/setprop ctl.loadrc " TG_PATH_BOOT_POLICY_RC                \
+    "; /system/bin/setprop " TG_INIT_BOOT_TRIGGER_PROPERTY " 1; : "           \
     TG_INIT_PAYLOAD_MARKER
+#else
+#define TG_BOOT_PAYLOAD                                                       \
+    "/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_RC                         \
+    "; /system/bin/setprop " TG_INIT_BOOT_TRIGGER_PROPERTY " 1; : "           \
+    TG_INIT_PAYLOAD_MARKER
+#endif
 
 /* A tag file longer than this is not ours to rewrite. The stock parser accepts
  * 256 tags of <= 143 + 271 bytes each. */

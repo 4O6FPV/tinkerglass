@@ -1,8 +1,10 @@
-# tinkerglass boot start for Goggles N3 (fw 01.00.0900 / 01.00.1300, SELinux enforcing). Fixed content:
+# tinkerglass boot start for Goggles N3 (fw 01.00.0900 / 01.00.1300 / 01.00.1500). Fixed content:
 # never generated. Installed flat at /vendor/tg_boot.rc. The /cache/upgrade_test saved command
-# (the same trigger tgd plants on the Goggles 3) sets ctl.loadrc to this file and
-# dji.tinkerglass.boot=1. init then starts the stock dji_services_exec binary dji_glasses with
-# /vendor/tg_bootstrap.so preloaded; its constructor replaces the process with
+# (the same trigger tgd plants on the Goggles 3) sets ctl.loadrc to this file, to the selinux.rc
+# under /data (which loads our permissive copy of the unit's own policy; an .rc from here runs in
+# the restricted vendor_init subcontext, which may not load policies) and sets
+# dji.tinkerglass.boot=1. The property action starts the stock dji_services_exec binary
+# dji_glasses with /vendor/tg_bootstrap.so preloaded; its constructor replaces the process with
 # `/vendor/tg_tgd boot` in u:r:dji_services:s0. DJI's own libraries are untouched.
 #
 # No `class`: `class_reset` must not kill it, and it is `disabled`, so only the property below

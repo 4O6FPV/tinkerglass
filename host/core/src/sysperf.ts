@@ -272,9 +272,11 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
       await sleep(Math.min(opts.pollMs ?? 500, rest));
     }
     channel = createFileChannel(dev, base, 80);
-    const probe = await channel.runRaw("id", 5000);
+    // 15 s: dji_services runs the loop for us; under load its first answer can outlast a shorter
+    // wait (seen live on an N3 under load, 2026-12-28: 5 s timed out, the loop was just slow)
+    const probe = await channel.runRaw("id", 15_000);
     if (!/\buid=0\b/.test(probe.out)) throw new Error(`the sys_perf service is not root (${probe.out.trim().slice(0, 120)})`);
-    const context = await channel.runRaw("cat /proc/self/attr/current", 5000);
+    const context = await channel.runRaw("cat /proc/self/attr/current", 15_000);
     if (!/dji_services/.test(context.out)) throw new Error(`the sys_perf service is not in dji_services (${context.out.trim().slice(0, 120)})`);
     const clean = await cleanupHooks();
     if (clean.code !== 0) throw new Error(`could not remove the sys_perf hooks: ${clean.out.trim().slice(-200) || `exit ${clean.code}`}`);

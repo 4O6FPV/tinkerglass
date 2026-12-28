@@ -37,9 +37,13 @@ const AVTAB_XPERMS = 0x0f00;
 const CEXPR_NAMES = 5;
 const EBITMAP_MAPSIZE = 64;
 
-/** The three rules zuim's n3_selinux_policy.py adds (OpenDJI pull request #131). */
+/** The rules permissive needs: su gets setenforce and selinuxfs (zuim's n3_selinux_policy.py,
+ *  OpenDJI pull request #131 — that is the host's `setenforce 0` after a load); init gets
+ *  setenforce too, for the boot rc's `write` after its `copy` loads this policy (the stock one
+ *  denies setenforce to init as well: avc on pid 1, seen live on N3 01.00.1500). */
 const PERMISSIVE_RULES: ReadonlyArray<{ source: string; target: string; klass: string; perms: readonly string[] }> = [
   { source: "su", target: "kernel", klass: "security", perms: ["setenforce"] },
+  { source: "init", target: "kernel", klass: "security", perms: ["setenforce"] },
   { source: "su", target: "selinuxfs", klass: "file", perms: ["open", "read", "write", "getattr"] },
   { source: "su", target: "selinuxfs", klass: "dir", perms: ["search", "read", "open", "getattr"] },
 ];
