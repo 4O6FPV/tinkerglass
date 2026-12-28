@@ -119,7 +119,7 @@
   },
   "tree": {
     "$comment": "Mode and label of every directory tinkerglass creates. tgd creates and repairs them (commit and every session start), with umask 022, so the result is the same whatever created a directory first. Host code creates none (core.link makes the upload stage in the temp folder).",
-    "vendor": { "mode": "0755", "label": "file", "$comment": "vendor_root, every directory inside a version, the RAM tmpfs root" },
+    "vendor": { "mode": "0755", "label": "file", "$comment": "vendor_root and every directory inside a version" },
     "data": { "mode": "0771", "label": "data", "$comment": "data_dirs and the per-mod dirs. system_data_file, not vendor_data_file: under enforcing dji_services may only use files in vendor_data_file dirs (no getattr, read, create on the dirs), while dji_domain has full dir and file rights on core_data_file_type (the label of DJI's /data/dji)" },
     "data_dirs": ["data_root", "config", "data", "state", "log", "run", "run_ui"],
     "mod_dirs": ["run", "data"]
@@ -161,7 +161,7 @@
     "stop_timeout_ms": 5000,
     "max_files": 512,
     "max_path": 200,
-    "ram_bytes": 33554432,
+    "archive_bytes": 33554432,
     "screencap_scales": [1, 2, 4],
     "screencast_fps_max": 30,
     "screencast_first_client_s": 30,

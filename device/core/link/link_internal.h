@@ -178,7 +178,6 @@ void do_settle(const ctx *c, const tinkerglass_control_v1_Settle *q, response *r
 void do_revert(const ctx *c, const tinkerglass_control_v1_Revert *q, response *r);
 void do_rollback(const ctx *c, response *r);
 void do_uninstall(const ctx *c, const tinkerglass_control_v1_Uninstall *q, response *r);
-void do_leave_ram(const ctx *c, response *r);
 void do_switch(response *r);
 void do_usb(const ctx *c, const tinkerglass_control_v1_Usb *q, response *r);
 void do_journal(const tinkerglass_control_v1_Journal *q);

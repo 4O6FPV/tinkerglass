@@ -5,7 +5,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, closeSync, openSync, rmSync, symlinkSync, constants, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { device } from "../../../../host/core/src/contract.ts";
-import { BIN_DIR, REPO, TGD, makeRoot, withEnv, vendorEntries, published, leaseBase, leasePrerequisite, stage, tgd, read, installId, vendorRo, sleep, until, session, exited, finishUninstall, withHealthy, installArmed, CACHE, triggerFiles, triggerPresent, remounts, describe, test } from "./tgd.fixture.ts";
+import { currentOf, BIN_DIR, REPO, TGD, makeRoot, withEnv, vendorEntries, published, leaseBase, leasePrerequisite, stage, tgd, read, installId, vendorRo, sleep, until, session, exited, finishUninstall, withHealthy, installArmed, CACHE, triggerFiles, triggerPresent, remounts, describe, test } from "./tgd.fixture.ts";
 
 // ---- install transaction -------------------------------------------------------
 
@@ -55,6 +55,9 @@ describe("commit", () => {
     assert.match(String(bad.error), /install id/);
     const none = tgd(r, "commit", stage(r, { version: "0.3.0" }), "--id");
     assert.equal(none.code, 2, "--id without its operand is a usage error, not a random id");
+    const before = [vendorEntries(r), currentOf(r)];
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.4.0" }), "--ram").code, 2, "0.4.0's temporary install is refused, not made permanent");
+    assert.deepEqual([vendorEntries(r), currentOf(r)], before);
     assert.equal(installId(r), id, "the good commit's receipt is untouched");
   });
 
@@ -151,8 +154,6 @@ describe("commit", () => {
     const r = makeRoot();
     const a = tgd(r, "commit", stage(r)).dir;
     const b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
-    const ram = tgd(r, "commit", stage(r, { version: "0.3.0" }), "--ram");
-    assert.equal(ram.ok, false, "a RAM try cannot erase the pending real rollback receipt");
     const retry = tgd(r, "commit", stage(r, { version: "0.2.0" }));
     assert.equal(retry.previous, a);
     assert.equal(tgd(r, "revert", String(b.dir), String(b.install_id), String(a)).ok, false);
@@ -571,27 +572,6 @@ describe("commit", () => {
     assert.ok(!published(r, b));
   });
 
-  test("in a RAM try, an idle replaced version is deleted at once", () => {
-    const r = makeRoot();
-    tgd(r, "commit", stage(r, { version: "0.1.0" }), "--ram");
-    const b = tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram").dir;
-    tgd(r, "commit", stage(r, { version: "0.3.0" }), "--ram");
-    assert.ok(!published(r, b), "unsettled and no rollback target");
-    assert.equal(tgd(r, "leave-ram").ok, true);
-    assert.deepEqual(vendorEntries(r), []);
-  });
-
-  test("a full RAM try refuses a new version but takes one it already holds", () => {
-    const r = withEnv(makeRoot(), { TG_TEST_RAM_BYTES: "600000" }), pad = { binaries: { menu: Buffer.alloc(200_000) } };
-    const a = tgd(r, "commit", stage(r, { version: "0.1.0", ...pad }), "--ram").dir;
-    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0", ...pad }), "--ram").ok, true);
-    const full = tgd(r, "commit", stage(r, { version: "0.3.0", ...pad }), "--ram");
-    assert.match(String(full.error), /the RAM try is full/);
-    const again = tgd(r, "commit", stage(r, { version: "0.1.0", ...pad }), "--ram");
-    assert.equal(again.ok, true, JSON.stringify(again));
-    assert.equal(again.dir, a);
-  });
-
   test("uninstall --purge from the installed tgd works past a broken data dir", () => {
     const r = makeRoot();
     const v = tgd(r, "commit", stage(r, { binaries: { "bin/tgd": readFileSync(TGD) } })).dir;
@@ -790,18 +770,18 @@ describe("commit", () => {
     assert.equal(triggerFiles(r).tag.match(/upgrade_tag:client_saved_cmd_size/g)?.length, 1);
   });
 
-  test("arm refuses while the kill switch is on, and needs a real install", () => {
-    const r = makeRoot();
-    tgd(r, "commit", stage(r));
-    assert.equal(tgd(r, "safe", "on").ok, true);
-    const res = tgd(r, "arm");
-    assert.equal(res.ok, false);
-    assert.match(String(res.error), /kill switch/);
-    assert.equal(tgd(r, "safe", "off").ok, true);
-    tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram");
-    const ram = tgd(r, "arm");
-    assert.equal(ram.ok, false);
-    assert.match(String(ram.error), /RAM/);
+  test("a RAM try left by 0.4.0 refuses commit, rollback and uninstall until a restart", () => {
+    const r = makeRoot(), a = tgd(r, "commit", stage(r)).dir;
+    tgd(r, "commit", stage(r, { version: "0.2.0" }));
+    const before = [vendorEntries(r), currentOf(r), read(r, "data/tinkerglass/state/install_id")];
+    const ram = withEnv(r, { TG_TEST_TMPFS: "1" });
+    for (const args of [["commit", stage(r, { version: "0.3.0" })], ["rollback"], ["uninstall"]]) {
+      const res = tgd(ram, ...args);
+      assert.equal(res.ok, false, args[0]);
+      assert.match(String(res.error), /restart the goggles, then try again/);
+    }
+    assert.deepEqual([vendorEntries(r), currentOf(r), read(r, "data/tinkerglass/state/install_id")], before);
+    assert.equal(tgd(r, "rollback").current, a, "after the restart it goes on");
   });
 
   test("uninstall removes /vendor files and state, keeps config and data", () => {
@@ -829,7 +809,7 @@ describe("commit", () => {
     writeFileSync(join(old, "config/demo.conf"), "x=1\n");
     writeFileSync(join(old, "data/demo/pic"), "p");
     writeFileSync(join(old, "log/tinkerglass.log"), "earlier\n");
-    writeFileSync(join(old, "state/disabled"), "1\n");
+    writeFileSync(join(old, "state/last_crash"), "1\n");
     writeFileSync(join(old, "state/install_id.next"), `vendor ${"a".repeat(32)} v0.0.1-x -\n`);
     const res = tgd(r, "commit", stage(r));
     assert.equal(res.ok, true, JSON.stringify(res));
@@ -837,7 +817,7 @@ describe("commit", () => {
     assert.equal(read(r, "data/tinkerglass/data/demo/pic"), "p");
     assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /^earlier\n[\s\S]*data tree moved/);
     assert.match(read(r, "data/tinkerglass/state/build"), /test-build/);
-    assert.equal(read(r, "data/tinkerglass/state/disabled"), "1\n", "the kill switch moves too, next to the new install receipt");
+    assert.equal(read(r, "data/tinkerglass/state/last_crash"), "1\n", "the state moves too, next to the new install receipt");
     assert.ok(!existsSync(old), "old tree removed");
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state/install_id.next")), "the second receipt slot of earlier builds goes");
   });

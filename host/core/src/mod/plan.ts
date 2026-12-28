@@ -7,7 +7,7 @@ import { composeLocalMods, composeMods, readLocalModRelease, type LocalModReleas
 import { fetchInstalledMods, incompatibleNote, stableJson, type InstalledMod, type InstalledMods } from "./installed.ts";
 import { modSource, sameModSource, type ModSource } from "./source.ts";
 import { IncompatibleModError, readModRelease, writeModRelease, type ModReleaseMeta } from "./release.ts";
-import { fitsRamInstall, makePlan, type Plan } from "../plan.ts";
+import { makePlan, type Plan } from "../plan.ts";
 import { lt, prerelease } from "semver";
 
 export interface MarketplaceModSelection {
@@ -208,7 +208,18 @@ export async function localBuildRelease(bundle: Bundle, mod: BundleMod): Promise
   return { sha256: value.sha256, mod: release };
 }
 
-/** Compose an explicitly selected local RAM try with every other installed release. */
+/** The chosen local checkouts of a development bundle, as releases to install. */
+export async function localBuildReleases(bundle: Bundle, ids: readonly string[]): Promise<LocalModRelease[]> {
+  const releases: LocalModRelease[] = [];
+  for (const id of ids) {
+    const mod = bundle.meta.mods.find((item) => item.manifest.id === id);
+    if (!mod || isCore(id) || mod.manifest.schema !== 3) throw new Error(`${id}: selected local mod is missing or invalid`);
+    releases.push(await localBuildRelease(bundle, mod));
+  }
+  return releases;
+}
+
+/** Compose explicitly selected local mods with every other installed release. */
 export async function planLocalMods(
   localBundle: Bundle,
   installed: InstalledMods | null,
@@ -245,8 +256,6 @@ export async function planLocalMods(
   for (const mod of local) retainedLocal.push(await localBuildRelease(localBundle, mod));
   const bundle = await composeLocalMods(base, retainedLocal);
   const plan = await makePlan(bundle, { mods: [...retained.map((mod) => mod.id), ...requested.keys(), ...localIds], bootStart: false }, firmware, devicePlatform);
-  if (!fitsRamInstall(plan))
-    throw new Error("install exceeds RAM size limit");
   plan.warnings.push(...dropped.map(incompatibleNote));
   const changes: LocalPlan["changes"] = retained.map((mod) => ({
     id: mod.id, action: "keep",

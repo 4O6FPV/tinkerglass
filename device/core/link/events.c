@@ -13,8 +13,7 @@ static long long stamp_of(const char *path) {
            (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
-/* the session's state as tgd keeps it: its run files and the state folder (armed, kill switch,
- * last crash) */
+/* the session's state as tgd keeps it: its run files and the state folder (armed, last crash) */
 static long long status_stamp(void) {
     static const char *const run[] = { TG_FILE_SESSION, TG_FILE_HEALTH, TG_FILE_CRASH };
     char p[TGC_PATH_MAX];

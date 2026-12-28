@@ -37,7 +37,7 @@ export function releaseIdentity(release: GitHubRelease): ModReleaseIdentity {
 /** Recheck identity, digest and contents of a downloaded archive. */
 export async function verifyModReleaseIdentity(source: ModSource, value: unknown, archive: Uint8Array): Promise<GitHubRelease> {
   const id = modReleaseIdentity(value, source);
-  if (!(archive instanceof Uint8Array) || archive.byteLength > device.limits.ram_bytes)
+  if (!(archive instanceof Uint8Array) || archive.byteLength > device.limits.archive_bytes)
     throw new Error("invalid mod archive");
   if (await sha256Hex(archive) !== id.sha256) throw new Error("mod archive digest mismatch");
   const mod = await readModRelease(archive, id.tag);

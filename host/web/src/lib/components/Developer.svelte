@@ -89,9 +89,9 @@
 <div class="card dev">
   <div class="row between">
     <h3><Icon name="terminal" size={18} /> Developer</h3>
-    <span class="small muted mono">tgd {app.status?.tgd} · {app.g?.via === "usb" ? "USB link" : app.dev?.label ?? "ADB"}{app.status?.ram ? " · temporary install" : ""}</span>
+    <span class="small muted mono">tgd {app.status?.tgd} · {app.g?.via === "usb" ? "USB link" : app.dev?.label ?? "ADB"}</span>
   </div>
-  <p class="small muted">Installs go to <code>/vendor/tinkerglass</code> (a try: a RAM overlay over it), settings and data to
+  <p class="small muted">Installs go to <code>/vendor/tinkerglass</code>, settings and data to
     <code>/data/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches goggles that booted stock).
     <a href={resolve("/app/diagnostics")}>Diagnostics</a></p>
 
@@ -101,7 +101,7 @@
   </label>
   <label class="check small">
     <input type="checkbox" bind:checked={app.allowUntrusted} />
-    Show and install untrusted mods: not built in the {TRUST_POLICY.org} organization or trusted by maintainers, including ZIPs and local checkouts (not recommended; this page session only)
+    Show and install untrusted mods: not built in the {TRUST_POLICY.org} organization or trusted by maintainers, including ZIPs (not recommended; this page session only)
   </label>
 
   {#if app.g && app.status?.session.running}

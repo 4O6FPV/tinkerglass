@@ -252,7 +252,7 @@ const incompatible = (error: unknown) =>
 
 /** Unpack untrusted release data with bounded sizes before validating every listed file. */
 export async function readModRelease(zip: Uint8Array, tag?: string): Promise<ModRelease> {
-  const maxBytes = device.limits.ram_bytes;
+  const maxBytes = device.limits.archive_bytes;
   if (zip.length > maxBytes) throw new Error("mod archive exceeds size limit");
   const { raw, names } = unzipBounded(zip, maxBytes);
   if (!raw["release.json"]) throw new Error("release.json missing");

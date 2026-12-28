@@ -79,8 +79,8 @@ export const program = new Command("tg")
 /** `tg mod …`: the marketplace. */
 export const mod = program.command("mod").description("mod marketplace commands");
 
-/** `tg dev …`: building, trying and testing tinkerglass itself. */
-export const dev = program.command("dev").description("develop tinkerglass: build this tree, try it in RAM, drive the goggles, test")
+/** `tg dev …`: building, installing and testing tinkerglass itself. */
+export const dev = program.command("dev").description("develop tinkerglass: build this tree, install it, drive the goggles, test")
   .enablePositionalOptions();   // `dev shell` passes its command's options through only below a positional parent
 
 /** What builds or generates from the sources. */

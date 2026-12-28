@@ -5,7 +5,7 @@
   import { PREVIEW_PR } from "#web/site.ts";
   import { device, KNOWN_PLATFORMS, platformName, targetPlatform } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
-  import type { InstalledMod } from "#core/mod/installed.ts";
+  import { installedFrom, type InstalledMod } from "#core/mod/installed.ts";
   import {
     listKnownMods,
     proxiedImageUrls,
@@ -19,14 +19,21 @@
     catalogReleases,
     compatibleManifest,
     filterMods,
+    INSTALLED_LOCAL_VERSION,
     fitsPlatforms,
-    onPlatforms,
+    hasLocalUpdate,
     isInstalledRelease,
+    isSameLocalBuild,
+    localChange,
+    localChangeText,
+    onPlatforms,
     platformOptions,
     releaseForPlatform,
     releasePlatforms,
+    type LocalChange,
     needsReplacement,
     isUntrustedItem,
+    listedManifest,
     mergeRepositories,
     modSelectionKey,
     modVariantKey,
@@ -36,14 +43,16 @@
     versionOptions,
     LOCAL_VERSION,
     type ListedMod,
+    type LocalCheckout,
   } from "#web/mod-catalog.ts";
   import AvailableMod from "./AvailableMod.svelte";
   import { TRUST_POLICY, type TrustRole } from "#core/mod/trust.ts";
   import ErrorNote from "./ErrorNote.svelte";
   import MultiSelect from "./MultiSelect.svelte";
   import Icon from "./Icon.svelte";
+  import ModDetailDialog from "./ModDetailDialog.svelte";
+  import type { ModDetailsTarget } from "#web/mod-details.ts";
 
-  type LocalMod = { id: string; directory: string; manifest?: Manifest };
   let {
     onselect,
     onversion,
@@ -68,7 +77,7 @@
     disabled?: boolean;
     selected?: string[];
     revision?: number;
-    locals?: LocalMod[];
+    locals?: LocalCheckout[];
     selectedLocal?: string[];
     onselectLocal?: (id: string) => void;
     browseAllWhenDisconnected?: boolean;
@@ -101,8 +110,10 @@
     "stars",
   );
   let loadRevision = 0;
+  /** the mod whose details show in a dialog over the catalogue */
+  let details = $state<ModDetailsTarget | null>(null);
   const permitted = $derived(
-    mods.filter((mod) => app.allowUntrusted || mod.trusted),
+    mods.filter((mod) => app.allowUntrusted || mod.trusted || installedFrom(installed, mod.source.url, mod.id)),
   );
   const choices = $derived(
     catalogChoices(
@@ -155,19 +166,63 @@
   function versionsFor(mod: KnownMod) {
     return choicesByMod.get(modSelectionKey(mod)) ?? [];
   }
+  function installedLocalOf(id: string): InstalledMod | undefined {
+    return installed.find((mod) => mod.id === id && !!mod.local);
+  }
+  function localChosen(id: string): boolean {
+    return selectedLocal.includes(id);
+  }
+  function installedLocalKept(id: string): boolean {
+    return (
+      !!installedLocalOf(id) &&
+      !removed.includes(id) &&
+      !selectedLocal.includes(id) &&
+      !selected.some((key) => key.endsWith(`\0${id}`))
+    );
+  }
   function installedImages({ id, release }: InstalledMod): string[] {
     if (!release) return [];
     const { source, tag, sha256 } = release.identity;
-    return proxiedImageUrls(modSource(source), tag, id, sha256, release.manifest.images);
+    return proxiedImageUrls(modSource(source), tag, id, sha256, release.manifest.images, 640);
   }
   // a local build counts as chosen when picked, or when it is installed and nothing else replaces it
   function localActive(id: string): boolean {
-    return (
-      selectedLocal.includes(id) ||
-      (installed.some((mod) => mod.id === id && !!mod.local) &&
-        !removed.includes(id) &&
-        !selected.some((key) => key.endsWith(`\0${id}`)))
-    );
+    return localChosen(id) || installedLocalKept(id);
+  }
+  type Shown = { build: "release" | "checkout" | "installed"; manifest?: Manifest };
+  /** The build a card shows: the one its version dropdown names. Its text and links, the search and the sorting
+   *  all describe this one. */
+  function shownBuild(item: ListedMod): Shown {
+    const id = item.mod.id;
+    if (item.kind === "installed") return { build: "installed", manifest: listedManifest(item) };
+    const checkout = item.kind === "local" ? item.mod : item.local;
+    if (!checkout || (item.kind === "remote" && !localActive(id)))
+      return { build: "release", manifest: item.mod.manifest };
+    const own = installedLocalOf(id);
+    return own?.local && !localChosen(id) && localChange(own, checkout)
+      ? { build: "installed", manifest: own.local.meta.manifest }
+      : { build: "checkout", manifest: checkout.manifest };
+  }
+  /** Where the details of the build a card shows are: in the dialog, and as a page of their own. */
+  function detailsOf(item: ListedMod, build: Shown["build"]): { target: ModDetailsTarget; href: string } {
+    const id = item.mod.id;
+    const directory = item.kind === "local" ? item.mod.directory : item.kind === "remote" ? item.local?.directory : undefined;
+    if (build === "checkout" && directory !== undefined)
+      return {
+        target: { kind: "local", directory },
+        href: resolve("/mod/local/[[dir]]", directory ? { dir: encodeURIComponent(directory) } : {}),
+      };
+    if (build === "release" && item.kind === "remote") {
+      const { source, tag, sha256 } = item.mod;
+      const page = resolve("/mod/[host]/[owner]/[repo]/[tag]", {
+        host: new URL(source.url).hostname, owner: source.owner, repo: source.repo, tag,
+      });
+      return {
+        target: { kind: "remote", source: source.url, tag, id, sha256 },
+        href: `${page}?mod=${encodeURIComponent(id)}&sha256=${sha256}`,
+      };
+    }
+    return { target: { kind: "installed", id }, href: resolve("/mod/installed/[id]", { id }) };
   }
   function toggleLocalItem(id: string) {
     if (!selectedLocal.includes(id) && localActive(id))
@@ -179,17 +234,10 @@
     if (localActive(mod.id)) onselect?.(mod, false);
     else onversion?.(mod);
   }
-  // installed before the marketplace or built for another tinkerglass version (both without a release), or installed
-  // locally without Developer mode: replaced by a marketplace release, or removed
+  // installed before the marketplace or built for another tinkerglass version (both without a release): replaced by a
+  // marketplace release, or removed
   const legacyIds = $derived(
     new Set(installed.filter(needsReplacement).map((mod) => mod.id)),
-  );
-  const localUntrustedIds = $derived(
-    new Set(
-      installed
-        .filter((mod) => !!mod.local && !app.allowUntrusted && !locals.some((item) => item.id === mod.id))
-        .map((mod) => mod.id),
-    ),
   );
   const localMods = $derived(
     locals.filter(
@@ -245,7 +293,7 @@
       ...(onselectInstalled
         ? installed
             .filter((mod) =>
-              needsReplacement(mod) || localUntrustedIds.has(mod.id)
+              needsReplacement(mod)
                 ? !remote.some((item) => item.id === mod.id) &&
                   !localMods.some((item) => item.id === mod.id)
                 : !(mod.local && localMods.some((item) => item.id === mod.id)) &&
@@ -273,16 +321,28 @@
     const previous = previousOf(mod);
     return previous ? availableUpdates(previous, versionsFor(mod)) : [];
   };
-  // updates not chosen yet: one release each, only where the update is unambiguous
-  const pendingUpdates = $derived(
-    releases.flatMap((mod) => {
+  type PendingUpdate = { kind: "remote"; mod: KnownMod } | { kind: "local"; id: string };
+  // a local build that differs from the installed local build of the same mod, not chosen yet
+  const pendingLocal = (id: string, local: LocalCheckout) =>
+    !!onselectLocal &&
+    !removed.includes(id) &&
+    !localChosen(id) &&
+    !selected.some((key) => key.endsWith(`\0${id}`)) &&
+    hasLocalUpdate(installedLocalOf(id), local);
+  // updates not chosen yet: one release or local build each, only where the update is unambiguous
+  const pendingUpdates = $derived<PendingUpdate[]>([
+    ...localMods
+      .filter((mod) => pendingLocal(mod.id, mod))
+      .map((mod): PendingUpdate => ({ kind: "local", id: mod.id })),
+    ...releases.flatMap((mod): PendingUpdate[] => {
+      if (localMods.some((local) => local.id === mod.id && pendingLocal(mod.id, local))) return [];
       const updates = onversion ? updatesOf(mod) : [];
       return updates.length === 1 &&
         selectedVariants[modSelectionKey(mod)] !== modVariantKey(updates[0])
-        ? [updates[0]]
+        ? [{ kind: "remote", mod: updates[0] }]
         : [];
     }),
-  );
+  ]);
   function matchesState(
     item: ListedMod,
     state: "installed" | "updates",
@@ -291,11 +351,15 @@
       return (
         item.kind === "installed" ||
         (item.kind === "remote" &&
-          installed.some((mod) => mod.id === item.mod.id && !!mod.release)) ||
-        (item.kind === "remote" && (legacyIds.has(item.mod.id) || localUntrustedIds.has(item.mod.id))) ||
+          installed.some((mod) => mod.id === item.mod.id && (!!mod.release || (!!item.local && !!mod.local)))) ||
+        (item.kind === "remote" && legacyIds.has(item.mod.id)) ||
         (item.kind === "local" &&
           installed.some((mod) => mod.id === item.mod.id))
       );
+    if (item.kind === "local")
+      return hasLocalUpdate(installedLocalOf(item.mod.id), item.mod);
+    if (item.kind === "remote" && item.local && hasLocalUpdate(installedLocalOf(item.mod.id), item.local))
+      return true;
     return (
       item.kind === "remote" &&
       releases.some(
@@ -321,8 +385,8 @@
   const shownUntrusted = (item: ListedMod) =>
     isUntrustedItem(item) && !(item.kind === "remote" && item.local && localActive(item.mod.id));
   const visible = $derived(
-    filterMods(stateFiltered, query, "all", status, sort, "all", trust, shownUntrusted).filter((item) =>
-      fitsPlatforms(item.kind === "installed" ? item.mod.release?.manifest ?? item.mod.local?.meta.manifest : item.mod.manifest, wantedPlatforms)),
+    filterMods(stateFiltered, query, "all", status, sort, "all", trust, shownUntrusted, (item) => shownBuild(item).manifest)
+      .filter((item) => fitsPlatforms(shownBuild(item).manifest, wantedPlatforms)),
   );
   const trustedVisible = $derived(visible.filter((item) => !shownUntrusted(item)));
   const untrustedVisible = $derived(visible.filter(shownUntrusted));
@@ -356,7 +420,7 @@
       trust.length > 0 ||
       wantedPlatforms.length > 0,
   );
-  // a legacy, incompatible or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
+  // a legacy or incompatible mod starts out migrating to its marketplace release
   const preselected = new Set<string>();
   $effect(() => {
     if (!onselect || loading || error) return;
@@ -364,7 +428,7 @@
       if (
         item.kind !== "remote" ||
         item.mod.yanked !== undefined ||
-        (!legacyIds.has(item.mod.id) && !localUntrustedIds.has(item.mod.id)) ||
+        !legacyIds.has(item.mod.id) ||
         preselected.has(item.mod.id)
       )
         continue;
@@ -391,14 +455,12 @@
   function migration(
     item: ListedMod,
     isSelected: boolean,
-  ): "migrate" | "remove" | "unlisted" | "local-untrusted" | "incompatible" | undefined {
+  ): "migrate" | "remove" | "unlisted" | "incompatible" | undefined {
     const id = item.mod.id;
     if (removed.includes(id)) return "remove";
     if (item.kind === "installed" && item.mod.incompatible) return "incompatible";
     if (legacyIds.has(id))
       return !isSelected ? "remove" : item.kind === "installed" ? "unlisted" : "migrate";
-    if (localUntrustedIds.has(id))
-      return !isSelected ? "remove" : item.kind === "installed" ? "local-untrusted" : "migrate";
     return undefined;
   }
   function itemSelected(item: ListedMod): boolean {
@@ -586,7 +648,10 @@
           type="button"
           class="tool orange"
           {disabled}
-          onclick={() => pendingUpdates.forEach(chooseVersion)}
+          onclick={() => pendingUpdates.forEach((entry) => {
+            if (entry.kind === "local") onselectLocal?.(entry.id);
+            else chooseVersion(entry.mod);
+          })}
         >
           <Icon name="download" size={16} /> Update all ({pendingUpdates.length})
         </button>
@@ -627,36 +692,78 @@
   >
     No mods match these filters.
   </p>{/if}
+{#snippet localUpdateActions(installedLocal: InstalledMod, localMod: LocalCheckout, chosen: boolean, change: LocalChange)}
+  {@const text = localChangeText(change, localMod.manifest!.version, installedLocal.version)}
+  <div class="update">
+    <p class="small">{text.note}</p>
+    <div class="row">
+      <button
+        type="button"
+        {disabled}
+        aria-pressed={!chosen && installedLocalKept(installedLocal.id)}
+        onclick={() => onkeep?.(installedLocal.id)}
+      >
+        <Icon name="check" size={16} /> Keep {installedLocal.version}
+      </button>
+      <button
+        type="button"
+        {disabled}
+        aria-pressed={chosen}
+        onclick={() => {
+          if (!chosen) onselectLocal?.(installedLocal.id);
+        }}
+      >
+        <Icon name="download" size={16} /> {text.install}
+      </button>
+    </div>
+  </div>
+{/snippet}
 {#snippet card(item: ListedMod)}
   {#if item.kind === "local"}
+    {@const installedLocal = installedLocalOf(item.mod.id)}
+    {@const change = localChange(installedLocal, item.mod)}
+    {@const chosen = localChosen(item.mod.id)}
+    {@const isSelected = localActive(item.mod.id)}
+    {@const shown = shownBuild(item)}
+    {@const info = detailsOf(item, shown.build)}
     <AvailableMod
       id={item.mod.id}
-      manifest={item.mod.manifest}
+      manifest={shown.manifest}
       local
       platformBadges={offline}
       images={[]}
-      selected={localActive(item.mod.id)}
-      versions={versionOptions([], () => false, item.mod)}
-      versionValue={LOCAL_VERSION}
-      migration={migration(item, localActive(item.mod.id))}
-      detailHref={resolve(
-        "/mod/local/[[dir]]",
-        item.mod.directory
-          ? { dir: encodeURIComponent(item.mod.directory) }
-          : {},
-      )}
+      selected={isSelected}
+      versions={versionOptions([], () => false, item.mod, installedLocal)}
+      versionValue={shown.build === "installed" ? INSTALLED_LOCAL_VERSION : LOCAL_VERSION}
+      onversion={(variant) => {
+        if (variant === LOCAL_VERSION && !chosen) {
+          if (isSameLocalBuild(installedLocal, item.mod)) onkeep?.(item.mod.id);
+          else onselectLocal?.(item.mod.id);
+        } else if (variant === INSTALLED_LOCAL_VERSION) {
+          onkeep?.(item.mod.id);
+        }
+      }}
+      update={change && item.mod.manifest
+        ? { version: item.mod.manifest.version, chosen, local: change }
+        : undefined}
+      migration={migration(item, isSelected)}
+      detailHref={info.href}
+      ondetails={() => { details = info.target; }}
       {disabled}
       onselect={onselectLocal
         ? () => toggleLocalItem(item.mod.id)
         : undefined}
-    />
+    >
+      {#if onkeep && installedLocal && change && isSelected}
+        {@render localUpdateActions(installedLocal, item.mod, chosen, change)}
+      {/if}
+    </AvailableMod>
   {:else if item.kind === "installed"}
     {@const isSelected = itemSelected(item)}
     <AvailableMod
       id={item.mod.id}
       version={item.mod.version}
-      manifest={item.mod.release?.manifest ??
-        item.mod.local?.meta.manifest}
+      manifest={shownBuild(item).manifest}
       local={!!item.mod.local}
       images={installedImages(item.mod)}
       selected={isSelected}
@@ -669,7 +776,12 @@
     {@const previous = previousOf(item.mod)}
     {@const updates = updatesOf(item.mod)}
     {@const versions = versionsFor(item.mod)}
-    {@const localSelected = !!item.local && localActive(item.mod.id)}
+    {@const installedLocal = item.local ? installedLocalOf(item.mod.id) : undefined}
+    {@const change = localChange(installedLocal, item.local)}
+    {@const chosenLocal = !!item.local && localChosen(item.mod.id)}
+    {@const shown = shownBuild(item)}
+    {@const info = detailsOf(item, shown.build)}
+    {@const localSelected = shown.build !== "release"}
     {@const isSelected = itemSelected(item)}
     {@const shownPlatforms = releasePlatforms(item.mod.manifest)}
     {@const fittingPlatforms = shownPlatforms.filter((id) => wantedPlatforms.includes(id))}
@@ -680,8 +792,8 @@
       .filter(({ value }) => !wantedPlatforms.length || wantedPlatforms.includes(value))}
     <AvailableMod
       id={item.mod.id}
-      manifest={item.mod.manifest}
-      images={proxiedImageUrls(item.mod.source, item.mod.tag, item.mod.id, item.mod.sha256, item.mod.manifest.images)}
+      manifest={shown.manifest}
+      images={localSelected ? [] : proxiedImageUrls(item.mod.source, item.mod.tag, item.mod.id, item.mod.sha256, item.mod.manifest.images, 640)}
       platformBadges={offline}
       platforms={offered.length > 1 ? offered : []}
       platform={chosenPlatform}
@@ -691,11 +803,11 @@
         const mod = releaseForPlatform(versions, id, item.mod.tag);
         if (mod) chooseVersion(mod);
       }}
-      source={item.mod.source}
-      tag={item.mod.tag}
+      source={localSelected ? undefined : item.mod.source}
+      tag={localSelected ? undefined : item.mod.tag}
       stars={item.mod.stars}
       downloads={item.mod.downloads}
-      attestations={localSelected ? null : item.mod.attestations}
+      attestations={localSelected ? null : item.mod.attestations?.length}
       trust={localSelected ? undefined : item.mod.trust}
       origin={localSelected ? undefined : sourceLabel(item.mod) ?? undefined}
       replaces={replacedOwner(item.mod, installed) ?? undefined}
@@ -707,18 +819,28 @@
             `${item.mod.source.url}\0${item.mod.id}\0${modVariantKey(release)}`,
           ),
         item.local,
+        installedLocal,
         chosenPlatform,
       )}
-      versionValue={localSelected
+      versionValue={shown.build === "checkout"
         ? LOCAL_VERSION
-        : modVariantKey(item.mod)}
+        : shown.build === "installed"
+          ? INSTALLED_LOCAL_VERSION
+          : modVariantKey(item.mod)}
       repositories={repositoryOptions(releases, item.mod.id)}
       repository={item.mod.source.url}
       onrepository={(url) => chooseRepository(item, url)}
       onversion={(variant) => {
         keepFocus(item, "version");
         if (variant === LOCAL_VERSION) {
-          if (item.local && !localSelected) onselectLocal?.(item.mod.id);
+          if (item.local && !chosenLocal) {
+            if (isSameLocalBuild(installedLocal, item.local)) onkeep?.(item.mod.id);
+            else onselectLocal?.(item.mod.id);
+          }
+          return;
+        }
+        if (variant === INSTALLED_LOCAL_VERSION) {
+          onkeep?.(item.mod.id);
           return;
         }
         const mod = versions.find(
@@ -726,14 +848,17 @@
         );
         if (mod) chooseVersion(mod);
       }}
-      detailHref={`${resolve("/mod/[host]/[owner]/[repo]/[tag]", { host: new URL(item.mod.source.url).hostname, owner: item.mod.source.owner, repo: item.mod.source.repo, tag: item.mod.tag })}?mod=${encodeURIComponent(item.mod.id)}&sha256=${item.mod.sha256}`}
+      detailHref={info.href}
+      ondetails={() => { details = info.target; }}
       yanked={item.mod.yanked}
-      update={updates.length
-        ? {
-            version: updates[0].version,
-            chosen: selectedVariants[key] === modVariantKey(updates[0]),
-          }
-        : undefined}
+      update={change && item.local?.manifest
+        ? { version: item.local.manifest.version, chosen: chosenLocal, local: change }
+        : updates.length
+          ? {
+              version: updates[0].version,
+              chosen: selectedVariants[key] === modVariantKey(updates[0]),
+            }
+          : undefined}
       selected={isSelected}
       {disabled}
       onselect={localSelected
@@ -754,6 +879,9 @@
         >
           <Icon name="refresh" size={16} /> Use {item.mod.tag}
         </button>
+      {/if}
+      {#if onkeep && installedLocal && item.local && change && isSelected}
+        {@render localUpdateActions(installedLocal, item.local, chosenLocal, change)}
       {/if}
       {#if onkeep && previous && updates.length && isSelected}
         <div class="update">
@@ -800,8 +928,8 @@
   <div class="untrusted-head">
     <h3>Untrusted ({untrustedVisible.length})</h3>
     <p class="small muted">
-      Not built in the {TRUST_POLICY.org} organization or trusted by maintainers; shown because
-      untrusted mods are allowed in Developer settings.
+      Not built in the {TRUST_POLICY.org} organization or trusted by maintainers. Installed ones
+      stay{app.allowUntrusted ? "; the others are shown because untrusted mods are allowed in Developer settings" : ""}.
     </p>
   </div>
   <ul class="mods" aria-label="Untrusted mods">
@@ -810,6 +938,7 @@
     {/each}
   </ul>
 {/if}
+{#if details}<ModDetailDialog target={details} onclose={() => { details = null; }} />{/if}
 
 <style>
   .catalog-controls {

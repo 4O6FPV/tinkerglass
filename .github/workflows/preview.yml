@@ -109,7 +109,7 @@ jobs:
             const { PR, URL, SHA } = process.env;
             const marker = "<!-- tinkerglass-preview -->";
             const body = `${marker}\n**Preview:** ${URL}\n\nBuilt from ${SHA.slice(0, 8)}. ` +
-              `"Try" runs it from the goggles' RAM; a restart brings back what was installed. ` +
+              `Installing it replaces the version on the goggles; tinkerglass.org installs the release again. ` +
               `**Warning:** this code is untested and potentially unsafe. Use it at your own risk.`;
             const issue_number = Number(PR);
             try {

@@ -1,5 +1,4 @@
-// Install, update (= reinstall), "try" (RAM until reboot), uninstall, and the session's start,
-// stop and boot start. The same code runs in the web app and in `tg`, over either transport of
+// Install, update (= reinstall), uninstall, and the session's start, stop and boot start. The same code runs in the web app and in `tg`, over either transport of
 // the control protocol (goggles.ts): every change is a request core.link answers by running tgd
 // (link.ts), so an update works over the tinkerglass USB mode without ADB as well.
 //
@@ -17,7 +16,7 @@ import { sleep } from "./device.ts";
 import type { LinkGoggles } from "./goggles.ts";
 import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, type UsbState } from "./link.ts";
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
-import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
+import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
 import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
@@ -43,8 +42,6 @@ export interface SessionOpts {
 
 export interface InstallOpts extends SessionOpts {
   firmware: FirmwareInfo;
-  /** "vendor" = real install; "ram" = tmpfs over /vendor/tinkerglass, gone after a reboot */
-  target: "vendor" | "ram";
   step?: (s: Step) => void;
   /** bytes uploaded so far */
   progress?: (done: number, total: number) => void;
@@ -229,10 +226,10 @@ export async function enterUsbMode(g: LinkGoggles, o: SessionOpts): Promise<Link
 /** An install's note when init still runs the previous USB rules (tgd's usb.restart). */
 const USB_RESTART = "the goggles still run the previous USB rules: restart them once to use the tinkerglass USB mode";
 
-/** Real install, the mode enabled and not active, no restart pending, over ADB: the USB switch
+/** Installed, the mode enabled and not active, no restart pending, over ADB: the USB switch
  * applies. */
 export const usbSwitchWanted = (g: LinkGoggles, s: TgdStatus | null) =>
-  g.via === "adb" && !!s?.installed && !s.ram && s.usb.enabled && !s.usb.active && !s.usb.restart;
+  g.via === "adb" && !!s?.installed && s.usb.enabled && !s.usb.active && !s.usb.restart;
 
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `g` unchanged. */
@@ -241,27 +238,27 @@ export async function maybeEnterUsbMode(g: LinkGoggles, o: SessionOpts): Promise
 }
 
 /** Whether a running session can switch to the new version in place: a supervisor from this
- *  release on (it reports its version, and hands over to a changed tgd itself) and the same kind
- *  of install (RAM and /vendor never switch into each other). */
-export const canSwitch = (s: TgdStatus | null, ram: boolean) =>
-  !!s?.session.running && !!s.session.info?.tgdVersion && s.ram === ram;
+ *  release on (it reports its version, and hands over to a changed tgd itself). */
+export const canSwitch = (s: TgdStatus | null) => !!s?.session.running && !!s.session.info?.tgdVersion;
+
+/** Whether start at power-on was turned off between `before` and `now`, here or by another client: an
+ *  install must not turn it on again. */
+export function bootTurnedOff(before: TgdStatus | null, now: TgdStatus | null, opts: Pick<InstallOpts, "bootStartWanted">): boolean {
+  return opts.bootStartWanted?.() === false || !!before?.armed && !now?.armed;
+}
 
 export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
   const { log } = opts;
   const c = new Conn(g0, opts);
-  const ram = opts.target === "ram";
   opts.step?.("check");
   // boot start only where the contract knows a boot trigger; the rc itself is
   // installed either way and is inert until armed
-  const bootStart = sel.bootStart && !ram && opts.firmware.bootStart;
-  if (sel.bootStart && !ram && !opts.firmware.bootStart)
+  const bootStart = sel.bootStart && opts.firmware.bootStart;
+  if (sel.bootStart && !opts.firmware.bootStart)
     log(`this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`);
-  if (ram && sel.bootStart) log("a RAM install cannot start at boot; installing without boot start");
   const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version, opts.firmware.platform);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
-  if (ram && !fitsRamInstall(plan))
-    throw new Error("install exceeds RAM size limit");
   for (const w of plan.warnings) log(`warning: ${w}`);
   await opts.preflight?.();
   await assertNoOtherMods(c.g.device());
@@ -271,12 +268,11 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   // A running session switches to the new version after the commit, without the stock UI in
   // between (which tgd would have to let settle for ui_settle_s before starting the mods). The
   // USB switch (below) ends sessions started from the shell, so with it the session stops here.
-  const wantUsb = !ram && !!opts.usbSwitch && c.g.via === "adb" && !!before?.usb.enabled && !before.usb.active && !before.usb.restart;
+  const wantUsb = !!opts.usbSwitch && c.g.via === "adb" && !!before?.usb.enabled && !before.usb.active && !before.usb.restart;
   if (opts.usbSwitch && before?.usb.restart) log(USB_RESTART);
-  const switching = canSwitch(before, ram) && !wantUsb;
+  const switching = canSwitch(before) && !wantUsb;
   if (before?.session.running && !switching) {
-    log(before.ram !== ram ? "the install moves between RAM and /vendor: stopping the running session…"
-      : !before.session.info?.tgdVersion ? "the running tgd is from before in-place updates: stopping the session…"
+    log(!before.session.info?.tgdVersion ? "the running tgd is from before in-place updates: stopping the session…"
       : "stopping the running session…");
     await c.stop(log);
     opts.stopped?.();
@@ -287,8 +283,8 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   const stage = await upload(c.g, plan, opts);
 
   opts.step?.("commit");
-  log(ram ? "installing into RAM…" : "installing: writing /vendor (do not switch the goggles off until this step ends)…");
-  const commit = await c.g.link.commit(stage, ram, opts.detail);
+  log("installing: writing /vendor (do not switch the goggles off until this step ends)…");
+  const commit = await c.g.link.commit(stage, opts.detail);
   if (!commit.committed) throw new Error(`install failed: ${commit.message}`);
   const { dir, installId, previous } = commit.committed;
   if (commit.code !== Code.OK) {
@@ -298,12 +294,12 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   }
   opts.written?.();
   log(commit.message);
-  await c.g.link.journal(`${ram ? "RAM install" : "install"} ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
+  await c.g.link.journal(`install ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
 
   // PC apps need the tinkerglass USB mode, which a boot start enters by itself; a host install
   // over ADB enters it here: the new files are in place and no session runs yet. A first install
   // has no setting before the commit (the mode is on by default): read it now.
-  if (before ? wantUsb : !ram && opts.usbSwitch && usbSwitchWanted(c.g, await c.status().catch(() => null)))
+  if (before ? wantUsb : opts.usbSwitch && usbSwitchWanted(c.g, await c.status().catch(() => null)))
     c.g = await enterUsbMode(c.g, { ...opts, reconnected: (n) => { c.g = n; opts.reconnected?.(n); } });
 
   opts.step?.("start");
@@ -337,34 +333,32 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
 
   opts.step?.("finish");
   if (isHealthy(after)) {
-    if (!ram) {
-      // arming resets the attempt ladder: say so when it had paused boot start
-      if (plan.bootStart && before?.armed && failedStarts(before) >= before.attempts_max)
-        log(`boot start had paused after ${failedStarts(before)} starts that never became healthy; this install arms it again`);
-      // start at power-on may have been turned off while the check ran (turning it on waits for it)
-      const arm = plan.bootStart && (opts.bootStartWanted?.() ?? true);
-      if (plan.bootStart && !arm) log("start at power-on was turned off during the check: leaving it off");
-      let settled: string;
-      try {
-        settled = await (await c.live()).link.settle(dir, installId, arm, opts.detail);
-      } catch (e) {
-        const error = `${plan.dir} started healthy but was not settled: ${(e as Error).message}`;
-        log(error);
-        return { ok: false, plan, status: await c.status().catch(() => null), rolledBack: false, error };
-      }
-      log(settled);
-      const st = await c.status();
-      const unconfirmed = bootUnconfirmed(st, arm);
-      if (unconfirmed) {
-        const error = `${plan.dir} started healthy but was not settled: ${unconfirmed}`;
-        log(error);
-        return { ok: false, plan, status: st, rolledBack: false, error };
-      }
-      if (previous && !/cleanup failed/.test(settled))
-        log(st?.other_versions.includes(previous) ? `kept the previous version ${previous}: a program from it still runs (a later install removes it once idle)`
-          : `removed the previous version ${previous}`);
-      log(arm ? "boot start armed: the next normal boot starts the platform" : "boot start off");
+    // arming resets the attempt ladder: say so when it had paused boot start
+    if (plan.bootStart && before?.armed && failedStarts(before) >= before.attempts_max)
+      log(`boot start had paused after ${failedStarts(before)} starts that never became healthy; this install arms it again`);
+    // start at power-on may have been turned off while the check ran (turning it on waits for it)
+    let arm = false, settled: string;
+    try {
+      arm = plan.bootStart && !bootTurnedOff(before, await c.status(), opts);
+      if (plan.bootStart && !arm) log("start at power-on was turned off during the install: leaving it off");
+      settled = await (await c.live()).link.settle(dir, installId, arm, opts.detail);
+    } catch (e) {
+      const error = `${plan.dir} started healthy but was not settled: ${(e as Error).message}`;
+      log(error);
+      return { ok: false, plan, status: await c.status().catch(() => null), rolledBack: false, error };
     }
+    log(settled);
+    const st = await c.status();
+    const unconfirmed = bootUnconfirmed(st, arm);
+    if (unconfirmed) {
+      const error = `${plan.dir} started healthy but was not settled: ${unconfirmed}`;
+      log(error);
+      return { ok: false, plan, status: st, rolledBack: false, error };
+    }
+    if (previous && !/cleanup failed/.test(settled))
+      log(st?.other_versions.includes(previous) ? `kept the previous version ${previous}: a program from it still runs (a later install removes it once idle)`
+        : `removed the previous version ${previous}`);
+    log(arm ? "boot start armed: the next normal boot starts the platform" : "boot start off");
     log(`${plan.dir} is running and healthy`);
     return { ok: true, plan, status: await c.status(), rolledBack: false };
   }
@@ -373,7 +367,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   const error = `the new version did not become healthy${who ? ` (suspect: ${who})` : ""}`;
   log(error);
   let rolledBack = false, rollbackError: string | undefined;
-  if (previous && !ram) {
+  if (previous) {
     log(`rolling back to ${previous}…`);
     try {
       // a revert stops the session: over the USB link that is this link's session
@@ -425,19 +419,12 @@ export async function uninstall(g: LinkGoggles, purge: boolean, o: SessionOpts):
 }
 
 /** Start at power-on: "on" at every normal power-on (also re-arms after boot start paused
- * itself), "off" only when started (tg start, the app), "never" the kill switch: no session at
- * all, at power-on or by hand (a running one stops) until "on" or "off". */
-export type BootMode = "on" | "off" | "never";
-export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
+ * itself), "off" only when started (tg start, the app). */
+export type BootMode = "on" | "off";
+export const BOOT_MODES: readonly BootMode[] = ["on", "off"];
 
-/** Set the start at power-on; core.link orders tgd's arm, disarm and safe on|off so that no step
- *  in between opens anything. "never" over the USB link ends the link with the session. */
 export async function setBootMode(g: LinkGoggles, mode: BootMode, detail?: OnProgress): Promise<string> {
-  // a RAM try hides the installed boot rc: arming waits for the real install to be current again
-  if (mode === "on" && (await g.status().catch(() => null))?.ram)
-    throw new Error("a temporary install is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
-  const m = mode === "on" ? LinkBootMode.ON : mode === "off" ? LinkBootMode.OFF : LinkBootMode.NEVER;
-  return (await g.link.setBoot(m, detail)).message;
+  return (await g.link.setBoot(mode === "on" ? LinkBootMode.ON : LinkBootMode.OFF, detail)).message;
 }
 
 /** (Re)start the session as at boot (tgd in the stock UI's domain); wait for health. A running

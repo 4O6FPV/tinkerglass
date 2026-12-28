@@ -206,7 +206,7 @@ test("a release loads with the same SDK major, no newer than the app's", async (
 });
 
 test("release inflation enforces decoded size even when ZIP metadata lies", async () => {
-  const zip = zipSync({ "release.json": new Uint8Array(device.limits.ram_bytes + 1) });
+  const zip = zipSync({ "release.json": new Uint8Array(device.limits.archive_bytes + 1) });
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   for (let offset = 0; offset <= zip.length - 4; offset++) {
     const signature = view.getUint32(offset, true);

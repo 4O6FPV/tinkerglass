@@ -4,10 +4,12 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
+  import Banner from "#web/components/Banner.svelte";
   import Icon from "#web/components/Icon.svelte";
   import UpdateNotice from "#web/components/UpdateNotice.svelte";
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
+  import { noticeId } from "#web/notices.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
   import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
   import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
@@ -33,9 +35,6 @@
     addEventListener("beforeunload", guard);
     return () => removeEventListener("beforeunload", guard);
   });
-  // phones: the firmware warning stays on screen, its explanation opens on a tap
-  let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
-  let fwNoticeOpen = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
   const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected));
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
@@ -54,42 +53,38 @@
 </svelte:head>
 
 <div class="banners">
+  {#snippet unreviewed()}
+    <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change.</span>
+  {/snippet}
   {#if SOURCE === "preview"}
-    <div class="preview" role="alert">
-      <div class="wrap">
-        <div class="pv-top"><Icon name="alert" size={18} /><span class="pv-head">
+    <Banner id={IS_DEV ? "dev-build" : noticeId("preview-pr", PREVIEW_PR ?? "unknown")} tone="warn" more="More..."
+      children={IS_DEV ? undefined : unreviewed}>
+      {#snippet title(why)}
+        <span class="pv-head">
           {#if IS_DEV}
             <strong>Development build: latest main branch, not a release.</strong>
+            <span class="pv-sub">This build may be unstable; use <a href={SITE_URL}>tinkerglass.org</a> for normal use.</span>
           {:else}
-            <strong>Unchecked code: a preview of
+            <span><strong>Unchecked code: a preview of
               {#if PREVIEW_URL}<a href={PREVIEW_URL} target="_blank" rel="noopener">pull request #{PREVIEW_PR}</a>{:else}a pull request{PREVIEW_PR ? ` (#${PREVIEW_PR})` : ""}{/if}.</strong>
+              {@render why()}</span>
             {#if PREVIEW_TITLE}<span class="pv-title" title={PREVIEW_TITLE}>{PREVIEW_TITLE}</span>{/if}
           {/if}
-        </span></div>
-        {#if IS_DEV}
-          <span class="pv-body">This build may be unstable; use <a href={SITE_URL}>tinkerglass.org</a> for normal use. "Try" runs it until the goggles restart.</span>
-          <!-- Temporary notice during the mod marketplace rollout; remove once settled. -->
-          <span class="pv-body pv-note"><strong>Temporary notice:</strong> Expect occasional issues and breakage here while the mod marketplace is being rolled out. The current state is already on <a href={SITE_URL}>tinkerglass.org</a>, so please use that instead.</span>
-        {:else}
-          <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change. "Try" runs it until the goggles restart.</span>
-        {/if}
-      </div>
-    </div>
+        </span>
+      {/snippet}
+    </Banner>
   {/if}
   <!-- Temporary notice until firmware 01.00.1700 is supported; remove once verified. -->
-  <div class="fw-advisory" role="alert" data-testid="fw-1700-warning">
-    <details class="wrap fw-advisory-in" bind:open={fwNoticeOpen}>
-      <summary><Icon name="alert" size={20} /><strong>Do not update DJI Goggles 3 to firmware 01.00.1700 yet</strong><span class="why">Why?</span></summary>
-      <span class="fw-advisory-body">tinkerglass is tested on firmware {firmware.platforms.zv902.latest} only. Firmware 01.00.1700 is not supported yet — stay on {firmware.platforms.zv902.latest} and do not update with DJI Fly or DJI Assistant 2 until support is announced.</span>
-    </details>
-  </div>
+  <Banner id="zv902-fw-01.00.1700-advisory" tone="bad" testid="fw-1700-warning"
+    title="Do not update DJI Goggles 3 to firmware 01.00.1700 yet">
+    tinkerglass is tested on firmware {firmware.platforms.zv902.latest} only. Firmware 01.00.1700 is not supported yet — stay on {firmware.platforms.zv902.latest} and do not update with DJI Fly or DJI Assistant 2 until support is announced.
+  </Banner>
   {#if fwWarn}
-    <div class="fw" role="alert" data-testid="fw-warning">
-      <details class="wrap fw-in" bind:open={explain}>
-        <summary><Icon name="alert" size={24} /><strong>{fwWarn.title}: mods may not work</strong><span class="why">Why?</span></summary>
-        <span>{fwWarn.body}</span>
-      </details>
-    </div>
+    <!-- per platform and version: another untested firmware warns again -->
+    <Banner id={noticeId("fw-untested", connection.fw?.platform ?? "unknown", connection.fw?.version || "unknown")}
+      tone="warn" testid="fw-warning" title={`${fwWarn.title}: mods may not work`}>
+      {fwWarn.body}
+    </Banner>
   {/if}
 </div>
 
@@ -168,33 +163,12 @@
 <style>
   /* stay on screen while scrolling, on every page */
   .banners { position: sticky; top: 0; z-index: 10; }
-  .preview { background: var(--warn-soft); color: var(--ink); font-size: 15px; padding-block: 8px; border-bottom: 3px solid var(--warn); }
-  .preview a { color: inherit; text-decoration: underline; }
-  .preview .pv-top { padding-block: 4px; display: flex; gap: 8px; align-items: center; color: var(--ink); }
-  .preview .pv-top :global(svg) { color: var(--warn); flex: none; }
-  .preview span { display: block; padding-bottom: 4px; }
-  /* always shown (the banner does not collapse), lined up with the text next to the icon */
-  .preview .pv-body { padding-left: 26px; }
-  .preview .pv-note { margin-left: 26px; padding-left: 0; margin-top: 4px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+  a:is(:global(.warn) *) { color: inherit; text-decoration: underline; }
+  .pv-body { display: block; padding-bottom: 4px; }
   /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
-  .preview .pv-head { display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
-  .preview .pv-title { padding-bottom: 0; font-size: 0.93em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .fw { background: var(--warn); color: var(--surface); padding-block: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.15); }
-  .fw summary { display: flex; gap: 12px; align-items: center; font-weight: inherit; list-style: none; }
-  .fw summary::-webkit-details-marker { display: none; }
-  .fw summary :global(svg) { flex: none; }
-  .fw .why { margin-left: auto; padding: 0 0 0 8px; font-size: 13.5px; text-decoration: underline; }
-  .fw details[open] .why { display: none; }
-  .fw strong { font-size: 16.5px; }
-  .fw span { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 36px; }
-  .fw-advisory { background: var(--bad-soft); color: var(--ink); font-size: 14.5px; padding-block: 10px; border-bottom: 3px solid var(--bad); }
-  .fw-advisory summary { display: flex; gap: 10px; align-items: center; font-weight: inherit; list-style: none; }
-  .fw-advisory summary::-webkit-details-marker { display: none; }
-  .fw-advisory summary :global(svg) { color: var(--bad); flex: none; }
-  .fw-advisory .why { margin-left: auto; padding: 0 0 0 8px; font-size: 13.5px; text-decoration: underline; color: var(--bad); }
-  .fw-advisory details[open] .why { display: none; }
-  .fw-advisory strong { font-size: 15.5px; }
-  .fw-advisory-body { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 30px; }
+  .pv-head { display: flex; flex-direction: column; min-width: 0; }
+  .pv-sub { font-size: 14px; font-weight: 400; }
+  .pv-title { font-size: 0.93em; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .top { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px) saturate(1.4); }
   /* brand left, the app in the middle, the rest right: three columns, so nothing moves between pages */
   .top-in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding-block: 12px; }
@@ -230,15 +204,6 @@
   .fine { width: 100%; max-width: none; font-size: 12.5px; padding-top: 16px; border-top: 1px solid var(--line); }
   .fine > span { display: block; max-width: 90ch; margin-inline: auto; text-align: center; }
   @media (max-width: 600px) {
-    .preview { font-size: 14px; padding-block: 4px; }
-    .fw { padding-block: 10px; }
-    .fw strong { font-size: 15px; }
-    .fw span { font-size: 13.5px; }
-    .fw summary { min-height: 44px; }
-    .fw-advisory { padding-block: 6px; }
-    .fw-advisory strong { font-size: 14.5px; }
-    .fw-advisory-body { font-size: 13.5px; }
-    .fw-advisory summary { min-height: 44px; }
     .top-in { padding-block: 8px; gap: 8px; }
     /* touch targets: the brand and the nav links get the full 44 px row; the brand shrinks to its mark */
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }

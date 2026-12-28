@@ -6,24 +6,21 @@
  *   tgd stop                  stop the session, stock UI back
  *   tgd status                what is installed and running, one "name: value" line each
  *   tgd log [-n N]            the ring log
- *   tgd commit <stage> [--ram]  install the staged version (atomic swap); --ram:
- *                             into a tmpfs over /vendor/tinkerglass (until reboot)
+ *   tgd commit <stage>        install the staged version (atomic swap)
  *   tgd finalize              delete the idle versions other than current
  *   tgd rollback              swap back to the one other version
  *   tgd uninstall [--purge]   remove everything we installed
- *   tgd leave-ram             end a RAM try now (as a restart would)
  *   tgd arm | disarm          boot start on/off (plants/removes the /cache trigger)
- *   tgd safe on|off           kill switch: no sessions at all while on
  *   tgd config get <mod>      a mod's settings, defaults filled in
  *   tgd config set <mod> k=v… change some (checked against the schema, merged, atomic); says
  *                             whether a changed one needs a UI reload
  *   tgd journal <text>        add a line to the log (host actions)
  *   tgd usb [on|off|switch]   the tinkerglass USB mode
  *
- * The flat layout's build (TG_FLAT, Goggles N3) has no commit, finalize, rollback, uninstall,
- * leave-ram and usb: the hosts install there.
+ * The flat layout's build (TG_FLAT, Goggles N3) has no commit, finalize, rollback, uninstall
+ * and usb: the hosts install there.
  *
- * For people at a bare `adb shell` (recovery: `tgd stop`, `tgd safe on`, `tgd rollback`, `tgd
+ * For people at a bare `adb shell` (recovery: `tgd stop`, `tgd disarm`, `tgd rollback`, `tgd
  * uninstall`) and for the control protocol's server, which runs the same commands: each prints one
  * line on stdout (`status`, `log` and `config` print their text), and the long ones (commit,
  * settle, revert, rollback, uninstall) their log lines on stderr while they run. Exit
@@ -69,11 +66,9 @@ static void status_text(const tinkerglass_control_v1_TgdStatus *st) {
     for (pb_size_t i = 0; i < st->other_versions_count; i++) printf(" %s", st->other_versions[i]);
     printf("%s\n", st->other_versions_count ? "" : " -");
     printf("tree: %s\n", dash(st->tree));
-    printf("ram: %s\n", yesno(st->ram));
     printf("boot_start_installed: %s\n", yesno(st->boot_start_installed));
     printf("boot_trigger: %s\n", st->has_boot_trigger ? yesno(st->boot_trigger) : "not readable");
     printf("armed: %s\n", yesno(st->armed));
-    printf("disabled: %s\n", yesno(st->disabled));
     printf("attempts: %u of %u\n", (unsigned)st->attempts, (unsigned)st->attempts_max);
     printf("usb: %s at boot start, %s now%s\n", st->usb.enabled ? "on" : "off", st->usb.active ? "active" : "not active",
            st->usb.restart ? " (restart the goggles once: an older boot.rc is loaded)" : "");
@@ -206,13 +201,10 @@ int tgd_arm(int on, char *err, size_t n) {
         tgc_log('I', "tgd", "boot start disarmed");
         return 0;
     }
-    if (tgd_is_ram()) { snprintf(err, n, "boot start needs a real install, not a RAM one"); return -1; }
     char rc[TGC_PATH_MAX];
     P(rc, TG_PATH_BOOT_RC);
     if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
-    char d[TGC_PATH_MAX];
-    PJ(d, TG_PATH_STATE, TG_FILE_DISABLED);
-    if (tgc_exists(d)) { snprintf(err, n, "the kill switch is on (tgd safe off first)"); return -1; }
+    if (tgc_never_to_off() < 0) { snprintf(err, n, "cannot remove the old kill switch: %s", strerror(errno)); return -1; }
     char a[TGC_PATH_MAX];
     PJ(a, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     if (tgc_write_long(a, 0) < 0 || tgc_write_str(p, "armed\n") < 0) {
@@ -240,25 +232,6 @@ static int cmd_arm(int on) {
     char err[300];
     if (tgd_arm(on, err, sizeof err) < 0) return tgd_fail("%s", err);
     return ok(on ? "boot start armed: the next normal power-on starts the mods" : "boot start off");
-}
-
-static int cmd_safe(int on) {
-    char p[TGC_PATH_MAX];
-    PJ(p, TG_PATH_STATE, TG_FILE_DISABLED);
-    if (on) {
-        if (tgc_write_str(p, "disabled\n") < 0) return tgd_fail("cannot write state: %s", strerror(errno));
-        /* an armed trigger stays: the next boot proves the handoff and removes
-         * it itself, without ever touching the UI */
-        tgc_log('I', "tgd", "kill switch on");
-        return ok("kill switch on: no session starts, at power-on or by hand (tgd safe off)");
-    } else {
-        unlink(p);
-        tgc_log('I', "tgd", "kill switch off");
-        PJ(p, TG_PATH_STATE, TG_FILE_ARMED);
-        if (tgc_exists(p) && !boot_trigger_present() && boot_trigger_plant() < 0)
-            return tgd_fail("kill switch off, but the boot trigger could not be planted (see the log)");
-    }
-    return ok("kill switch off");
 }
 
 #ifdef TG_HOST
@@ -341,9 +314,9 @@ static int cmd_power(const char *what) {
 }
 
 static void usage(void) {
-    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|safe on|off|\n"
+    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|\n"
 #ifndef TG_FLAT
-          "           commit <stage> [--ram]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|usb [on|off]|\n"
+          "           commit <stage> [--id <install-id>]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|usb [on|off]|\n"
 #endif
           "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
@@ -385,7 +358,7 @@ int main(int argc, char **argv) {
     if (argc < 2) { usage(); return 2; }
     const char *c = argv[1];
     int has = 0;
-    for (int i = 2; i < argc; i++) has |= !strcmp(argv[i], "--detach") ? 1 : !strcmp(argv[i], "--purge") ? 4 : !strcmp(argv[i], "--ram") ? 8 : !strcmp(argv[i], "--handover") ? 16 : 0;
+    for (int i = 2; i < argc; i++) has |= !strcmp(argv[i], "--detach") ? 1 : !strcmp(argv[i], "--purge") ? 4 : !strcmp(argv[i], "--handover") ? 16 : 0;
 
     if (!strcmp(c, "boot")) return cmd_session(1, 0, 0);
     if (!strcmp(c, "start")) return cmd_session(0, has & 1, (has & 16) != 0);
@@ -398,17 +371,17 @@ int main(int argc, char **argv) {
     }
 #ifndef TG_FLAT
     /* the long ones say what they do while they do it (the server forwards it as progress) */
-    static const char *const talk[] = { "commit", "settle", "finalize", "rollback", "revert", "uninstall", "leave-ram" };
+    static const char *const talk[] = { "commit", "settle", "finalize", "rollback", "revert", "uninstall" };
     for (size_t i = 0; i < sizeof talk / sizeof talk[0]; i++) if (!strcmp(c, talk[i])) tgc_log_echo(1);
     if (!strcmp(c, "commit")) {
         if (argc < 3) { usage(); return 2; }
         const char *id = NULL;
-        for (int i = 3; i < argc; i++)
-            if (!strcmp(argv[i], "--id")) {
-                if (i + 1 == argc) { usage(); return 2; }
-                id = argv[++i];
-            }
-        return cmd_commit(argv[2], has & 8, id);
+        for (int i = 3; i < argc; i += 2) {
+            /* also --ram of 0.4.0: a temporary install must not become a permanent one */
+            if (strcmp(argv[i], "--id") || i + 1 == argc) { usage(); return 2; }
+            id = argv[i + 1];
+        }
+        return cmd_commit(argv[2], id);
     }
     if (!strcmp(c, "finalize") && argc == 2) return cmd_finalize(NULL, NULL, -1);
     if (!strcmp(c, "settle") && argc == 5 && (!strcmp(argv[4], "arm") || !strcmp(argv[4], "disarm")))
@@ -419,12 +392,10 @@ int main(int argc, char **argv) {
         if (!strcmp(c, "uninstall")) return cmd_uninstall(has & 4);
         return !strcmp(c, "revert") ? cmd_rollback(argv[2], argv[3], argv[4]) : cmd_rollback(NULL, NULL, NULL);
     }
-    if (!strcmp(c, "leave-ram")) return cmd_leave_ram();
     if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
 #endif
     if (!strcmp(c, "arm")) return cmd_arm(1);
     if (!strcmp(c, "disarm")) return cmd_arm(0);
-    if (!strcmp(c, "safe") && argc >= 3) return cmd_safe(!strcmp(argv[2], "on"));
     if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "config")) return cmd_config(argc, argv);
     if (!strcmp(c, "journal") && argc >= 3) {

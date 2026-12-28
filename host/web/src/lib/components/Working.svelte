@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The progress of an install, try, update or restart: a ring with the overall progress and
+  // The progress of an install, update or restart: a ring with the overall progress and
   // the time left, the steps with the current one animated, and a line about what happens now.
   // The estimate is lib/progress.ts: measured where it can be, "estimating" where it can't.
   import { onDestroy } from "svelte";
@@ -26,7 +26,7 @@
   let showLog = $state(false);
   /** the write warning sits in the line that is always there: the card keeps its height */
   const WRITE_WARN = "Do not unplug them or switch them off until this step ends.";
-  const verb = $derived(({ try: "Trying", update: "Updating", downgrade: "Downgrading", install: "Installing", restart: "Restarting", save: "Applying" } as const)[app.op?.kind ?? "install"]);
+  const verb = $derived(({ update: "Updating", downgrade: "Downgrading", install: "Installing", restart: "Restarting", save: "Applying" } as const)[app.op?.kind ?? "install"]);
 
   // a press on a control this operation disabled (app.nudges): the progress and its time left
   // flash twice

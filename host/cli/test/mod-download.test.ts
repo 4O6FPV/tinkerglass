@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { BUNDLE_SCHEMA, readBundle, sha256Hex, writeBundle } from "../../core/src/bundle.ts";
 import { device } from "../../core/src/contract.ts";
 import type { GitHubRelease } from "../../core/src/github-mod.ts";
+import { BootMode } from "../../core/src/link.ts";
+import type { InstalledMod } from "../../core/src/mod/installed.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../../core/src/mod/release.ts";
 import { githubModSource } from "../../core/src/mod/source.ts";
@@ -15,7 +17,7 @@ import { githubMaintainers, TRUST_POLICY } from "../../core/src/mod/trust.ts";
 import { composeMods } from "../../core/src/mod/compose.ts";
 import { makePlan } from "../../core/src/plan.ts";
 import { main } from "../src/cli.ts";
-import { modReader } from "../src/mod-reader.ts";
+import { modReader, updateReader } from "../src/mod-reader.ts";
 import { createProxy } from "../../proxy/src/proxy.ts";
 
 test("mod proxy no longer accepts manual discovery or fetch subcommands", () => {
@@ -58,29 +60,22 @@ test("mod list exposes the proxy catalog without changing it", async () => {
 globalThis.fetch = async (input) => {
   const url = new URL(String(input));
   if (url.pathname === "/repos") return Response.json(JSON.parse(process.env.FAKE_CATALOG));
-  if (url.pathname.endsWith("/-/stars")) {
-    const stars = url.pathname.includes("/third/") ? null : url.pathname.includes("/other/") ? 0 : 4;
-    return Response.json({ stars });
-  }
-  if (url.pathname.endsWith("/-/mods/alpha/downloads")) return Response.json({ downloads: 2 });
-  if (url.pathname.endsWith("/-/mods/beta/downloads")) return Response.json({ downloads: 5 });
-  if (url.pathname.endsWith("/-/mods/gamma/downloads")) return Response.json({ downloads: 0 });
-  if (url.pathname.endsWith("/attestations")) return Response.json({ bundles: [], githubIds: [], github: null });
   throw new Error("unexpected request: " + url);
 };
 `);
     const root = fileURLToPath(new URL("../../..", import.meta.url));
     const args = [join(root, "host/cli/src/main.ts"), "mod", "list", "--mod-proxy=https://proxy.example", "--allow-untrusted", "--json"];
     const catalog = { repos: [
-      { url: mod.source.url, releases: [{ tag: mod.tag, releaseId: mod.releaseId, mods: { alpha: [{
+      { url: mod.source.url, stars: 4, releases: [{ tag: mod.tag, releaseId: mod.releaseId, mods: { alpha: [{
         assetId: mod.assetId, sha256: mod.digest, size: mod.archive.length, manifest: mod.mod.meta.manifest,
+        downloads: 2, attestations: [],
       }] } }] },
-      { url: "https://github.com/other/example", releases: [{ tag: mod.tag, releaseId: 2, mods: { beta: [{
-        assetId: 3, sha256: mod.digest, size: mod.archive.length,
+      { url: "https://github.com/other/example", stars: 0, releases: [{ tag: mod.tag, releaseId: 2, mods: { beta: [{
+        assetId: 3, sha256: mod.digest, size: mod.archive.length, downloads: 5, attestations: [],
         manifest: { ...mod.mod.meta.manifest, id: "beta", name: "Beta" },
       }] } }] },
-      { url: "https://github.com/third/example", releases: [{ tag: mod.tag, releaseId: 3, mods: { gamma: [{
-        assetId: 4, sha256: mod.digest, size: mod.archive.length,
+      { url: "https://github.com/third/example", stars: null, releases: [{ tag: mod.tag, releaseId: 3, mods: { gamma: [{
+        assetId: 4, sha256: mod.digest, size: mod.archive.length, downloads: 0, attestations: [],
         manifest: { ...mod.mod.meta.manifest, id: "gamma", name: "Gamma" },
       }] } }] },
     ] };
@@ -273,7 +268,54 @@ test("direct GitHub reads refuse archives without a trusted attestation unless -
     calls.length = 0;
     assert.equal((await modReader({ allowUntrusted: true })(mod.source)).digest, mod.digest);
     assert.equal(calls.some((url) => url.includes("/attestations/")), false);
+    // an installed mod's own source reads untrusted without the flag
+    assert.equal((await modReader({})(mod.source, undefined, { allowUntrusted: true })).digest, mod.digest);
+    assert.equal(calls.some((url) => url.includes("/attestations/")), false);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test("an installed trusted mod does not become untrusted without --allow-untrusted, an untrusted one updates with a warning", async () => {
+  // a real attestation: v0.8.1 of this repository is trusted once its account is a maintainer
+  const set = JSON.parse(readFileSync(new URL("../../core/test/fixtures/attestation-set.json", import.meta.url), "utf8"));
+  const update = await release("stv0g", "1.1.0", 2), { source } = update;
+  const installed = (id: string, sha256: string) => [{ id, version: "0.8.1", release: { identity: {
+    schema: 1, source: source.url, tag: "v0.8.1", releaseId: 1, assetId: 1, sha256 } } }] as unknown as InstalledMod[];
+  const originalFetch = globalThis.fetch;
+  TRUST_POLICY.maintainers.push("stv0g");
+  try {
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/latest")) return Response.json({ tag: update.tag, repo: { url: source.url, releases: [{ tag: update.tag }] } });
+      if (url.endsWith("/mods")) return Response.json({ mods: { alpha: [{ sha256: update.digest }] } });
+      if (url.includes("/attestations")) {
+        const bundles = url.includes(set.sha256) ? set.bundles : [];
+        return Response.json({ bundles, githubIds: bundles.map(() => null) });
+      }
+      return new Response(update.archive, { headers: { "x-mod-tag": update.tag, "x-mod-sha256": update.digest, "x-mod-release-id": "2", "x-mod-asset-id": "102" } });
+    };
+    const read = (mods: InstalledMod[], allowUntrusted = false) => {
+      const reader = updateReader({ modProxy: "https://proxy.example", allowUntrusted }, mods);
+      return { ...reader, latest: () => reader.readLatest(source, {}) };
+    };
+    const trusted = installed("alpha", set.sha256);
+    await assert.rejects(read(trusted).latest(), /is not trusted.*The installed alpha v0\.8\.1 is trusted: add --allow-untrusted/);
+    const forced = read(trusted, true);
+    assert.equal((await forced.latest()).digest, update.digest);
+    assert.match(forced.untrusted.get(update.digest) ?? "", /alpha v1\.1\.0 is not trusted \(installed: v0\.8\.1\)/, "the flag does not hide it");
+    const unreadable = [{ id: "alpha", version: "0.8.1", release: null, incompatible: { reason: "newer", source: source.url } }] as InstalledMod[];
+    await assert.rejects(read(unreadable).latest(), /The installed alpha 0\.8\.1 is not readable by this version.*--allow-untrusted/);
+    const replaced = read(unreadable, true);
+    await replaced.latest();
+    assert.match(replaced.untrusted.get(update.digest) ?? "", /alpha v1\.1\.0 is not trusted \(installed: 0\.8\.1\)/);
+    const fresh = read([], true);
+    await fresh.latest();
+    assert.equal(fresh.untrusted.size, 0, "a mod that is not installed was named by the user");
+    const untrusted = read(installed("alpha", "1".repeat(64)));
+    assert.equal((await untrusted.latest()).digest, update.digest);
+    assert.match(untrusted.untrusted.get(update.digest) ?? "", /alpha v1\.1\.0 is not trusted, like the installed v0\.8\.1/);
+    // another mod of the same repository is not installed: gated like any new one
+    await assert.rejects(read(installed("beta", "1".repeat(64))).latest(), /is not trusted \(no attestation stored\)/);
+  } finally { globalThis.fetch = originalFetch; TRUST_POLICY.maintainers.pop(); }
 });
 
 test("mod fetch explains missing repository topics in text and JSON", async () => {
@@ -312,7 +354,7 @@ function fakeLinkAdb(
   const stateFile = join(dir, "link-state.json");
   writeFileSync(stateFile, JSON.stringify({ statusFile: opts.statusFile ?? null, files: opts.files ?? {} }));
   writeFileSync(linkScript, `import { createServer } from "node:net";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { frame, FrameReader, PROTOCOL } from ${JSON.stringify(join(root, "host/core/src/link.ts"))};
 import { ClientMessage, Code, ServerMessage, Status, TgdStatus } from ${JSON.stringify(join(root, "host/core/src/gen/tinkerglass-control.ts"))};
 
@@ -334,7 +376,11 @@ const server = createServer((conn) => {
         send({ body: { $case: "welcome", value: { protocol: PROTOCOL, version: "0.5.0" } } });
       } else if (m.body?.$case === "request") {
         const req = m.body.value;
-        if (req.body?.$case === "status") {
+        if (!["status", "readFile"].includes(req.body?.$case)) appendFileSync(${JSON.stringify(join(dir, "changes"))}, JSON.stringify(req.body) + "\\n");
+        if (req.body?.$case === "boot") {
+          writeFileSync(state.statusFile, JSON.stringify({ ...JSON.parse(readFileSync(state.statusFile, "utf8")), armed: false }));
+          send({ body: { $case: "response", value: { id: req.id, code: Code.OK, message: "boot start disarmed", body: undefined } } });
+        } else if (req.body?.$case === "status") {
           const tgdStatus = { ...TgdStatus.decode(new Uint8Array()), ...readStatus() };
           send({ body: { $case: "response", value: { id: req.id, code: Code.OK, message: "", body: { $case: "status", value: { ...Status.decode(new Uint8Array()), version: "0.5.0", apps: [], tgdStatus, nowMs: Date.now() } } } } });
         } else if (req.body?.$case === "readFile") {
@@ -445,7 +491,7 @@ test("mod fetch uses environment credentials and validates the release archive",
       runtime: { files: entries }, mods: [] }, new Map(entries.map((entry) => [entry.path, data]))));
     const adb = fakeLinkAdb(dir, root, sha256);
     const preview = execFileSync(process.execPath, [
-      join(root, "host/cli/src/main.ts"), "mod", "plan", `--bundle=${bundle}`, mod.source.url, "--allow-untrusted", "--json",
+      join(root, "host/cli/src/main.ts"), "install", `--bundle=${bundle}`, mod.source.url, "--allow-untrusted", "--dry-run", "--json",
     ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
     const plan = JSON.parse(preview) as { ok: boolean; changes: { to: { identity: { sha256: string } } }[] };
     assert.equal(plan.ok, true);
@@ -460,7 +506,7 @@ test("mod fetch uses environment credentials and validates the release archive",
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("mod plan previews a downloaded release against a read-only fake device", { skip: process.platform === "win32" }, async () => {
+test("install --dry-run reviews a downloaded release against a read-only fake device", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-mod-plan-cli-"));
   try {
     const mod = await release("owner", "1.0.0", 1);
@@ -482,66 +528,60 @@ test("mod plan previews a downloaded release against a read-only fake device", {
     const root = fileURLToPath(new URL("../../..", import.meta.url));
     const adb = fakeLinkAdb(dir, root, sha256);
     const stdout = execFileSync(process.execPath, [
-      join(root, "host/cli/src/main.ts"), "mod", "plan", `--bundle=${bundle}`, mod.source.url, "--allow-untrusted", "--json",
+      join(root, "host/cli/src/main.ts"), "install", `--bundle=${bundle}`, mod.source.url, "--allow-untrusted", "--dry-run", "--json",
     ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
-    const result = JSON.parse(stdout) as { ok: boolean; preview: boolean; confirm: string; changes: { action: string; to: { identity: { sha256: string } } }[] };
+    const result = JSON.parse(stdout) as { ok: boolean; dryRun: boolean; changes: { action: string; to: { identity: { sha256: string } } }[] };
     assert.equal(result.ok, true);
-    assert.equal(result.preview, true);
+    assert.equal(result.dryRun, true);
     assert.equal(result.changes[0].action, "add");
     assert.equal(result.changes[0].to.identity.sha256, mod.digest);
-    assert.match(result.confirm, /^[0-9a-f]{64}$/);
     const selected = JSON.parse(execFileSync(process.execPath, [
-      join(root, "host/cli/src/main.ts"), "mod", "plan", `--bundle=${bundle}`, mod.source.url,
+      join(root, "host/cli/src/main.ts"), "install", `--bundle=${bundle}`, mod.source.url,
       "--mod-proxy=https://proxy.example", "--allow-untrusted", "--id=alpha",
-      `--tag=${mod.tag}`, `--sha256=${mod.digest}`, "--json",
+      `--tag=${mod.tag}`, `--sha256=${mod.digest}`, "--dry-run", "--json",
     ], { cwd: root, env: { ...fakeVariantProxy(dir, mod), ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" }));
     assert.equal(selected.changes[0].to.identity.sha256, mod.digest);
     const localPath = join(dir, "mod.zip");
     writeFileSync(localPath, mod.archive);
-    const localArgs = [join(root, "host/cli/src/main.ts"), "mod", "plan", `--bundle=${bundle}`, localPath, "--json"];
+    const localArgs = [join(root, "host/cli/src/main.ts"), "install", `--bundle=${bundle}`, localPath, "--dry-run", "--json"];
     const local = JSON.parse(execFileSync(process.execPath, localArgs,
       { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" }));
     assert.equal(local.changes[0].to.localSha256, mod.digest);
     assert.equal(local.changes[0].to.identity, null);
-    const temporary = JSON.parse(execFileSync(process.execPath, [...localArgs, "--temporary"],
-      { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" }));
-    assert.equal(temporary.temporary, true);
-    assert.equal(temporary.bootStart, false);
-    assert.notEqual(temporary.confirm, local.confirm);
-    const wrongTarget = spawnSync(process.execPath, [
-      join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", localPath,
-      "--temporary", `--confirm=${local.confirm}`, "--json",
-    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
-    assert.equal(wrongTarget.status, 1);
-    assert.match(JSON.parse(wrongTarget.stdout).error, /confirmation does not match/);
-    const changedArchive = await release("owner", "1.1.0", 2);
-    writeFileSync(localPath, changedArchive.archive);
-    const stale = spawnSync(process.execPath, [
-      join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", localPath,
-      `--confirm=${local.confirm}`, "--json",
-    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
-    assert.equal(stale.status, 1);
-    assert.match(JSON.parse(stale.stdout).error, /confirmation does not match/);
-    const denied = spawnSync(process.execPath, [
-      join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url,
-      `--confirm=${"0".repeat(64)}`, "--json",
-    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
-    assert.equal(denied.status, 1);
-    assert.match(JSON.parse(denied.stdout).error, /confirmation does not match/);
+    const fake = { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" as const };
     const cannotAsk = spawnSync(process.execPath, [
-      join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url, "--json",
-    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8", input: "y\n" });
+      join(root, "host/cli/src/main.ts"), "install", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url, "--json",
+    ], { ...fake, input: "y\n" });
     assert.equal(cannotAsk.status, 1);
-    assert.match(JSON.parse(cannotAsk.stdout).error, /needs --confirm=<hash>.*or --yes/);
+    assert.match(JSON.parse(cannotAsk.stdout).error, /add --yes/);
     const both = spawnSync(process.execPath, [
-      join(root, "host/cli/src/main.ts"), "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url,
-      `--confirm=${"0".repeat(64)}`, "--yes", "--json",
-    ], { cwd: root, env: { ...env, ADB: adb, ANDROID_SERIAL: "fake" }, encoding: "utf8" });
+      join(root, "host/cli/src/main.ts"), "install", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url,
+      "--dry-run", "--yes", "--json",
+    ], fake);
     assert.match(JSON.parse(both.stdout).error, /cannot be used with option/);
+    const confirm = spawnSync(process.execPath, [
+      join(root, "host/cli/src/main.ts"), "install", `--bundle=${bundle}`, "--allow-untrusted", mod.source.url,
+      `--confirm=${"0".repeat(64)}`, "--json",
+    ], fake);
+    assert.match(JSON.parse(confirm.stdout).error, /unknown option '--confirm/);
+    // tg dev push goes through the same review, question and install
+    const pushed = JSON.parse(execFileSync(process.execPath, [
+      join(root, "host/cli/src/main.ts"), "dev", "push", `--bundle=${bundle}`, mod.source.url, "--allow-untrusted", "--dry-run", "--json",
+    ], fake));
+    assert.deepEqual([pushed.dryRun, pushed.bootStart], [true, false]);
+    assert.equal(pushed.changes[0].to.identity.sha256, mod.digest);
+    const pushAsks = spawnSync(process.execPath, [
+      join(root, "host/cli/src/main.ts"), "dev", "push", `--bundle=${bundle}`, mod.source.url, "--allow-untrusted", "--json",
+    ], fake);
+    assert.match(JSON.parse(pushAsks.stdout).error, /add --yes/);
+    const pushPreview = spawnSync(process.execPath, [
+      join(root, "host/cli/src/main.ts"), "dev", "push", `--bundle=${bundle}`, "--preview", "--json",
+    ], fake);
+    assert.match(JSON.parse(pushPreview.stdout).error, /unknown option '--preview/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("mod plan --updates previews installed source's update without device writes", { skip: process.platform === "win32" }, async () => {
+test("install --updates --dry-run reviews an installed source's update without device writes", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-mod-update-cli-"));
   try {
     const installed = await release("owner", "1.0.0", 1);
@@ -583,16 +623,17 @@ test("mod plan --updates previews installed source's update without device write
     const command = join(root, "host/cli/src/main.ts");
     const env = { ...ghEnv, ADB: adb, ANDROID_SERIAL: "fake" };
     const stdout = execFileSync(process.execPath, [
-      command, "mod", "plan", `--bundle=${bundle}`, "--updates", "--allow-untrusted", "--json",
+      command, "install", `--bundle=${bundle}`, "--updates", "--allow-untrusted", "--dry-run", "--json",
     ], { cwd: root, env, encoding: "utf8" });
-    const result = JSON.parse(stdout) as { ok: boolean; preview: boolean;
+    const result = JSON.parse(stdout) as { ok: boolean; dryRun: boolean; bootStart: boolean;
       changes: { action: string; to: { identity: { sha256: string } } }[] };
     assert.equal(result.ok, true);
-    assert.equal(result.preview, true);
+    assert.equal(result.dryRun, true);
+    assert.equal(result.bootStart, false);
     assert.equal(result.changes[0].action, "update");
     assert.equal(result.changes[0].to.identity.sha256, update.digest);
     const invalid = spawnSync(process.execPath, [
-      command, "mod", "plan", `--bundle=${bundle}`, "--updates", installed.source.url, "--allow-untrusted", "--json",
+      command, "install", `--bundle=${bundle}`, "--updates", installed.source.url, "--allow-untrusted", "--dry-run", "--json",
     ], { cwd: root, env, encoding: "utf8" });
     assert.equal(invalid.status, 1);
     assert.match(JSON.parse(invalid.stdout).error, /cannot be combined/);
@@ -600,35 +641,41 @@ test("mod plan --updates previews installed source's update without device write
       ok: true, installed: true, dir: plan.dir, version: plan.version, armed: true,
       mods: [{ id: "alpha", version: "1.0.0", kind: "mod" }],
     }));
-    const changed = spawnSync(process.execPath, [
-      command, "mod", "apply", `--bundle=${bundle}`, "--allow-untrusted", "--updates",
-      `--confirm=${(JSON.parse(stdout) as { confirm: string }).confirm}`, "--json",
-    ], { cwd: root, env, encoding: "utf8" });
-    assert.equal(changed.status, 1);
-    assert.match(JSON.parse(changed.stdout).error, /confirmation does not match/);
-    writeFileSync(join(dir, "status.json"), JSON.stringify({
-      ok: true, installed: true, dir: plan.dir, version: plan.version, ram: true,
-      mods: [{ id: "alpha", version: "1.0.0", kind: "mod" }],
-    }));
-    const ramPreview = spawnSync(process.execPath, [
-      command, "mod", "plan", `--bundle=${bundle}`, "--updates", "--allow-untrusted", "--json",
-    ], { cwd: root, env, encoding: "utf8" });
-    assert.equal(ramPreview.status, 1);
-    assert.match(JSON.parse(ramPreview.stdout).error, /end the temporary install/);
-    const temporary = JSON.parse(execFileSync(process.execPath, [
-      command, "mod", "plan", `--bundle=${bundle}`, "--updates", "--temporary", "--allow-untrusted", "--json",
+    const armed = JSON.parse(execFileSync(process.execPath, [
+      command, "install", `--bundle=${bundle}`, "--updates", "--allow-untrusted", "--dry-run", "--json",
     ], { cwd: root, env, encoding: "utf8" }));
-    assert.equal(temporary.temporary, true);
-    assert.equal(temporary.changes[0].to.identity.sha256, update.digest);
+    assert.equal(armed.bootStart, true, "an install keeps a boot start that is on");
+    assert.equal(armed.changes[0].to.identity.sha256, update.digest);
+    const kept = JSON.parse(execFileSync(process.execPath, [
+      command, "install", `--bundle=${bundle}`, "--updates", "--dry-run", "--json",
+    ], { cwd: root, env, encoding: "utf8" }));
+    assert.equal(kept.changes[0].to.identity.sha256, update.digest, "an installed untrusted mod updates without --allow-untrusted");
+    assert.match(kept.warnings.join("\n"), /alpha v1\.1\.0 is not trusted, like the installed v1\.0\.0/);
+    // tg dev push says that an untried build would start at power-on; --no-boot-start turns that off before anything is written
+    const push = (...flags: string[]) => spawnSync(process.execPath, [
+      command, "dev", "push", `--bundle=${bundle}`, "--allow-untrusted", ...flags,
+    ], { cwd: root, env, encoding: "utf8" });
+    const changes = () => existsSync(join(dir, "changes")) ? readFileSync(join(dir, "changes"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+    assert.match(push("--dry-run").stdout, /boot start: STAYS ON: this development build starts at power-on \(--no-boot-start/);
+    assert.match(push("--dry-run", "--no-boot-start").stdout, /boot start: on, turned off before the install/);
+    assert.deepEqual(changes(), [], "a review changes nothing");
+    assert.equal(push("--yes", "--no-boot-start").status, 1, "the fake goggles take no install");
+    assert.deepEqual(changes()[0], { $case: "boot", value: { mode: BootMode.OFF } });
+    assert.match(push("--dry-run").stdout, /boot start: off/);
     writeFileSync(join(dir, "status.json"), JSON.stringify({
       ok: true, installed: true, dir: plan.dir, version: plan.version,
       mods: [{ id: "alpha", version: "1.0.0", kind: "mod" }],
     }));
     const refused = spawnSync(process.execPath, [
-      command, "install", `--bundle=${bundle}`, "--json",
+      command, "install", `--bundle=${bundle}`, "--allow-untrusted", "--json",
     ], { cwd: root, env, encoding: "utf8" });
     assert.equal(refused.status, 1);
-    assert.match(JSON.parse(refused.stdout).error, /installed mods require mod plan and mod apply/);
+    assert.match(JSON.parse(refused.stdout).error, /add --yes/, "installed mods are never replaced without the review");
+
+    const withMods = join(dir, "with-mods.zip");
+    writeFileSync(withMods, writeBundle(composed.meta, composed.files));
+    const mods = spawnSync(process.execPath, [command, "install", `--bundle=${withMods}`, "--dry-run", "--json"], { cwd: root, env, encoding: "utf8" });
+    assert.match(JSON.parse(mods.stdout).error, /contains mods.*use tg dev push --bundle/);
 
     const legacyBundle = {
       ...composed,
@@ -643,10 +690,10 @@ test("mod plan --updates previews installed source's update without device write
       mods: [{ id: "alpha", version: "1.0.0", kind: "mod" }],
     }));
     const refusedLegacy = spawnSync(process.execPath, [
-      command, "install", `--bundle=${bundle}`, "--json",
+      command, "install", `--bundle=${bundle}`, "--allow-untrusted", "--json",
     ], { cwd: root, env, encoding: "utf8" });
     assert.equal(refusedLegacy.status, 1);
-    assert.match(JSON.parse(refusedLegacy.stdout).error, /installed mods require mod plan and mod apply/);
+    assert.match(JSON.parse(refusedLegacy.stdout).error, /legacy mods need an explicit repository or removal/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

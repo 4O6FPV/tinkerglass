@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { downloadProxiedMod, fetchProxiedAttestations, listKnownMods, modProxyUrl } from "../src/mod/proxy.ts";
+import { downloadProxiedMod, fetchProxiedAttestations, listKnownMods, modProxyUrl, proxiedTrust } from "../src/mod/proxy.ts";
 import { modReleaseUrl, modSource } from "../src/mod/source.ts";
 import { sha256Hex } from "../src/bundle.ts";
 import { device } from "../src/contract.ts";
@@ -16,31 +16,28 @@ test("proxy catalog flattens repository releases and variants, with cache-only s
     platforms: { zv902: "1.0.1600" },
     capabilities: ["Controls a setting"], requires: { beta: ">=1.0.0" },
   };
-  const listing = (latestManifest: object = manifest) => ({
+  const summaries = [{ type: "https://slsa.dev/provenance/v1", repository: "https://github.com/owner/example" }, { type: "t" }];
+  const listing = (latestManifest: object = manifest, downloads = 10) => ({
     repos: [{
-      url: "https://github.com/owner/example",
+      url: "https://github.com/owner/example", stars: 4,
       releases: [
         { tag: "v1.2.0", releaseId: 2, mods: {
-          alpha: [{ assetId: 12, sha256: "b".repeat(64), size: 12, manifest: latestManifest }],
-          beta: [{ assetId: 13, sha256: "c".repeat(64), size: 13,
+          alpha: [{ assetId: 12, sha256: "b".repeat(64), size: 12, downloads, attestations: summaries, manifest: latestManifest }],
+          beta: [{ assetId: 13, sha256: "c".repeat(64), size: 13, downloads: 3, attestations: [],
             manifest: { ...manifest, id: "beta", name: "Beta", version: "1.0.0", requires: {} } }],
         } },
         { tag: "v1.0.0", releaseId: 1, mods: {
-          alpha: [{ assetId: 11, sha256: "a".repeat(64), size: 11, manifest: { ...manifest, version: "1.0.0" } }],
+          alpha: [{ assetId: 11, sha256: "a".repeat(64), size: 11, downloads: 2, manifest: { ...manifest, version: "1.0.0" } }],
         } },
       ],
     }],
   });
   const requests: string[] = [];
-  const mockListing = (body: unknown, badDownloads = false) => {
+  const mockListing = (body: unknown) => {
     globalThis.fetch = async (input) => {
       const url = String(input);
       requests.push(url);
       if (url.endsWith("/repos")) return Response.json(body);
-      if (url.endsWith("/-/stars")) return Response.json({ stars: 4 });
-      if (url.endsWith("/-/mods/alpha/downloads")) return Response.json({ downloads: badDownloads ? -1 : 12 });
-      if (url.endsWith("/-/mods/beta/downloads")) return Response.json({ downloads: 3 });
-      if (new URL(url).pathname.endsWith("/attestations")) return Response.json({ bundles: [], githubIds: [], github: null });
       throw new Error(`unexpected catalog request: ${url}`);
     };
   };
@@ -50,43 +47,28 @@ test("proxy catalog flattens repository releases and variants, with cache-only s
     assert.deepEqual(mods.map(({ id, tag }) => [id, tag]), [["alpha", "v1.2.0"], ["beta", "v1.2.0"]]);
     const alpha = mods.find((mod) => mod.id === "alpha")!;
     assert.equal(alpha.version, "1.2.0");
-    assert.equal(alpha.downloads, 12);
+    assert.equal(alpha.downloads, 12, "a mod's downloads are those of all its releases");
     assert.equal(alpha.stars, 4);
+    assert.deepEqual(alpha.attestations, summaries);
     assert.equal(modReleaseUrl(alpha.source, alpha.tag), "https://github.com/owner/example/releases/tag/v1.2.0");
     assert.equal(modReleaseUrl(alpha.source, "v1.2.0+build"), "https://github.com/owner/example/releases/tag/v1.2.0%2Bbuild");
     assert.deepEqual(alpha.manifest, manifest);
-    assert.ok(requests.includes("https://proxy.example/repos"));
-    assert.ok(requests.includes("https://proxy.example/repos/github.com/owner/example/-/stars"));
-    const fetchListing = globalThis.fetch;
-    const warn = console.warn;
-    const warnings: string[] = [];
-    try {
-      console.warn = (message) => warnings.push(String(message));
-      globalThis.fetch = (input, init) => String(input).includes(`/variants/${"b".repeat(64)}/attestations`)
-        ? Promise.resolve(Response.json({ error: "mod variant not found" }, { status: 404 }))
-        : fetchListing(input, init);
-      assert.deepEqual((await listKnownMods("https://proxy.example")).map((mod) => mod.id), ["beta"]);
-      assert.match(warnings[0], /alpha .* disappeared during catalog loading/);
-      globalThis.fetch = (input, init) => String(input).includes(`/variants/${"b".repeat(64)}/attestations`)
-        ? Promise.resolve(Response.json({ error: "upstream error" }, { status: 500 }))
-        : fetchListing(input, init);
-      await assert.rejects(listKnownMods("https://proxy.example"), /upstream error/);
-      globalThis.fetch = (input, init) => String(input).endsWith("/-/mods/alpha/downloads")
-        ? Promise.resolve(Response.json({ error: "mod not found" }, { status: 404 }))
-        : fetchListing(input, init);
-      assert.deepEqual((await listKnownMods("https://proxy.example")).map((mod) => mod.id), ["beta"]);
-      assert.match(warnings.at(-1)!, /alpha disappeared during catalog loading/);
-      const originalRepo = listing().repos[0];
-      mockListing({ repos: [originalRepo, { ...originalRepo, url: "https://github.com/other/example" }] });
-      const twoRepos = globalThis.fetch;
-      globalThis.fetch = (input, init) => String(input).includes("/owner/example/-/stars")
-        ? Promise.resolve(Response.json({ error: "repository not found" }, { status: 404 }))
-        : twoRepos(input, init);
-      const remaining = await listKnownMods("https://proxy.example");
-      assert.deepEqual(remaining.map((mod) => mod.id), ["alpha", "beta"]);
-      assert.ok(remaining.every((mod) => mod.source.url === "https://github.com/other/example"));
-      assert.match(warnings.at(-1)!, /owner\/example disappeared during catalog loading/);
-    } finally { console.warn = warn; globalThis.fetch = fetchListing; }
+    assert.deepEqual(requests, ["https://proxy.example/repos"]);
+    // a proxy from before the listing carried counts
+    const bare = listing().repos[0];
+    mockListing({ repos: [{ url: bare.url, releases: [{ tag: "v1.0.0", releaseId: 1, mods: {
+      alpha: [{ assetId: 11, sha256: "a".repeat(64), size: 11, manifest }] } }] }] });
+    assert.deepEqual((await listKnownMods("https://proxy.example")).map((mod) => [mod.stars, mod.downloads, mod.attestations]),
+      [[null, 0, undefined]]);
+    // one repository alone: only its own route is asked, and an unknown one lists nothing
+    const own = modSource("https://github.com/owner/example");
+    requests.length = 0;
+    globalThis.fetch = async (input) => { requests.push(String(input)); return Response.json(listing().repos[0]); };
+    assert.deepEqual((await listKnownMods("https://proxy.example", false, own)).map(({ id }) => id), ["alpha", "beta"]);
+    assert.deepEqual(requests, ["https://proxy.example/repos/github.com/owner/example"]);
+    globalThis.fetch = async () => Response.json({ error: "mod not found" }, { status: 404 });
+    assert.deepEqual(await listKnownMods("https://proxy.example", false, own), []);
+    mockListing(listing(manifest));
     requests.length = 0;
     const versions = await listKnownMods("https://proxy.example", true);
     assert.deepEqual(versions.filter(({ id }) => id === "alpha").map(({ tag, version }) => [tag, version]),
@@ -94,8 +76,10 @@ test("proxy catalog flattens repository releases and variants, with cache-only s
     const item = listing().repos[0];
     mockListing({ repos: [{ ...item, releases: [item.releases[0], item.releases[0]] }] });
     await assert.rejects(listKnownMods("https://proxy.example", true), /duplicate mod proxy release tag/);
-    mockListing(listing(), true);
-    await assert.rejects(listKnownMods("https://proxy.example"), /invalid mod proxy downloads response/);
+    mockListing(listing(manifest, -1));
+    await assert.rejects(listKnownMods("https://proxy.example"), /invalid mod proxy variant listing/);
+    mockListing({ repos: [{ ...item, stars: -1 }] });
+    await assert.rejects(listKnownMods("https://proxy.example"), /invalid mod proxy listing entry/);
     mockListing({ repos: [{ ...item, url: "https://github.enterprise.example/owner/example" }] });
     await assert.rejects(listKnownMods("https://proxy.example"), /invalid mod proxy source/);
     mockListing({ repos: [{ ...item, releases: [{ ...item.releases[0], tag: "v1/escape" }] }] });
@@ -289,6 +273,17 @@ test("proxy attestation pagination rejects invalid or non-advancing cursors", as
       /invalid mod proxy attestation cursor/,
     );
     assert.equal(urls.length, 1);
+  } finally { globalThis.fetch = original; }
+});
+
+test("proxiedTrust tells a variant the proxy dropped from one it cannot read", async () => {
+  const original = globalThis.fetch;
+  const mod = { source: modSource("https://github.com/owner/example"), tag: "v1.0.0", id: "alpha", sha256: "b".repeat(64) };
+  try {
+    globalThis.fetch = async () => Response.json({ error: "mod not found" }, { status: 404 });
+    assert.equal(await proxiedTrust("https://proxy.example", mod), null);
+    globalThis.fetch = async () => Response.json({ error: "broken" }, { status: 500 });
+    await assert.rejects(proxiedTrust("https://proxy.example", mod), /broken/);
   } finally { globalThis.fetch = original; }
 });
 
