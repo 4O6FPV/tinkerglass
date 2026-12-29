@@ -35,6 +35,9 @@ export interface BackendParts {
   readonly rollback: boolean;
 }
 
+/** The UTC time and zone to set the clock to, asked right before it goes. */
+export type ClockTime = () => { utcMs: number; zoneMin: number };
+
 export interface Backend extends BackendParts {
   /** everything of ours on the goggles, as shell words (may hold a glob) */
   readonly ownPaths: readonly string[];
@@ -46,6 +49,8 @@ export interface Backend extends BackendParts {
   reload(g: LinkGoggles, o: SessionOpts & HostOpts): Promise<SessionResult>;
   /** what happened, as a line for people */
   setBootMode(g: LinkGoggles, mode: BootMode, o: Pick<SessionOpts, "detail"> & HostOpts): Promise<string>;
+  /** `tgd clock` (core.hub's program) in a domain that may send DJI's message; throws with its line */
+  setClock(g: LinkGoggles, time: ClockTime, o: Pick<SessionOpts, "reconnect" | "reconnected"> & HostOpts): Promise<string>;
 }
 
 const versionedBackend: Backend = {
@@ -59,6 +64,7 @@ const versionedBackend: Backend = {
   start: startSession,
   reload: (g, o) => reloadSession(g, o),
   setBootMode: (g, mode, o) => setBootMode(g, mode, o.detail),
+  setClock: async (g, time) => { const t = time(); return g.link.setClock(t.utcMs, t.zoneMin); },
 };
 
 /** The backend for this firmware; the versioned one while the firmware is not known. */

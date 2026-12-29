@@ -5,7 +5,7 @@
 // or, where the firmware has policyLoad, a patched policy makes it permissive (permissive.ts).
 import type { Backend, HostOpts } from "./backend.ts";
 import { device, type FirmwareInfo } from "./contract.ts";
-import { shq, shOk } from "./device.ts";
+import { shq, shOk, type Device } from "./device.ts";
 import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { domainTgd, endOldLauncher } from "./flatsession.ts";
 import { bootTurnedOff, bootUnconfirmed, Conn, reloadSession, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
@@ -64,6 +64,27 @@ async function launch(c: Conn, fw: FirmwareInfo, run: ServiceRunner, o: SessionO
   return { ok: isHealthy(s), status: s };
 }
 
+/** Milliseconds since boot (CLOCK_BOOTTIME) when the process whose /proc/<pid>/stat this is started:
+ *  `su` may not read /proc/uptime on the N3 (01.00.0900), its own stat it may. Field 22, in ticks of
+ *  USER_HZ, 100 on Linux; counted after the command's name, which may hold spaces. */
+export function sinceBootMs(stat: string): number | null {
+  const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+  return ticks && /^\d+$/.test(ticks) ? Number(ticks) * 10 : null;
+}
+
+/** The goggles' time since boot and this computer's time at that moment, from the quickest of a few
+ *  reads: a read is taken at the middle of its round trip, and one that waited before it ran (behind a
+ *  transfer on the same link) is off by up to half that wait; the quickest is off by the least. */
+export async function bootAnchor(d: Device, reads = 3): Promise<{ at: number; hostMs: number }> {
+  let best: { at: number; hostMs: number; rtt: number } | null = null;
+  for (let i = 0; i < reads; i++) {
+    const before = Date.now(), at = sinceBootMs((await d.sh("cat /proc/self/stat")).out), after = Date.now();
+    if (at === null) throw new Error("the goggles' time since boot could not be read");
+    if (!best || after - before < best.rtt) best = { at, hostMs: (before + after) / 2, rtt: after - before };
+  }
+  return { at: best!.at, hostMs: best!.hostMs };
+}
+
 const PARTS = { usbMode: false, rollback: false } as const;
 
 /** Turns start at power-on on or off. */
@@ -102,6 +123,20 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
       if (mode === "on" && !fw.bootStart) throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
       needInstall(await g.status());
       return withService(o, "changing start at power-on", (run) => arm(new Conn(g, { log: () => {}, ...o }), fw, run, mode === "on"));
+    },
+
+    // The server (`su`, enforcing) can't send DJI's message (measured on 01.00.0900: DJI's tool can't
+    // create its lock in /tmp, and its library no bus client), so dji_services runs `tgd clock`. That
+    // channel takes seconds: the time is stamped with the goggles' time since boot, which tgd's program
+    // counts on.
+    async setClock(g, time, o) {
+      needInstall(await g.status());
+      const c = new Conn(g, { log: () => {}, ...o });
+      return withService(o, "setting the clock", async (run) => {
+        // opening the channel can take long enough to lose the link
+        const d = (await c.live()).device(), { at, hostMs } = await bootAnchor(d), now = Date.now(), t = time();
+        return domainTgd(d, fw.flat!, run, `clock ${Math.round(t.utcMs - (now - hostMs))} ${t.zoneMin} ${at}`);
+      });
     },
 
     async install(g, bundle, sel, opts) {

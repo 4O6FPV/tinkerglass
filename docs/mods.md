@@ -815,6 +815,26 @@ Rules:
 New providers (screen grant, buttons) come through this repository as part of
 `core.hub` (`device/core/hub/hub.h`); their topics will appear in `tg_hub.h`.
 
+## The goggles' clock
+
+Any mod can set the goggles' clock with [`device/sdk/tg_clock.h`](../device/sdk/tg_clock.h) (header
+only, SDK 1.10.0), whatever its source of the time: a screen, NTP, GPS.
+
+```c
+#include "tg_clock.h"
+
+int rc = tg_clock_set(utc_ms, 60);                   /* UTC in ms, the zone in minutes east of UTC */
+int rc = tg_clock_set(utc_ms, TG_CLOCK_KEEP_ZONE);   /* a source that knows no zone */
+if (rc != TG_CLOCK_OK) { /* tg_clock_strerror(rc); TG_CLOCK_UNCONFIRMED: it may be set all the same */ }
+```
+
+It runs `core.hub`'s program once (`tinkerglass_hub --set-clock`), which sends DJI's message and reads
+the clock back; the hub itself need not run. The call blocks for a second or more, so not on a UI
+thread. `TG_CLOCK_BUSY`: another program was setting it or had the needed address on DJI's message bus,
+as head tracking has on the Goggles N3, and nothing was sent. The time jumps: not while recording or
+flying. On the Goggles 3 a time set while DJI's 2.4 GHz service is stopped, as it is with Analog on, is
+lost at the next power-off unless the service runs again before (docs/safety.md).
+
 ## Test
 
 ```sh

@@ -57,7 +57,7 @@ typedef tinkerglass_control_v1_ClientMessage client_msg;
 typedef tinkerglass_control_v1_ServerMessage server_msg;
 typedef tinkerglass_control_v1_Response response;
 
-typedef struct qmsg { size_t len; uint8_t b[PAYLOAD_MAX]; } qmsg;
+typedef struct qmsg { size_t len; int64_t at; uint8_t b[PAYLOAD_MAX]; } qmsg;   /* at: tgc_mono_ms() on arrival */
 
 /* One frame queued for the writer thread, on its sender's stack: the sender stays here until the
  * writer has finished with it. */
@@ -128,7 +128,7 @@ typedef struct iface {
     uint32_t pty_rsid;
 } iface;
 
-typedef struct ctx { iface *f; uint32_t id; } ctx;
+typedef struct ctx { iface *f; uint32_t id; int64_t at; } ctx;   /* at: when the request arrived */
 
 #define TOPIC(t) (1u << tinkerglass_control_v1_Topic_##t)
 
@@ -139,7 +139,7 @@ extern volatile sig_atomic_t g_term;
 void lg(char level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void set_msg(response *r, int code, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 int clean_path(const char *p);
-int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *r);
+int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *r, int64_t at);
 void power_publish(const iface *f);       /* a Power request's prepared file, once answered */
 
 /* conn.c: framing, the writer queue, one interface */
@@ -171,6 +171,7 @@ void execs_end(iface *f);
 void do_start(const ctx *c, response *r);
 void do_stop(const ctx *c, response *r);
 void do_boot(const ctx *c, const tinkerglass_control_v1_SetBoot *q, response *r);
+void do_clock(const ctx *c, const tinkerglass_control_v1_SetClock *q, response *r);
 void do_stage(response *r);
 void do_commit(const ctx *c, const tinkerglass_control_v1_Commit *q, response *r);
 void do_discard(const tinkerglass_control_v1_Discard *q, response *r);

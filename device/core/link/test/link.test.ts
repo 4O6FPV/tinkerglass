@@ -607,6 +607,11 @@ describe("core.link", { timeout: 60_000 }, () => {
     const usb = await l.usb();
     assert.deepEqual([usb.enabled, usb.active], [true, false]);
     await assert.rejects(l.usb(99 as UsbAction), (e: LinkError) => e.code === Code.INVALID && /unknown USB action 99/.test(e.message));
+    // the clock: the time as right when the request arrived, on the goggles' uptime
+    const up = () => Math.round(Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) * 1000), sent = up();
+    assert.equal(await l.setClock(1_800_000_000_123, -300), "done clock");
+    const clock = /^clock 1800000000123 -300 (\d+)$/m.exec(readFileSync(calls, "utf8"));
+    assert.ok(clock && Number(clock[1]) >= sent - 20 && Number(clock[1]) <= up() + 20, `${clock?.[1]} ${sent} ${up()}`);   // /proc/uptime: 10 ms steps
     await l.journal("from the test\nsecond line");
     assert.match(readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8"), /I journal\[\d+\] from the test second line\n/);
     const stage = await l.newStage();
@@ -645,6 +650,28 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.equal(res.committed?.dir, "v2-fake");
     assert.equal(res.committed?.installId, readFileSync(idf, "utf8").trim());
     assert.equal(res.committed?.previous, "v1-test");
+    await l.close();
+  });
+
+  test("a request that waits for a free slot in the queue is stamped on arrival, not when it gets one", async () => {
+    const r = makeRoot();
+    const calls = join(r.dir, "tgd.calls");
+    mkdirSync(join(r.version, "bin"), { recursive: true });
+    // a slow rollback holds the worker while the queue fills up behind it
+    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\ncase "$1" in rollback) sleep 1;; esac\necho "$*" >> "${calls}"\necho "done $1"\n`);
+    execFileSync("chmod", ["755", join(r.version, "bin/tgd")]);
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.CLI, "test", 4000);
+    const up = () => Math.round(Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) * 1000);
+    const rolling = l.rollback(() => {});
+    await sleep(100);
+    const sent = up();
+    // QUEUE (16) fill the queue, the 17th waits in the reader for a slot
+    await Promise.all([...Array(17).keys()].map((i) => l.setClock(1_800_000_000_000 + i, 0)));
+    await rolling.catch(() => {});
+    const last = /^clock 1800000000016 0 (\d+)$/m.exec(readFileSync(calls, "utf8"));
+    assert.ok(last && Number(last[1]) <= sent + 300, `stamped at ${last?.[1]}, sent at ${sent}`);   // the rollback ends ~900 ms later
     await l.close();
   });
 

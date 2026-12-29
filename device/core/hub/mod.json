@@ -2,12 +2,12 @@
   "schema": 2,
   "id": "core.hub",
   "name": "Hub",
-  "version": "1.0.0",
-  "summary": "Owns the hardware that has room for one user and shares it with mods: the head IMU (more to come).",
+  "version": "1.1.0",
+  "summary": "Owns the hardware that has room for one user and shares it with mods: the head IMU (more to come). Sets the goggles' clock for them.",
   "license": "AGPL-3.0-or-later",
   "build": {
     "bins": {
-      "tinkerglass_hub": { "src": ["hub.c", "imu.c", "mcu_duss.c", "../../runtime/common/tgc.c"], "libs": ["dl"] }
+      "tinkerglass_hub": { "src": ["hub.c", "imu.c", "clock.c", "mcu_duss.c", "../../runtime/common/tgc.c"], "libs": ["dl"] }
     }
   }
 }

@@ -49,9 +49,10 @@ import { makeUsb0 } from "../../core/src/usb0.ts";
 import { modReader, modSelection, updateReader, modSourceOptions, modVariantOptions, type ModSourceOpts, type ModVariantOpts } from "./mod-reader.ts";
 import { changeConfig, ConfigRefused, networkProblems } from "./config-cmd.ts";
 import { connectCliUsb, openCliGoggles } from "./usblink.ts";
-import { pickGoggles } from "./usbpick.ts";
+import { pickGoggles, usbSerialFor } from "./usbpick.ts";
 import { statusText, terminalStyle } from "./status.ts";
 import { DUML_PORTS } from "../../core/src/duml.ts";
+import { clockOffset, describeOffset, formatWall, formatZone, hostZoneMin, parseWall, readClock, setClock, wholeHours, zoneAtWall, type ClockReading } from "../../core/src/clock.ts";
 
 /** What a command that talks to the goggles takes, besides `--json`. */
 type DevRun<O = object> = Run<O & DeviceOpts>;
@@ -137,7 +138,7 @@ const serviceChannel = (r: DevRun, fw: FirmwareInfo, dev: Device) => async (): P
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
   const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
   const { usb } = await dumlUsb();
-  const picked = pickGoggles(await usb.getDevices(), r.opts.serial);
+  const picked = pickGoggles(await usb.getDevices(), await usbSerialFor(r.opts.serial, adbGoggles_, "the dji_services channel"));
   if (!picked) throw new Error("the dji_services channel needs the goggles on USB");
   const handle = await openBlackboxLink(usb, { pick: async () => picked, log: progress(r) });
   return {
@@ -145,6 +146,10 @@ const serviceChannel = (r: DevRun, fw: FirmwareInfo, dev: Device) => async (): P
     close: handle.close,
   };
 };
+
+/** The goggles this command reached over ADB: a USB interface opened next to it must be theirs. One
+ *  command runs per process. */
+let adbGoggles_: AdbDevice | null = null;
 
 /** Every device command: a USB link interface first (the lowest free one), falling back to ADB
  *  with the host's own server (same rule as the web app). `--adb`, `--serial=S` or
@@ -166,7 +171,7 @@ async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean })
     },
     connectAdb: async () => {
       const dev = await connectDevice(o.serial);
-      lastDev = dev;
+      lastDev = adbGoggles_ = dev;
       return adbGoggles(o, dev);
     },
   });
@@ -738,6 +743,37 @@ deviceOptions(program.command("start").description("start the mods exactly as at
     if (g !== g0) await g.link.close().catch(() => {});
     return s.ok ? 0 : 1;
   })));
+
+const clockText = (r: ClockReading) => {
+  const zone = hostZoneMin();
+  return `goggles   ${formatWall(r.wall)} (${formatZone(r.zoneMin)})\ncomputer  ${formatWall(r.hostWall)} (${formatZone(zone)})\n${describeOffset(clockOffset(r))}` +
+    (r.zoneMin === zone ? "" : `\nthe time zones differ: dates the goggles store in UTC, such as a recording's, are off by the difference (${
+      r.zoneMin === wholeHours(zone) ? "the goggles keep whole hours only" : "tg clock sync sets the zone too"})`);
+};
+const clockJson = (r: ClockReading) => ({
+  ok: true, goggles: formatWall(r.wall), goggles_zone_min: r.zoneMin, computer: formatWall(r.hostWall), computer_zone_min: hostZoneMin(), offset_s: clockOffset(r),
+});
+
+const CLOCK_USAGE = 'tg clock [sync | set "YYYY-MM-DD HH:MM[:SS]"]';
+deviceOptions(program.command("clock").description("the goggles' clock next to this computer's; sync: set it to this computer's time and time zone; set: to a given local time. Not while recording or flying"))
+  .addArgument(new Argument("[action]").choices(["sync", "set"]))
+  .argument("[time...]", "with set: the local time, YYYY-MM-DD HH:MM[:SS]")
+  .action(act<DeviceOpts>(async (r) => {
+    const [what, ...rest] = r.args;
+    if (what !== undefined && !(what === "sync" && !rest.length) && !(what === "set" && rest.length)) throw new Error(`usage: ${CLOCK_USAGE}`);
+    const wanted = what === "set" ? parseWall(rest.join(" ")) : null;
+    if (what === "set" && wanted === null) throw new Error(`not a date and time: ${rest.join(" ")} (usage: ${CLOCK_USAGE})`);
+    const start = Date.now();
+    return withGoggles(r, async ({ g, dev, firmware, o }) => {
+      const fw = what ? firmware(await g.status()) : null;
+      const c = !fw ? await readClock(dev) : await setClock(g, fw, {
+        ...o(r.out), service: serviceChannel(r, fw, dev),
+        ...(wanted === null ? {} : { time: () => wanted + Date.now() - start, zoneMin: zoneAtWall(wanted) }),
+      });
+      r.out(clockText(c), clockJson(c));
+      return 0;
+    });
+  }));
 
 /** Show a mod's settings, or change some through the goggles' one writer once they pass the
  *  installed schema; a change that is not live reloads the session, or starts one. */

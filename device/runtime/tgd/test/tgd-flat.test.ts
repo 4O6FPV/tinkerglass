@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
 import { describeLeftovers, killAll, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
 import { linuxC } from "../../../../host/testing.ts";
-import { buildHostTgd, fakeEnv, makeFakeRoot, MEM_B } from "./hostbuild.ts";
+import { buildHostTgd, FAKE_HUB, fakeEnv, makeFakeRoot, MEM_B } from "./hostbuild.ts";
 import { parseStatus } from "./tgd.fixture.ts";
 
 const { test, before, after, afterEach } = linuxC;
@@ -96,6 +96,21 @@ test("a boot start runs the flat files in the stock UI's place, SELinux untouche
   assert.equal(g.tgd("stop").ok, true);
   await ended(c);
   assert.deepEqual([g.tgd("status").stock_ui, g.tgd("status").session.running], ["running", false]);
+});
+
+test("the hub runs with the session from its flat name; the link, which serves our USB mode, does not", async () => {
+  const hub = "/vendor/tg_tinkerglass_hub", link = "/vendor/tg_tinkerglass_link", linkText = "#!/bin/sh\necho start >> \"$TG_ROOT/link.log\"\n";
+  const line = (path: string, text: string) => `file vendor ${path} 0755 ${createHash("sha256").update(text).digest("hex")} ${text.length}\n`;
+  const g = goggles({ index: (t) => t.replace("preload ", `${line(hub, FAKE_HUB)}${line(link, linkText)}preload `) });
+  g.put(hub, FAKE_HUB, 0o755);
+  g.put(link, linkText, 0o755);
+  const c = g.session("start");
+  await until("the hub", () => /^start pid=/.test(g.read("/hub.log")));
+  await until("healthy", () => /healthy/.test(g.log()));
+  assert.equal(g.tgd("stop").ok, true);
+  await ended(c);
+  assert.match(g.read("/hub.log"), /^start pid=(\d+)\nstop pid=\1\n$/);
+  assert.equal(g.has("/link.log"), false);
 });
 
 test("the gates: off, 0.4.0's never, BACK, another firmware, used-up attempts, a charger boot leave the stock UI alone", async () => {

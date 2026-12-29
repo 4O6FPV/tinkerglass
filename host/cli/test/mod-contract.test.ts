@@ -3,7 +3,8 @@ import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { genMod, genModHeader, modContractHeader } from "../src/gen.ts";
+import { genHeader, genMod, genModHeader, modContractHeader } from "../src/gen.ts";
+import device from "../../../contract/device.json" with { type: "json" };
 
 const root = join(import.meta.dirname, "../../..");
 
@@ -20,6 +21,14 @@ test("a mod contract becomes TG_<BLOCK>_<KEY> defines", () => {
   assert.match(h, /^#define TG_LIMIT_MY_MOD_FRAMES \{ 1, 2, 4 \}$/m);
   assert.match(h, /^#define TG_LIMIT_MY_MOD_NAMES \{ "a", "b" \}$/m);
   assert.doesNotMatch(h, /COMMENT|NOTE/);
+});
+
+test("a platform's own clock values replace device.json's, the others stay", () => {
+  const clock = (platform: string) => Object.fromEntries([...genHeader(platform).matchAll(/^#define TG_CLOCK_(\w+) (.+)$/gm)].map((m) => [m[1], m[2]]));
+  const unmeasured = clock("zv999");
+  assert.equal(unmeasured.SEND_LEAD_MS, String(device.clock.send_lead_ms));
+  assert.deepEqual(clock("zv902"), { ...unmeasured, SEND_LEAD_MS: "200", SENDER: "7680" });
+  assert.deepEqual(clock("zv300"), { ...unmeasured, SEND_LEAD_MS: "200" });
 });
 
 test("a mod contract cannot redefine a platform name", () => {

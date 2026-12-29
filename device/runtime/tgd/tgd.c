@@ -16,6 +16,8 @@
  *                             whether a changed one needs a UI reload
  *   tgd journal <text>        add a line to the log (host actions)
  *   tgd usb [on|off|switch]   the tinkerglass USB mode
+ *   tgd clock <utc_ms> <zone_min> <at_ms>  set the goggles' clock with core.hub's program (tg_clock.h);
+ *                             the time was right at at_ms (CLOCK_BOOTTIME)
  *
  * The flat layout's build (TG_FLAT, Goggles N3) has no commit, finalize, rollback, uninstall
  * and usb: the hosts install there.
@@ -45,6 +47,7 @@
 
 #include "tgd.h"
 #include "boot.h"
+#include "tg_clock.h"
 #include "tinkerglass-control.pb.h"
 
 /* `tgd status` for people: one "name: value" line per field of TgdStatus (yes/no, "-" for none). */
@@ -313,12 +316,27 @@ static int cmd_power(const char *what) {
     return tgd_fail("cannot ask the session: %s", strerror(errno));
 }
 
+/* tgd clock: what a host asks for (core.link stamps when the request came; the N3's hosts read the
+ * uptime before they send it through dji_services) */
+static int cmd_clock(char **argv) {
+    char *end[3];
+    long long v[3];
+    errno = 0;
+    for (int i = 0; i < 3; i++) v[i] = strtoll(argv[i], &end[i], 10);
+    if (errno || *end[0] || *end[1] || *end[2] || !*argv[0] || !*argv[1] || !*argv[2] || v[1] < -TG_CLOCK_ZONE_MAX_MIN || v[1] > TG_CLOCK_ZONE_MAX_MIN) {
+        tgd_fail("usage: tgd clock <utc_ms> <zone_min> <at_ms>");
+        return 2;
+    }
+    const int rc = tg_clock_set_at(v[0], (int)v[1], v[2]);
+    return rc == TG_CLOCK_OK ? ok("clock set") : tgd_fail("clock not set: %s", tg_clock_strerror(rc));
+}
+
 static void usage(void) {
     fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|\n"
 #ifndef TG_FLAT
           "           commit <stage> [--id <install-id>]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|usb [on|off]|\n"
 #endif
-          "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
+          "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|clock <utc_ms> <zone_min> <at_ms>|version\n",
           stderr);
 }
 
@@ -398,6 +416,7 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "disarm")) return cmd_arm(0);
     if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "config")) return cmd_config(argc, argv);
+    if (!strcmp(c, "clock") && argc == 5) return cmd_clock(argv + 2);
     if (!strcmp(c, "journal") && argc >= 3) {
         char msg[400] = "";
         for (int i = 2; i < argc; i++) {

@@ -76,6 +76,12 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### SDK 1.10.0
+
+- `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
+  zone, or the clock alone from a source without a zone such as NTP. It runs `core.hub`'s program once
+  (`tinkerglass_hub --set-clock`, core.hub 1.1.0), which reads the clock back; no hub has to run.
+
 ### SDK 1.9.0
 
 - The RC Motion 3 drives every app built on `tg_ui`: Back, joystick, wheel and trigger. Its input
@@ -152,6 +158,7 @@ Newest first.
 - Restarting the mods and settings that need a restart take effect on the Goggles N3: a running session
   reloads its UI.
 - Background runs on the Goggles N3.
+- Head tracking on the Goggles N3: `core.hub`, which was installed but never started there, runs with the session.
 - The Goggles N3's menu no longer crashes within seconds of some starts, which left the stock menu without mods:
   the workaround for a fault in DJI's flight tutorial now covers the N3 too.
 - The tinkerglass icon in the Goggles N3's main menu is no longer cut off at the sides.
@@ -202,6 +209,11 @@ Newest first.
 - `tg dev build` refuses a preloaded mod library that does not export `tg_mod_init` or `TG_MOD`'s
   symbols; the loader would skip it on the goggles.
 - Web app: the browser asks for confirmation before the tab is closed or left while an operation runs on the goggles.
+- The goggles' clock can be set: "Sync clock" in the app (More) and `tg clock sync` set it to the time and
+  time zone of the computer or phone, `tg clock set` to any other, and `tg clock` shows how far off it is.
+  The time is kept while the goggles are off (on the Goggles 3, set it with Analog off). Setting it needs
+  tinkerglass installed: hosts ask with the control protocol's `SetClock`, which runs `tgd clock` (on the
+  Goggles N3 through `dji_services`).
 
 ### Changed
 
