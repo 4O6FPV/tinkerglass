@@ -255,7 +255,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.equal(down.mdns?.running, false);
 
     // a file names a pid, and /proc/<pid>/comm has to be the program's
-    const holder = spawn("sleep", ["30"], { stdio: "ignore" });
+    const holder = spawn(APPS.demo, ["30"], { stdio: "ignore" });
     procs.push(holder);
     const stat = (pid: number) => readFileSync(`/proc/${pid}/stat`, "utf8");
     const start = (pid: number) => stat(pid).slice(stat(pid).lastIndexOf(")") + 2).split(" ")[19];
@@ -265,9 +265,9 @@ describe("core.link", { timeout: 60_000 }, () => {
     writeState();
     assert.equal((await l.status()).network?.wifi?.state, LinkState.DOWN, `a pid running another program (${comm}) is no holder`);
 
-    // the program's name is the comm of the holder: run the real thing under that name
+    // the program's name is the comm of the holder: our own sleeper under that name (a copy of /bin/sleep is no program where coreutils is one multi-call binary)
     const named = join(r.dir, "network");
-    copyFileSync("/bin/sleep", named);
+    copyFileSync(APPS.demo, named);
     const real = spawn(named, ["30"], { stdio: "ignore" });
     procs.push(real);
     const lines = (pid: number, st: string) => `state=${st}\nlink=wifi\nmode=hotspot\npid=${pid}\nstart=${start(pid)}\ninterface=wlan0\naddress=192.168.4.1\nssid=tinkerglass\nsince=1764937000\nband=24\n`;
@@ -293,7 +293,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     writeFileSync(join(net, "mdns.state"), `pid=${real.pid}\nstart=${start(real.pid!)}\nhostname=tinkerglass-ab12.local\n`);
     assert.equal((await l.status()).network?.mdns?.running, false, "its comm is not network_mdns");
     const mdnsBin = join(r.dir, "network_mdns");
-    copyFileSync("/bin/sleep", mdnsBin);
+    copyFileSync(APPS.demo, mdnsBin);
     const mdns = spawn(mdnsBin, ["30"], { stdio: "ignore" });
     procs.push(mdns);
     writeFileSync(join(net, "mdns.state"), `pid=${mdns.pid}\nstart=${start(mdns.pid!)}\nhostname=tinkerglass-ab12.local\n`);
