@@ -312,6 +312,115 @@ int main(void) {
     const char *bad[] = { "", "-a", "a-", "a b", "a.b", "a_b", "ä", "a\n", "a/b" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(!mdns_hostname_ok(bad[i]));
 
+    /* ---- services of other mods ---- */
+    mdns_svc_t sv[3];
+    memset(sv, 0, sizeof sv);
+    const char *t0[] = { "deviceid=AA:BB:CC:DD:EE:FF", "pw=false", "pk=a=b,c" }, *t1[] = { "am=AppleTV3,2" };
+    struct { const char *type, *inst; unsigned port; const char **txt; int nt; } spec[] = {
+        { "_airplay._tcp", "AirPlay", 7000, t0, 3 }, { "_raop._tcp", "AABBCCDDEEFF@Air Play", 7000, t1, 1 }, { "_airplay._tcp", "Other", 7001, NULL, 0 } };
+    for (int i = 0; i < 3; i++) {
+        snprintf(sv[i].type, sizeof sv[i].type, "%s", spec[i].type);
+        snprintf(sv[i].instance, sizeof sv[i].instance, "%s", spec[i].inst);
+        sv[i].port = spec[i].port;
+        for (int k = 0; k < spec[i].nt; k++) {
+            size_t l = strlen(spec[i].txt[k]);
+            sv[i].txt[sv[i].txt_len++] = (uint8_t)l;
+            memcpy(sv[i].txt + sv[i].txt_len, spec[i].txt[k], l);
+            sv[i].txt_len += l;
+        }
+        if (!sv[i].txt_len) sv[i].txt[sv[i].txt_len++] = 0;
+        CHECK(mdns_svc_ok(&sv[i]));
+    }
+    mdns_svc_t bad_svc = sv[0];
+    strcpy(bad_svc.type, "_air.play._tcp"); CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; strcpy(bad_svc.type, "_airplay._sctp"); CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; strcpy(bad_svc.type, "airplay._tcp"); CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; strcpy(bad_svc.type, "_Airplay._tcp"); CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; strcpy(bad_svc.type, "_0123456789abcdef._tcp"); CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; strcpy(bad_svc.type, "_0123456789abcde._tcp"); CHECK(mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; bad_svc.instance[0] = 0; CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; strcpy(bad_svc.instance, "a.b"); CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; strcpy(bad_svc.instance, "a\tb"); CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; bad_svc.port = 0; CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; bad_svc.port = 65536; CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; bad_svc.txt_len = 0; CHECK(!mdns_svc_ok(&bad_svc));
+    bad_svc = sv[0]; bad_svc.txt[0] = 200; CHECK(!mdns_svc_ok(&bad_svc));
+
+    uint8_t served[MDNS_SVC_MAX] = { 0 };
+    /* a browse for a type: the instance as PTR, with SRV, TXT and the address along */
+    header(&q, 0, 0, 1);
+    label(&q, "_raop");
+    question(&q, "_tcp", "local", 12, 1);
+    n = mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served);
+    CHECK(n && !uni && rd16(big + 6) == 1 && rd16(big + 10) == 3 && served[1] == (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4) && !served[0]);
+    r = record(big, 12);
+    CHECK(r.type == 12 && r.cls == 1 && r.ttl == 120);
+    CHECK(!memcmp(r.rdata, "\x15" "AABBCCDDEEFF@Air Play\x05_raop\x04_tcp\x05local\x00", 1 + 21 + 6 + 5 + 6 + 1));
+    rr_t srv = record(big, r.end), txt = record(big, srv.end), a = record(big, txt.end);
+    CHECK(srv.type == 33 && srv.cls == 0x8001 && rd16(srv.rdata + 4) == 7000 && !memcmp(srv.rdata + 6, "\x0btinkerglass\x05local\x00", 19));
+    CHECK(txt.type == 16 && txt.rdlen == sv[1].txt_len && !memcmp(txt.rdata, sv[1].txt, txt.rdlen));
+    CHECK(a.type == 1 && !memcmp(a.rdata, &ADDR, 4) && a.end == n);
+    /* asked again at once, the group's reply leaves out what it just sent */
+    CHECK(mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served) == 0);
+    /* two instances of a type: both are answers */
+    memset(served, 0, sizeof served);
+    header(&q, 0, 0, 1);
+    label(&q, "_airplay");
+    question(&q, "_tcp", "local", 12, 0x8001);
+    n = mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served);
+    CHECK(n && uni && rd16(big + 6) == 2 && rd16(big + 10) == 5);
+    /* an instance's SRV or TXT, by its name in any case, with the address */
+    header(&q, 0, 0, 1);
+    label(&q, "aabbccddeeff@air play");
+    label(&q, "_raop");
+    question(&q, "_tcp", "local", 33, 1);
+    memset(served, 0, sizeof served);
+    n = mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served);
+    CHECK(n && rd16(big + 6) == 1 && rd16(big + 10) == 1 && record(big, 12).type == 33 && record(big, record(big, 12).end).type == 1);
+    q.n -= 4;
+    p16(&q, 16); p16(&q, 1);
+    memset(served, 0, sizeof served);
+    n = mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served);
+    CHECK(n && record(big, 12).type == 16 && record(big, 12).rdlen == sv[1].txt_len);
+    /* the type enumeration lists each type once */
+    header(&q, 0, 0, 1);
+    label(&q, "_services");
+    label(&q, "_dns-sd");
+    question(&q, "_udp", "local", 12, 1);
+    memset(served, 0, sizeof served);
+    n = mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served);
+    CHECK(n && rd16(big + 6) == 2 && rd16(big + 10) == 0);
+    CHECK(record(big, 12).type == 12 && !memcmp(record(big, 12).rdata, "\x08_airplay\x04_tcp\x05local\x00", 20));
+    /* legacy resolver: unicast, the question echoed, one question only */
+    header(&q, 0x1234, 0, 1);
+    label(&q, "_raop");
+    question(&q, "_tcp", "local", 12, 1);
+    memset(served, 0, sizeof served);
+    n = mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 1, big, sizeof big, &uni, served);
+    CHECK(n && uni && rd16(big) == 0x1234 && rd16(big + 4) == 1 && rd16(big + 6) >= 1 && n <= 512);
+    /* not ours: another type, the host's own name (mdns_answer's), a response, no services */
+    header(&q, 0, 0, 1);
+    label(&q, "_ipp");
+    question(&q, "_tcp", "local", 12, 1);
+    CHECK(mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served) == 0);
+    q = query("tinkerglass", 1, 1);
+    CHECK(mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served) == 0);
+    header(&q, 0, 0x8400, 1);
+    label(&q, "_raop");
+    question(&q, "_tcp", "local", 12, 1);
+    CHECK(mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 3, 0, big, sizeof big, &uni, served) == 0);
+    CHECK(mdns_answer_svc(q.b, q.n, "tinkerglass", ADDR, sv, 0, 0, big, sizeof big, &uni, served) == 0);
+    /* announcements: PTR, SRV, TXT and A with the cache-flush bit, and ttl 0 to withdraw */
+    n = mdns_announce_svc("tinkerglass", ADDR, &sv[0], 120, big, sizeof big);
+    CHECK(n && rd16(big + 2) == 0x8400 && rd16(big + 6) == 4);
+    r = record(big, 12);
+    CHECK(r.type == 12 && r.cls == 1 && r.ttl == 120);
+    srv = record(big, r.end);
+    CHECK(srv.type == 33 && srv.cls == 0x8001 && rd16(srv.rdata + 4) == 7000);
+    n = mdns_announce_svc("tinkerglass", ADDR, &sv[0], 0, big, sizeof big);
+    CHECK(n && record(big, 12).ttl == 0 && record(big, record(big, 12).end).ttl == 0);
+    CHECK(mdns_announce_svc("tinkerglass", ADDR, &sv[0], 120, big, 40) == 0);
+
     if (!failed) puts("ok");
     return failed;
 }

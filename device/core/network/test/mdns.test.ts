@@ -126,6 +126,18 @@ async function ask(e: Env, name: string, type = 1, wait = 600): Promise<Reply | 
   }
 }
 
+/** Every legacy reply to one question (the daemon's own names and the services are answered in separate packets). */
+async function askAll(e: Env, name: string, type: number, wait = 600): Promise<Reply[]> {
+  const s = createSocket("udp4");
+  const q = queryPacket(name, type);
+  const got: Reply[] = [];
+  s.on("message", (m) => got.push(parse(m, q)));
+  await new Promise<void>((done) => s.send(q, port(e), "127.0.0.1", () => done()));
+  await sleep(wait);
+  s.close();
+  return got;
+}
+
 /** What the responder sends to the group, as it arrives. */
 async function listen(e: Env) {
   const s = createSocket({ type: "udp4", reuseAddr: true }).unref();
@@ -373,5 +385,96 @@ linuxC.test("usage", () => {
   const e = { run: TMP, conf: "", data: TMP, env: { PATH: process.env.PATH } } as Env;
   const r = cli(e, "start");
   assert.equal(r.status, 2);
-  assert.match(r.err, /usage: network_mdns up \| down \| toggle \| status \| run/);
+  assert.match(r.err, /usage: network_mdns up \| down \| toggle \[up\|down\] \| status \| run/);
+});
+
+import platform from "../../../../contract/device.json" with { type: "json" };
+
+hostC.test("the platform contract names the responder's program, folder, state file and menu entry", () => {
+  assert.equal(platform.network.mdns_state, contract.mdns.state_file);
+  assert.equal(platform.network.mdns_entry, `${manifest.id}.${manifest.menu.findIndex((m) => m.run === "network_mdns")}`);
+  assert.equal(platform.network.mdns_bin, `core/bin/${manifest.menu.find((m) => m.run === "network_mdns")!.run}`);
+  const header = readFileSync(join(SRC, "mdns.h"), "utf8");
+  assert.equal(Number(/#define MDNS_SVC_MAX (\d+)/.exec(header)![1]), contract.mdns.service_max);
+  assert.equal(Number(/#define MDNS_TXT_MAX (\d+)/.exec(header)![1]), contract.mdns.service_txt_max);
+});
+
+/** a service file as tg_mdns.h writes it: this process is the writer */
+const startTime = () => {
+  const stat = readFileSync("/proc/self/stat", "utf8");
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+};
+const serviceDir = (e: Env) => join(e.run, platform.network.mdns_dir);
+function service(e: Env, file: string, lines: string[], writer = `pid=${process.pid}\nstart=${startTime()}\n`) {
+  mkdirSync(serviceDir(e), { recursive: true });
+  writeFileSync(join(serviceDir(e), file), writer + lines.map((l) => `${l}\n`).join(""));
+}
+const AIRPLAY = (port: number) => ["type=_airplay._tcp", "instance=AirPlay", `port=${port}`, "txt=deviceid=AA:BB:CC:DD:EE:FF", "txt=pw=false"];
+
+linuxC.test("services of other mods: answered while their writer lives, withdrawn when the file goes or changes", async () => {
+  const e = await fixture("hostname=svc\n");
+  service(e, "airplay.airplay", AIRPLAY(7000));
+  const p = responder(e);
+  await until("the service", () => stateText(e).includes("service=_airplay._tcp\tAirPlay\t7000"));
+
+  const browse = await ask(e, "_airplay._tcp.local", 12);
+  assert.deepEqual([browse?.types, browse?.port, browse?.txt, browse?.address], [[12, 33, 16, 1], 7000, ["deviceid=AA:BB:CC:DD:EE:FF", "pw=false"], "127.0.0.1"]);
+  const srv = await ask(e, "AirPlay._airplay._tcp.local", 33);
+  assert.deepEqual([srv?.types, srv?.port], [[33, 1], 7000]);
+  const types = await askAll(e, "_services._dns-sd._udp.local", 12);
+  assert.equal(types.reduce((n, r) => n + r.answers, 0), 2, "the enumeration lists the daemon's own type and this one");
+  assert.equal(await ask(e, "_ipp._tcp.local", 12), null);
+
+  service(e, "airplay.airplay", AIRPLAY(7001));
+  await until("the new port", () => stateText(e).includes("\t7001"));
+  assert.equal((await ask(e, "_airplay._tcp.local", 12))?.port, 7001);
+  assert.doesNotMatch(stateText(e), /\t7000/);
+
+  rmSync(join(serviceDir(e), "airplay.airplay"));
+  await until("withdrawn", () => !stateText(e).includes("service="));
+  assert.equal(await ask(e, "_airplay._tcp.local", 12), null);
+  assert.ok(await ask(e, "svc.local"), "its own name goes on");
+  p.kill("SIGTERM");
+  assert.equal(await exited(p), 0);
+});
+
+linuxC.test("services of other mods: a dead writer, no writer, and malformed files are ignored; a dead writer's file is removed", async () => {
+  const e = await fixture("hostname=svc\n");
+  service(e, "gone.service", AIRPLAY(7000), "pid=2147483000\nstart=1\n");
+  service(e, "nopid.service", AIRPLAY(7001), "");
+  service(e, "port.service", ["type=_airplay._tcp", "instance=X", "port=70000"]);
+  service(e, "type.service", ["type=_a.b._tcp", "instance=X", "port=1"]);
+  service(e, "dot.service", ["type=_x._tcp", "instance=a.b", "port=1"]);
+  service(e, "ok.service", ["type=_x._tcp", "instance=Fine", "port=9"]);
+  service(e, "zdup.service", ["type=_x._tcp", "instance=Fine", "port=10"]);
+  writeFileSync(join(serviceDir(e), ".hidden"), "pid=1\n");
+  const p = responder(e);
+  await until("the good one", () => stateText(e).includes("service=_x._tcp\tFine\t9")).catch((err) => {
+    throw new Error(`${err.message}\n${readFileSync(join(e.run, contract.mdns.log_file), "utf8")}\n${stateText(e)}`);
+  });
+  assert.equal((stateText(e).match(/^service=/gm) ?? []).length, 1);
+  await until("the dead one removed", () => !existsSync(join(serviceDir(e), "gone.service")));
+  assert.ok(existsSync(join(serviceDir(e), "nopid.service")), "only a dead writer's file is removed");
+  assert.equal(await ask(e, "_airplay._tcp.local", 12), null);
+  const log = readFileSync(join(e.run, contract.mdns.log_file), "utf8");
+  assert.match(log, /service port\.service refused: bad port/);
+  assert.match(log, /service nopid\.service refused: no pid= line/);
+  assert.match(log, /service dot\.service refused: not a service/);
+  assert.match(log, /service zdup\.service refused: same type and instance/);
+  p.kill("SIGTERM");
+  assert.equal(await exited(p), 0);
+});
+
+linuxC.test("services of other mods: a new file is announced to the group, a removed one is withdrawn with ttl 0", async () => {
+  const e = await fixture("hostname=svc\n");
+  const p = responder(e);
+  await until("up", () => stateText(e).includes("hostname="));
+  const l = await listen(e);
+  service(e, "airplay.airplay", AIRPLAY(7000));
+  await until("announced", () => l.got.some((r) => r.port === 7000 && r.ttl === contract.mdns.ttl));
+  rmSync(join(serviceDir(e), "airplay.airplay"));
+  await until("withdrawn", () => l.got.some((r) => r.port === 7000 && r.ttl === 0));
+  l.close();
+  p.kill("SIGTERM");
+  assert.equal(await exited(p), 0);
 });

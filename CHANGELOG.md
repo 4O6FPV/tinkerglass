@@ -79,6 +79,10 @@ Newest first.
 
 ### SDK 1.10.0
 
+- `tg_mdns_publish` and friends in [tg_mdns.h](device/sdk/tg_mdns.h): any mod can announce a service on the network
+  (DNS-SD, for example `_airplay._tcp`) through `core.network`'s mDNS responder instead of running one of its own
+  (core.network 1.0.0): a file in the Network mod's run folder, kept for as long as the mod's process lives.
+  `tg_mdns_ensure` and `tg_mdns_release` turn the responder on and off again.
 - `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
   zone, or the clock alone from a source without a zone such as NTP. It runs `core.hub`'s program once
   (`tinkerglass_hub --set-clock`, core.hub 1.1.0), which reads the clock back; no hub has to run.
@@ -103,6 +107,10 @@ Newest first.
   or another major is refused. A bundle's index names the bundle's SDK, not the host's.
 
 ### core.network 1.0.0
+
+- The mDNS responder announces the services of other mods too (DNS-SD: PTR, SRV, TXT, and the type enumeration), up to eight, from
+  files in its run folder that [tg_mdns.h](device/sdk/tg_mdns.h) writes; a service goes when its writer ends.
+  `network_mdns toggle up` and `toggle down` start and stop it from a launch request.
 
 - The Network mod (the goggles' own hotspot, a Wi-Fi network to join, and the mDNS name `<name>.local`) is now a
   core module, [device/core/network](device/core/network), for the Goggles 3 (firmware 1.0.1600) only: on other platforms or

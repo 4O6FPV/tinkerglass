@@ -3,6 +3,7 @@
  * service type, named like the host). Queries come from anyone on the network: every read is bounds checked.
  * Known-answer suppression is not done: a reply a peer already knows is only redundant. */
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "mdns.h"
@@ -61,7 +62,7 @@ static int read_name(const uint8_t *p, size_t len, size_t off, char *out, size_t
     }
 }
 
-typedef struct { uint8_t *p; size_t cap, n; int bad; } wr_t;
+typedef struct { uint8_t *p; size_t cap, n; int bad; int cnt; } wr_t;   /* cnt: records begun by put_head */
 
 static void put(wr_t *w, const void *d, size_t k) {
     if (w->bad || w->n + k > w->cap) { w->bad = 1; return; }
@@ -88,6 +89,7 @@ static void put_name(wr_t *w, const char *s) {
 static size_t name_len(const char *s) { return strlen(s) + 2; }
 
 static void put_head(wr_t *w, const char *name, unsigned type, unsigned cls, uint32_t ttl, size_t rdlen) {
+    w->cnt++;
     put_name(w, name);
     put16(w, type);
     put16(w, cls);
@@ -205,7 +207,7 @@ size_t mdns_answer(const uint8_t *q, size_t len, const char *host, const char *i
 
     unsigned cls = legacy ? C_IN : C_IN | C_FLUSH;
     uint32_t ttl = legacy && TG_MDNS_LEGACY_TTL < TG_MDNS_TTL ? TG_MDNS_LEGACY_TTL : TG_MDNS_TTL;
-    wr_t w = { out, cap, 0, 0 };
+    wr_t w = { out, cap, 0, 0, 0 };
     put16(&w, legacy ? rd16(q) : 0);
     put16(&w, 0x8400);
     put16(&w, legacy ? 1 : 0);
@@ -228,7 +230,7 @@ size_t mdns_answer(const uint8_t *q, size_t len, const char *host, const char *i
 size_t mdns_announce(const char *host, const char *id, uint32_t addr, uint32_t ttl, uint8_t *out, size_t cap) {
     char self[MDNS_NAME_MAX], inst[MDNS_NAME_MAX];
     if (names(host, 0, self, inst, sizeof self) < 0) return 0;
-    wr_t w = { out, cap, 0, 0 };
+    wr_t w = { out, cap, 0, 0, 0 };
     put16(&w, 0);
     put16(&w, 0x8400);
     put16(&w, 0);
@@ -236,5 +238,163 @@ size_t mdns_announce(const char *host, const char *id, uint32_t addr, uint32_t t
     put16(&w, 0);
     put16(&w, 0);
     put_records(&w, R_PTR | R_SRV | R_TXT | R_A, self, inst, id, addr, C_IN | C_FLUSH, ttl);
+    return w.bad ? 0 : w.n;
+}
+
+/* ---- services of other mods ------------------------------------------------------------------------ */
+
+enum { S_ENUM = 1, S_PTR = 2, S_SRV = 4, S_TXT = 8, S_A = 16 };      /* served[] bits */
+
+static int type_ok(const char *t) {
+    size_t n = strlen(t);
+    if (n < 1 + 1 + 5 || n > 1 + TG_MDNS_SERVICE_TYPE_MAX + 5 || t[0] != '_') return 0;
+    if (strcmp(t + n - 5, "._tcp") && strcmp(t + n - 5, "._udp")) return 0;
+    for (size_t i = 1; i < n - 5; i++) {
+        char c = t[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return 0;
+    }
+    return 1;
+}
+
+int mdns_svc_ok(const mdns_svc_t *s) {
+    size_t il = strnlen(s->instance, sizeof s->instance);
+    if (!type_ok(s->type) || il < 1 || il > TG_MDNS_SERVICE_INSTANCE_MAX || s->port < 1 || s->port > 65535) return 0;
+    for (size_t i = 0; i < il; i++)
+        if ((uint8_t)s->instance[i] < 0x20 || (uint8_t)s->instance[i] > 0x7e || s->instance[i] == '.') return 0;
+    if (!s->txt_len || s->txt_len > TG_MDNS_SERVICE_TXT_MAX) return 0;
+    for (size_t i = 0; i < s->txt_len;) {
+        size_t e = s->txt[i++];
+        if (e > s->txt_len - i) return 0;
+        i += e;
+    }
+    return 1;
+}
+
+static void put_srv_port(wr_t *w, const char *inst, const char *self, unsigned port, unsigned cls, uint32_t ttl) {
+    put_head(w, inst, T_SRV, cls, ttl, 6 + name_len(self));
+    put16(w, 0);
+    put16(w, 0);
+    put16(w, port);
+    put_name(w, self);
+}
+
+static void put_txt_raw(wr_t *w, const char *inst, const mdns_svc_t *s, unsigned cls, uint32_t ttl) {
+    put_head(w, inst, T_TXT, cls, ttl, s->txt_len);
+    put(w, s->txt, s->txt_len);
+}
+
+/* <host>.local, <type>.local and <instance>.<type>.local */
+static int svc_names(const char *host, const mdns_svc_t *s, int fold, char *self, char *type, char *inst, size_t cap) {
+    int a = snprintf(self, cap, "%s.%s", host, TG_MDNS_DOMAIN), b = snprintf(type, cap, "%s.%s", s->type, TG_MDNS_DOMAIN);
+    int c = snprintf(inst, cap, "%s.%s.%s", s->instance, s->type, TG_MDNS_DOMAIN);
+    if (a < 0 || b < 0 || c < 0 || (size_t)a >= cap || (size_t)b >= cap || (size_t)c >= cap) return -1;
+    if (fold) {
+        for (char *p = self; *p; p++) *p = lower(*p);
+        for (char *p = type; *p; p++) *p = lower(*p);
+        for (char *p = inst; *p; p++) *p = lower(*p);
+    }
+    return 0;
+}
+
+static void put_svc(wr_t *w, unsigned set, const char *host_name, const char *type, const char *inst, const mdns_svc_t *s, unsigned cls, uint32_t ttl) {
+    if (set & S_ENUM) put_ptr(w, ENUM_NAME, type, ttl);
+    if (set & S_PTR) put_ptr(w, type, inst, ttl);
+    if (set & S_SRV) put_srv_port(w, inst, host_name, s->port, cls, ttl);
+    if (set & S_TXT) put_txt_raw(w, inst, s, cls, ttl);
+}
+
+size_t mdns_answer_svc(const uint8_t *q, size_t len, const char *host, uint32_t addr, const mdns_svc_t *s, int n, int legacy,
+                       uint8_t *out, size_t cap, int *unicast, uint8_t served[MDNS_SVC_MAX]) {
+    *unicast = 0;
+    if (len < 12 || n < 1 || n > MDNS_SVC_MAX || !host[0] || strlen(host) > TG_MDNS_HOSTNAME_MAX) return 0;
+    unsigned flags = rd16(q + 2), qd = rd16(q + 4);
+    if ((flags & 0x8000) || ((flags >> 11) & 15) || !qd || qd > QUESTIONS_MAX || (legacy && qd != 1)) return 0;
+    char self[MDNS_SVC_MAX][MDNS_NAME_MAX], type[MDNS_SVC_MAX][MDNS_NAME_MAX], inst[MDNS_SVC_MAX][MDNS_NAME_MAX];
+    for (int i = 0; i < n; i++)
+        if (svc_names(host, &s[i], 1, self[i], type[i], inst[i], MDNS_NAME_MAX) < 0) return 0;
+
+    uint8_t want[MDNS_SVC_MAX] = { 0 };
+    size_t off = 12, qend = 12;
+    int qm = 0;
+    for (unsigned k = 0; k < qd; k++) {
+        char name[MDNS_NAME_MAX];
+        size_t next = 0;
+        if (read_name(q, len, off, name, sizeof name, &next) < 0 || next + 4 > len) return 0;
+        unsigned qt = rd16(q + next), cls = rd16(q + next + 2);
+        off = next + 4;
+        if (!k) qend = off;
+        if ((cls & 0x7fff) != C_IN && (cls & 0x7fff) != T_ANY) continue;
+        int hit = 0;
+        for (int i = 0; i < n; i++) {
+            if (!strcmp(name, ENUM_NAME) && (qt == T_PTR || qt == T_ANY)) {
+                int first = 1;      /* one enumeration record for each type */
+                for (int j = 0; j < i; j++) first &= strcmp(type[j], type[i]) != 0;
+                if (first) { want[i] |= S_ENUM; hit = 1; }
+            } else if (!strcmp(name, type[i]) && (qt == T_PTR || qt == T_ANY)) {
+                want[i] |= S_PTR;
+                hit = 1;
+            } else if (!strcmp(name, inst[i]) && (qt == T_SRV || qt == T_TXT || qt == T_ANY)) {
+                want[i] |= (qt != T_TXT ? S_SRV : 0) | (qt != T_SRV ? S_TXT : 0);
+                hit = 1;
+            }
+        }
+        if (hit) qm |= !(cls & C_FLUSH);
+    }
+    uint8_t extra[MDNS_SVC_MAX];
+    int any = 0, want_a = 0;
+    *unicast = legacy || !qm;
+    for (int i = 0; i < n; i++) {
+        extra[i] = (uint8_t)((want[i] & S_PTR ? S_SRV | S_TXT | S_A : want[i] & S_SRV ? S_A : 0) & ~want[i]);
+        if (!*unicast) {
+            want[i] &= (uint8_t)~served[i];
+            extra[i] &= (uint8_t)~served[i];
+        }
+        any |= want[i] | extra[i];
+        want_a |= (want[i] | extra[i]) & S_A;
+    }
+    if (!(any & ~S_A)) return 0;
+
+    unsigned cls = legacy ? C_IN : C_IN | C_FLUSH;
+    uint32_t ttl = legacy && TG_MDNS_LEGACY_TTL < TG_MDNS_TTL ? TG_MDNS_LEGACY_TTL : TG_MDNS_TTL;
+    char hostname[MDNS_NAME_MAX], t2[MDNS_NAME_MAX], i2[MDNS_NAME_MAX];
+    wr_t w = { out, cap, 0, 0, 0 };
+    put16(&w, legacy ? rd16(q) : 0);
+    put16(&w, 0x8400);
+    put16(&w, legacy ? 1 : 0);
+    put16(&w, 0);
+    put16(&w, 0);
+    put16(&w, 0);
+    if (legacy) put(&w, q + 12, qend - 12);
+    for (int i = 0; i < n; i++) {
+        if (svc_names(host, &s[i], 0, hostname, t2, i2, MDNS_NAME_MAX) < 0) return 0;
+        put_svc(&w, want[i] & ~S_A, hostname, t2, i2, &s[i], cls, ttl);
+    }
+    int answers = w.cnt;
+    size_t answers_end = w.n;
+    for (int i = 0; i < n; i++) {
+        if (svc_names(host, &s[i], 0, hostname, t2, i2, MDNS_NAME_MAX) < 0) return 0;
+        put_svc(&w, extra[i] & ~(S_A | S_ENUM | S_PTR), hostname, t2, i2, &s[i], cls, ttl);
+    }
+    if (want_a) put_a(&w, hostname, addr, cls, ttl);
+    int total = w.cnt;
+    if (legacy && w.n > LEGACY_MAX) { w.n = answers_end; total = answers; }
+    out[6] = (uint8_t)(answers >> 8); out[7] = (uint8_t)answers;
+    out[10] = (uint8_t)((total - answers) >> 8); out[11] = (uint8_t)(total - answers);
+    for (int i = 0; i < n; i++) served[i] |= (uint8_t)(want[i] | extra[i]);
+    return w.bad ? 0 : w.n;
+}
+
+size_t mdns_announce_svc(const char *host, uint32_t addr, const mdns_svc_t *s, uint32_t ttl, uint8_t *out, size_t cap) {
+    char self[MDNS_NAME_MAX], type[MDNS_NAME_MAX], inst[MDNS_NAME_MAX];
+    if (svc_names(host, s, 0, self, type, inst, sizeof self) < 0) return 0;
+    wr_t w = { out, cap, 0, 0, 0 };
+    put16(&w, 0);
+    put16(&w, 0x8400);
+    put16(&w, 0);
+    put16(&w, 4);
+    put16(&w, 0);
+    put16(&w, 0);
+    put_svc(&w, S_PTR | S_SRV | S_TXT, self, type, inst, s, C_IN | C_FLUSH, ttl);
+    put_a(&w, self, addr, C_IN | C_FLUSH, ttl);
     return w.bad ? 0 : w.n;
 }

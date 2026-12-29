@@ -224,9 +224,16 @@ int main(int argc, char **argv) {
     const char *cmd = argc > 1 ? argv[1] : "";
     if (argc == 2 && !strcmp(cmd, "up")) return cmd_up();
     if (argc == 2 && !strcmp(cmd, "down")) return cmd_down();
-    if (argc == 2 && !strcmp(cmd, "toggle")) return running() ? cmd_down() : cmd_up();
+    if (argc >= 2 && argc <= 3 && !strcmp(cmd, "toggle")) {
+        /* a launch request adds its argument: up or down is then idempotent (tg_mdns.h) */
+        if (argc == 3 && !strcmp(argv[2], "up")) return cmd_up();
+        if (argc == 3 && !strcmp(argv[2], "down")) return cmd_down();
+        if (argc == 3) goto usage;
+        return running() ? cmd_down() : cmd_up();
+    }
     if (argc == 2 && !strcmp(cmd, "status")) return cmd_status();
     if (argc == 2 && !strcmp(cmd, "run")) return cmd_run();
-    fprintf(stderr, "usage: " PROGRAM " up | down | toggle | status | run\n");
+usage:
+    fprintf(stderr, "usage: " PROGRAM " up | down | toggle [up|down] | status | run\n");
     return EXIT_USAGE;
 }

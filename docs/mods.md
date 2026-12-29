@@ -911,6 +911,31 @@ as head tracking has on the Goggles N3, and nothing was sent. The time jumps: no
 flying. On the Goggles 3 a time set while DJI's 2.4 GHz service is stopped, as it is with Analog on, is
 lost at the next power-off unless the service runs again before (docs/safety.md).
 
+## Announcing a service on the network
+
+A mod that listens on the network does not run an mDNS responder (two cannot share port 5353): it registers its
+service with `core.network`'s, with [`device/sdk/tg_mdns.h`](../device/sdk/tg_mdns.h) (header only; the mod
+declares `"requires": { "core.network": "^1.0.0" }` and `"sdk": "^1.10.0"`). The responder announces it under the goggles' own name
+(DNS-SD, RFC 6763) for as long as the mod's process lives.
+
+```c
+#include "tg_mdns.h"
+
+const char *txt[] = { "version=2", "path=/api" };
+int started = tg_mdns_ensure(5000);        /* turns the responder on if it is off: 0 it was on, 1 we did, -1 failed */
+tg_mdns_publish("mymod.http", "_http._tcp", "My service", 8080, txt, 2);   /* file name: <mod id>.<name> */
+/* ... on exit: */
+tg_mdns_withdraw("mymod.http");
+tg_mdns_release(started);                   /* turns it off again if we turned it on and nothing else is registered */
+```
+
+The type is `_name._tcp` or `_udp` (name of 1 to 15 characters of a-z, 0-9, `-`), the instance 1 to 63 printable
+bytes without a dot, at most 8 services are announced in all and 1300 bytes of TXT each (limits in
+`device/core/network/contract.json`); the responder refuses and logs what does not fit (`run/network/mdns.log`) and
+removes the file of a writer that is gone. `tg_mdns_publish_dns_txt` takes a TXT record already encoded as DNS
+carries it. The format of the files, what the responder answers and its limits (no probing) are in
+`device/core/network/README.md`. `tg_mdns_ensure` and `tg_mdns_release` wait or leave requests: not on a UI thread.
+
 ## Test
 
 ```sh

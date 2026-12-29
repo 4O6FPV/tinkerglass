@@ -323,6 +323,10 @@
 #define TG_NETWORK_HOLD_POLL_MS 1000
 #define TG_NETWORK_STOP_WAIT_MS 6000
 #define TG_NETWORK_UP_MS 90000
+#define TG_NETWORK_MDNS_BIN "core/bin/network_mdns"
+#define TG_NETWORK_MDNS_DIR "mdns.d"
+#define TG_NETWORK_MDNS_ENTRY "core.network.1"
+#define TG_NETWORK_MDNS_STATE "mdns.state"
 #define TG_CLOCK_TOOL "/system/bin/dji_mb_ctrl"
 #define TG_CLOCK_ZONE_MAX_MIN 840
 #define TG_CLOCK_TARGET 60

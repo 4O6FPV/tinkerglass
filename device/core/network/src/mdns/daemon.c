@@ -5,6 +5,7 @@
  * (netlink, Linux); the hostname is read from the mod's config file on every tick, so a change applies live. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -34,6 +35,7 @@
 #include "tg_status.h"
 
 #define MAX_IFACES 16
+#define SVC_KINDS 5        /* the bits of mdns_answer_svc's served[]: enumeration, PTR, SRV, TXT, A */
 #define PACKET_MAX 2048
 #define CONFIG_MAX 8192
 
@@ -47,10 +49,16 @@ typedef struct {
     int sent;                   /* announcements sent for the current name and address */
     long long next;             /* when the next one is due, 0 for none */
     long long replied[MDNS_RECORDS];    /* when a reply to the group last had each record */
+    int svc_sent[MDNS_SVC_MAX];         /* the same for each service of other mods (g_svc) */
+    long long svc_next[MDNS_SVC_MAX];
+    long long svc_replied[MDNS_SVC_MAX][SVC_KINDS];
 } iface_t;
 
 static iface_t g_if[MAX_IFACES];
 static int g_n;
+static mdns_svc_t g_svc[MDNS_SVC_MAX];                              /* the services of other mods, by file name */
+static char g_svc_file[MDNS_SVC_MAX][TG_MDNS_SERVICE_FILE_NAME_MAX + 1];
+static int g_nsvc;
 static char g_host[TG_MDNS_HOSTNAME_MAX + 1];
 static int g_sock = -1, g_nl = -1, g_sig[2] = { -1, -1 };
 static volatile sig_atomic_t g_stop;
@@ -298,6 +306,23 @@ static void goodbye(const iface_t *f, const char *host) {
     if (n) send_group(f, b, n);
 }
 
+static void goodbye_svc(const iface_t *f, const char *host, const mdns_svc_t *s) {
+    uint8_t b[PACKET_MAX];
+    size_t n = mdns_announce_svc(host, f->addr, s, 0, b, sizeof b);
+    if (n) send_group(f, b, n);
+}
+
+static void announce_svc(iface_t *f, int i, long long now) {
+    uint8_t b[PACKET_MAX];
+    size_t n = mdns_announce_svc(g_host, f->addr, &g_svc[i], TG_MDNS_TTL, b, sizeof b);
+    if (n && send_group(f, b, n) < 0) {
+        f->svc_next[i] = now + TG_MDNS_ANNOUNCE_MS;
+        return;
+    }
+    f->svc_sent[i]++;
+    f->svc_next[i] = f->svc_sent[i] < TG_MDNS_ANNOUNCE_COUNT ? now + TG_MDNS_ANNOUNCE_MS : 0;
+}
+
 static void announce(iface_t *f, long long now) {
     uint8_t b[PACKET_MAX];
     size_t n = mdns_announce(g_host, g_id, f->addr, TG_MDNS_TTL, b, sizeof b);
@@ -313,7 +338,10 @@ static void announce(iface_t *f, long long now) {
 }
 
 static void retire(iface_t *f) {
-    if (g_host[0]) goodbye(f, g_host);
+    if (g_host[0]) {
+        goodbye(f, g_host);
+        for (int i = 0; i < g_nsvc; i++) goodbye_svc(f, g_host, &g_svc[i]);
+    }
     if (f->joined) {
         struct ip_mreq m = group_of(f);
         setsockopt(g_sock, IPPROTO_IP, IP_DROP_MEMBERSHIP, &m, sizeof m);
@@ -325,6 +353,8 @@ static int state_publish(void) {
     int k = tg_status_self(b, sizeof b);
     k += snprintf(b + k, sizeof b - (size_t)k, "tone=%s\nvalue=%s\n", g_host[0] ? "green" : "grey", g_host[0] ? "Announcing" : "Idle");
     if (g_host[0]) k += snprintf(b + k, sizeof b - (size_t)k, "detail=%s.%s\nhostname=%s.%s\n", g_host, TG_MDNS_DOMAIN, g_host, TG_MDNS_DOMAIN);
+    for (int i = 0; i < g_nsvc && (size_t)k < sizeof b; i++)
+        k += snprintf(b + k, sizeof b - (size_t)k, "service=%s\t%s\t%u\n", g_svc[i].type, g_svc[i].instance, g_svc[i].port);
     for (int i = 0; i < g_n && (size_t)k < sizeof b; i++) {
         char ip[INET_ADDRSTRLEN];
         inet_ntop(AF_INET, &g_if[i].addr, ip, sizeof ip);
@@ -345,12 +375,18 @@ static void apply_host(const char *host, long long now) {
     if (!strcmp(host, g_host)) return;
     say("hostname %s -> %s", g_host[0] ? g_host : "(none)", host[0] ? host : "(none)");
     for (int i = 0; i < g_n; i++) {
-        if (g_host[0]) goodbye(&g_if[i], g_host);
+        if (g_host[0]) {
+            goodbye(&g_if[i], g_host);
+            for (int j = 0; j < g_nsvc; j++) goodbye_svc(&g_if[i], g_host, &g_svc[j]);
+        }
         g_if[i].sent = 0;
         g_if[i].send_failed = 0;
     }
     snprintf(g_host, sizeof g_host, "%s", host);
-    for (int i = 0; i < g_n; i++) g_if[i].next = g_host[0] ? now : 0;
+    for (int i = 0; i < g_n; i++) {
+        g_if[i].next = g_host[0] ? now : 0;
+        for (int j = 0; j < g_nsvc; j++) { g_if[i].svc_sent[j] = 0; g_if[i].svc_next[j] = g_host[0] ? now : 0; }
+    }
 }
 
 /* Brings the list up to date: an interface that went or has another address is withdrawn, a new one joins the
@@ -388,13 +424,202 @@ static void sync_ifaces(long long now) {
         inet_ntop(AF_INET, &f->addr, ip, sizeof ip);
         say("%s %s: answering for %s.%s", f->name, ip, g_host[0] ? g_host : "(no name)", TG_MDNS_DOMAIN);
         f->next = g_host[0] ? now : 0;
+        for (int j = 0; j < g_nsvc; j++) f->svc_next[j] = g_host[0] ? now : 0;
     }
     for (int i = 0; i < g_n; i++) join_group(&g_if[i]);
 }
 
 static void announce_due(long long now) {
-    for (int i = 0; i < g_n; i++)
+    for (int i = 0; i < g_n; i++) {
         if (g_host[0] && g_if[i].next && g_if[i].next <= now) announce(&g_if[i], now);
+        for (int j = 0; j < g_nsvc; j++)
+            if (g_host[0] && g_if[i].svc_next[j] && g_if[i].svc_next[j] <= now) announce_svc(&g_if[i], j, now);
+    }
+}
+
+/* ---- services of other mods ------------------------------------------------------------------------ */
+
+static char g_bad_name[16][TG_MDNS_SERVICE_FILE_NAME_MAX + 1];       /* files refused already, and when they were written */
+static long long g_bad_stamp[16];
+static int g_nbad;
+
+static int svc_dir(char *out, size_t n) {
+    char p[256];
+    mdns_run_path(p, sizeof p, TG_NETWORK_MDNS_DIR);
+    return snprintf(out, n, "%s", p) < (int)n ? 0 : -1;
+}
+
+static int bad_seen(const char *name, long long stamp) {
+    for (int i = 0; i < g_nbad; i++)
+        if (!strcmp(g_bad_name[i], name)) {
+            int same = g_bad_stamp[i] == stamp;
+            g_bad_stamp[i] = stamp;
+            return same;
+        }
+    if (g_nbad < 16) {
+        snprintf(g_bad_name[g_nbad], sizeof g_bad_name[0], "%.64s", name);
+        g_bad_stamp[g_nbad++] = stamp;
+    }
+    return 0;
+}
+
+static int svc_file_name_ok(const char *n) {
+    size_t l = strlen(n);
+    if (!l || l > TG_MDNS_SERVICE_FILE_NAME_MAX || n[0] == '.') return 0;
+    for (size_t i = 0; i < l; i++) {
+        char c = n[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) return 0;
+    }
+    return 1;
+}
+
+enum { SVC_OK, SVC_DEAD, SVC_BAD };
+
+/* the file's text (changed in place) as a service; *why says what is wrong with one that is not SVC_OK */
+static int svc_parse(char *text, mdns_svc_t *s, const char **why) {
+    memset(s, 0, sizeof *s);
+    long pid = 0;
+    unsigned long long start = 0;
+    int have_type = 0, have_inst = 0;
+    size_t tl = 0;
+    for (char *l = text; *l;) {
+        char *e = strchr(l, '\n');
+        char *next = e ? e + 1 : l + strlen(l);
+        if (e) *e = 0;
+        l[strcspn(l, "\r")] = 0;
+        if (!strncmp(l, "pid=", 4)) pid = strtol(l + 4, NULL, 10);
+        else if (!strncmp(l, "start=", 6)) start = strtoull(l + 6, NULL, 10);
+        else if (!strncmp(l, "type=", 5)) {
+            if (strlen(l + 5) >= sizeof s->type) { *why = "type too long"; return SVC_BAD; }
+            snprintf(s->type, sizeof s->type, "%s", l + 5);
+            have_type = 1;
+        } else if (!strncmp(l, "instance=", 9)) {
+            if (strlen(l + 9) >= sizeof s->instance) { *why = "instance too long"; return SVC_BAD; }
+            snprintf(s->instance, sizeof s->instance, "%s", l + 9);
+            have_inst = 1;
+        } else if (!strncmp(l, "port=", 5)) {
+            char *end;
+            unsigned long p = strtoul(l + 5, &end, 10);
+            if (!l[5] || *end || p > 65535) { *why = "bad port"; return SVC_BAD; }
+            s->port = (unsigned)p;
+        } else if (!strncmp(l, "txt=", 4)) {
+            size_t vl = strlen(l + 4);
+            if (!vl) { l = next; continue; }
+            if (vl > TG_MDNS_SERVICE_TXT_ENTRY_MAX || tl + 1 + vl > TG_MDNS_SERVICE_TXT_MAX) { *why = "TXT too long"; return SVC_BAD; }
+            for (size_t i = 0; i < vl; i++)
+                if ((uint8_t)l[4 + i] < 0x20 || (uint8_t)l[4 + i] > 0x7e) { *why = "TXT not printable"; return SVC_BAD; }
+            s->txt[tl++] = (uint8_t)vl;
+            memcpy(s->txt + tl, l + 4, vl);
+            tl += vl;
+        }
+        l = next;       /* other lines are for later versions */
+    }
+    if (!tl) s->txt[tl++] = 0;
+    s->txt_len = tl;
+    if (pid <= 1) { *why = "no pid= line"; return SVC_BAD; }
+    tg_status writer;
+    memset(&writer, 0, sizeof writer);
+    writer.pid = pid;
+    writer.start = start;
+    if (!tg_status_writer_alive(&writer)) return SVC_DEAD;
+    if (!have_type || !have_inst || !mdns_svc_ok(s)) { *why = "not a service (type, instance, port or TXT)"; return SVC_BAD; }
+    return SVC_OK;
+}
+
+static int svc_same(const mdns_svc_t *a, const mdns_svc_t *b) {
+    return !strcmp(a->type, b->type) && !strcmp(a->instance, b->instance) && a->port == b->port && a->txt_len == b->txt_len &&
+           !memcmp(a->txt, b->txt, a->txt_len);
+}
+
+static int name_cmp(const void *a, const void *b) { return strcmp(a, b); }
+
+/* Brings the services up to date with the folder: one gone, dead or changed is withdrawn, a new or changed one is
+ * announced. */
+static void svc_load(long long now) {
+    static mdns_svc_t cur[MDNS_SVC_MAX];
+    static char cur_file[MDNS_SVC_MAX][TG_MDNS_SERVICE_FILE_NAME_MAX + 1];
+    char dir[300];
+    int n = 0;
+    if (svc_dir(dir, sizeof dir) < 0) return;
+    DIR *d = opendir(dir);
+    if (d) {
+        static char names[64][TG_MDNS_SERVICE_FILE_NAME_MAX + 1];
+        int nn = 0;
+        for (struct dirent *e; nn < 64 && (e = readdir(d));)
+            if (svc_file_name_ok(e->d_name)) snprintf(names[nn++], sizeof names[0], "%.64s", e->d_name);
+        closedir(d);
+        qsort(names, (size_t)nn, sizeof names[0], name_cmp);
+        for (int i = 0; i < nn; i++) {
+            char path[400], text[TG_MDNS_SERVICE_FILE_MAX + 2];
+            snprintf(path, sizeof path, "%s/%.64s", dir, names[i]);
+            int fd = tg_status_open(path);
+            struct stat st;
+            if (fd < 0 || fstat(fd, &st) < 0) { if (fd >= 0) close(fd); continue; }
+            ssize_t r = read(fd, text, sizeof text - 1);
+            close(fd);
+            if (r < 0) continue;
+            text[r] = 0;
+            long long stamp = (long long)st.st_mtime * 1000003 + st.st_size;
+            const char *why = "";
+            mdns_svc_t s;
+            int res = (size_t)r > TG_MDNS_SERVICE_FILE_MAX ? (why = "file too large", SVC_BAD) : svc_parse(text, &s, &why);
+            if (res == SVC_OK)
+                for (int j = 0; j < n; j++)
+                    if (!strcmp(cur[j].type, s.type) && !strcmp(cur[j].instance, s.instance)) { why = "same type and instance as another file", res = SVC_BAD; }
+            if (res == SVC_OK && n >= MDNS_SVC_MAX) { why = "too many services", res = SVC_BAD; }
+            if (res == SVC_DEAD) {
+                unlink(path);
+                say("service %s: its writer is gone, file removed", names[i]);
+            } else if (res == SVC_BAD) {
+                if (!bad_seen(names[i], stamp)) say("service %s refused: %s", names[i], why);
+            } else {
+                cur[n] = s;
+                snprintf(cur_file[n++], sizeof cur_file[0], "%.64s", names[i]);
+            }
+        }
+    }
+    int changed = n != g_nsvc;
+    for (int i = 0; !changed && i < n; i++) changed = strcmp(cur_file[i], g_svc_file[i]) || !svc_same(&cur[i], &g_svc[i]);
+    if (!changed) return;
+
+    /* what no longer is there as it was is withdrawn first */
+    for (int j = 0; j < g_nsvc; j++) {
+        int kept = 0;
+        for (int i = 0; i < n; i++) kept |= !strcmp(cur_file[i], g_svc_file[j]) && svc_same(&cur[i], &g_svc[j]);
+        if (!kept) {
+            say("service %s %s: withdrawn", g_svc[j].type, g_svc[j].instance);
+            if (g_host[0]) for (int k = 0; k < g_n; k++) goodbye_svc(&g_if[k], g_host, &g_svc[j]);
+        }
+    }
+    for (int k = 0; k < g_n; k++) {
+        iface_t *f = &g_if[k];
+        int sent[MDNS_SVC_MAX];
+        long long next[MDNS_SVC_MAX], replied[MDNS_SVC_MAX][SVC_KINDS];
+        memcpy(sent, f->svc_sent, sizeof sent);
+        memcpy(next, f->svc_next, sizeof next);
+        memcpy(replied, f->svc_replied, sizeof replied);
+        memset(f->svc_replied, 0, sizeof f->svc_replied);
+        for (int i = 0; i < n; i++) {
+            int old = -1;
+            for (int j = 0; j < g_nsvc; j++) if (!strcmp(cur_file[i], g_svc_file[j]) && svc_same(&cur[i], &g_svc[j])) old = j;
+            if (old >= 0) {
+                f->svc_sent[i] = sent[old];
+                f->svc_next[i] = next[old];
+                memcpy(f->svc_replied[i], replied[old], sizeof replied[old]);
+            } else {
+                f->svc_sent[i] = 0;
+                f->svc_next[i] = g_host[0] ? now : 0;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        int is_new = 1;
+        for (int j = 0; j < g_nsvc; j++) is_new &= !(!strcmp(cur_file[i], g_svc_file[j]) && svc_same(&cur[i], &g_svc[j]));
+        if (is_new) say("service %s %s on port %u", cur[i].type, cur[i].instance, cur[i].port);
+    }
+    memcpy(g_svc, cur, sizeof cur);
+    memcpy(g_svc_file, cur_file, sizeof cur_file);
+    g_nsvc = n;
 }
 
 static iface_t *by_index(unsigned idx) {
@@ -403,12 +628,22 @@ static iface_t *by_index(unsigned idx) {
     return NULL;
 }
 
+/* A unicast reply goes out on the interface the query came in on (its IP_PKTINFO is still in m), at most unicast_per_s
+ * a second; 1 when it was dropped for that. */
+static int reply_unicast(struct msghdr *m, struct iovec *iov, const uint8_t *out, size_t len, long long now) {
+    static long long window;
+    static int unicasts;
+    if (now - window >= 1000) { window = now; unicasts = 0; }
+    if (++unicasts > TG_MDNS_UNICAST_PER_S) return 1;
+    *iov = (struct iovec){ (void *)out, len };
+    sendmsg(g_sock, m, 0);
+    return 0;
+}
+
 /* Queries from the network. A reply goes to the group (each record at most once per reply_ms and interface), or to the
  * asker when it asked for that (QU) or does not speak mDNS on port 5353 (legacy; capped). Only askers on the
  * interface's own subnet are answered (RFC 6762 11): a spoofed off-link source gets nothing. */
 static void serve(long long now) {
-    static long long window;
-    static int unicasts;
     for (int burst = 0; burst < 32; burst++) {
         uint8_t buf[PACKET_MAX], ctl[256], out[PACKET_MAX];
         struct sockaddr_in from;
@@ -425,21 +660,36 @@ static void serve(long long now) {
                 f = by_index((unsigned)pi.ipi_ifindex);
             }
         if (!f || (from.sin_addr.s_addr & f->mask) != (f->addr & f->mask)) continue;
+        int legacy = ntohs(from.sin_port) != test_port();
         int unicast;
         unsigned records = 0;
         for (int i = 0; i < MDNS_RECORDS; i++)
             if (f->replied[i] && now - f->replied[i] < TG_MDNS_REPLY_MS) records |= 1u << i;
-        size_t r = mdns_answer(buf, (size_t)n, g_host, g_id, f->addr, ntohs(from.sin_port) != test_port(), out, sizeof out, &unicast, &records);
+        size_t r = mdns_answer(buf, (size_t)n, g_host, g_id, f->addr, legacy, out, sizeof out, &unicast, &records);
+        if (r) {
+            if (unicast) {
+                if (reply_unicast(&m, &iov, out, r, now)) continue;
+            } else {
+                for (int i = 0; i < MDNS_RECORDS; i++)
+                    if (records >> i & 1) f->replied[i] = now;
+                send_group(f, out, r);
+            }
+        }
+        if (!g_nsvc) continue;
+        uint8_t served[MDNS_SVC_MAX] = { 0 };
+        for (int i = 0; i < g_nsvc; i++)
+            for (int k = 0; k < SVC_KINDS; k++)
+                if (f->svc_replied[i][k] && now - f->svc_replied[i][k] < TG_MDNS_REPLY_MS) served[i] |= (uint8_t)(1u << k);
+        uint8_t before[MDNS_SVC_MAX];
+        memcpy(before, served, sizeof before);
+        r = mdns_answer_svc(buf, (size_t)n, g_host, f->addr, g_svc, g_nsvc, legacy, out, sizeof out, &unicast, served);
         if (!r) continue;
         if (unicast) {
-            if (now - window >= 1000) { window = now; unicasts = 0; }
-            if (++unicasts > TG_MDNS_UNICAST_PER_S) continue;
-            /* the query's IP_PKTINFO, still in m, keeps the reply on its interface */
-            iov = (struct iovec){ out, r };
-            sendmsg(g_sock, &m, 0);
+            reply_unicast(&m, &iov, out, r, now);
         } else {
-            for (int i = 0; i < MDNS_RECORDS; i++)
-                if (records >> i & 1) f->replied[i] = now;
+            for (int i = 0; i < g_nsvc; i++)
+                for (int k = 0; k < SVC_KINDS; k++)
+                    if (served[i] >> k & 1 && !(before[i] >> k & 1)) f->svc_replied[i][k] = now;
             send_group(f, out, r);
         }
     }
@@ -485,6 +735,11 @@ int mdns_daemon(int ready_fd, int foreground, int lock_fd) {
     long long now = now_ms();
     if (read_hostname(h, sizeof h) == 0) apply_host(h, now);
     sync_ifaces(now);
+    {
+        char dir[300];
+        if (svc_dir(dir, sizeof dir) == 0) mkdir(dir, 0771);
+    }
+    svc_load(now);
     /* without its state file nothing could find or stop this process */
     if (state_publish() < 0) {
         ready(ready_fd, "cannot write the state file");
@@ -500,8 +755,11 @@ int mdns_daemon(int ready_fd, int foreground, int lock_fd) {
     while (!g_stop) {
         now = now_ms();
         long long wake = tick;
-        for (int i = 0; i < g_n; i++)
+        for (int i = 0; i < g_n; i++) {
             if (g_host[0] && g_if[i].next && g_if[i].next < wake) wake = g_if[i].next;
+            for (int j = 0; j < g_nsvc; j++)
+                if (g_host[0] && g_if[i].svc_next[j] && g_if[i].svc_next[j] < wake) wake = g_if[i].svc_next[j];
+        }
         struct pollfd fds[3] = { { g_sock, POLLIN, 0 }, { g_sig[0], POLLIN, 0 }, { g_nl, POLLIN, 0 } };
         int r = poll(fds, g_nl >= 0 ? 3 : 2, wake > now ? (int)(wake - now) : 0);
         if (r < 0 && errno != EINTR) {
@@ -517,6 +775,7 @@ int mdns_daemon(int ready_fd, int foreground, int lock_fd) {
         if (rescan || now >= tick) {
             if (read_hostname(h, sizeof h) == 0) apply_host(h, now);
             sync_ifaces(now);
+            svc_load(now);
             state_publish();
             tick = now + TG_MDNS_TICK_MS;
             rescan = 0;

@@ -317,12 +317,30 @@ the USB network (`rndis0`, 192.168.60.2). It is off after a boot, like the Netwo
   is withdrawn (a goodbye with TTL 0) while the interface is still there. Stopping withdraws every address.
   `hostname` is read each second: a rename withdraws the old name and announces the new one, without restarting
   anything.
-- **A process of its own**, `core/bin/network_mdns`: `toggle` (the switch), `up`, `down`, `status` and `run`
+- **A process of its own**, `core/bin/network_mdns`: `toggle` (the switch; `toggle up` and `toggle down` do not flip: a launch request adds its argument), `up`, `down`, `status` and `run`
   (foreground). Its state file `$TG_RUN_ROOT/network/mdns.state` starts with `pid` and `start` like the Network
   state file, then `tone`, `value` (`Announcing` or `Idle` for an empty name), `hostname` and one
   `interface=<name>\t<address>` line per interface it answers on. The log is `mdns.log` in the same folder.
   Up and down, and the stop on SIGTERM, take the process down without leaving the state behind; a state file
   naming a process that is not a `network_mdns` (a reused pid) is not trusted.
+- **Services of other mods.** A mod that listens on the network (AirPlay, a media server) registers its service
+  as a file in `$TG_RUN_ROOT/network/mdns.d/<mod id>.<name>` instead of running a responder of its own (two
+  programs cannot both own port 5353): `device/sdk/tg_mdns.h` writes it (`tg_mdns_publish`, `tg_mdns_withdraw`,
+  `tg_mdns_ensure` and `tg_mdns_release` for the switch), needs `"core.network": "^1.0.0"` and `"sdk": "^1.10.0"`. The file is `pid=` and
+  `start=` (the writer: the file counts only while that process lives, so a crash withdraws the service; a dead
+  writer's file is removed, one without `pid=` is ignored), `type=_name._tcp` (or `_udp`), `instance=<text>`,
+  `port=<n>` and one `txt=key=value` line for each TXT entry. The responder reads the folder every second, checks
+  every file again (limits in `contract.json` `mdns.service_*`: at most 8 services, 63 bytes of instance name
+  without a dot, a type of 1 to 15 characters, 1300 bytes of TXT, files up to 4 KiB, a name of letters, digits,
+  `.`, `_`, `-` and 64 bytes; one that fails is refused once, with the reason, in `mdns.log`) and, under the
+  goggles' own name, announces a new or changed service twice (as it does the host), answers PTR for its type
+  with SRV, TXT and the address along, SRV and TXT for its instance, and lists the type in the type enumeration,
+  and withdraws it (ttl 0) when the file goes, its writer ends or the file changes. The records of a service
+  carry the goggles' name as the SRV target, so they follow a rename. `mdns.state` has a `service=<type>\t<instance>\t<port>`
+  line for each. The responder runs only while the mDNS switch is on: `tg_mdns_ensure()` leaves core.menu a
+  launch request (`core.network.1 up`, the entry of the mDNS switch; the id is in `contract/device.json`
+  `network.mdns_entry`) when it is off, and `tg_mdns_release()` a request to stop it again if this call started it
+  and no live service remains. Still no probing, so two services of one name on a network are not noticed.
 - **What it does not do.** No probing or conflict resolution: a second device with the same name is not noticed. No
   known-answer suppression (a reply a peer already has is only redundant), no queries of its own, no DNS-SD subtypes.
   No random delay of 20 to 120 ms before a browse reply (RFC 6762 6), so the replies of several goggles on one network
@@ -340,7 +358,8 @@ The values are in `contract.json` (`mdns`).
 `test/mdns.test.ts`: the packet code on hand-built packets (`test/mdns_driver.c`: questions, NSEC, QU, legacy,
 compressed and malformed input, DNS-SD, announcements), then the program built for the host (`-DTG_MDNS_HOST_TEST`: another
 port, the loopback interface counts) on Linux: answers over UDP, DNS-SD browses, the default name and its stored id, the live rename, `up`/`down`/`toggle`/`status`,
-a stale state file, a taken port.
+a stale state file, a taken port, and the services of other mods (answers, changes and removal, a dead writer, malformed files, the
+announcement and the goodbye on the group).
 `test/network.test.ts` (Linux and a C compiler): the program built for the host with
 `-DTG_WIFI_HOST_TEST`, a fake root (`TG_WIFI_ROOT`) and a command log (`TG_WIFI_DRY_RUN`): configs,
 command order, refusals, board ini, stale daemons, down, the command runner (exit status, timeout,
