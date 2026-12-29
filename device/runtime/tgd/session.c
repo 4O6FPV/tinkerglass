@@ -403,11 +403,11 @@ static long stock_ui_age_ms(void) {
  * away (the app's Stop while the mods are starting) must not get the stock UI stopped, a modded UI
  * started and, after that one has settled too, the stock UI back (half a minute of a dark or
  * changing screen). */
-static int stop_stock(void) {
+static int stop_stock(int handover) {
     char st[32];
     long age = stock_ui_age_ms();
 #ifdef TG_LIMIT_STOCK_UI_WAIT_S
-    for (long t = 0; age < 0; t += 200) {
+    for (long t = 0; age < 0 && !handover; t += 200) {   /* a handover: there is none to wait for */
         if (stop_requested()) return 1;
         if (t >= STOCK_UI_WAIT_MS) return -1;
         tgc_sleep_ms(200);
@@ -737,9 +737,7 @@ static int session(int boot, int detach, int handover) {
 
     clear_run();
     tgc_log('I', "tgd", "%s: starting dji_glasses with %d module(s)", mode, expected);
-    /* A handover found no stock UI: the previous tgd killed the modded one and init does not start
-     * the stock one over it (on the N3 the wait for a stock UI would run out and skip the start). */
-    int kept = handover ? (stop_requested() ? 1 : 0) : stop_stock();
+    int kept = stop_stock(handover);
     if (kept) {
         /* stopped before anything was taken over: the stock UI simply stays */
         runf(p, sizeof p, TG_FILE_STOP_REQ);
