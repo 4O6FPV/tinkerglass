@@ -38,6 +38,7 @@ import { reportEnvironment } from "#core/report-environment.ts";
 import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { setClock, type ClockReading } from "#core/clock.ts";
+import { openServiceWithFallback } from "#core/service.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
@@ -243,19 +244,29 @@ class App {
 
   /** Opens the goggles' dji_services channel, for the backend that works through it. */
   private serviceChannel = async (): Promise<ServiceChannel> => {
-    if (this.fw?.serviceChannel === "sys_perf") {
-      if (!this.dev) throw new Error("the sys_perf dji_services channel needs root ADB");
+    const fw = this.fw, dev = this.dev;
+    const openSysPerf = async (target: FirmwareInfo): Promise<ServiceChannel> => {
+      if (!dev) throw new Error("the sys_perf dji_services channel needs root ADB");
       const { openSysPerfService } = await import("#core/sysperf.ts");
-      return openSysPerfService(this.dev, this.fw, { log: this.log });
+      return openSysPerfService(dev, target, { log: this.log });
+    };
+    if (fw?.serviceChannel === "sys_perf") return openSysPerf(fw);
+    const blackbox = fw?.blackbox;
+    if (fw?.serviceChannel !== "blackbox" || !blackbox) {
+      throw new Error(`${fw?.platform ?? "this platform"} has no dji_services channel`);
     }
-    if (this.fw?.serviceChannel !== "blackbox" || !this.fw.blackbox) {
-      throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
-    }
-    const usb = this.dev?.usb ?? this.usb;
-    if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
-    const duml = await dumlUsb();
-    const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log, pick: async () => sameGoggles(await duml.getDevices(), usb) });
-    return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
+    return openServiceWithFallback({
+      log: this.log,
+      probe: fw.status === "unknown",
+      sysPerf: fw.sysPerf ? () => openSysPerf({ ...fw, serviceChannel: "sys_perf" }) : undefined,
+      blackbox: async () => {
+        const usb = dev?.usb ?? this.usb;
+        if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
+        const duml = await dumlUsb();
+        const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log, pick: async () => sameGoggles(await duml.getDevices(), usb) });
+        return { run: makeBlackboxServiceRunner(blackbox, h.link), close: h.close };
+      },
+    });
   };
 
   /** Sessions run as at boot, exactly as from tg (same core code). */

@@ -96,9 +96,10 @@ with `LD_PRELOAD=/vendor/tg_bootstrap.so` and the `TG_TG_BOOT` marker. Our own p
 labeled `vendor_file`, so init could not start them in this domain itself. The bootstrap constructor
 only acts with the marker, unsets it and `LD_PRELOAD`, and replaces the process with
 `/vendor/tg_tgd boot` in `u:r:dji_services:s0`. The gates, the trigger and the supervision are then
-the ones above, except that nothing switches SELinux. The trigger can come before init has started
-the stock UI there: `tgd` waits for it up to 60 s, and leaves without counting the start when none
-comes. `tgd arm` and `disarm` from a host run through the `dji_services` command channel. No stock
+the ones above. On `01.00.1500`, when a policy rc is installed, the boot path requests the patched
+policy load after the gates; if the load does not take, the boot continues under enforcing SELinux.
+On `01.00.0900`, nothing switches SELinux. The trigger can come before init has started the stock UI
+there: `tgd` waits for it up to 60 s, and leaves without counting the start when none comes. `tgd arm` and `disarm` from a host run through the `dji_services` command channel. No stock
 library is patched.
 
 The two files are derived state: `/cache` is wiped by the stock clean-log path, by factory/aging
