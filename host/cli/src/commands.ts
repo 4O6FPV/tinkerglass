@@ -38,8 +38,8 @@ import { embeddedBundle } from "./packaged.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./ci.ts";
 import { treeServer } from "./treeserver.ts";
-import { installedNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
-import { toConfig } from "../../../mods/network/web/settings.ts";
+import { installedNetwork, missingNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
+import { NETWORK_ID, toConfig } from "../../core/src/network-settings.ts";
 import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
 import { ensureProgram, lastProgram, programEnd, releasedProgram, startProgram } from "./mod-program.ts";
 import { windowsUsb0 } from "./libusb0.ts";
@@ -745,7 +745,8 @@ readingOptions(program.command("config").description("show or change a mod's set
   .option("--show-secrets", "show passwords and undeclared settings")
   .action(act<DeviceOpts & BundleOpts & { showSecrets?: boolean }>(reading(async (c) => {
     const { out } = c;
-    const [mod, ...sets] = c.args;
+    const [name, ...sets] = c.args;
+    const mod = name === "network" ? NETWORK_ID : name;   // the short name from before the mod became core.network
     const values: Record<string, string> = {};
     for (const s of sets) {
       const i = s.indexOf("=");
@@ -755,7 +756,7 @@ readingOptions(program.command("config").description("show or change a mod's set
     const showAll = !!c.opts.showSecrets;
     let r;
     try {
-      if (mod === "network") {
+      if (mod === NETWORK_ID) {
         const problems = networkProblems(values);
         if (problems.length) throw new ConfigRefused(mod, problems);
         const enums = Object.entries(values).filter(([k]) => ["mode", "band", "channel_5g", "hotspot_5g", "country"].includes(k));
@@ -764,6 +765,7 @@ readingOptions(program.command("config").description("show or change a mod's set
       }
       r = await config(c, mod, values);
     } catch (e) {
+      if (mod === NETWORK_ID) { const gone = missingNetwork(e); if (gone) throw gone; }
       if (!(e instanceof ConfigRefused)) throw e;
       out(`error: ${e.message}`, { ok: false, error: e.message, mod, refused: e.problems });
       return 1;
@@ -1015,11 +1017,11 @@ program.command("diagnostics").description("read-only scan over plain ADB: colle
     return 0;
   }));
 
-networkOptions(readingOptions(program.command("network").description("show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → tinkerglass → Mods → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg run screencast --discover)")))
+networkOptions(readingOptions(program.command("network").description("show or change the Network module's hotspot, join and mDNS settings; passwords show only with --show-psk. the More → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg run screencast --discover)")))
   .option("--show-psk", "show the passwords")
   .action(act<DeviceOpts & BundleOpts & NetworkFlags & { showPsk?: boolean }>(reading(async (c) => {
     const show = !!c.opts.showPsk;
-    const r = await config(c, "network", toConfig(networkChanges(c.opts)));
+    const r = await config(c, NETWORK_ID, toConfig(networkChanges(c.opts))).catch((e) => { throw missingNetwork(e) ?? e; });
     const n = installedNetwork(r.config);
     c.out(networkText(n, show), { ok: true, network: networkJson(n, show), reload: r.reload });
     return 0;

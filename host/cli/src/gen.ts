@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { validateModContractSchema, type ModContract, type ModContractValue } from "../../core/src/schema.ts";
 import { targetPlatform } from "../../core/src/contract.ts";
 import { FLAT_INDEX, flatBinName } from "../../core/src/flat.ts";
+import { dirName } from "../../core/src/mod/manifest.ts";
 import { parse, valid } from "semver";
 import device from "../../../contract/device.json" with { type: "json" };
 import firmware from "../../../contract/firmware.json" with { type: "json" };
@@ -179,7 +180,7 @@ export function gen(root: string, check: boolean): GenResult[] {
 }
 
 export const MOD_CONTRACT = "contract.json";
-export const modContractHeader = (id: string) => `gen/tg_${id}_contract.h`;
+export const modContractHeader = (id: string) => `gen/tg_${dirName(id)}_contract.h`;
 
 const defined = (header: string) => new Set([...header.matchAll(/^#define (\w+)/gm)].map((m) => m[1]));
 

@@ -75,6 +75,7 @@ Newest first.
 
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
+- A core module's menu entries are on its console page and Home card like a mod's (only the console's own entry is not).
 
 ### SDK 1.10.0
 
@@ -100,6 +101,16 @@ Newest first.
   against its `platforms` and `sdk` without a host.
 - An install built with an older SDK of the same major still commits and rolls back; a newer SDK
   or another major is refused. A bundle's index names the bundle's SDK, not the host's.
+
+### core.network 1.0.0
+
+- The Network mod (the goggles' own hotspot, a Wi-Fi network to join, and the mDNS name `<name>.local`) is now a
+  core module, [device/core/network](device/core/network), for the Goggles 3 (firmware 1.0.1600) only: on other platforms or
+  firmware an install leaves it out. Its program is `core/bin/network` (`TG_NETWORK_BIN`), its module id `core.network`
+  (`TG_NETWORK_ID`; `TG_NETWORK_MOD` stays the name of its run folder and its program) and its settings are in
+  `config/core.network.conf`. A mod that needs it lists `core.network` in `requires`; the external `network` mod
+  conflicts with it, so an install removes it (the review says so). That install copies the old `config/network.conf` to `config/core.network.conf` once (the old file stays, and an existing new one is kept). The web app shows its settings in More, and `tg network` and `tg config network` still work.
+- A core module may name its `platforms` (schema 3, with a `core.` id); the install leaves it out where they do not match.
 
 ### core.settings 1.9.0
 

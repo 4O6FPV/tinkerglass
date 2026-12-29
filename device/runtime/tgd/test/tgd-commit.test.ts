@@ -273,6 +273,20 @@ describe("commit", () => {
     assert.equal(s.vendor_ro, true);
   });
 
+  test("a commit copies the Network mod's settings to core.network's file, once, and keeps the old one", () => {
+    const r = makeRoot();
+    const cfg = join(r.dir, "data/tinkerglass/config");
+    mkdirSync(cfg, { recursive: true });
+    writeFileSync(join(cfg, "network.conf"), "mode=join\nssid=home\n");
+    assert.equal(tgd(r, "commit", stage(r)).ok, true);
+    assert.equal(readFileSync(join(cfg, "core.network.conf"), "utf8"), "mode=join\nssid=home\n");
+    assert.equal(readFileSync(join(cfg, "network.conf"), "utf8"), "mode=join\nssid=home\n", "a downgrade still finds it");
+    writeFileSync(join(cfg, "core.network.conf"), "mode=hotspot\n");
+    writeFileSync(join(cfg, "network.conf"), "mode=join\nssid=other\n");
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0" })).ok, true);
+    assert.equal(readFileSync(join(cfg, "core.network.conf"), "utf8"), "mode=hotspot\n", "what core.network has stays");
+  });
+
   test("skips an index line of spaces as it skips an empty one", () => {
     const r = makeRoot();
     const res = tgd(r, "commit", stage(r, { extra: ["   "] }));

@@ -756,7 +756,7 @@ int tgc_cfg_get_many(const char *mod, int count, const char *const *keys, char *
         int have = read && cfg_stored(text, keys[i], v, sizeof v);
         tgc_cfg_field f;
         if (tgc_cfg_field_get(mod, keys[i], &f)) {
-            if (read && !have && mod && !strcmp(mod, TG_NETWORK_MOD) && !strcmp(keys[i], "hotspot_5g") &&
+            if (read && !have && mod && !strcmp(mod, TG_NETWORK_ID) && !strcmp(keys[i], "hotspot_5g") &&
                 cfg_stored(text, "channel_5g", v, sizeof v) && !strcmp(v, "off")) {
                 strcpy(v, "0");
                 have = 1;
@@ -809,7 +809,7 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
         if (strcmp(had ? cur : f[i].def, val[i])) *reload = 1;
     }
     size_t len = 0;
-    if (!strcmp(mod, TG_NETWORK_MOD) && !cfg_stored(old, "hotspot_5g", cur, sizeof cur) &&
+    if (!strcmp(mod, TG_NETWORK_ID) && !cfg_stored(old, "hotspot_5g", cur, sizeof cur) &&
         cfg_stored(old, "channel_5g", cur, sizeof cur) && !strcmp(cur, "off")) {
         int channel = 0, toggle = 0;
         for (int i = 0; i < count; i++) {

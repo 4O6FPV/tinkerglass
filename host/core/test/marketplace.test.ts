@@ -410,6 +410,45 @@ test("local checkout panel survives a review with indexed metadata", async () =>
   assert.equal(preview.changes[0].to.panel, true);
 });
 
+test("an installed mod that a core module conflicts with is removed by the install, not a reason to refuse it", async () => {
+  const runtime = strToU8("runtime"), hash = await sha256Hex(runtime);
+  const entries = [
+    { path: "bin/tgd", mode: "0755" as const, label: "exec" as const },
+    { path: "bin/tg-usbd", mode: "0755" as const, label: "exec" as const },
+    { path: "lib/loader.so", mode: "0644" as const, label: "lib" as const },
+    { path: "boot.rc", mode: "0644" as const, label: "file" as const },
+  ].map((entry) => ({ ...entry, size: runtime.length, sha256: hash }));
+  const platform: Bundle = { source: "local", files: new Map(entries.map((entry) => [entry.path, runtime])),
+    meta: { schema: 1, name: "tinkerglass", version: "0.2.0", sdk: device.sdk, runtime: { files: entries },
+      mods: [mod("core.network", { conflicts: { network: "<1.0.0" } })] } };
+  const old = { id: "network", version: "0.4.0", release: null } as const;
+  const snapshot = { installed: true, dir: "d", version: "0.1.0", mods: [old] } as unknown as InstalledMods;
+  const unexpected = async () => { throw new Error("unexpected network"); };
+  const ids = (plan: { mods: BundleMod[] }) => plan.mods.map((m) => m.manifest.id);
+
+  for (const plan of [
+    await planMarketplace(platform, snapshot, [], [], "01.00.1600", unexpected, unexpected, [], undefined, "zv902"),
+    await planMarketplace(platform, snapshot, [], ["network"], "01.00.1600", unexpected, unexpected, [], undefined, "zv902"),
+    await planMarketplaceUpdates(platform, snapshot, [], "01.00.1600", unexpected, unexpected, undefined, "zv902"),
+  ]) {
+    assert.deepEqual(plan.changes.map(({ id, action }) => [id, action]), [["network", "remove"]]);
+    assert.deepEqual(ids(plan.plan), ["core.network"]);
+    assert.ok(plan.plan.warnings.some((w) => /network 0\.4\.0 is removed: core\.network takes over/.test(w)));
+  }
+
+  // a platform the core module is left out on keeps the mod as it is: nothing replaces it there
+  await assert.rejects(planMarketplace(platform, snapshot, [], [], "01.00.0900", unexpected, unexpected, [], undefined, "zv300"), /legacy mods/);
+
+  const lib = strToU8("library"), path = "mods/alpha/alpha.so";
+  const meta: ModReleaseMeta = { schema: 1, sdk: device.sdk, manifest: mod("alpha").manifest,
+    files: [{ path, size: lib.length, sha256: await sha256Hex(lib), mode: "0644", label: "lib" }] };
+  const archive = writeModRelease(meta, new Map([[path, lib]]));
+  const local = await composeLocalMods(platform, [{ sha256: await sha256Hex(archive), mod: await readModRelease(archive) }]);
+  const preview = await planLocalMods(local, snapshot, ["alpha"], "01.00.1600", unexpected, undefined, undefined, "zv902");
+  assert.deepEqual(preview.changes.map(({ id, action }) => [id, action]), [["network", "remove"], ["alpha", "add-local"]]);
+  assert.deepEqual(ids(preview.plan).sort(), ["alpha", "core.network"]);
+});
+
 test("installed snapshots accept newer SDK metadata and mark malformed SDKs incompatible", async () => {
   const path = "mods/alpha/alpha.so";
   const data = strToU8("library");

@@ -342,6 +342,17 @@ static void move_legacy_data(void) {
     else tgc_log('I', "tgd", "data tree moved from %s to %s", TG_PATH_LEGACY_DATA_ROOT, TG_PATH_DATA_ROOT);
 }
 
+/* The Network mod became core.network and its settings file was renamed with it. The old one is copied, not
+ * moved: a downgrade to a version that reads it still finds it. Whatever core.network already has stays. */
+static void copy_network_config(void) {
+    char from[TGC_PATH_MAX], to[TGC_PATH_MAX];
+    tgc_join(from, sizeof from, TG_PATH_CONFIG, TG_NETWORK_MOD ".conf");
+    tgc_join(to, sizeof to, TG_PATH_CONFIG, TG_NETWORK_ID ".conf");
+    if (!tgc_exists(from) || tgc_exists(to)) return;
+    if (tgc_copy_file(from, to, 0644) < 0)
+        tgc_log('W', "tgd", "copy %s to %s: %s", from, to, strerror(errno));
+}
+
 int cmd_commit(const char *stage_arg, const char *forced_id) {
     char stage[TGC_PATH_MAX], index_src[TGC_PATH_MAX], err[300];
     if (forced_id && !valid_install_id(forced_id)) return tgd_fail("install id must be 32 lowercase hex digits");
@@ -413,7 +424,7 @@ int cmd_commit(const char *stage_arg, const char *forced_id) {
         if (rc_ready < 0) { fail = 1; what = "prepare boot rc"; }
     }
     /* before the receipt creates the new state directory, or the old state would stay behind */
-    if (!fail) move_legacy_data();
+    if (!fail) { move_legacy_data(); copy_network_config(); }
     char id[33] = "";
     int receipt = fail ? -1 : new_install_id(id, dirname, prev, forced_id);
     if (!fail && receipt != 0) { fail = 1; what = receipt > 0 ? "receipt directory not synced" : "record install ID"; }

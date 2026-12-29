@@ -18,24 +18,42 @@ export interface Resolved {
   warnings: string[];
 }
 
+/** The core modules an install of `bundle` carries: all of them, except one that names the platforms it is for (schema 3)
+ *  and is not for this one, and one whose firmware range excludes the goggles' firmware (left out, with a warning). */
+export function selectedCore(bundle: Bundle, firmware: string | null, platform: string = targetPlatform()): { ids: Set<string>; warnings: string[] } {
+  const ids = new Set<string>(), warnings: string[] = [];
+  for (const { manifest: m } of bundle.meta.mods) {
+    if (!isCore(m.id) || !supportsPlatform(m, platform)) continue;
+    if (m.schema === 3 && firmware !== null && !supportsFirmware(m, platform, firmware)) {
+      warnings.push(`${m.name} is left out: it supports ${platform} firmware ${m.platforms[platform]}, not ${firmware}`);
+      continue;
+    }
+    ids.add(m.id);
+  }
+  return { ids, warnings };
+}
+
+/** Installed mods that a core module of this install takes over (its `conflicts`: the Network mod became core.network):
+ *  mod id → the core module's id. They are removed by the install instead of refusing it. */
+export function replacedByCore(bundle: Bundle, installed: readonly { id: string; version: string }[], firmware: string | null, platform: string = targetPlatform()): Map<string, string> {
+  const replaced = new Map<string, string>(), core = selectedCore(bundle, firmware, platform).ids;
+  for (const { manifest: m } of bundle.meta.mods) {
+    if (m.schema !== 3 || !core.has(m.id)) continue;
+    for (const [id, range] of Object.entries(m.conflicts ?? {})) {
+      const mod = installed.find((x) => x.id === id);
+      if (mod && valid(mod.version) && satisfies(mod.version, range, { includePrerelease: true })) replaced.set(id, m.id);
+    }
+  }
+  return replaced;
+}
+
 /** Schema 2 adds required modules; schema 3 validates the selected set. */
 export function resolveSelection(bundle: Bundle, wanted: string[], firmware: string | null, platform: string = targetPlatform()): Resolved {
   if (valid(bundle.meta.sdk) !== bundle.meta.sdk) throw new Error(`invalid mod SDK version ${bundle.meta.sdk}`);
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m]));
   if (byId.size !== bundle.meta.mods.length) throw new Error("duplicate mod id in bundle");
-  const warnings: string[] = [];
-  // a core module is always installed, except one that names the platforms it is for (schema 3) and is not for this
-  // one: it is left out, and so is one whose firmware range excludes the goggles' firmware
-  const chosen = new Set<string>();
-  for (const { manifest: m } of bundle.meta.mods) {
-    if (!isCore(m.id)) continue;
-    if (!supportsPlatform(m, platform)) continue;
-    if (m.schema === 3 && firmware !== null && !supportsFirmware(m, platform, firmware)) {
-      warnings.push(`${m.name} is left out: it supports ${platform} firmware ${m.platforms[platform]}, not ${firmware}`);
-      continue;
-    }
-    chosen.add(m.id);
-  }
+  const { ids: chosen, warnings: left } = selectedCore(bundle, firmware, platform);
+  const warnings = [...left];
   const add = (id: string, why: string) => {
     if (chosen.has(id)) return;
     const m = byId.get(id);

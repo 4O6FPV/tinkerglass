@@ -32,7 +32,7 @@ before(() => {
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-// the Network mod's settings as it ships them (its own repository has the manifest)
+// the Network module's settings as it ships them (device/core/network/mod.json has the manifest)
 const networkMod = validateManifest({
   schema: 2, id: "network", name: "Network", version: "0.3", summary: "s", build: { preload: { src: ["n.c"] } },
   config: {
@@ -98,18 +98,18 @@ const RAIL = "DOWN,OK";             // Home -> Mods
 const SYSTEM = "DOWN,DOWN,DOWN,OK"; // Home -> System
 
 test("the goggles' 5 GHz switch reads legacy off before saving the next press", () => {
-  const network = validateManifest({ ...background, id: "network", config: {
+  const network = validateManifest({ ...background, id: "core.network", config: {
     hotspot_5g: {type: "bool", label: "5 GHz hotspot", default: true, live: true},
     channel_5g: {type: "enum", label: "Channel", default: "36", options: ["36", "48"], live: true},
   } });
   const r = root(undefined, bundle(network));
-  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
+  writeFileSync(join(r, "data/tinkerglass/config/core.network.conf"), "channel_5g=off\n");
   run(r, `${RAIL},OK,RIGHT,BACK,BACK`);
-  assert.equal(conf(r, "network"), "channel_5g=off\nhotspot_5g=1\n");
-  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
+  assert.equal(conf(r, "core.network"), "channel_5g=off\nhotspot_5g=1\n");
+  writeFileSync(join(r, "data/tinkerglass/config/core.network.conf"), "channel_5g=off\n");
   run(r, `${RAIL},OK,DOWN,RIGHT,BACK,BACK`);
-  assert.match(conf(r, "network"), /^channel_5g=48$/m);
-  assert.match(conf(r, "network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
+  assert.match(conf(r, "core.network"), /^channel_5g=48$/m);
+  assert.match(conf(r, "core.network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
 });
 
 test("schema lines come from mod.json config (strings too: read-only on the goggles)", () => {
