@@ -25,6 +25,7 @@ import { LinkGoggles, dataPath } from "#core/goggles.ts";
 import type { UsbHolders } from "#core/desktop.ts";
 import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connectLink, hasLink, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
+import { setSwitch } from "#core/network-state.ts";
 import { installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
   localBuildReleases, localPlatformBundle, planMarketplace,
@@ -1280,6 +1281,11 @@ class App {
     if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
   }).then((ok) => { if (ok) this.flashSaved(mod); });
+
+  /** Turn one of core.network's switches (the link, mDNS) on or off, as a tap on its entry in the goggles' menu does. */
+  setNetworkSwitch = (entry: string, on: boolean) => this.guard(on ? "Switching on" : "Switching off", async () => {
+    await setSwitch(this.g!, entry, on);
+  });
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
   setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {

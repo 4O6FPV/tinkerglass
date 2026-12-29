@@ -195,6 +195,62 @@ message Status {
   repeated App apps = 4;            // the installed app entries (menu entries with a program)
   TgdStatus tgd_status = 6;         // `tgd status`; the session's mode and health: session.info
   int64 now_ms = 7;                 // the goggles' clock (ms since the epoch), for session.info's times
+  NetworkStatus network = 8;        // core.network's state; DOWN and empty where it is not installed
+}
+
+// What core.network is doing, read by the server from the module's run folder (its state file, the
+// mDNS responder's and the Home status): a file counts only while the process it names still runs
+// that program, so a link that died shows as down.
+message NetworkStatus {
+  WifiStatus wifi = 1;
+  MdnsStatus mdns = 2;
+  repeated NetworkAddress addresses = 3;  // every interface that is up with an IPv4 address, loopback apart
+  repeated NetworkDevice devices = 4;     // on the hotspot
+  NetworkFailure failure = 5;             // why the last press of the switch brought nothing up; only while down
+}
+
+enum LinkState {
+  LINK_STATE_UNSPECIFIED = 0;       // not reported
+  LINK_STATE_DOWN = 1;
+  LINK_STATE_STARTING = 2;
+  LINK_STATE_UP = 3;
+  LINK_STATE_STOPPING = 4;
+}
+
+enum WifiMode {
+  WIFI_MODE_UNSPECIFIED = 0;        // down
+  WIFI_MODE_HOTSPOT = 1;            // the goggles host the network
+  WIFI_MODE_JOIN = 2;               // the goggles joined one
+}
+
+message WifiStatus {
+  LinkState state = 1;
+  WifiMode mode = 2;
+  string ssid = 3;                  // the hotspot's name, or the network joined
+  string interface = 4;
+  string address = 5;               // the link's IPv4 address; "" while it starts
+  int64 since = 6;                  // unix seconds the link came up
+  string band = 7;                  // the band setting it came up with: both, 5low, 5, 24
+}
+
+message MdnsStatus {
+  bool running = 1;
+  string hostname = 2;              // "<name>.local"; "" while it announces nothing
+}
+
+message NetworkAddress {
+  string interface = 1;
+  string address = 2;
+}
+
+message NetworkDevice {
+  string address = 1;
+  string name = 2;                  // "" when unknown
+}
+
+message NetworkFailure {
+  string reading = 1;               // "Not connected", "DJI's Wi-Fi is on", ...
+  string detail = 2;                // what to do
 }
 
 // `tgd status`: its fields (tgd prints them as text), "" for none. Over --socket the host's

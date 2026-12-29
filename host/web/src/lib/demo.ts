@@ -1,7 +1,8 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`tg web`, `?demo=<name>` on /app/); builds strip it.
 import { formatWall, hostWall } from "#core/clock.ts";
-import { firmwareInfo } from "#core/contract.ts";
+import { device, firmwareInfo } from "#core/contract.ts";
+import type { NetworkState } from "#core/network-state.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import { formatOtherModsError, type ModFinding } from "#core/other-mods.ts";
 import { formatDiagnosticsFilename, type DiagnosticsSummary } from "#core/diagnostics.ts";
@@ -163,6 +164,34 @@ export async function demo(name: string) {
       const s = status();
       s.mods = s.mods?.map((m, i) => (m.kind === "mod" && i === s.mods!.findIndex((x) => x.kind === "mod") ? { ...m, version: "0.0.1" } : m));
       app.status = s; app.screen = "overview"; break;
+    }
+    case "network":
+    case "network-join":
+    case "network-off": {
+      // the Network card: a hotspot with a device, a joined network, or the link off; the switches change the status
+      connect();
+      const join = base === "network-join";
+      const wifi = (on: boolean) => on
+        ? { state: "up" as const, mode: join ? "join" as const : "hotspot" as const, ssid: join ? "home" : "tinkerglass", interface: "wlan0",
+            address: join ? "192.168.68.70" : "192.168.4.1", since: 1, band: "24" }
+        : { state: "down" as const, mode: "" as const, ssid: "", interface: "", address: "", since: 0, band: "" };
+      const network = (link: boolean, mdns: boolean): NetworkState => ({
+        wifi: wifi(link),
+        mdns: { running: mdns, hostname: mdns ? "tinkerglass-ab12.local" : "" },
+        addresses: [{ interface: "rndis0", address: "192.168.42.2" }, ...(link ? [{ interface: "wlan0", address: wifi(true).address }] : [])],
+        devices: link && !join ? [{ address: "192.168.4.50", name: "phone" }] : [],
+        failure: null,
+      });
+      app.status = status({ network: network(base !== "network-off", base !== "network-off") }); app.screen = "overview";
+      app.g!.getConfig = async (): Promise<Record<string, string>> => (join ? { mode: "join", ssid: "home", psk: "correct horse" } : { mode: "hotspot" });
+      app.setNetworkSwitch = async (entry, on) => {
+        await new Promise((r) => setTimeout(r, 800));
+        const n = app.status!.network!;
+        const link = entry === device.network.entry ? on : n.wifi.state === "up", mdns = entry === device.network.mdns_entry ? on : n.mdns.running;
+        app.status = { ...app.status!, network: network(link, mdns) };
+        return true;
+      };
+      break;
     }
     case "downgrade": connect(); app.status = status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;

@@ -65,6 +65,8 @@ tg dev open network                               # the switch: starts the link,
 
 ### One switch
 
+The web app's More tab has the same two switches (network and mDNS; they send core.menu a launch request for the entry with `up` or `down`, so a page that shows an old state cannot flip it the wrong way) and shows the state core.link reports in the control protocol's `Status.network` (`device/core/link/netstatus.c`): the link's state, mode, network, address and band, the mDNS name, every IPv4 address that is up (USB included), the hotspot's devices (from the Home status) and why the last press failed. core.link reads `network.state`, `mdns.state` and `status` in the run folder and trusts a file only while its pid still runs the program with that start time, as the program itself does.
+
 Whether the link runs is one thing: the switch More → Network (`network toggle`, or `network up` and
 `network down`; the state file says which). `mode` only picks which link a press brings up, so a
 press starts the last mode saved in settings, from the web app, or with `tg network` or `tg config network`.

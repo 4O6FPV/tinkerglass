@@ -23,7 +23,7 @@ static long long status_stamp(void) {
         s = s * 31 + stamp_of(p);
     }
     tgc_path(p, sizeof p, TG_PATH_STATE);
-    return s * 31 + stamp_of(p);
+    return (s * 31 + stamp_of(p)) * 31 + net_status_stamp();
 }
 
 #define MAX_CONFS 40

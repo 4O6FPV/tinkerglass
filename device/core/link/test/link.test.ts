@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink, buildHostTgd, fakeMem, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
-import { BootMode, ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, FrameReader, LinkError, PROTOCOL, PowerAction, SessionMode, Role, ServerMessage, Topic, UsbAction, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
+import { BootMode, ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, FrameReader, LinkError, LinkState, PROTOCOL, PowerAction, SessionMode, Role, ServerMessage, Topic, UsbAction, WifiMode, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
 import { readyLine, socketPipe } from "../../../../host/cli/src/adb.ts";
 import { connect as netConnect, createServer, type Socket } from "node:net";
@@ -240,6 +240,75 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.deepEqual(s.apps[0], { entry: "demo.app", label: "Demo", pid: app.pid, ready: true });
     assert.equal(s.apps[1].pid, 0);
     app.kill("SIGKILL");
+    await l.close();
+  });
+
+  test("status carries core.network's state, trusted only while its holder lives", async () => {
+    const r = makeRoot();
+    const net = join(r.run, "network");
+    mkdirSync(net);
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.WEB_APP, "test", 4000);
+    const down = (await l.status()).network!;
+    assert.equal(down.wifi?.state, LinkState.DOWN, "no module, no files: down");
+    assert.equal(down.mdns?.running, false);
+
+    // a file names a pid, and /proc/<pid>/comm has to be the program's
+    const holder = spawn("sleep", ["30"], { stdio: "ignore" });
+    procs.push(holder);
+    const stat = (pid: number) => readFileSync(`/proc/${pid}/stat`, "utf8");
+    const start = (pid: number) => stat(pid).slice(stat(pid).lastIndexOf(")") + 2).split(" ")[19];
+    const comm = readFileSync(`/proc/${holder.pid}/comm`, "utf8").trim();
+    const writeState = (extra = "") => writeFileSync(join(net, "network.state"),
+      `state=up\nlink=wifi\nmode=hotspot\npid=${holder.pid}\nstart=${start(holder.pid!)}\ninterface=wlan0\naddress=192.168.4.1\nssid=tinkerglass\nsince=1764937000\nband=24\n${extra}`);
+    writeState();
+    assert.equal((await l.status()).network?.wifi?.state, LinkState.DOWN, `a pid running another program (${comm}) is no holder`);
+
+    // the program's name is the comm of the holder: run the real thing under that name
+    const named = join(r.dir, "network");
+    copyFileSync("/bin/sleep", named);
+    const real = spawn(named, ["30"], { stdio: "ignore" });
+    procs.push(real);
+    const lines = (pid: number, st: string) => `state=${st}\nlink=wifi\nmode=hotspot\npid=${pid}\nstart=${start(pid)}\ninterface=wlan0\naddress=192.168.4.1\nssid=tinkerglass\nsince=1764937000\nband=24\n`;
+    writeFileSync(join(net, "network.state"), lines(real.pid!, "up"));
+    writeFileSync(join(net, "status"), `pid=${real.pid}\nstart=${start(real.pid!)}\ntone=green\nvalue=tinkerglass\ndevice=192.168.4.50\tphone\nviewer=192.168.4.9\t50 fps\n`);
+    const up = (await l.status()).network!;
+    assert.deepEqual([up.wifi?.state, up.wifi?.mode, up.wifi?.ssid, up.wifi?.address, up.wifi?.band, Number(up.wifi?.since)],
+      [LinkState.UP, WifiMode.HOTSPOT, "tinkerglass", "192.168.4.1", "24", 1764937000]);
+    assert.deepEqual(up.devices, [{ address: "192.168.4.50", name: "phone" }], "devices, not viewers");
+
+    // a pid that was reused: the same number with another start time
+    writeFileSync(join(net, "network.state"), lines(real.pid!, "up").replace(/start=\d+/, "start=1"));
+    assert.equal((await l.status()).network?.wifi?.state, LinkState.DOWN);
+
+    // the red reading of a press that brought nothing up, only while down
+    writeFileSync(join(net, "status"), "tone=red\nvalue=Not connected\ndetail=Set the network name and password in the web app\n");
+    const failed = (await l.status()).network!;
+    assert.deepEqual([failed.failure?.reading, failed.failure?.detail], ["Not connected", "Set the network name and password in the web app"]);
+    writeFileSync(join(net, "network.state"), lines(real.pid!, "up"));
+    assert.equal((await l.status()).network?.failure, undefined, "no failure while the link is up");
+
+    // the responder
+    writeFileSync(join(net, "mdns.state"), `pid=${real.pid}\nstart=${start(real.pid!)}\nhostname=tinkerglass-ab12.local\n`);
+    assert.equal((await l.status()).network?.mdns?.running, false, "its comm is not network_mdns");
+    const mdnsBin = join(r.dir, "network_mdns");
+    copyFileSync("/bin/sleep", mdnsBin);
+    const mdns = spawn(mdnsBin, ["30"], { stdio: "ignore" });
+    procs.push(mdns);
+    writeFileSync(join(net, "mdns.state"), `pid=${mdns.pid}\nstart=${start(mdns.pid!)}\nhostname=tinkerglass-ab12.local\n`);
+    const both = (await l.status()).network!;
+    assert.deepEqual([both.mdns?.running, both.mdns?.hostname], [true, "tinkerglass-ab12.local"]);
+    assert.ok(both.addresses.every((a) => a.address !== "127.0.0.1"), "no loopback");
+
+    // a change of these files is a status event
+    const seen: LinkEvent[] = [];
+    l.onEvent((e) => seen.push(e));
+    await l.subscribe([Topic.STATUS]);
+    await sleep(700);
+    seen.length = 0;
+    writeFileSync(join(net, "network.state"), lines(real.pid!, "stopping"));
+    await until(() => seen.some((e) => e.$case === "status"), 3000, "the status event");
     await l.close();
   });
 

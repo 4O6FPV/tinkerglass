@@ -64,7 +64,7 @@ export function buildHostHub(repo: string, out: string, platform?: string): void
 }
 
 /** core.link's own sources (its mod.json lists the same) */
-const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c"];
+const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c", "netstatus.c"];
 
 /** tgd's sources that core.link links in for the status (its mod.json lists the same) */
 const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb", "selinux"];
