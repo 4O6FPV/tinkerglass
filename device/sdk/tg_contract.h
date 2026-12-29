@@ -320,6 +320,7 @@
 #define TG_NETWORK_ID "core.network"
 #define TG_NETWORK_MOD "network"
 #define TG_NETWORK_BIN "core/bin/network"
+#define TG_NETWORK_ENTRY "core.network.0"
 #define TG_NETWORK_HOLD_POLL_MS 1000
 #define TG_NETWORK_STOP_WAIT_MS 6000
 #define TG_NETWORK_UP_MS 90000

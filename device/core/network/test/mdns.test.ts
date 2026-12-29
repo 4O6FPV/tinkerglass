@@ -392,6 +392,7 @@ import platform from "../../../../contract/device.json" with { type: "json" };
 
 hostC.test("the platform contract names the responder's program, folder, state file and menu entry", () => {
   assert.equal(platform.network.mdns_state, contract.mdns.state_file);
+  assert.equal(platform.network.entry, `${manifest.id}.${manifest.menu.findIndex((m) => m.run === "network")}`);
   assert.equal(platform.network.mdns_entry, `${manifest.id}.${manifest.menu.findIndex((m) => m.run === "network_mdns")}`);
   assert.equal(platform.network.mdns_bin, `core/bin/${manifest.menu.find((m) => m.run === "network_mdns")!.run}`);
   const header = readFileSync(join(SRC, "mdns.h"), "utf8");

@@ -991,8 +991,11 @@ static int peer_ok(const char *p) {
     return n > 0 && n < 16 && strspn(p, "0123456789.") == n;
 }
 
-static int cmd_toggle(void) {
+/* `toggle up` and `toggle down` do not flip: a launch request adds its argument, so a host that asks for a state
+ * gets it whatever the link was when the request was read */
+static int cmd_toggle(const char *want) {
     state_t s;
+    if (want) return !strcmp(want, "up") ? cmd_up(NULL, 0, -1) : cmd_down(NULL);
     return state_live(&s) != ST_NONE ? cmd_down(NULL) : cmd_up(NULL, 0, -1);
 }
 
@@ -1008,7 +1011,8 @@ int net_cli(int argc, char **argv) {
     if (!strcmp(cmd, "down") && argc == 2) return cmd_down(NULL);
     state_t want;
     if (!strcmp(cmd, "down") && argc == 3 && parse_holder(argv[2], &want) == 0) return cmd_down(&want);
-    if (!strcmp(cmd, "toggle") && argc == 2) return cmd_toggle();
+    if (!strcmp(cmd, "toggle") && argc == 2) return cmd_toggle(NULL);
+    if (!strcmp(cmd, "toggle") && argc == 3 && (!strcmp(argv[2], "up") || !strcmp(argv[2], "down"))) return cmd_toggle(argv[2]);
     if (!strcmp(cmd, "status") && argc == 2) return cmd_status(0);
     if (!strcmp(cmd, "status") && argc == 3 && !strcmp(argv[2], "--json")) return cmd_status(1);
     if (!strcmp(cmd, "signal")) {
@@ -1021,6 +1025,6 @@ int net_cli(int argc, char **argv) {
         }
         if (ok) return cmd_signal(peer);
     }
-    fprintf(stderr, "usage: network up [hotspot|join] | down [--holder=PID:START] | status [--json] | signal [--json] [--peer <ip>] | toggle\n");
+    fprintf(stderr, "usage: network up [hotspot|join] | down [--holder=PID:START] | status [--json] | signal [--json] [--peer <ip>] | toggle [up|down]\n");
     return EXIT_USAGE;
 }

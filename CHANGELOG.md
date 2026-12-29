@@ -118,6 +118,7 @@ Newest first.
   (`TG_NETWORK_ID`; `TG_NETWORK_MOD` stays the name of its run folder and its program) and its settings are in
   `config/core.network.conf`. A mod that needs it lists `core.network` in `requires`; the external `network` mod
   conflicts with it, so an install removes it (the review says so). That install copies the old `config/network.conf` to `config/core.network.conf` once (the old file stays, and an existing new one is kept). The web app shows its settings in More, and `tg network` and `tg config network` still work.
+- `network toggle up|down` and `network_mdns toggle up|down` set a switch instead of flipping it; a launch request for the entry with that argument (`device.network.entry`, `mdns_entry`) is how the web app presses them.
 - A core module may name its `platforms` (schema 3, with a `core.` id); the install leaves it out where they do not match.
 
 ### core.settings 1.9.0

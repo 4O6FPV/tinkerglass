@@ -716,6 +716,19 @@ test("CLI: toggle starts, then stops", () => {
   assert.equal(fields(cli(e, "status").out).state, "down");
 });
 
+test("CLI: toggle up and toggle down name the state and do not flip it", () => {
+  const e = fakeRoot({ conf: "mode=hotspot\n" });
+  assert.equal(cli(e, "toggle", "down").code, 0);
+  assert.equal(fields(cli(e, "status").out).state, "down", "down when down stays down");
+  assert.equal(cli(e, "toggle", "up").code, 0);
+  assert.equal(fields(cli(e, "status").out).state, "up");
+  assert.equal(cli(e, "toggle", "up").code, 0);
+  assert.equal(fields(cli(e, "status").out).state, "up", "up when up stays up");
+  assert.equal(cli(e, "toggle", "down").code, 0);
+  assert.equal(fields(cli(e, "status").out).state, "down");
+  assert.equal(cli(e, "toggle", "sideways").code, 2);
+});
+
 test("CLI: the switch alone decides: toggle on brings the link up with no settings saved, or a stored mode=off", () => {
   for (const conf of [undefined, "mode=off\n", "mode=mesh\n"]) {
     const e = fakeRoot({ conf });

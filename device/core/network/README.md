@@ -130,7 +130,7 @@ network down                      take it down, whoever brought it up
 network down --holder=PID:START   take it down only if that holder (as `up` printed it) still holds it
 network status [--json]
 network signal [--json] [--peer IP]   the link's signal strength, as JSON
-network toggle                    the menu entry: down when up, else up
+network toggle [up|down]         the menu entry: down when up, else up; with an argument it does not flip (the web app asks so)
 ```
 
 Run it with the environment of a mod's program (`TG_RUN_DIR` = `$TG_RUN_ROOT/network`,
