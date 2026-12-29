@@ -257,6 +257,7 @@ class App {
     }
     return openServiceWithFallback({
       log: this.log,
+      probe: fw.status === "unknown",
       sysPerf: fw.sysPerf ? () => openSysPerf({ ...fw, serviceChannel: "sys_perf" }) : undefined,
       blackbox: async () => {
         const usb = dev?.usb ?? this.usb;

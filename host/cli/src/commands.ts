@@ -141,6 +141,7 @@ const serviceChannel = (r: DevRun, fw: FirmwareInfo, dev: Device) => async (): P
 
   return openServiceWithFallback({
     log: progress(r),
+    probe: fw.status === "unknown",
     sysPerf: fw.sysPerf ? () => openSysPerf({ ...fw, serviceChannel: "sys_perf" }) : undefined,
     blackbox: async () => {
       const { openBlackboxLink } = await import("../../core/src/usb.ts");
