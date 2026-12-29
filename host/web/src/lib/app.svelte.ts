@@ -1431,7 +1431,7 @@ class App {
   }
 
   /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and
-   *  every setting stay as they are. Other programs (adb, tg, eyepiece-pc) can use the goggles
+   *  every setting stay as they are. Other programs (adb, tg, PC Display) can use the goggles
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     this.disconnected = true;

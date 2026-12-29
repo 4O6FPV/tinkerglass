@@ -86,8 +86,7 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 - Use `--` before positional arguments that begin with `-`, such as
   `tg dev shell -- echo --help` (`tg dev shell ls -la` needs none: the shell's command starts at its first argument).
 - Every command accepts `--json` for machine-readable results. Most commands write one JSON
-  object; `logs -f` writes one object per new log line. `screencast --stdout` reserves stdout
-  for the video stream and writes diagnostics to stderr.
+  object; `logs -f` writes one object per new log line. `tg run` leaves stdout to the mod's program.
 - Exit code `0` means success; nonzero means command or runtime failure. Unknown commands return
   `2`.
 
@@ -101,6 +100,8 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); the PR site uses a core-only bundle |
 | `tg desktop [--bundle=zip[,zip]] [--no-site]` | build the [desktop app](desktop.md) from this checkout and start it |
+| `tg run <mod> [args…]` | run the program an installed mod has for the PC ([mods.md](mods.md#programs-for-the-pc)), e.g. `tg run screencast --out=lv.h264`; `--adb`/`--serial` go before the mod's ID. Without goggles: the version that ran last, or a tinkerglass-org mod's latest release |
+| `tg dev host --dir=<checkout> [--from=<dir>]` | build a mod's program for the PC from its `host/index.ts`, or take the built archive from `<dir>`, for the mod's local builds |
 | `tg adb [--scan] [--accept-unknown-device]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones). It leaves SELinux as it is: on the Goggles 3 the next command that connects over ADB (`tg status`) makes it permissive until a restart, so run one before a plain `adb shell`; on the Goggles N3 the next session start (on `01.00.1500` only) or `tg permissive on` does. A device whose handshake id is not a known platform is refused without `--accept-unknown-device` (`--yes` is only about the firmware) |
 | `tg status` / `tg doctor` | what is installed and running (`*` after a mod: installed from a local build; with `--json` each entry of `status.mods` has `local`) / read-only checks of this machine's tools and the goggles. `status`, `config`, `network`, `logs` (not `-f`) and `doctor`'s goggles part read through the control protocol over ADB: this tree's server, or `--bundle=<zip>` / `--pr=<n>`. With an NDK it is built and kept in `out/cache/server` with a hash of `device/`, `contract/`, the build version and the NDK, so an unchanged tree builds nothing; without one it is the CI bundle's of this commit |
 | `tg mod installed` | read installed mod release identities; identify legacy mods |
@@ -203,10 +204,8 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
   it, where Connect and Install install it too. Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `writing`, `settle`, `health`, `final`, `overview`,
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `devicedialog`, `connecting`,
-  `needclick`, `nonechosen`, `disconnected`, `cast`, `network`, `network-join`). The last three show Screen Cast
-  playing a recorded liveview and the Network panel (a default hotspot, or join for `network-join`).
-  Run `tg web --experimental` and put your own `tg screencast --out` recording (none is tracked) at
-  `host/web/static/demo-liveview.h264`. Append `-untested` for the firmware warning, `#logs`/`#more`
+  `needclick`, `nonechosen`, `disconnected`, `network`, `network-join`). The last two show the Network panel (a default hotspot,
+  or join for `network-join`). Append `-untested` for the firmware warning, `#logs`/`#more`
   for a tab.
 - Someone's PR, no checkout: `tg dev push --pr=<n> --no-boot-start` installs its bundle; a
   restart brings back the stock goggles. Installing the release again and `tg boot on` bring back

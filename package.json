@@ -15,6 +15,8 @@
   "imports": {
     "#core/*": "./host/core/src/*",
     "#tg/panel": "./device/sdk/panel.ts",
+    "#tg/core/*": "./host/core/src/*",
+    "#tg/cli/*": "./host/cli/src/*",
     "#mods/*": "./mods/*",
     "#web/*": "./host/web/src/lib/*"
   },

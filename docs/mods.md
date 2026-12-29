@@ -105,7 +105,7 @@ select variants.
 For a schema 3 mod in a separate checkout, build a release archive with:
 
 ```sh
-tg dev pack --dir=../tinkerglass-mod-my_mod
+tg dev pack --dir=../tinkerglass-mod-my_mod   # with a program for the PC: --host=<folder with its archives>
 ```
 
 It builds one archive for each goggles model in the manifest's `platforms`, as a build has one model's addresses
@@ -113,7 +113,7 @@ and limits compiled in: `out/tinkerglass-mod.zip` for the Goggles 3, `out/tinker
 (`--platform=<id>`: only that one). Each carries the release metadata (`release.json`, whose `platforms` names that
 model only, so the app and `tg` offer and install it on no other) and every file. A mod with `web.panel` must also supply
 `--panel=<directory>` containing its prebuilt panel, with `index.html` as entry point.
-Publish them all as assets of one release and use the mod's version, optionally prefixed with
+Publish them all, and the archives of a [program for the PC](#programs-for-the-pc), as assets of one release and use the mod's version, optionally prefixed with
 `v`, as the release tag. Add the `tinkerglass-mod` topic in the GitHub repository's About settings;
 the proxy and direct CLI downloads reject repositories without it before fetching releases.
 The topic is not publisher verification. Hashes detect corruption; they do not prove
@@ -254,9 +254,12 @@ component that takes a `client: PanelClient` prop (`import type { PanelClient } 
 calls `connectPanel()` from `#tg/panel` in the iframe, mounts the component with the client, and
 may import shared styles from `#tg/panel.css`.
 
-The in-tree Network and Screen Cast panels are legacy site-bundled panels, not standalone
-release panels. They use `web/LegacyPanel.svelte` and their manifests do not declare
-`web.panel`; an app without those bundled panels shows generic settings instead.
+A panel or a program built from `host/index.ts` may use npm packages: list them in a `package.json` with its `pnpm-lock.yaml` in the root of the
+mod's repository. The workflows install them (without their install scripts) before building; locally run `pnpm install` there.
+
+The in-tree Network panel is a legacy site-bundled panel, not a standalone release panel. It uses
+`web/LegacyPanel.svelte` and its manifest does not declare `web.panel`; an app without that bundled
+panel shows generic settings instead.
 
 Build and pack a standalone panel with:
 
@@ -268,7 +271,8 @@ tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
 `restart()`, `requestRestart()`, `launch(menuIndex, args)` (answers the started app's `pid`) and
-`stream.open({ pid })/send/recv/close` and `capture.start({ fps, width, height })`. All operations are
+`stream.open({ pid })/send/recv/close`, `capture.start({ fps, width, height })` and, in the desktop app,
+[`launchHost(args)`](#programs-for-the-pc). All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
 Builds flatten source asset globs, so use `assets/<basename>` for installed assets;
 `restart()` and `requestRestart()` ask the host to confirm before reloading the goggles' UI;
@@ -432,6 +436,80 @@ The web app downloads releases for its review; its Install button installs them.
 hardware or with a real private repository.
 The review shows mod authors' declared behavior, not a sandbox or verified permissions list;
 device-native mod code runs with device privileges.
+
+## Programs for the PC
+
+A mod can bring a program that runs on the PC, written in any language. Users start it with `tg run <mod> [args…]`, and in the
+[desktop app](desktop.md) the mod's panel starts it with `launchHost`. It needs SDK 1.7.0.
+
+```json
+"sdk": "^1.7.0",
+"host": {
+  "linux-x64": { "file": "my-mod-linux-x64.tar.gz", "run": ["./bin/my-mod"] },
+  "win32-x64": { "file": "my-mod-win32-x64.tar.gz", "run": ["./my-mod.exe"] }
+}
+```
+
+- The keys are Node's `platform` and `arch` (`linux`, `win32`, `darwin`; `x64`, `arm64`), or `any` for all systems without an
+  entry of their own.
+- `file` is a file of the mod's GitHub release: always a `.tar.gz`, with the program and everything it needs. It keeps the
+  executable flags, and every system can unpack it (Windows since version 10). The mod's own archive for the goggles stays a ZIP.
+- `run` is the command with its first arguments, and the user's arguments follow. There is no shell in between.
+  - `./…` is a file or folder of the archive.
+  - A leading `node` is the Node.js that `tg` and the app bring, so nobody has to install one.
+  - Everything else is taken as it is. A command such as `python3` or `java` must be installed on the user's PC, else the start
+    fails and says so.
+- The program starts in the folder the user is in, not in its own, so `--out=video.h264` lands where they expect it. It finds
+  its own files next to itself (`import.meta.dirname`, `__file__`).
+
+| Program | `run` |
+|---|---|
+| native | `["./bin/my-mod"]` |
+| Node.js | `["node", "./main.mjs"]` |
+| Python | `["python3", "./main.py"]`; on Windows `["py", "./main.py"]` |
+| Java | `["java", "-jar", "./my-mod.jar"]` |
+
+For users, prefer a program that brings its runtime (PyInstaller, jpackage) and is started like a native one: most PCs have no
+Java, Windows no Python, and an app started from the macOS Finder does not see what Homebrew installed.
+
+- **Node.js:** `tg dev host` bundles `host/index.ts` into the `.mjs` that `run` names and packs it. It may import `#tg/core/…`
+  (`host/core/src`) and `#tg/cli/…` (`host/cli/src`), which are not a stable API. The packages `usb` and `koffi` come from `tg`
+  and the app (the app has `koffi` only on Windows), unless the archive has its own in `node_modules`.
+- Packing the mod (`tg dev pack --host=<folder with the archives>`, which `mod-release.yml` does) writes the SHA-256 of every
+  archive into the released `mod.json`. That release is attested and the goggles keep its manifest, so exactly those archives
+  are unpacked and need no check of their own. They are downloaded on first use and kept until another version is used.
+- `tg run` takes the version installed on the goggles. Without goggles it takes the one that ran last, else, for the mods of
+  tinkerglass-org (`tinkerglass-mod-<id>`), the latest trusted release, so a program that works over the network needs no
+  USB. `tg run --serial=<serial>` reaches the program as `ANDROID_SERIAL`; `--adb` is only for reading the mod.
+
+The panel and its program decide themselves how they work together: over its stdin and stdout, a WebSocket on localhost, or
+the goggles. A program that listens on localhost must ask for a secret, for example a random token the panel passes to it:
+every website the user opens can connect to that port, too.
+
+```ts
+if (client.launchHost) {                       // undefined in a browser: only the desktop app can run programs
+  const program = await client.launchHost(["--serve", token]);
+  for await (const chunk of program.stdout) …  // also stdin, stderr, exited (the exit code) and kill()
+}
+```
+
+One program runs at a time for a panel, and it ends with the panel: by SIGTERM, on which it must end the processes it
+started, and after 3 s by SIGKILL; on Windows at once, together with those processes. Before a mod's first start the app asks the user, once
+per repository. Output waits in the program until the panel reads it: read what it writes, or it stops at a full pipe.
+
+To try it from a checkout, run `tg dev host --dir=<checkout>` (with `--from=<folder with the archive>` unless it is built from
+`host/index.ts`): a local build's manifest has no SHA-256, and then this copy runs.
+
+`mod-release.yml` builds `host/index.ts` itself. Any other program is built and packed by the mod's own jobs, which upload the
+archives as artifacts that the release job takes:
+
+```yaml
+  release:
+    needs: [program-linux, program-windows]
+    uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@<commit>
+    with:
+      host-artifacts: program-*
+```
 
 ## Checking N3 compatibility
 

@@ -4,9 +4,10 @@
   import { dataPath } from "#core/goggles.ts";
   import { sha256Hex } from "#core/bundle.ts";
   import { device } from "#core/contract.ts";
-  import { installedPath, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
+  import { installedPath, installedProgram, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
   import { app } from "#web/app.svelte.ts";
   import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
+  import { desktopBridge } from "#web/desktop.ts";
   import { captureDisplay } from "#web/capture.ts";
   import { panelDocument, panelHeight } from "#web/panel-frame.ts";
   import { PANEL_THEME_MESSAGE } from "#web/theme.ts";
@@ -93,6 +94,27 @@
         if (!liveMod) onerror?.(error);
       }
     } finally { if (token === request) loading = false; }
+  }
+
+  /** The mod's program for the PC, which the desktop app downloads and runs. */
+  function launcher(): Pick<PanelOperations, "launchHost"> {
+    const programs = desktopBridge()?.programs, program = installedProgram(mod);
+    if (!programs || !program) return {};
+    return {
+      launchHost: async (args, open) => {
+        current();
+        if (app.busy) throw new Error(`app busy: ${app.busy}`);
+        const wanted = $state.snapshot(program);
+        await programs.prepare(wanted);   // a download can outlast the panel
+        if (!open()) throw new Error("panel closed");
+        current();
+        const id = await programs.launch(wanted, args);
+        return {
+          read: (stream) => programs.read(id, stream), write: (bytes) => programs.write(id, bytes),
+          exited: programs.exited(id), kill: () => programs.kill(id),
+        };
+      },
+    };
   }
 
   function operations(manifest: Manifest, readFile: (path: string) => Promise<Uint8Array>): PanelOperations {
@@ -186,6 +208,7 @@
         try { current(); } catch (e) { source.stop(); throw e; }
         return source;
       },
+      ...launcher(),
     };
   }
 
@@ -208,7 +231,7 @@
         return bytes;
       }), cancelRestart);
       frame.contentWindow.postMessage({
-        type: "tinkerglass-panel", version: 1, manifest: $state.snapshot(release.manifest),
+        type: "tinkerglass-panel", version: 1, manifest: $state.snapshot(release.manifest), host: !!launcher().launchHost,
       }, "*", [channel.port2]);
       frame.contentWindow.postMessage({ type: PANEL_THEME_MESSAGE, theme: theme.mode }, "*");
     } catch (e) {

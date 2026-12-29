@@ -287,6 +287,19 @@ test("proxiedTrust tells a variant the proxy dropped from one it cannot read", a
   } finally { globalThis.fetch = original; }
 });
 
+test("an error page instead of the proxy's answer is reported by its status, whatever its size", async () => {
+  const original = globalThis.fetch;
+  const source = modSource("https://github.com/owner/example");
+  try {
+    for (const page of ["<html>Bad gateway</html>", "x".repeat(6457), "null", ""]) {
+      globalThis.fetch = async () => new Response(page, { status: 502 });
+      await assert.rejects(downloadProxiedMod("https://proxy.example", source), { message: "mod proxy: HTTP 502", status: 502 });
+    }
+    globalThis.fetch = async () => new Response("x".repeat(6457), { status: 404 });
+    assert.equal(await proxiedTrust("https://proxy.example", { source, tag: "v1.0.0", id: "alpha", sha256: "b".repeat(64) }), null);
+  } finally { globalThis.fetch = original; }
+});
+
 test("downloadProxiedMod announces an uncached explicit tag on 404", async () => {
   const original = globalThis.fetch;
   const source = modSource("https://github.com/owner/tinkerglass-mod-alpha");
