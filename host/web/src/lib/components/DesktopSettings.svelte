@@ -63,6 +63,19 @@
     {/if}
   </div>
 
+  {#if settings?.programs.length}
+    <div class="card stack">
+      <div class="stack tight">
+        <h3>Mods that may run a program on this computer</h3>
+        <p class="muted small">You allowed these when their panel first wanted to. A removed one asks again.</p>
+      </div>
+      {#each settings.programs as from (from)}
+        <div class="row between"><span class="small">{from.replace(/^https:\/\/github\.com\//, "").replace(/^local:(.*)/, "$1 (local build)")}</span>
+          <button class="ghost" disabled={working} onclick={() => run(async () => { settings = await bridge.setSettings({ programs: settings!.programs.filter((x) => x !== from) }); })}>Remove</button></div>
+      {/each}
+    </div>
+  {/if}
+
   <div class="card stack">
     <div class="row between">
       <div class="stack tight">

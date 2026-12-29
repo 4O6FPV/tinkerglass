@@ -113,6 +113,10 @@ Newest first.
 
 ### Tooling
 
+- `tg screencast` is now the Screen Cast mod's own program: `tg run screencast`, with the same options. It needs the mod's
+  next version. The old copy of the mod in this repository is gone.
+- `tg run <mod>` works without the goggles for the mods of tinkerglass-org: it takes the version that ran last or the latest
+  release, so watching Screen Cast over the network needs no USB.
 - `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK
   ranges, N3 source rules (hard-coded paths, SELinux/kernel-memory access, `/vendor` writes,
   data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
@@ -230,6 +234,7 @@ Newest first.
   row is selected on the Goggles N3 main sidebar.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
+- An outage of the mod proxy is reported as such (`mod proxy: HTTP 502`), no longer as `response exceeds size limit`.
 
 ### SDK 1.8.0
 
@@ -247,6 +252,10 @@ Newest first.
 
 ### SDK 1.7.0
 
+- `host` in the manifest: a mod's program for the PC, an archive and the command that starts it, which `tg run <mod>` runs
+  ([docs/mods.md](docs/mods.md#programs-for-the-pc)).
+- [panel.ts](device/sdk/panel.ts): `launchHost(args)` in the panel client starts that program from the mod's panel in the desktop
+  app and gives the panel its stdin, stdout, stderr and exit code.
 - `TG_ITEM_METER` in [tg_ui.h](device/lib/ui/tg_ui.h): a read-only reading tile (icon, label, value,
   detail) with an optional usage bar (`pos` within `min..max`, filled in `dot`); two in a row stand side by side. Icons
   `TG_ICON_INFO`, `TG_ICON_CLOCK`, `TG_ICON_STORAGE`, `TG_ICON_TAG`, `TG_ICON_CPU` and

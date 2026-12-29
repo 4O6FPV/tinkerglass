@@ -22,6 +22,23 @@ export interface InstalledMod {
   incompatible?: { reason: string; source?: string };
 }
 
+/** A mod's program for the PC, with where it comes from (host/cli/src/mod-program.ts gets and runs it). */
+export interface ModProgram {
+  id: string;
+  name: string;
+  version: string;
+  host: NonNullable<Manifest["host"]>;
+  /** the release it comes from; none for a mod installed from a file */
+  release?: { source: string; tag: string };
+}
+
+/** The program of an installed mod, or undefined when it has none. */
+export function installedProgram(mod: InstalledMod): ModProgram | undefined {
+  const manifest = mod.release?.manifest ?? mod.local?.meta.manifest, identity = mod.release?.identity;
+  return manifest?.host && { id: mod.id, name: manifest.name, version: mod.version, host: manifest.host,
+    ...(identity ? { release: { source: identity.source, tag: identity.tag } } : {}) };
+}
+
 /** Why a plan leaves an incompatible mod out. */
 export function incompatibleNote(mod: InstalledMod): string {
   return `${mod.id} ${mod.version} was built for another tinkerglass version and is removed: install its current release`;

@@ -19,7 +19,7 @@ import { installsEnforcing } from "../../core/src/selinux.ts";
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
-import { readInstalledLocalMod, readInstalledMods, type InstalledMod, type InstalledMods } from "../../core/src/mod/installed.ts";
+import { installedProgram, readInstalledLocalMod, readInstalledMods, type InstalledMod, type InstalledMods, type ModProgram } from "../../core/src/mod/installed.ts";
 import { planLocalMods, planMarketplace, planMarketplaceUpdates, type LocalPlan, type MarketplacePlan } from "../../core/src/mod/plan.ts";
 import { readLocalModRelease } from "../../core/src/mod/compose.ts";
 import { modSource, type ModSource } from "../../core/src/mod/source.ts";
@@ -38,11 +38,10 @@ import { embeddedBundle } from "./packaged.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./ci.ts";
 import { treeServer } from "./treeserver.ts";
-import { screencast } from "./screencast.ts";
-import { serveNetwork, stopServing } from "./serve.ts";
 import { installedNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
+import { ensureProgram, lastProgram, programEnd, releasedProgram, startProgram } from "./mod-program.ts";
 import { windowsUsb0 } from "./libusb0.ts";
 import { makeUsb0 } from "../../core/src/usb0.ts";
 import { modReader, modSelection, updateReader, modSourceOptions, modVariantOptions, type ModSourceOpts, type ModVariantOpts } from "./mod-reader.ts";
@@ -231,6 +230,33 @@ deviceOptions(mod.command("installed").description("show installed mod release i
       });
       return 0;
     });
+  }));
+
+deviceOptions(program.command("run").description("run the program an installed mod has for the PC, with the arguments after its ID; without the goggles, the one that ran last or the latest release of a tinkerglass-org mod"))
+  .argument("<mod>", "the mod's ID")
+  .argument("[args...]", "the program's arguments")
+  .passThroughOptions()
+  .action(act<DeviceOpts>(async (r) => {
+    const [id, ...args] = r.args;
+    const installed = await withGoggles(r, async ({ g }) => (await readInstalledMods(g))?.mods.find((m) => m.id === id) ?? null).catch((e: Error) => e);
+    const log = (s: string) => void process.stderr.write(`${s}\n`);   // the program owns stdout
+    let p: ModProgram | undefined;
+    if (installed instanceof Error) {
+      // goggles that were named are the ones that are meant
+      if (r.opts.adb || r.command.getOptionValueSource("serial") === "cli") throw installed;
+      const last = lastProgram(id);
+      p = last ?? await releasedProgram(id, modReader({})).catch((e: Error) => {
+        throw new Error(`${installed.message}\nWithout the goggles, ${id} was looked for in tinkerglass-org: ${e.message}`);
+      });
+      log(`the goggles' mods could not be read: ${installed.message}\nrunning ${p.name} ${p.version}, ${last ? "which ran last" : "the latest release"}`);
+    } else {
+      p = installed ? installedProgram(installed) : undefined;
+      if (!p) throw new Error(installed ? `${id} ${installed.version} has no program for the PC; is there an update?` : `${id} is not installed on the goggles`);
+    }
+    const dir = await ensureProgram(p, { log });
+    const child = await startProgram(p, dir, args, join(ROOT, INSTALLED ? "dist/tg.js" : "bin/tg.js"),
+      { stdio: "inherit", env: r.opts.serial ? { ANDROID_SERIAL: r.opts.serial } : {} });
+    return programEnd(child);
   }));
 
 /** --since: "90s", "5m", "2h", "session" (the running session's UI start) or a date → epoch ms */
@@ -989,7 +1015,7 @@ program.command("diagnostics").description("read-only scan over plain ADB: colle
     return 0;
   }));
 
-networkOptions(readingOptions(program.command("network").description("show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → tinkerglass → Mods → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg screencast --discover)")))
+networkOptions(readingOptions(program.command("network").description("show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → tinkerglass → Mods → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg run screencast --discover)")))
   .option("--show-psk", "show the passwords")
   .action(act<DeviceOpts & BundleOpts & NetworkFlags & { showPsk?: boolean }>(reading(async (c) => {
     const show = !!c.opts.showPsk;
@@ -998,63 +1024,6 @@ networkOptions(readingOptions(program.command("network").description("show or ch
     c.out(networkText(n, show), { ok: true, network: networkJson(n, show), reload: r.reload });
     return 0;
   })));
-
-interface ScreencastOpts extends DeviceOpts {
-  host?: string; discover?: boolean; discoveryPort?: number; source?: "liveview" | "drone"; scale?: 1 | 2 | 4; fps?: number;
-  out?: string; stdout?: boolean; tcp?: number | true; serve?: boolean; stop?: boolean;
-}
-
-const WATCH_OPTIONS = ["host", "discover", "discoveryPort", "source", "scale", "fps", "out", "stdout", "tcp"];
-
-deviceOptions(program.command("screencast").description("watch the goggles' H.264 liveview (drone video + OSD) or the drone's own picture (raw NV12) here (Screen Cast mod, over USB or the network)"))
-  .addOption(new Option("--host <host[:port]>", "connect to the goggles' bridge on the network").conflicts("discover"))
-  .addOption(new Option("--discover", "find the goggles' bridge on the network").conflicts("host"))
-  .option("--discovery-port <port>", "with --discover: the discovery port", int(1, 65535))
-  .addOption(new Option("--source <source>", "the liveview (H.264) or the drone's own picture (NV12; the default with --scale or --fps)").choices(["liveview", "drone"]))
-  .addOption(new Option("--scale <n>", "size divisor of the drone's picture").argParser(oneOf(device.limits.screencap_scales)))
-  .option("--fps <n>", `frame rate of the drone's picture, 1..${device.limits.screencast_fps_max}`, int(1, device.limits.screencast_fps_max))
-  .addOption(new Option("--out <file>", "write the stream to a file").conflicts(["stdout", "tcp"]))
-  .addOption(new Option("--stdout", "write the stream to stdout").conflicts(["out", "tcp"]))
-  .addOption(new Option("--tcp [port]", "serve the stream on a TCP port").argParser(int(1, 65535)).conflicts(["out", "stdout"]))
-  .addOption(new Option("--serve", "start the goggles' bridge on the Network link (needs it up; no USB fallback), then watch with --discover").conflicts(["stop", ...WATCH_OPTIONS]))
-  .addOption(new Option("--stop", "stop the running bridge").conflicts(["serve", ...WATCH_OPTIONS]))
-  .action(act<ScreencastOpts>(async (r) => {
-    const { opts, out } = r;
-    if (opts.serve || opts.stop) {
-      return withGoggles(r, async ({ dev }) => {
-        if (opts.serve) {
-          const line = await serveNetwork(dev, progress(r));
-          out(line, { ok: true, serving: true });
-        } else {
-          const was = await stopServing(dev);
-          out(was ? "stopped the Screen Cast bridge" : "no Screen Cast bridge was running", { ok: true, stopped: was });
-        }
-        return 0;
-      });
-    }
-    const { scale, fps } = opts;
-    // the liveview unless a drone option (size, rate) asks for the drone's picture
-    const source = opts.source ?? (scale !== undefined || fps !== undefined ? "drone" : "liveview");
-    if (source === "liveview" && (scale !== undefined || fps !== undefined))
-      throw new Error("--source=liveview is H.264 at the size and rate the goggles encode it: no --scale or --fps");
-    const format = source === "drone" ? "nv12" : "h264";
-    const { host, discover, discoveryPort } = opts;
-    if (discoveryPort !== undefined && !discover) throw new Error("--discovery-port=PORT goes with --discover");
-    const networked = !!host || !!discover;
-    if (networked && r.command.getOptionValueSource("serial") === "cli") throw new Error("--serial selects a USB device; use it without --host or --discover");
-    if (networked && format === "nv12" && scale !== undefined && scale !== 4) throw new Error("NV12 over the network needs --scale=4");
-    const castScale = networked && format === "nv12" ? 4 : scale;
-    const { tcp } = opts;
-    const port = typeof tcp === "number" ? tcp : undefined;
-    const file = opts.out;
-    const sink = tcp !== undefined ? "tcp" : file ? "file" : opts.stdout ? "stdout" : "ffplay";
-    // with --stdout the frames own stdout: say everything else on stderr
-    const log = sink === "stdout" ? (s: string) => void process.stderr.write(`${s}\n`) : progress(r);
-    const why = await screencast({ want: { format, scale: castScale, fps }, sink, file, port, serial: opts.serial, host, discover, discoveryPort, log });
-    if (sink === "stdout") log(`screen cast ended: ${why}`);
-    else out(`screen cast ended: ${why}`, { ok: true, ended: why });
-    return 0;
-  }));
 
 program.command("adb").description("enable root ADB over USB (DUML)")
   .addOption(serialOption())

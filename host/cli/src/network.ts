@@ -88,7 +88,7 @@ export function networkText(n: Network, showPsk: boolean): string {
   for (const [f, why] of Object.entries(problems(n))) lines.push(`warning: the network program refuses the stored --${f}: it ${why}`);
   lines.push(
     "The More → tinkerglass → Mods → Network switch starts or stops the link (the mode only picks which); More → tinkerglass → Mods → Screen Cast uses it while it is up, else USB. A change of mode or settings in use applies at once.",
-    "watch:     tg screencast (USB); on the network start it with tg screencast --serve, then use --discover or --host=ADDRESS (no password: anyone on that network can watch)",
+    "watch:     tg run screencast (USB); on the network start it with tg run screencast --serve, then use --discover or --host=ADDRESS (no password: anyone on that network can watch)",
   );
   return lines.join("\n");
 }
