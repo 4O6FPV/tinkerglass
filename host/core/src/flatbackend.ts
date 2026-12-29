@@ -4,10 +4,10 @@
 // boot trigger to the tgd there (flatsession.ts). Everything else goes through the server.
 import type { Backend, HostOpts } from "./backend.ts";
 import { device, type FirmwareInfo } from "./contract.ts";
-import { shq, shOk } from "./device.ts";
+import { shq, shOk, type Device } from "./device.ts";
 import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { domainTgd, endOldLauncher } from "./flatsession.ts";
-import { bootUnconfirmed, Conn, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
+import { bootTurnedOff, bootUnconfirmed, Conn, reloadSession, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
 import { makeFlatPlan } from "./flat.ts";
 import { makePlan } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
@@ -24,10 +24,6 @@ async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner
   try { return await fn(channel.run); } finally { await channel.close(); }
 }
 
-/** Throws while the kill switch is on, before anything that runs is stopped: nothing would start again. */
-function refuseKilled(s: TgdStatus | null): void {
-  if (s?.disabled) throw new Error("the kill switch is on (start at power-on is set to never): turn it off first");
-}
 
 /** Throws when nothing is installed: there is no tgd the service channel could run. */
 function needInstall(s: TgdStatus | null): void {
@@ -55,30 +51,36 @@ async function launch(c: Conn, fw: FirmwareInfo, run: ServiceRunner, o: SessionO
   return { ok: isHealthy(s), status: s };
 }
 
-const PARTS = { ram: false, usbMode: false, rollback: false } as const;
-
-/** Turns start at power-on on or off; no step in between opens anything (install.ts, setBootMode). */
-async function arm(c: Conn, fw: FirmwareInfo, run: ServiceRunner, on: boolean): Promise<string> {
-  const tgd = async (args: string) => domainTgd(dev(c), fw.flat!, run, args), never = !!(await c.status())?.disabled;
-  if (!on) {
-    const said = await tgd("disarm");
-    if (never) await tgd("safe off");
-    return said;
-  }
-  try {
-    if (never) await tgd("safe off");
-    return await tgd("arm");
-  } catch (e) {
-    if (never) await setBootMode(c.g, "never").catch(() => {});
-    throw e;
-  }
+/** Milliseconds since boot (CLOCK_BOOTTIME) when the process whose /proc/<pid>/stat this is started:
+ *  `su` may not read /proc/uptime on the N3 (01.00.0900), its own stat it may. Field 22, in ticks of
+ *  USER_HZ, 100 on Linux; counted after the command's name, which may hold spaces. */
+export function sinceBootMs(stat: string): number | null {
+  const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+  return ticks && /^\d+$/.test(ticks) ? Number(ticks) * 10 : null;
 }
+
+/** The goggles' time since boot and this computer's time at that moment, from the quickest of a few
+ *  reads: a read is taken at the middle of its round trip, and one that waited before it ran (behind a
+ *  transfer on the same link) is off by up to half that wait; the quickest is off by the least. */
+export async function bootAnchor(d: Device, reads = 3): Promise<{ at: number; hostMs: number }> {
+  let best: { at: number; hostMs: number; rtt: number } | null = null;
+  for (let i = 0; i < reads; i++) {
+    const before = Date.now(), at = sinceBootMs((await d.sh("cat /proc/self/stat")).out), after = Date.now();
+    if (at === null) throw new Error("the goggles' time since boot could not be read");
+    if (!best || after - before < best.rtt) best = { at, hostMs: (before + after) / 2, rtt: after - before };
+  }
+  return { at: best!.at, hostMs: best!.hostMs };
+}
+
+const PARTS = { usbMode: false, rollback: false } as const;
+
+/** Turns start at power-on on or off. */
+const arm = (c: Conn, fw: FirmwareInfo, run: ServiceRunner, on: boolean) => domainTgd(dev(c), fw.flat!, run, on ? "arm" : "disarm");
 
 export const flatBackend = (fw: FirmwareInfo): Backend => {
   const start: Backend["start"] = async (g, o) => {
     const c = new Conn(g, o), s = await c.status();
     needInstall(s);
-    refuseKilled(s);
     return withService(o, "starting the mods", async (run) => {
       await stopRunning(c, o.log);
       return launch(c, fw, run, o);
@@ -97,20 +99,32 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
     reload: (g, o) => reloadSession(g, o, () => start(g, o)),
 
     async setBootMode(g, mode: BootMode, o) {
-      if (mode === "never") return setBootMode(g, mode, o.detail);
       if (mode === "on" && !fw.bootStart) throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
       needInstall(await g.status());
       return withService(o, "changing start at power-on", (run) => arm(new Conn(g, { log: () => {}, ...o }), fw, run, mode === "on"));
+    },
+
+    // The server (`su`, enforcing) can't send DJI's message (measured on 01.00.0900: DJI's tool can't
+    // create its lock in /tmp, and its library no bus client), so dji_services runs `tgd clock`. That
+    // channel takes seconds: the time is stamped with the goggles' time since boot, which tgd's program
+    // counts on.
+    async setClock(g, time, o) {
+      needInstall(await g.status());
+      const c = new Conn(g, { log: () => {}, ...o });
+      return withService(o, "setting the clock", async (run) => {
+        // opening the channel can take long enough to lose the link
+        const d = (await c.live()).device(), { at, hostMs } = await bootAnchor(d), now = Date.now(), t = time();
+        return domainTgd(d, fw.flat!, run, `clock ${Math.round(t.utcMs - (now - hostMs))} ${t.zoneMin} ${at}`);
+      });
     },
 
     async install(g, bundle, sel, opts) {
       const { log } = opts, selection = { mods: sel.mods, bootStart: false }, c = new Conn(g, opts);
       opts.step?.("check");
       const plan = await makePlan(bundle, selection, fw.version, fw.platform);
-      if (opts.target === "ram") throw new Error("a RAM install is not supported on this firmware: it installs flat into /vendor");
       await opts.preflight?.();
       await assertNoOtherMods(dev(c));
-      refuseKilled(await c.status());   // the start after the install would be refused
+      const before = await c.status();
       return withService(opts, "installing", async (run) => {
         opts.step?.("prepare");
         const previous = await readFlatSnapshot(dev(c), fw, log);
@@ -149,7 +163,13 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         opts.step?.("finish");
         // the new version runs: nothing from here on undoes the install
         await sweepFlat(dev(c), fw, run, log).catch((e: unknown) => log(`warning: files of an earlier version stay in /vendor: ${message(e)}`));
-        let boot = (sel.bootStart || wasArmed) && fw.bootStart && (opts.bootStartWanted?.() ?? true);
+        const now = await c.status().catch(() => null);
+        if (!now) {
+          const error = `${plan.dir} started healthy, but start at power-on could not be read: it stays as it is`;
+          log(error);
+          return { ok: false, plan, status: now, rolledBack: false, error };
+        }
+        let boot = (sel.bootStart || wasArmed) && fw.bootStart && !bootTurnedOff(before, now, opts);
         if (boot) await arm(c, fw, run, true).catch((e: unknown) => { boot = false; log(`warning: start at power-on stays off: ${message(e)}`); });
         if (!boot) await arm(c, fw, run, false).catch((e: unknown) => log(`warning: could not turn start at power-on off: ${message(e)}`));
         const st = await c.status().catch(() => null), unconfirmed = bootUnconfirmed(st, boot);

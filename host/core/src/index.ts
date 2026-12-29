@@ -21,6 +21,7 @@ export * from "./diagnostics.ts";
 export * from "./report.ts";
 export * from "./selinux.ts";
 export * from "./sysinfo.ts";
+export * from "./clock.ts";
 export * from "./session.ts";
 export * from "./bootstart.ts";
 export * from "./apps.ts";

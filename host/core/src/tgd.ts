@@ -18,7 +18,6 @@ export interface TgdStatus {
    *  that stay enforcing) */
   boot_trigger: boolean | null;
   armed: boolean;
-  disabled: boolean;
   attempts: number;
   attempts_max: number;
   build: { current: string; installed: string | null };
@@ -28,8 +27,6 @@ export interface TgdStatus {
   session: { running: boolean; info: SessionInfo | null; health: LoaderHealth | null };
   stock_ui: string;
   vendor_ro: boolean | null;
-  /** RAM try mounted over the vendor root */
-  ram: boolean;
   /** first problem in the directory tree (read-only check), null when fine */
   tree: string | null;
   /** tinkerglass USB mode (two link interfaces of its own; ADB without DUML):
@@ -53,12 +50,10 @@ export function fromLink(s: LinkTgdStatus): TgdStatus {
       ? { version: s.version, dir: s.dir, mods: s.mods.map((m) => ({ id: m.id, version: m.version, kind: m.kind === ModKind.CORE ? "core" : "mod" })) }
       : s.indexError ? { index_error: s.indexError } : {}),
     tree: opt(s.tree),
-    ram: s.ram,
     other_versions: s.otherVersions,
     boot_start_installed: s.bootStartInstalled,
     boot_trigger: s.bootTrigger ?? null,
     armed: s.armed,
-    disabled: s.disabled,
     attempts: s.attempts,
     attempts_max: s.attemptsMax,
     usb: { enabled: !!s.usb?.enabled, active: !!s.usb?.active, restart: !!s.usb?.restart },

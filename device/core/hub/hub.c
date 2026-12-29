@@ -7,6 +7,8 @@
  *   tinkerglass_hub              the hub (started by tgd)
  *   tinkerglass_hub -Z [-f]      recovery: send the MCU head-attitude stop; without -f only when no
  *                             hub runs (a running hub owns the stream and stops it itself)
+ *   tinkerglass_hub --set-clock UTC_MS ZONE_MIN|keep [AT_MS]
+ *                             set the goggles' clock and exit (clock.c, device/sdk/tg_clock.h)
  *   tinkerglass_hub --imu-helper internal: the IMU provider's bus helper (imu.c)
  *
  * Clients (mods) talk to it over a SOCK_SEQPACKET socket in run/hub/; the protocol is
@@ -377,11 +379,13 @@ int main(int argc, char **argv) {
     int rc;
     if (argc >= 2 && !strcmp(argv[1], "--imu-helper")) rc = imu_helper_main();
     else if (argc >= 2 && !strcmp(argv[1], "-Z")) rc = imu_stop_cli(argc >= 3 && !strcmp(argv[2], "-f"));
+    else if (argc >= 2 && !strcmp(argv[1], "--set-clock")) rc = clock_set_cli(argc - 2, argv + 2);
     else if (argc == 1) rc = run_hub();
     else {
         fprintf(stderr, "usage: tinkerglass_hub            the hub (tgd starts it with the session)\n"
                         "       tinkerglass_hub -Z [-f]    send the MCU head-attitude stop (recovery);\n"
-                        "                               -f: even while a hub runs\n");
+                        "                               -f: even while a hub runs\n"
+                        "       tinkerglass_hub --set-clock UTC_MS ZONE_MIN|keep    set the goggles' clock\n");
         rc = 2;
     }
     _exit(rc);                       /* the bus framework's atexit handlers never run */

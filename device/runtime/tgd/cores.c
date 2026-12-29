@@ -39,13 +39,21 @@ static void core_setup(tgd_core *c, const char *name, const char *file, int imu_
                        const char *version_dir, const idx_t *x) {
     memset(c, 0, sizeof *c);
     c->name = name;
-    c->enabled = idx_find(x, file) != NULL;
     c->imu_stopper = imu_stopper;
+    const char *base = strrchr(file, '/');
+#ifdef TG_FLAT
+    /* a program lies in /vendor by its name (host/core/src/flat.ts, flatBinName) */
+    char flat[TGC_PATH_MAX];
+    snprintf(flat, sizeof flat, TG_FLAT_PREFIX "%s", base ? base + 1 : file);
+    c->enabled = idx_find(x, flat) != NULL;
+    tgc_path(c->path, sizeof c->path, flat);
+#else
+    c->enabled = idx_find(x, file) != NULL;
     /* from the resolved version dir, like LD_PRELOAD: an install during the session doesn't
      * change what a restart runs */
     snprintf(c->path, sizeof c->path, "%s/%s", version_dir, file);
+#endif
     if (pass_dir) snprintf(c->arg, sizeof c->arg, "%s", version_dir);
-    const char *base = strrchr(file, '/');
     snprintf(c->argv0, sizeof c->argv0, "%s", base ? base + 1 : file);
     c->backoff_ms = RESTART_MIN_MS;
 }
@@ -54,6 +62,9 @@ void cores_setup(tgd_cores *s, const char *version_dir, const idx_t *x) {
     core_setup(&s->c[0], "hub", TG_FILE_HUB, 1, 0, version_dir, x);
     /* the link reads the version's menu file (the apps it may start) */
     core_setup(&s->c[1], "link", TG_FILE_LINK, 0, 1, version_dir, x);
+#ifdef TG_FLAT
+    s->c[1].enabled = 0;     /* it serves the link interfaces of our USB mode, which the N3 does not have */
+#endif
 }
 
 static pid_t spawn(const char *path, const char *argv0, const char *arg) {

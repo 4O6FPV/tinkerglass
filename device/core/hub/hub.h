@@ -49,6 +49,9 @@ int hub_subscribers(int topic);
 int imu_helper_main(void);
 int imu_stop_cli(int force);
 
+/* `--set-clock` (clock.c): no provider, as it holds nothing and needs no running hub. */
+int clock_set_cli(int argc, char **argv);
+
 /* The hub's own binary, for helpers it starts (fork + exec, a fresh process image). */
 #define HUB_SELF "/proc/self/exe"
 

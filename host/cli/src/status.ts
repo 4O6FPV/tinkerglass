@@ -79,12 +79,10 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
   const health = s.session.health;
   if (s.session.running && health) row("modules", `${health.loaded}/${health.expected} loaded; ${health.frames} frames in ${health.seconds} s`);
   row("stock UI", s.stock_ui || "?");
-  if (s.disabled) row("boot start", tag("bad", "NEVER"), "the kill switch: no session starts, at power-on or by hand, until tg boot on or off");
-  else if (!s.armed) row("boot start", s.boot_start_installed ? tag("off", "installed, not armed") : tag("off", "off"));
+  if (!s.armed) row("boot start", s.boot_start_installed ? tag("off", "installed, not armed") : tag("off", "off"));
   else {
     const notes = [
       ...(s.boot_trigger === false ? ["NO TRIGGER planted: tg boot on"] : []),
-      ...(s.ram ? ["from the /vendor install; the temporary install has no boot rc"] : []),
     ];
     row("boot start", tag(s.boot_trigger === false ? "warn" : "ok", `armed, ${failedStarts(s)}/${s.attempts_max} failed starts`), ...notes);
   }
@@ -95,7 +93,6 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
   row("version", s.version ?? "?");
   row("directory", s.dir ?? "no current version");
   row("tgd", s.tgd);
-  if (s.ram) row("temporary", tag("warn", "in RAM"), "a restart brings back what is on /vendor");
   if (s.other_versions.length) row("other", s.other_versions.join(", "));
 
   const mods = s.mods ?? [];

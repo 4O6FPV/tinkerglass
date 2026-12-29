@@ -10,6 +10,10 @@
 #define TG_SDK_VERSION "1.10.0"
 #define TG_INDEX_FORMAT 1
 
+#define TG_MOD_PROXY "https://api.tinkerglass.org"
+#define TG_FIRMWARE_BUILDS_COUNT 2
+#define TG_FIRMWARE_BUILDS { "10.00.67.17", "1.0.1600" }
+
 #define TG_PATH_VENDOR_MOUNT "/vendor"
 #define TG_PATH_VENDOR_ROOT "/vendor/tinkerglass"
 #define TG_PATH_CURRENT "/vendor/tinkerglass/current"
@@ -46,6 +50,7 @@
 #define TG_PATH_RADIO_CALIBRATION "/cali/sdr/nvram"
 #define TG_PATH_USB_SYSFS "/sys/bus/usb/devices"
 #define TG_PATH_USB_NODES "/dev/bus/usb"
+#define TG_PATH_HUB_PROGRAM "/vendor/tinkerglass/current/core/bin/tinkerglass_hub"
 
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
@@ -103,6 +108,8 @@
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
 #define TG_FILE_HUB_IMU_ON "hub/imu_on"
+#define TG_FILE_HUB_CLOCK_LOCK "hub/clock.lock"
+#define TG_FILE_HUB_CLOCK_BUS "hub/clock_bus.json"
 #define TG_FILE_LINK "core/bin/tinkerglass_link"
 #define TG_FILE_LINK_LOCK "link/link.lock"
 #define TG_FILE_APP_READY "ready"
@@ -154,7 +161,7 @@
 #define TG_LIMIT_STOP_TIMEOUT_MS 5000
 #define TG_LIMIT_MAX_FILES 512
 #define TG_LIMIT_MAX_PATH 200
-#define TG_LIMIT_RAM_BYTES 33554432
+#define TG_LIMIT_ARCHIVE_BYTES 33554432
 #define TG_LIMIT_SCREENCAP_SCALES_COUNT 3
 #define TG_LIMIT_SCREENCAP_SCALES { 1, 2, 4 }
 #define TG_LIMIT_SCREENCAST_FPS_MAX 30
@@ -315,5 +322,15 @@
 #define TG_NETWORK_HOLD_POLL_MS 1000
 #define TG_NETWORK_STOP_WAIT_MS 6000
 #define TG_NETWORK_UP_MS 90000
+#define TG_CLOCK_TOOL "/system/bin/dji_mb_ctrl"
+#define TG_CLOCK_ZONE_MAX_MIN 840
+#define TG_CLOCK_TARGET 60
+#define TG_CLOCK_CMD_SET 0
+#define TG_CLOCK_CMD_ID 74
+#define TG_CLOCK_YEAR_MIN 2020
+#define TG_CLOCK_YEAR_MAX 2099
+#define TG_CLOCK_TOLERANCE_S 2
+#define TG_CLOCK_SENDER 7680
+#define TG_CLOCK_SEND_LEAD_MS 200
 
 #endif /* TG_CONTRACT_H */

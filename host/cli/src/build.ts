@@ -13,6 +13,7 @@ import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, ty
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { INSTALLED, packageVersion, requireCheckout } from "./registry.ts";
+import { pinHost } from "./host-build.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -112,7 +113,7 @@ export function stageGeneratedAssets(modDir: string, from: string, to: string): 
     if (!entry.isFile()) throw new Error(`generated asset ${name} is not a plain file`);
     if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error(`bad generated asset name ${JSON.stringify(name)}`);
     if (existsSync(join(modDir, "assets", name))) throw new Error(`generated asset ${name} is already in the mod's assets/`);
-    if ((total += statSync(join(from, name)).size) > device.limits.ram_bytes) throw new Error("generated assets exceed release limits");
+    if ((total += statSync(join(from, name)).size) > device.limits.archive_bytes) throw new Error("generated assets exceed release limits");
     copyFileSync(join(from, name), join(to, "assets", name));
   }
   return entries.map(({ name }) => name);
@@ -124,7 +125,7 @@ export function readModImages(dir: string, manifest: Manifest): Map<string, Uint
   for (const path of manifest.images ?? []) {
     const file = join(dir, path);
     const size = statSync(file).size;
-    if ((total += size) > device.limits.ram_bytes) throw new Error(`${manifest.id}: images exceed release limits`);
+    if ((total += size) > device.limits.archive_bytes) throw new Error(`${manifest.id}: images exceed release limits`);
     images.set(path, new Uint8Array(readFileSync(file)));
   }
   return images;
@@ -576,14 +577,16 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 }
 
 /** Build the standalone archives of an external checkout, one for each goggles model it supports (or for `only`),
- *  with its optional prebuilt panel and the files made for its assets/ outside the checkout. */
-export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string, generatedAssets?: string): Promise<{ zips: string[]; warnings: string[] }> {
+ *  with its optional prebuilt panel, the SHA-256 of its programs for the PC in `hostDir`, and the files made for its
+ *  assets/ outside the checkout. */
+export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string, hostDir?: string, generatedAssets?: string): Promise<{ zips: string[]; warnings: string[] }> {
   const modDir = resolve(dir);
   const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
   if (!!manifest.web?.panel !== !!panelDir) throw new Error("provide --panel=<built panel directory> exactly when the manifest declares a panel");
 
-  const targets = platformManifests(manifest, only);
+  if (Object.values(manifest.host ?? {}).some((f) => f.sha256)) throw new Error("host: sha256 is written when the mod is packed; remove it from mod.json");
+  const targets = platformManifests(hostDir ? await pinHost(manifest, hostDir) : manifest, only);
   const panel = new Map<string, Uint8Array>();
   const panelFiles: PanelFile[] = [];
   if (panelDir) {
@@ -595,7 +598,7 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
         if (entry.isDirectory()) await collect(path);
         else if (entry.isFile()) {
           panelBytes += statSync(join(base, path)).size;
-          if (panelBytes > device.limits.ram_bytes || panelFiles.length >= device.limits.max_files)
+          if (panelBytes > device.limits.archive_bytes || panelFiles.length >= device.limits.max_files)
             throw new Error("panel exceeds release limits");
           const bytes = new Uint8Array(readFileSync(join(base, path)));
           panel.set(path, bytes);

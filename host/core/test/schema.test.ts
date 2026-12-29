@@ -196,6 +196,13 @@ test("a release loads with the same SDK major, no newer than the app's", async (
   assert.ok(!sdkCompatible("1.1.0", "2.1.0"));
   assert.ok(!sdkCompatible("0.9.0", "1.1.0"));
   assert.ok(!sdkCompatible("1.0", "1.1.0"));
+  // the device's sdk_fits takes exactly three decimal components within INT_MAX and no suffix, so a
+  // version semver alone accepts must still be refused here rather than at commit
+  assert.ok(!sdkCompatible("1.0.0-rc.1", "1.1.0"));
+  assert.ok(!sdkCompatible("1.0.2147483648", "1.1.0"));
+  assert.ok(!sdkCompatible("1.1.0+build", "1.1.0"));
+  assert.ok(!sdkCompatible("1.0.0.0", "1.1.0"));
+  assert.ok(sdkCompatible("1.0.0", "1.2147483647.0"));
   const { meta, files, panel } = await releaseFixture();
   const older = `${device.sdk.split(".")[0]}.0.0`;
   const r = await readModRelease(writeModRelease({ ...meta, sdk: older }, files, panel), "v1.0.0");
@@ -206,7 +213,7 @@ test("a release loads with the same SDK major, no newer than the app's", async (
 });
 
 test("release inflation enforces decoded size even when ZIP metadata lies", async () => {
-  const zip = zipSync({ "release.json": new Uint8Array(device.limits.ram_bytes + 1) });
+  const zip = zipSync({ "release.json": new Uint8Array(device.limits.archive_bytes + 1) });
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   for (let offset = 0; offset <= zip.length - 4; offset++) {
     const signature = view.getUint32(offset, true);

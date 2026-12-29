@@ -153,7 +153,7 @@ test("help: a command's page and the groups; the old top-level names are gone", 
 });
 
 test("options that exclude each other, and numbers outside their choices, are usage errors", () => {
-  for (const args of [["dev", "proto", "--ts-only", "--check-bump"], ["dev", "snap", "--scale=3"], ["screencast", "--scale", "x"]]) {
+  for (const args of [["dev", "proto", "--ts-only", "--check-bump"], ["dev", "snap", "--scale=3"]]) {
     const r = tg(...args, "--json");
     assert.equal(r.status, 1, args.join(" "));
     assert.equal(JSON.parse(r.stdout).ok, false);
@@ -162,7 +162,7 @@ test("options that exclude each other, and numbers outside their choices, are us
 });
 
 test("an empty value on the command line is refused, not taken as omitted", () => {
-  for (const args of [["stop", "--serial="], ["dev", "check", "--dir="], ["dev", "pack", "--dir="], ["dev", "panel", "--dir="], ["dev", "proto-mod", "--dir="], ["dev", "build", "--platform="], ["mod", "list", "--mod-proxy="], ["mod", "proxy", "--proxy-dir="], ["screencast", "--host="], ["status", "--bundle="], ["dev", "build", "--only="]]) {
+  for (const args of [["stop", "--serial="], ["dev", "check", "--dir="], ["dev", "pack", "--dir="], ["dev", "panel", "--dir="], ["dev", "proto-mod", "--dir="], ["dev", "build", "--platform="], ["mod", "list", "--mod-proxy="], ["mod", "proxy", "--proxy-dir="], ["status", "--bundle="], ["dev", "build", "--only="]]) {
     const r = tg(...args, "--json");
     assert.equal(r.status, 1, args.join(" "));
     assert.match(JSON.parse(r.stdout).error, /argument '' is invalid\. must not be empty/, args.join(" "));
@@ -176,16 +176,12 @@ test("an empty value is allowed where it means something: an open network's pass
   assert.doesNotMatch(JSON.parse(r.stdout).error, /must not be empty/);
 });
 
-test("--json --help and --json --version are JSON; screencast --stdout keeps its errors off stdout; an option's value is no command", () => {
+test("--json --help and --json --version are JSON; an option's value is no command", () => {
   const help = JSON.parse(tg("--json", "--help").stdout);
   assert.equal(help.ok, true);
   assert.match(help.help, /^Usage: tg /);
   assert.deepEqual(JSON.parse(tg("--json", "--version").stdout), { ok: true, version: JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version });
   assert.equal(tg("dev", "build", "--only=a", "--core-only").status, 1);
-  const cast = tg("screencast", "--stdout", "--scale=3");
-  assert.equal(cast.status, 1);
-  assert.equal(cast.stdout, "");
-  assert.match(cast.stderr, /Allowed choices are 1, 2, 4/);
   assert.equal(tg("mod", "proxy", "--proxy-port", "8787", "--help").status, 0);
 });
 

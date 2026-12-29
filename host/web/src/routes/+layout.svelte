@@ -1,6 +1,7 @@
 <script lang="ts">
   import "../app.css";
   import { onMount } from "svelte";
+  import { afterNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
@@ -8,21 +9,36 @@
   import Icon from "#web/components/Icon.svelte";
   import UpdateNotice from "#web/components/UpdateNotice.svelte";
   import { connection } from "#web/connection.svelte.ts";
+  import { desktopBridge } from "#web/desktop.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { noticeId } from "#web/notices.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
   import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
   import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
   import { theme } from "#web/theme.svelte.ts";
+  import { trayLines } from "#web/tray.ts";
   import { updates } from "#web/update.svelte.ts";
   import firmware from "../../../../contract/firmware.json";
   let { children } = $props();
 
+  // the desktop app's window: its menu says where to go, its tray shows the goggles' state
+  const desktop = desktopBridge();
+  let inApp = $state(false);   // set after mount: the prerendered page is the website's
+  const DESKTOP_PAGES = { app: "/app", mods: "/mods", about: "/about", settings: "/app/settings" } as const;
+  $effect(() => { desktop?.setStatus({ lines: app.g ? trayLines(app.status) : [], busy: app.writing }); });
   onMount(() => {
     const stopTheme = theme.start();
     updates.idle = () => !app.g && !app.busy;   // nothing connected, nothing running: a switch costs nothing
     updates.busy = () => !!app.busy;
     void updates.start();
+    if (desktop) {
+      document.documentElement.dataset.desktop = "";
+      inApp = true;
+      desktop.onNavigate(({ go, theme: mode }) => {
+        if (go) void goto(resolve(DESKTOP_PAGES[go]));
+        if (mode) theme.set(mode);
+      });
+    }
     return stopTheme;
   });
   // closing the tab mid-operation (install, apply, restart) leaves the goggles half-changed: the
@@ -39,6 +55,14 @@
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
   const running = $derived(connection.connected && app.running && !app.lost);
+  // in the app the page scrolls by itself, not the window, which SvelteKit puts back to the top
+  let main: HTMLElement;
+  afterNavigate(({ to }) => { if (inApp && !to?.url.hash) main.scrollTop = 0; });
+  /** The app's menu opens under its button. */
+  const openMenu = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    desktop?.showMenu(Math.round(r.left), Math.round(r.bottom + 4));
+  };
 </script>
 
 <svelte:head>
@@ -52,28 +76,54 @@
   {/if}
 </svelte:head>
 
+{#snippet themeButton()}
+  <button
+    type="button"
+    class="theme-btn ghost"
+    onclick={() => theme.cycle()}
+    aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+    title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
+  >
+    <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
+  </button>
+{/snippet}
+
 <div class="banners">
+  {#if inApp}
+    <header class="bar">
+      <nav class="row" aria-label="Pages">
+        <a class="home" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}><Icon name="goggles" size={18} /> Goggles
+          {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}</a>
+        <a href={resolve("/app/settings")} aria-current={here("/app/settings/")}><Icon name="settings" size={18} /> Settings</a>
+      </nav>
+      <div class="tools">
+        {#each [["github", "GitHub", REPO_URL], ["discord", "Discord", DISCORD_URL], ["globe", "Website", SITE_URL]] as const as [icon, label, url] (icon)}
+          <a class="theme-btn out" href={url} target="_blank" rel="noopener" aria-label={label} title={label}><Icon name={icon} size={18} /></a>
+        {/each}
+        {@render themeButton()}
+        <button type="button" class="theme-btn ghost more" onclick={openMenu} aria-haspopup="menu" aria-label="More" title="More"><Icon name="more" size={20} /></button>
+      </div>
+    </header>
+  {/if}
+  {#snippet unreviewed()}
+    <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change.</span>
+  {/snippet}
   {#if SOURCE === "preview"}
-    <Banner id={IS_DEV ? "dev-build" : noticeId("preview-pr", PREVIEW_PR ?? "unknown")} tone="warn" more="More...">
-      {#snippet title()}
+    <Banner id={IS_DEV ? "dev-build" : noticeId("preview-pr", PREVIEW_PR ?? "unknown")} tone="warn" more="More..."
+      children={IS_DEV ? undefined : unreviewed}>
+      {#snippet title(why)}
         <span class="pv-head">
           {#if IS_DEV}
             <strong>Development build: latest main branch, not a release.</strong>
             <span class="pv-sub">This build may be unstable; use <a href={SITE_URL}>tinkerglass.org</a> for normal use.</span>
           {:else}
-            <strong>Unchecked code: a preview of
+            <span><strong>Unchecked code: a preview of
               {#if PREVIEW_URL}<a href={PREVIEW_URL} target="_blank" rel="noopener">pull request #{PREVIEW_PR}</a>{:else}a pull request{PREVIEW_PR ? ` (#${PREVIEW_PR})` : ""}{/if}.</strong>
+              {@render why()}</span>
             {#if PREVIEW_TITLE}<span class="pv-title" title={PREVIEW_TITLE}>{PREVIEW_TITLE}</span>{/if}
           {/if}
         </span>
       {/snippet}
-      {#if IS_DEV}
-        <span class="pv-body">"Try" runs it until the goggles restart.</span>
-        <!-- Temporary notice during the mod marketplace rollout; remove once settled. -->
-        <span class="pv-body pv-note"><strong>Temporary notice:</strong> Expect occasional issues and breakage here while the mod marketplace is being rolled out. The current state is already on <a href={SITE_URL}>tinkerglass.org</a>, so please use that instead.</span>
-      {:else}
-        <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change. "Try" runs it until the goggles restart.</span>
-      {/if}
     </Banner>
   {/if}
   <!-- Temporary notice until firmware 01.00.1700 is supported; remove once verified. -->
@@ -90,7 +140,7 @@
   {/if}
 </div>
 
-<header class="top">
+{#if !inApp}<header class="top">
   <div class="wrap top-in">
     <a class="brand" href={resolve("/")}>
       <!-- the two-lens mark of docs/images/mark.svg, in the theme's colours -->
@@ -107,20 +157,12 @@
     <nav class="row">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
       <a class="hide-xs" href={resolve("/about")} aria-current={here("/about/")}>About</a>
-      <button
-        type="button"
-        class="theme-btn ghost"
-        onclick={() => theme.cycle()}
-        aria-label={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
-        title={`Theme: ${themeLabel(theme.mode)} (switch to ${themeLabel(nextThemeMode(theme.mode))})`}
-      >
-        <Icon name={theme.mode === "light" ? "sun" : theme.mode === "dark" ? "moon" : "contrast"} size={18} />
-      </button>
+      {@render themeButton()}
     </nav>
   </div>
-</header>
+</header>{/if}
 
-<main>{@render children()}</main>
+<main bind:this={main}>{@render children()}</main>
 
 <footer>
   <div class="wrap foot">
@@ -129,6 +171,7 @@
         <h3>tinkerglass</h3>
         <ul>
           <li><a href={resolve("/app")}>App</a></li>
+          <li><a href="{resolve("/")}#desktop">Desktop app <span class="muted">· Also for PC Display</span></a></li>
           <li><a href={resolve("/mods")}>Mods</a></li>
           <li><a href={resolve("/about")}>About, credits and licenses</a></li>
         </ul>
@@ -137,7 +180,6 @@
         <h3>Source</h3>
         <ul>
           <li><a href={REPO_URL}>tinkerglass <span class="muted">· Mods, App, CLI</span></a></li>
-          <li><a href="https://github.com/tinkerglass-org/eyepiece-pc">eyepiece-pc <span class="muted">· The PC side of PC Display</span></a></li>
           <li><a href="https://codeberg.org/tinkerglass">Codeberg <span class="muted">· Mirror</span></a></li>
         </ul>
       </div>
@@ -149,7 +191,7 @@
         </ul>
       </div>
     </div>
-    <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
+    <!-- toolya's attribution must stay in the footer and on the About page, which the desktop app shows instead (its AGPL section 7(b) term, see NOTICE) -->
     <p class="fine muted">
       <span>
         tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
@@ -167,7 +209,6 @@
   .banners { position: sticky; top: 0; z-index: 10; }
   a:is(:global(.warn) *) { color: inherit; text-decoration: underline; }
   .pv-body { display: block; padding-bottom: 4px; }
-  .pv-note { margin-top: 4px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
   /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
   .pv-head { display: flex; flex-direction: column; min-width: 0; }
   .pv-sub { font-size: 14px; font-weight: 400; }
@@ -180,6 +221,14 @@
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
   nav a:hover { color: var(--ink); background: var(--accent-soft); }
   nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+  /* the desktop app's header */
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .bar a { display: inline-flex; align-items: center; gap: 8px; }
+  .bar .dot { color: var(--ok); }
+  .tools { display: flex; align-items: center; gap: 2px; }
+  .bar .theme-btn { justify-content: center; color: var(--ink); }
+  .bar .out:hover { background: var(--accent-soft); }
+  .bar .more :global(svg) { stroke-width: 3; }
   .theme-btn { width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 8px; color: var(--muted); }
   .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
     background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
@@ -212,8 +261,11 @@
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
     .brand { font-size: 0; gap: 0; }
     nav a { padding-inline: 10px; }
+    .bar { padding: 4px 8px; }
     .theme-btn { width: 44px; height: 44px; }
     .app { padding-inline: 18px; }
   }
+  /* no room for these; the footer links to GitHub and Discord, too */
+  @media (max-width: 480px) { .bar .out { display: none; } }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
 </style>

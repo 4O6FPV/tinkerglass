@@ -22,7 +22,7 @@ export async function domainTgd(dev: Device, cfg: FlatInstallConfig, run: Servic
     const r = await dev.sh(`cat ${shq(out)} 2>/dev/null`);
     if (r.code === 0) {
       const lines = r.out.trim().split("\n"), code = lines.pop(), said = lines.at(-1) ?? "";
-      if (code !== "0") throw new Error(said || `tgd ${args.split(" ")[0]} failed (exit ${code})`);
+      if (code !== "0") throw Object.assign(new Error(said || `tgd ${args.split(" ")[0]} failed (exit ${code})`), { exit: Number(code) });
       return said;
     }
     await sleep(250);

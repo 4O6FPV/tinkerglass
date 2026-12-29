@@ -11,7 +11,7 @@
     if ((app.status?.mods ?? []).some((m) => m.kind !== "core")) {
       app.screen = "marketplace";
       void goto(resolve("/app/install"));
-    } else void app.install(app.update?.selection ?? app.selection(), { ram: false });
+    } else void app.install(app.update?.selection ?? app.selection());
   };
 </script>
 

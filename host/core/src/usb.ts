@@ -38,10 +38,13 @@ export interface EnableOpts {
   switchMs?: number;
 }
 
+/** Another program has the goggles' ADB interface: trying again does not help until it lets go. */
+export class UsbHeld extends Error {}
+
 export class UsbClaimError extends Error {
   readonly reason?: string;
   constructor(reason?: string) {
-    super(`could not claim the goggles' DUML USB interface${reason ? ` (${reason})` : ""} — on Windows Interface 4 needs WinUSB (Zadig), on Linux check the udev rule for 2ca3, or close other programs using the goggles (DJI Assistant 2 on a PC, DJI Fly on an Android phone)`);
+    super(`could not claim the goggles' DUML USB interface${reason ? ` (${reason})` : ""} — on Windows a browser may not reach it: use the tinkerglass desktop app; on Linux check the udev rule for 2ca3, or close other programs using the goggles (DJI Assistant 2 on a PC, DJI Fly on an Android phone)`);
     this.name = "UsbClaimError";
     this.reason = reason;
   }

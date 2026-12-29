@@ -12,14 +12,17 @@ const { after, before, test } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const TMP = tmpDir("tg-pane-");
 const BIN = join(TMP, "pane");
+const TILES = join(TMP, "tiles");
 
 before(() => {
-  execFileSync("cc", [
-    "-DTG_HOST", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
-    "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
-    "-o", BIN, join(REPO, "device/lib/ui/test/pane_driver.c"), join(REPO, "device/lib/ui/ui.c"),
-    join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread",
-  ], { stdio: "inherit" });
+  for (const [bin, src] of [[BIN, "pane_driver.c"], [TILES, "tile_driver.c"]]) {
+    execFileSync("cc", [
+      "-DTG_HOST", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
+      "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+      "-o", bin, join(REPO, "device/lib/ui/test", src), join(REPO, "device/lib/ui/ui.c"),
+      join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread",
+    ], { stdio: "inherit" });
+  }
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -36,3 +39,11 @@ for (const seed of [1, 2, 3])
     const partial = Number(/^ok (\d+)$/m.exec(p.stdout)?.[1]);
     assert.ok(partial > 100, `only ${partial} of 400 panes were drawn in part`);
   });
+
+test("catalog tiles and pinned_top rows are aimed at by the pointer and scroll below the pins", () => {
+  const root = join(TMP, "tiles-root");
+  mkdirSync(join(root, "data/tinkerglass/run/display"), { recursive: true });
+  const p = spawnSync(TILES, [], { env: { ...process.env, TG_ROOT: root, TG_UI_FONTS: join(REPO, "device/lib/ui/font") }, encoding: "utf8" });
+  assert.equal(p.status, 0, p.stdout + p.stderr);
+  assert.equal(p.stdout.trim(), "ok");
+});

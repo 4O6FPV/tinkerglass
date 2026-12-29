@@ -5,11 +5,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildHostLink, buildHostTgd, fakeEnv, fakeMem, makeFakeRoot, MEM_B } from "../../../device/runtime/tgd/test/hostbuild.ts";
+import { buildHostHub, buildHostLink, buildHostTgd, fakeClockTool, fakeEnv, fakeMem, makeFakeRoot, MEM_B } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { killAll, tmpDir } from "../../leftovers.ts";
 import { linuxC } from "../../testing.ts";
 import { serverOf } from "../src/adblink.ts";
 import { backendOf } from "../src/backend.ts";
+import { setClock } from "../src/clock.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
 import { readInstalledMods } from "../src/mod/installed.ts";
@@ -18,11 +19,12 @@ import { sessionView, watchTiming } from "../src/session.ts";
 import { FakeFlatGoggles } from "./fake.ts";
 
 const { test, before, after } = linuxC;
-const TMP = tmpDir("flat-tgd-"), TGD = join(TMP, "tgd"), LINK = join(TMP, "link"), roots: string[] = [], fakes: FakeFlatGoggles[] = [];
+const TMP = tmpDir("flat-tgd-"), TGD = join(TMP, "tgd"), LINK = join(TMP, "link"), HUB = join(TMP, "hub"), roots: string[] = [], fakes: FakeFlatGoggles[] = [];
 before(() => {
   const repo = resolve(fileURLToPath(import.meta.url), "../../../..");
   buildHostTgd(repo, TGD, "zv300");
   buildHostLink(repo, LINK, "zv300");
+  buildHostHub(repo, HUB, "zv300");
 });
 after(async () => {
   await killAll(fakes.flatMap((f) => f.servers));
@@ -64,7 +66,7 @@ async function goggles() {
   const read = (path: string) => existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : "";
   fakes.push(dev);
   return { dev, g, o, logs, root, read,
-    install: async (version: string, bootStart = false) => N3.install(g, await bundle(version), { mods: ["demo"], bootStart }, { ...o, firmware: dev.firmware, target: "vendor", healthTimeoutMs: 15000 }) };
+    install: async (version: string, bootStart = false) => N3.install(g, await bundle(version), { mods: ["demo"], bootStart }, { ...o, firmware: dev.firmware, healthTimeoutMs: 15000 }) };
 }
 
 test("install, settings, reload, start, stop and uninstall", async () => {
@@ -101,22 +103,24 @@ test("install, settings, reload, start, stop and uninstall", async () => {
   assert.equal(read("data/tinkerglass/config/demo.conf"), "");
 });
 
-test("start at power-on and the kill switch", async () => {
-  const { g, o, install, read } = await goggles();
+test("start at power-on", async () => {
+  const { dev, g, o, root, install, read } = await goggles();
   assert.equal((await install("0.1.0", true)).ok, true);
-  const state = async () => { const s = await g.status(); return [s?.armed, s?.disabled, s?.boot_trigger, s?.session.running]; };
-  assert.deepEqual(await state(), [true, false, true, true]);
+  const state = async () => { const s = await g.status(); return [s?.armed, s?.boot_trigger, s?.session.running]; };
+  assert.deepEqual(await state(), [true, true, true]);
   assert.match(read("cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD"), /ctl\.loadrc \/vendor\/tg_boot\.rc; .*: upgrade_test$/);
-  await N3.setBootMode(g, "never", o);
-  assert.deepEqual(await state(), [true, true, true, false]);
-  await assert.rejects(N3.start(g, o), /the kill switch is on/);
-  await assert.rejects(install("0.2.0"), /the kill switch is on/);
   await N3.setBootMode(g, "off", o);
-  assert.deepEqual(await state(), [false, false, false, false]);
+  assert.deepEqual(await state(), [false, false, true]);
   await N3.setBootMode(g, "on", o);
-  assert.deepEqual(await state(), [true, false, true, false]);
+  assert.deepEqual(await state(), [true, true, true]);
+  // turned off by someone else while the install runs: it stays off
+  const res = await N3.install(g, await bundle("0.3.0"), { mods: ["demo"], bootStart: true }, { ...o, firmware: dev.firmware, healthTimeoutMs: 15000,
+    step: (step) => { if (step === "finish") rmSync(join(root, "data/tinkerglass/state/armed")); } });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.status?.armed, false);
+  await g.link.stop();
   await N3.setBootMode(g, "off", o);
-  assert.deepEqual(await state(), [false, false, false, false]);
+  assert.deepEqual(await state(), [false, false, false]);
   await assert.rejects(N3.setBootMode(g, "on", {}), /needs the goggles' dji_services channel/);
 });
 
@@ -146,4 +150,27 @@ test("a test build with the shell launcher: its mods are read, an install ends i
   assert.deepEqual([res.ok, res.status?.armed], [true, true], "start at power-on was on in it");
   assert.ok(logs.includes("ending the launcher of an older test build…"));
   assert.equal(existsSync(old), false);
+});
+
+test("the clock: tgd clock in dji_services, as the server may not send DJI's message", async () => {
+  const { dev, g, o, root, install } = await goggles();
+  await assert.rejects(setClock(g, dev.firmware, o), /install it first/);
+  assert.equal((await install("0.1.0")).ok, true);
+  fakeClockTool(root);
+  process.env.TG_TEST_HUB = HUB;   // the hub program's path on the goggles, for the tgd the channel runs
+  try {
+    const wanted = Date.UTC(2027, 1, 28, 23, 59, 40), start = Date.now();
+    await setClock(g, dev.firmware, { ...o, time: () => wanted + Date.now() - start + 60 * 60_000, zoneMin: 60 });
+    const [utc, zone] = readFileSync(join(root, "clock"), "utf8").trim().split(" ").map(Number);
+    // the channel runs a command twice and takes a while: the time is right all the same
+    assert.ok(Math.abs(utc * 1000 - (wanted + Date.now() - start)) <= 2500, new Date(utc * 1000).toISOString());
+    assert.equal(zone, 60);
+    assert.match(dev.served.at(-1)!, /tg_tgd clock \d+ 60 \d+/);
+    // the link goes while the channel opens: the clock is set and read back over the new one
+    const lost = { ...g, link: { ...g.link, lost: null as Error | null, close: async () => {} }, status: g.status.bind(g), device: () => { assert.ok(!lost.link.lost, "the lost link was used"); return g.device(); } } as unknown as typeof g & { link: { lost: Error | null } };
+    let relinks = 0;
+    await setClock(lost, dev.firmware, { ...o, zoneMin: 0, service: async () => { lost.link.lost = new Error("gone"); return o.service!(); }, reconnect: async () => { relinks++; return g; } });
+    assert.equal(relinks, 1);
+    await assert.rejects(setClock(g, dev.firmware, { zoneMin: 60 }), /needs the goggles' dji_services channel/);
+  } finally { delete process.env.TG_TEST_HUB; }
 });

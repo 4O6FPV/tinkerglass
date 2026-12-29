@@ -10,7 +10,7 @@ import type { Device } from "../src/device.ts";
 import { install } from "../src/install.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
 import { composeLocalMods, composeMods } from "../src/mod/compose.ts";
-import { fetchInstalledMods, readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel } from "../src/mod/installed.ts";
+import { fetchInstalledMods, installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, type InstalledMods } from "../src/mod/installed.ts";
 import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../src/mod/plan.ts";
 
 const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
@@ -34,6 +34,35 @@ const bundle = (mods: BundleMod[], version = "0.2.0"): Bundle => ({
   meta: { schema: 1, name: "tinkerglass", version, sdk: device.sdk, runtime: { files: [] }, mods: [core, ...mods] },
   files: new Map(),
   source: "local",
+});
+
+test("an older core-only platform bundle is still composed by a newer host", async () => {
+  // the tgd the bundle carries commits the index, so the host's SDK is not what the platform must match
+  const older = { ...bundle([]), meta: { ...bundle([]).meta, sdk: "1.0.0" } };
+  assert.equal((await composeMods(older, [])).meta.sdk, "1.0.0");
+  // a newer or other-major platform SDK is still refused
+  const newer = { ...bundle([]), meta: { ...bundle([]).meta, sdk: `${device.sdk.split(".")[0]}.99.0` } };
+  await assert.rejects(composeMods(newer, []), /unsupported platform SDK/);
+  const otherMajor = { ...bundle([]), meta: { ...bundle([]).meta, sdk: `${Number(device.sdk.split(".")[0]) + 1}.0.0` } };
+  await assert.rejects(composeMods(otherMajor, []), /unsupported platform SDK/);
+});
+
+test("a release is checked against the platform's SDK, not only this host's", async () => {
+  // readModRelease compares against this host (1.6.0), so 1.1.0 passes there; the platform a 1.0.0
+  // bundle is composed into runs a loader that refuses it, and that must not wait until commit
+  const lib = strToU8("library"), path = "mods/alpha/alpha.so";
+  const meta: ModReleaseMeta = {
+    schema: 1, sdk: "1.1.0", manifest: mod("alpha").manifest,
+    files: [{ path, size: lib.length, sha256: await sha256Hex(lib), mode: "0644", label: "lib" }],
+  };
+  const archive = writeModRelease(meta, new Map([[path, lib]]));
+  const release = { source: githubModSource("https://github.com/owner/example"), tag: "v1.0.0", releaseId: 1, assetId: 2,
+    digest: await sha256Hex(archive), archive, mod: await readModRelease(archive, "v1.0.0") };
+  const older = { ...bundle([]), meta: { ...bundle([]).meta, sdk: "1.0.0" } };
+  await assert.rejects(composeMods(older, [release]), /built for SDK 1\.1\.0, but the selected platform is 1\.0\.0/);
+  await assert.rejects(composeLocalMods(older, [{ sha256: release.digest, mod: release.mod }]), /built for SDK 1\.1\.0/);
+  // the same release composes into a platform that can load it
+  assert.equal((await composeMods(bundle([]), [release])).meta.mods.at(-1)?.manifest.id, "alpha");
 });
 
 test("schema 3 validates platform and mod version constraints", () => {
@@ -111,31 +140,7 @@ test("incompatible installation is rejected before device operations", async () 
   const unexpected = () => { throw new Error("device was touched"); };
   const dev: Device = { label: "test", sh: unexpected, push: unexpected, pull: unexpected };
   await assert.rejects(install(dev, bundle([mod("alpha", { sdk: "^2.0.0" })]), { mods: ["alpha"], bootStart: false },
-    { firmware: firmwareInfo("01.00.1600"), target: "vendor", log: () => {} }), /requires mod SDK/);
-});
-
-test("RAM install rejects oversized plans before preflight or device operations", async () => {
-  const unexpected = () => { throw new Error("device was touched"); };
-  const dev: Device = { label: "test", sh: unexpected, push: unexpected, pull: unexpected };
-  const b = bundle([]);
-  const selection = { mods: [], bootStart: false };
-  const initial = await makePlan(b, selection, "01.00.1600");
-  const generated = initial.files.reduce((sum, file) => sum + file.data.length, 0);
-  const limit = Math.floor(device.limits.ram_bytes / 3);
-  const path = "assets/test";
-  const data = new Uint8Array(limit - generated);
-  const entry: FileEntry = { path, size: data.length, sha256: await sha256Hex(data), mode: "0644", label: "file" };
-  b.meta.runtime.files.push(entry);
-  b.files.set(path, data);
-  let preflights = 0;
-  const options = { firmware: firmwareInfo("01.00.1600"), target: "ram" as const, log: () => {},
-    preflight: async () => { preflights++; throw new Error("preflight reached"); } };
-  await assert.rejects(install(dev, b, selection, options), /preflight reached/);
-  const oversized = new Uint8Array(data.length + 1);
-  b.meta.runtime.files[0] = { ...entry, size: oversized.length, sha256: await sha256Hex(oversized) };
-  b.files.set(path, oversized);
-  await assert.rejects(install(dev, b, selection, options), /install exceeds RAM size limit/);
-  assert.equal(preflights, 1);
+    { firmware: firmwareInfo("01.00.1600"), log: () => {} }), /requires mod SDK/);
 });
 
 test("planner enforces device file-count and path-length boundaries", async () => {
@@ -229,16 +234,16 @@ test("standalone releases reject executable names inherited from Object.prototyp
 });
 
 test("standalone archives enforce total unpacked size at the limit", async () => {
-  const half = Math.floor(device.limits.ram_bytes / 2);
+  const half = Math.floor(device.limits.archive_bytes / 2);
   const first = new Uint8Array(half);
   const metadata = strToU8("{}");
   const archive = (secondLength: number) => zipSync({
     "release.json": metadata, "files/one": first, "files/two": new Uint8Array(secondLength),
   }, { level: 6 });
-  const remaining = device.limits.ram_bytes - first.length - metadata.length;
+  const remaining = device.limits.archive_bytes - first.length - metadata.length;
   await assert.rejects(readModRelease(archive(remaining)), /release\.json/);
   await assert.rejects(readModRelease(archive(remaining + 1)), /mod archive exceeds unpacked limits/);
-  const oversized = zipSync({ "files/large": new Uint8Array(device.limits.ram_bytes + 1) }, { level: 6 });
+  const oversized = zipSync({ "files/large": new Uint8Array(device.limits.archive_bytes + 1) }, { level: 6 });
   await assert.rejects(readModRelease(oversized), /mod archive exceeds unpacked limits/);
 });
 
@@ -370,7 +375,7 @@ test("remote panels are indexed, read offline and rejected when incomplete or co
   await assert.rejects(incomplete.snapshot(), /incomplete installed panel/);
 });
 
-test("local checkout panel survives temporary preview with indexed metadata", async () => {
+test("local checkout panel survives a review with indexed metadata", async () => {
   const lib = strToU8("library"), html = strToU8("<p>panel</p>"), image = strToU8("image");
   const path = "mods/alpha/alpha.so";
   const meta: ModReleaseMeta = {
@@ -534,4 +539,22 @@ test("installed snapshot verifies indexed release metadata and identifies legacy
   files.set(`${badRoot}/${releasePath}`, new TextDecoder().decode(badBytes));
   current = { ...current, dir: badPlan.dir };
   await assert.rejects(readInstalledMods(g), /installed file metadata mismatch/);
+});
+
+test("an installed release vouches for its own source and mod only, also an incompatible one; a local build for none", () => {
+  const identity = { schema: 1 as const, source: "https://github.com/owner/tinkerglass-mod-alpha", tag: "v1.0.0",
+    sha256: "a".repeat(64), releaseId: 1, assetId: 2 };
+  const mods = [
+    { id: "alpha", version: "1.0.0", release: { identity, manifest: mod("alpha").manifest, files: [] } },
+    { id: "beta", version: "1.0.0", release: null, local: { sha256: "b".repeat(64), meta: { schema: 1, sdk: device.sdk, manifest: mod("beta").manifest, files: [] } } },
+    { id: "delta", version: "1.0.0", release: null, incompatible: { reason: "manifest schema 9", source: "https://github.com/owner/tinkerglass-mod-delta" } },
+  ] as InstalledMods["mods"];
+  assert.equal(installedFrom(mods, identity.source), true);
+  assert.equal(installedFrom(mods, identity.source, "alpha"), true);
+  assert.equal(installedFrom(mods, identity.source, "gamma"), false);
+  assert.equal(installedFrom(mods, "https://github.com/other/tinkerglass-mod-alpha", "alpha"), false);
+  assert.equal(installedFrom(mods, "https://github.com/owner/tinkerglass-mod-beta", "beta"), false);
+  assert.equal(installedFrom(mods, "https://github.com/owner/tinkerglass-mod-delta", "delta"), true);
+  assert.equal(installedFrom(mods, "https://github.com/owner/tinkerglass-mod-delta", "alpha"), false);
+  assert.equal(installedFrom(undefined, identity.source), false);
 });

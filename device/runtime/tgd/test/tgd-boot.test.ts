@@ -2,7 +2,7 @@
 // Run: pnpm test (or tsx --test device/runtime/tgd/test/tgd-boot.test.ts)
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeMem, MEM_A, MEM_B } from "./hostbuild.ts";
 import { leftovers } from "../../../../host/leftovers.ts";
@@ -144,18 +144,39 @@ describe("boot", () => {
     assert.match(read(r, "data/tinkerglass/state/last_boot"), /not a normal boot/);
   });
 
-  test("the kill switch keeps the trigger: the next boot proves the handoff and cleans it", async () => {
+  test("0.4.0's never becomes off: the boot leaves the stock UI alone and removes the trigger", async () => {
     const r = makeRoot();
     installArmed(r);
-    assert.equal(tgd(r, "safe", "on").ok, true);
-    assert.equal(triggerPresent(r), true, "still planted, so the next boot can prove the chain");
+    writeFileSync(join(r.dir, "data/tinkerglass/state/disabled"), "disabled\n");
     await exited(session(r, "boot"));
     assert.equal(ctl(r), "", "no UI work at all");
     assert.equal(read(r, "ui.log"), "");
-    assert.equal(triggerPresent(r), false, "tgd boot removed it on the way out");
-    assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /boot: started in host/);
-    assert.equal(tgd(r, "safe", "off").ok, true);
-    assert.equal(triggerPresent(r), true, "safe off re-plants for the next boot");
+    assert.equal(triggerPresent(r), false);
+    for (const f of ["armed", "disabled"]) assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state", f)), f);
+  });
+
+  test("0.4.0's never that cannot be removed still counts as off, and arm refuses", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    const armed = join(r.dir, "data/tinkerglass/state/armed");
+    writeFileSync(join(r.dir, "data/tinkerglass/state/disabled"), "disabled\n");
+    rmSync(armed); mkdirSync(armed);   // unlink fails on a directory
+    assert.equal(tgd(r, "status").armed, false);
+    await exited(session(r, "boot"));
+    assert.deepEqual([ctl(r), read(r, "ui.log"), triggerPresent(r)], ["", "", false]);
+    assert.match(String(tgd(r, "arm").error), /old kill switch/);
+    rmSync(armed, { recursive: true });
+    assert.equal(tgd(r, "arm").ok, true);
+    assert.equal(existsSync(join(r.dir, "data/tinkerglass/state/disabled")), false);
+    assert.equal(tgd(r, "status").armed, true);
+  });
+
+  test("the armed marker removed (Turn off permanently): the boot removes the trigger and leaves the stock UI alone", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    rmSync(join(r.dir, "data/tinkerglass/state/armed"));
+    await exited(session(r, "boot"));
+    assert.deepEqual([ctl(r), read(r, "ui.log"), triggerPresent(r)], ["", "", false]);
   });
 
   test("an aging boot is skipped the same way", async () => {
