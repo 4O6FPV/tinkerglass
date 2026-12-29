@@ -49,6 +49,7 @@ Newest first.
 - Start at power-on is on or off: `tg boot never` (the kill switch, `tgd safe on|off`) is removed, as
   `tg stop` and `tg boot off` do the same. "Turn off permanently" in the goggles' menu now stops the mods
   and turns start at power-on off. Goggles set to never count as off after the update.
+- `tg-usbd` runs from memory: an update without a restart leaves the old version off `/vendor`.
 
 ### Web app and CLI
 

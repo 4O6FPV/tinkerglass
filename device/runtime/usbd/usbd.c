@@ -18,6 +18,9 @@
  * restart's reopen of ep0 makes the kernel unbind the gadget, so a restarted
  * tg-usbd binds the mode again (about 2 s without USB, ADB too).
  *
+ * It runs from memory, not from the version's file: it lives until the power goes, and a version
+ * stays on /vendor for as long as a program runs from it (docs/architecture.md, "Previous version on /vendor").
+ *
  * Descriptor notes for this kernel (5.4 Android): the MS OS descriptor flag is
  * bit 4 (bit 3 is SuperSpeedPlus); one interface per function; endpoint
  * numbers differ per direction, as in DJI's own bulk functions; a function
@@ -27,10 +30,15 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/memfd.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/prctl.h>
+#include <sys/sendfile.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
 
@@ -141,6 +149,34 @@ static void rebind_after_restart(void) {
     }
 }
 
+#define FROM_MEMORY "--from-memory"
+#define COPY_PROP "dji.tinkerglass.usbd_copy"   /* 1: a copy was started and has not reached main, until the power goes */
+
+/* Run a copy of this program that no file on /vendor backs, in this process: init keeps its pid.
+ * Before ep0 is opened, so USB does not notice. Returns when that is refused (SELinux enforcing):
+ * then it goes on from the file. A copy that dies in the linker is past that: init starts the
+ * service again, and COPY_PROP makes that start stay with the file. */
+static void leave_vendor(char *name) {
+    char tried[PROP_VALUE_MAX] = "";
+    __system_property_get(COPY_PROP, tried);
+    if (!strcmp(tried, "1")) {
+        tgc_log('W', "usbd", "the copy in memory did not start: this version stays on /vendor until a restart");
+        return;
+    }
+    struct stat st;
+    int file = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+    int copy = (int)syscall(SYS_memfd_create, "tg-usbd", MFD_CLOEXEC);
+    if (file >= 0 && copy >= 0 && fstat(file, &st) == 0 && sendfile(copy, file, NULL, (size_t)st.st_size) == st.st_size &&
+        __system_property_set(COPY_PROP, "1") == 0) {
+        char path[32];
+        snprintf(path, sizeof path, "/proc/self/fd/%d", copy);
+        execv(path, (char *[]){ name, FROM_MEMORY, NULL });
+    }
+    tgc_log('W', "usbd", "cannot run from memory (%s): this version stays on /vendor until a restart", strerror(errno));
+    if (file >= 0) close(file);
+    if (copy >= 0) close(copy);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--dump")) {      /* --dump <role 0..4>: descriptors, then strings */
         int i = argv[2][0] - '0';
@@ -150,10 +186,14 @@ int main(int argc, char **argv) {
         strings(&s, ROLES[i].label);
         return write(1, d.b, d.n) == (ssize_t)d.n && write(1, s.b, s.n) == (ssize_t)s.n ? 0 : 1;
     }
+    if (argc == 2 && !strcmp(argv[1], FROM_MEMORY)) __system_property_set(COPY_PROP, "0");
+    else leave_vendor(argv[0]);
+    prctl(PR_SET_NAME, "tg-usbd");   /* the kernel named it after the copy's descriptor */
     struct pollfd fds[NROLES];
     for (int i = 0; i < NROLES; i++) {
-        char p[96];
-        snprintf(p, sizeof p, "/dev/usb-ffs/%s/ep0", ROLES[i].name);
+        char dev[96], p[TGC_PATH_MAX];
+        snprintf(dev, sizeof dev, "/dev/usb-ffs/%s/ep0", ROLES[i].name);
+        tgc_path(p, sizeof p, dev);
         int fd = open(p, O_RDWR | O_CLOEXEC);
         if (fd < 0) { tgc_log('E', "usbd", "%s: %s", p, strerror(errno)); return 1; }
         struct buf d, s;

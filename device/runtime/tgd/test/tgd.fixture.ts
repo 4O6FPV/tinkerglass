@@ -88,7 +88,7 @@ export const sha = (b: Buffer | string) => createHash("sha256").update(b).digest
 export interface StageFile { path: string; data: string | Buffer; mode?: string; label?: string }
 
 /** Write a stage dir and return its device path. */
-export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; rcData?: string; extra?: string[]; files?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string; policy?: string } = {}) {
+export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; rcData?: string; extra?: string[]; files?: StageFile[]; addFiles?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string; policy?: string } = {}) {
   const st = join(r.dir, "data/tinkerglass/stage");
   rmSync(st, { recursive: true, force: true });
   const files: StageFile[] = opts.files ?? [
@@ -99,6 +99,7 @@ export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: bool
     { path: "boot.rc", data: opts.rcData ?? "service tinkerglass_boot /x\n", label: "file" },
     { path: "menu", data: "", label: "file" },
   ];
+  files.push(...(opts.addFiles ?? []));
   if (opts.hub !== undefined) files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
   if (opts.link !== undefined) files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
   if (opts.policy !== undefined) files.push({ path: "sepolicy", data: opts.policy, label: "file" });

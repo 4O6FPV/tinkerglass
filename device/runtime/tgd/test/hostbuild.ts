@@ -24,6 +24,32 @@ export function buildHostTgd(repo: string, out: string, platform?: string, flat 
   ], { stdio: "inherit" });
 }
 
+/** tg-usbd for the host: ep0 of the functions under $TG_ROOT/dev/usb-ffs, properties as files in $TG_ROOT/props. */
+export function buildHostUsbd(repo: string, out: string): void {
+  gen(repo, false);
+  const include = `${out}.include`;
+  mkdirSync(join(include, "sys"), { recursive: true });
+  writeFileSync(join(include, "sys/system_properties.h"), `#include "tgc.h"
+#define PROP_VALUE_MAX 92
+static inline int __system_property_get(const char *name, char *value) {
+    char p[TGC_PATH_MAX];
+    tgc_path(p, sizeof p, "/props/");
+    snprintf(p + strlen(p), sizeof p - strlen(p), "%s", name);
+    if (tgc_read(p, value, PROP_VALUE_MAX) < 0) value[0] = 0;
+    return (int)strlen(value);
+}
+static inline int __system_property_set(const char *name, const char *value) {
+    char p[TGC_PATH_MAX];
+    tgc_path(p, sizeof p, "/props/");
+    snprintf(p + strlen(p), sizeof p - strlen(p), "%s", name);
+    return tgc_write_str(p, value);
+}
+`);
+  execFileSync("cc", ["-DTG_HOST", "-O1", "-g", "-Wall", "-Wextra", "-Wno-format-truncation", "-D_GNU_SOURCE", "-std=gnu11", "-I", include,
+    "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
+    "-o", out, join(repo, "device/runtime/usbd/usbd.c"), join(repo, "device/runtime/common/tgc.c")], { stdio: "inherit" });
+}
+
 /** DJI's message tool as core.hub's clock program runs it, for fake goggles whose clock is
  *  $TG_ROOT/clock ("UTC_SECONDS ZONE_MIN", 1700000000 at UTC+2 to begin with); behaviour from
  *  $TG_TEST_TOOL: ok, silent, hang, refuse, stuck, taken (its bus address). */
