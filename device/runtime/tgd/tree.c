@@ -2,7 +2,7 @@
  * The on-device directory tree. Every directory tinkerglass uses is created and
  * repaired here, with the mode and SELinux label the contract gives its class
  * (TG_TREE_*), so a unit ends up the same whether the directory came from an
- * install, a RAM try, an older version, a shell with umask 000 or init with
+ * install, an older version, a shell with umask 000 or init with
  * umask 077. Called by commit (all dirs), every session start (data dirs) and
  * status (check only).
  *

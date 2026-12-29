@@ -67,6 +67,13 @@ export function bootStartState(s: TgdStatus | null, firmwareHasTrigger: boolean)
   return bootStartPause(s) ? "paused" : "on";
 }
 
+/** An install keeps a boot start that is on. `off` (`tg dev push --no-boot-start`): it is turned off
+ *  before anything is written, so a restart brings back the stock goggles. */
+export function installBootStart(s: TgdStatus | null, off: boolean): { bootStart: boolean; turnOff: boolean } {
+  const armed = !!s?.armed;
+  return { bootStart: armed && !off, turnOff: armed && off };
+}
+
 /** status.last_boot ("<ISO time> <what>") as { at, text, tone } for display. */
 export function lastBoot(s: TgdStatus | null): { at: Date | null; text: string; tone: "ok" | "warn" | "bad" | "idle" } | null {
   const raw = s?.last_boot?.trim();

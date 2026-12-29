@@ -115,6 +115,13 @@ export class AdbDevice implements Device {
     this.label = serial ? `adb ${serial}` : "adb";
   }
 
+  /** The serial adb knows these goggles by, which over USB is the device's own serial number. */
+  async usbSerial(): Promise<string | undefined> {
+    if (this.serial) return this.serial;
+    const s = (await adb(["get-serialno"])).out.toString("utf8").trim();
+    return s && s !== "unknown" ? s : undefined;
+  }
+
   async sh(cmd: string): Promise<ShellResult> {
     const r = await adb([...this.sel, "shell", wrapRc(cmd)]);
     if (r.code !== 0 && !r.out.length) throw new Error(`adb: ${r.err.trim() || "failed"}`);

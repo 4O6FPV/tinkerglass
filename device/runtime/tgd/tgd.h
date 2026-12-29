@@ -32,10 +32,13 @@ int tgd_load_current(idx_t *x, char *err, int errlen);
 int tgd_current_dir(char *out, int n);
 /* The installed version's directory as a real path; -1 when nothing is installed. */
 int tgd_version_path(char *out, size_t n);
+/* 0.4.0 and earlier could run a temporary install in a tmpfs over the vendor root. It lasts until
+ * the goggles restart, and a change made in it is lost with it. Can go once nobody updates from
+ * those versions. */
+#define TGD_RAM_TRY "a temporary install of an earlier version is still active: restart the goggles, then try again"
+int tgd_in_ram_try(void);
 /* Build properties joined, for the "build changed since install" check. */
 void tgd_build_id(char *out, int n);
-/* 1 while the vendor root is the RAM install tmpfs (state.c). */
-int tgd_is_ram(void);
 /* The lock between an install and a session that picks its version: a descriptor, -1 on error. */
 int tgd_lock_vendor(int flags);
 int tgd_session_healthy(const char *dir);
@@ -88,13 +91,12 @@ int cmd_session(int boot, int detach, int handover);
 int selinux_permissive(const char *comp, const char *who);
 /* 1 enforcing, 0 permissive, -1 unknown (selinux.c) */
 int selinux_enforcing(void);
-int cmd_commit(const char *stage, int ram, const char *id);
+int cmd_commit(const char *stage, const char *id);
 int cmd_finalize(const char *expect, const char *id, int arm);
 /* arm/disarm boot start; -1 with err */
 int tgd_arm(int on, char *err, size_t n);
 int cmd_rollback(const char *from, const char *id, const char *to);
 int cmd_uninstall(int purge);
-int cmd_leave_ram(void);
 /* usb.c: the tinkerglass USB mode */
 void usb_mode_start(void);   /* boot sessions: enter the mode if enabled; never blocks */
 int usb_mode_enabled(void);  /* the setting (on unless state/usb_mode says off) */

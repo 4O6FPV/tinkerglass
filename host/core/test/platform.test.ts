@@ -143,7 +143,7 @@ test("schema-3 mods without a zv300 key are not offered or installable on N3", a
   const unused = new Proxy({}, { get: () => { ops++; throw new Error("unexpected"); } }) as LinkGoggles;
   await assert.rejects(
     backendOf(firmwareInfo("01.00.0900", "zv300")).install(unused, b, { mods: ["g3only"], bootStart: false }, {
-      firmware: firmwareInfo("01.00.0900", "zv300"), target: "ram", log: () => {},
+      firmware: firmwareInfo("01.00.0900", "zv300"), log: () => {},
     }),
     /not compatible with zv300/,
   );

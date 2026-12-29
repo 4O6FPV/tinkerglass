@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { AdbDaemonTransport } from "@yume-chan/adb";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import { NoDeviceChosenError } from "#core/usb.ts";
-import { grantedAdbDevice, HANDSHAKE_MS, WebAdbDevice } from "../src/lib/webadb.ts";
+import { grantedAdbDevice, HANDSHAKE_MS, sameGoggles, WebAdbDevice } from "../src/lib/webadb.ts";
 import { pushFile } from "#core/device.ts";
 
 test("closing the device list in the second step counts as no choice", async (t) => {
@@ -12,6 +12,14 @@ test("closing the device list in the second step counts as no choice", async (t)
   t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
   await assert.rejects(WebAdbDevice.connect(true), NoDeviceChosenError);
   await assert.rejects(WebAdbDevice.connect(false), /no goggles in ADB mode/);
+});
+
+test("the same goggles under another driver: by serial number, never a guess", () => {
+  const usb = (serialNumber: string) => ({ vendorId: 1, serialNumber }) as USBDevice;
+  const a = usb("a"), b = usb("b"), unnamed = usb("");
+  assert.equal(sameGoggles([b, a], usb("a")), a);
+  assert.equal(sameGoggles([unnamed], usb("a")), unnamed);
+  for (const devices of [[], [b], [unnamed, a]]) assert.throws(() => sameGoggles(devices, usb("a")), /told apart/);
 });
 
 test("an in-place WebADB reconnect cannot swap the goggles behind revealed settings", async (t) => {

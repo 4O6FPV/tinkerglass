@@ -22,6 +22,23 @@ export interface InstalledMod {
   incompatible?: { reason: string; source?: string };
 }
 
+/** A mod's program for the PC, with where it comes from (host/cli/src/mod-program.ts gets and runs it). */
+export interface ModProgram {
+  id: string;
+  name: string;
+  version: string;
+  host: NonNullable<Manifest["host"]>;
+  /** the release it comes from; none for a mod installed from a file */
+  release?: { source: string; tag: string };
+}
+
+/** The program of an installed mod, or undefined when it has none. */
+export function installedProgram(mod: InstalledMod): ModProgram | undefined {
+  const manifest = mod.release?.manifest ?? mod.local?.meta.manifest, identity = mod.release?.identity;
+  return manifest?.host && { id: mod.id, name: manifest.name, version: mod.version, host: manifest.host,
+    ...(identity ? { release: { source: identity.source, tag: identity.tag } } : {}) };
+}
+
 /** Why a plan leaves an incompatible mod out. */
 export function incompatibleNote(mod: InstalledMod): string {
   return `${mod.id} ${mod.version} was built for another tinkerglass version and is removed: install its current release`;
@@ -40,10 +57,17 @@ const knownSource = (value: unknown): string | undefined => {
 export interface InstalledMods {
   dir: string;
   version: string;
-  ram?: boolean;
   mods: InstalledMod[];
   /** flat layout (Goggles N3) only: the mod files that are not below `dir`, by bundle path */
   flat?: Record<string, string>;
+}
+
+/** Whether a release from `source` (and of mod `id`, when known) is installed, also one this
+ *  version cannot read (its update replaces it). An installed mod
+ *  stays, and updates from its own source, whatever its trust: the web app's untrusted setting
+ *  only gates what is not installed (its review names untrusted mods; `tg`: updateReader). */
+export function installedFrom(mods: readonly InstalledMod[] | undefined, source: string, id?: string): boolean {
+  return !!mods?.some((mod) => (mod.release?.identity.source ?? mod.incompatible?.source) === source && (id === undefined || mod.id === id));
 }
 
 /** Where an installed file is on the goggles. */
@@ -52,7 +76,7 @@ export function installedPath(snapshot: Pick<InstalledMods, "dir" | "flat">, pat
 }
 
 function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
-  return !!a?.installed && !!b?.installed && a.dir === b.dir && a.version === b.version && !!a.ram === !!b.ram &&
+  return !!a?.installed && !!b?.installed && a.dir === b.dir && a.version === b.version &&
     !!a.mods && !!b.mods && a.mods.length === b.mods.length &&
     a.mods.every((mod, i) => mod.id === b.mods![i].id && mod.version === b.mods![i].version && mod.kind === b.mods![i].kind);
 }
@@ -144,7 +168,7 @@ export async function readInstalledModsFrom(
     const path = `mods/${mod.id}/${device.files.mod_release}`;
     const entry = find(path, "file");
     if (!entry) { mods.push({ id: mod.id, version: mod.version, release: null }); continue; }
-    if (entry.mode !== "0644" || entry.label !== "file" || entry.size > device.limits.ram_bytes)
+    if (entry.mode !== "0644" || entry.label !== "file" || entry.size > device.limits.archive_bytes)
       throw new Error(`invalid installed metadata entry for ${mod.id}`);
     const text = await bounded(`${root}/${path}`, entry.size);
     const bytes = new TextEncoder().encode(text);
@@ -209,7 +233,7 @@ export async function readInstalledModsFrom(
         const images: FileEntry[] = (manifest.images ?? []).map((image) => {
           const imagePath = `mods/${mod.id}/${device.files.mod_images}/${image}`;
           const indexed = find(imagePath, "file");
-          if (!indexed || indexed.mode !== "0644" || indexed.label !== "file" || indexed.size > device.limits.ram_bytes ||
+          if (!indexed || indexed.mode !== "0644" || indexed.label !== "file" || indexed.size > device.limits.archive_bytes ||
               paths.has(imagePath)) throw new Error(`invalid local image for ${mod.id}: ${image}`);
           paths.add(imagePath);
           return { path: imagePath, sha256: indexed.hash, size: indexed.size, mode: "0644", label: "file" };
@@ -245,7 +269,7 @@ export async function readInstalledModsFrom(
               file.path.split("/").some((part) => part === "." || part === "..") || panelPaths.has(file.path) ||
               typeof file.size !== "number" || !Number.isSafeInteger(file.size) || file.size < 0 ||
               typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256) ||
-              (total += file.size) > device.limits.ram_bytes)
+              (total += file.size) > device.limits.archive_bytes)
             throw new Error(`invalid panel file for ${mod.id}`);
           panelPaths.add(file.path);
           const path = `mods/${mod.id}/${device.files.mod_panel}/${file.path}`;
@@ -282,7 +306,7 @@ export async function readInstalledModsFrom(
     }
   }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
-  return { dir: current.dir, version: current.version, ram: !!current.ram, mods, ...(flat ? { flat: flatPaths } : {}) };
+  return { dir: current.dir, version: current.version, mods, ...(flat ? { flat: flatPaths } : {}) };
 }
 
 /** Read only the indexed panel files, without downloading the release or device binaries. */
@@ -301,7 +325,7 @@ export async function readInstalledPanel(
   const files = new Map<string, Uint8Array>();
   let total = 0;
   for (const file of panel.files) {
-    if ((total += file.size) > device.limits.ram_bytes) throw new Error("installed panel exceeds size limit");
+    if ((total += file.size) > device.limits.archive_bytes) throw new Error("installed panel exceeds size limit");
     const bytes = await read(installedPath(snapshot, `${root}/${file.path}`), file.size);
     if (!bytes || bytes.length !== file.size || await sha256Hex(bytes) !== file.sha256)
       throw new Error(`installed panel hash mismatch for ${file.path}`);
@@ -324,7 +348,7 @@ export async function readInstalledLocalMod(
   const imageData = new Map<string, Uint8Array>();
   let total = 0;
   const take = async (path: string, file: { size: number; sha256: string }): Promise<Uint8Array> => {
-    if (!Number.isSafeInteger(file.size) || file.size < 0 || (total += file.size) > device.limits.ram_bytes)
+    if (!Number.isSafeInteger(file.size) || file.size < 0 || (total += file.size) > device.limits.archive_bytes)
       throw new Error(`local mod exceeds size limit: ${mod.id}`);
     const bytes = await read(installedPath(snapshot, path), file.size);
     if (!bytes || bytes.length !== file.size || await sha256Hex(bytes) !== file.sha256)

@@ -1,37 +1,160 @@
 import { authorNames, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
-import { device, platformName } from "#core/contract.ts";
+import type { Bundle } from "#core/bundle.ts";
+import { device, KNOWN_PLATFORMS, platformName } from "#core/contract.ts";
 import { compareModCounts, type KnownMod } from "#core/mod/proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
-import type { InstalledMod } from "#core/mod/installed.ts";
+import { installedFrom, type InstalledMod } from "#core/mod/installed.ts";
 import { isTrusted, matchesTrust, TRUST_POLICY, type ModTrust, type TrustRole } from "#core/mod/trust.ts";
-import { gt, prerelease, rcompare, satisfies, valid } from "semver";
+import { compare, gt, prerelease, rcompare, satisfies, valid } from "semver";
+
+export interface LocalCheckout { id: string; directory: string; manifest?: Manifest; sha256?: string }
 
 export type ListedMod =
-  | { kind: "local"; mod: { id: string; directory: string; manifest?: Manifest } }
+  | { kind: "local"; mod: LocalCheckout }
   | { kind: "installed"; mod: InstalledMod }
-  | { kind: "remote"; mod: KnownMod & { trust?: ModTrust }; local?: { id: string; directory: string; manifest?: Manifest } };
+  | { kind: "remote"; mod: KnownMod & { trust?: ModTrust }; local?: LocalCheckout };
 
 export const LOCAL_VERSION = "local";
+export const INSTALLED_LOCAL_VERSION = "installed-local";
 
 export interface VersionOption { value: string; label: string; disabled?: boolean }
 
-/** The goggles models a release's archive is for. */
-const goggles = ({ manifest }: { manifest?: Manifest }): string =>
-  manifest?.schema === 3 ? Object.keys(manifest.platforms).map(platformName).join(", ") : "";
+/** The digest a local install of this checkout records. Release archives are built for one goggles model: a live
+ *  bundle built for another model says nothing about the installed build. */
+export function localCheckoutSha256(bundle: Bundle | null, id: string, platform?: string): string | undefined {
+  if (platform && bundle?.meta.platform && bundle.meta.platform !== platform) return undefined;
+  const bytes = bundle?.files.get(`mods/${id}/${device.files.mod_release}`);
+  if (!bytes) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+        "local" in parsed && parsed.local === true &&
+        "sha256" in parsed && typeof parsed.sha256 === "string") {
+      return parsed.sha256;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
-/** Dropdown entries: the releases of one mod (newest first), then its local checkout. */
+/** The checkout is the installed local build: same digest, or same version when the checkout's digest is unknown
+ *  (no release.json yet, or a live bundle for another goggles model). */
+export function isSameLocalBuild(
+  installed: Pick<InstalledMod, "version" | "local"> | undefined,
+  local: Pick<LocalCheckout, "manifest" | "sha256"> | undefined,
+): boolean {
+  if (!installed?.local || !local) return false;
+  return local.sha256 ? installed.local.sha256 === local.sha256 : installed.version === local.manifest?.version;
+}
+
+export type LocalChange = "update" | "rebuild" | "older";
+
+/** How a local checkout differs from the installed local build of the same mod: undefined when it is that build
+ *  or no local build is installed. */
+export function localChange(
+  installed: Pick<InstalledMod, "version" | "local"> | undefined,
+  local: Pick<LocalCheckout, "manifest" | "sha256"> | undefined,
+): LocalChange | undefined {
+  if (!installed?.local || !local?.manifest) return undefined;
+  const next = local.manifest.version;
+  if (isSameLocalBuild(installed, local)) return undefined;
+  const order = valid(next) && valid(installed.version) ? compare(next, installed.version) : next === installed.version ? 0 : 1;
+  return order > 0 ? "update" : order === 0 ? "rebuild" : "older";
+}
+
+/** A newer version or a rebuild of the installed one. An older build is no update: like a remote downgrade, it is
+ *  only offered in the dropdown, not by Update all or the update filter. */
+export function hasLocalUpdate(
+  installed: Pick<InstalledMod, "version" | "local"> | undefined,
+  local: Pick<LocalCheckout, "manifest" | "sha256"> | undefined,
+): boolean {
+  const change = localChange(installed, local);
+  return change === "update" || change === "rebuild";
+}
+
+/** What a card shows next to its version: a newer release, or a local build that differs from the installed one. */
+export interface CardUpdate { version: string; chosen: boolean; local?: LocalChange }
+
+export function updateBadge({ version, chosen, local }: CardUpdate): string {
+  if (local === "rebuild") return chosen ? `updating to rebuilt ${version}` : "new local build";
+  if (local === "older") return chosen ? `switching to older ${version}` : "older local build";
+  return chosen ? `updating to ${version}` : `${version} available`;
+}
+
+/** The note and install button of a card's Keep/Install choice for a local build. */
+export function localChangeText(change: LocalChange, next: string, installed: string): { note: string; install: string } {
+  if (change === "rebuild") return { note: `New local build available (installed: ${installed})`, install: `Install rebuilt ${next}` };
+  if (change === "older") return { note: `Older local build: ${next} (installed: ${installed})`, install: `Install ${next}` };
+  return { note: `Update available: ${next} (installed: ${installed})`, install: `Install ${next}` };
+}
+
+/** The goggles models a release's archive is for, in the contract's order; none for a manifest that names none. */
+export const releasePlatforms = (manifest: Manifest | undefined): string[] =>
+  manifest?.schema === 3 ? KNOWN_PLATFORMS.filter((id) => id in manifest.platforms) : [];
+
+const goggles = ({ manifest }: { manifest?: Manifest }): string => releasePlatforms(manifest).map(platformName).join(", ");
+
+/** A manifest that names no goggles fits any filter: nothing says where it does not run. */
+export function fitsPlatforms(manifest: Manifest | undefined, wanted: readonly string[]): boolean {
+  const named = releasePlatforms(manifest);
+  return !wanted.length || !named.length || named.some((id) => wanted.includes(id));
+}
+
+/** The releases fitting the platform filter, per mod ID; all of a mod none of whose releases fit, so that it still
+ *  counts as listed (the card is hidden by fitsPlatforms). */
+export function onPlatforms<T extends { id: string; manifest?: Manifest }>(releases: T[], wanted: readonly string[]): T[] {
+  const fitting = new Set(releases.filter((release) => fitsPlatforms(release.manifest, wanted)).map((release) => release.id));
+  return releases.filter((release) => !fitting.has(release.id) || fitsPlatforms(release.manifest, wanted));
+}
+
+export function platformOptions(releases: { manifest?: Manifest }[]): VersionOption[] {
+  const listed = new Set(releases.flatMap((release) => releasePlatforms(release.manifest)));
+  return KNOWN_PLATFORMS.filter((id) => listed.has(id)).map((id) => ({ value: id, label: platformName(id) }));
+}
+
+/** The release to show after choosing a platform: of the same tag, else the newest stable one (`releases` is newest first). */
+export function releaseForPlatform<T extends { tag: string; version: string; manifest?: Manifest; yanked?: string }>(
+  releases: T[], platform: string, tag: string,
+): T | undefined {
+  const fitting = releases.filter((release) => releasePlatforms(release.manifest).includes(platform));
+  const usable = fitting.filter((release) => release.yanked === undefined);
+  return usable.find((release) => release.tag === tag) ?? usable.find((release) => !prerelease(release.version)) ?? usable[0] ?? fitting[0];
+}
+
+/** Dropdown entries: the releases of one mod (newest first), then its local checkout / installed local build. With
+ *  `platform`, only the releases for it, their labels without goggles names (another dropdown names them). */
 export function versionOptions(
   releases: (Pick<KnownMod, "tag" | "version" | "sha256"> & { yanked?: string; manifest?: Manifest })[],
-  isInstalled: (release: Pick<KnownMod, "tag" | "sha256">) => boolean, local?: { manifest?: Manifest },
+  isInstalled: (release: Pick<KnownMod, "tag" | "sha256">) => boolean,
+  local?: { manifest?: Manifest; sha256?: string },
+  installedLocal?: Pick<InstalledMod, "version" | "local">,
+  platform?: string,
 ): VersionOption[] {
+  if (platform) releases = releases.filter((mod) => releasePlatforms(mod.manifest).includes(platform));
   const latest = releases.find((mod) => mod.yanked === undefined && !prerelease(mod.version));
   const options = releases.map((mod): VersionOption => {
     const notes = [mod === latest ? "latest" : "", isInstalled(mod) ? "installed" : ""].filter(Boolean);
-    const variants = releases.filter((other) => other.tag === mod.tag).map(goggles);
-    const variant = variants.length < 2 ? "" : ` · ${goggles(mod) && new Set(variants).size === variants.length ? goggles(mod) : mod.sha256}`;
+    const same = releases.filter((other) => other.tag === mod.tag);
+    const variants = same.map(goggles);
+    const named = !platform && !!goggles(mod) && new Set(variants).size === variants.length;
+    const variant = same.length < 2 ? "" : ` · ${named ? goggles(mod) : mod.sha256}`;
     return { value: modVariantKey(mod), label: `v${mod.version}${notes.length ? ` (${notes.join(", ")})` : ""}${variant}` };
   });
-  if (local) options.push({ value: LOCAL_VERSION, label: local.manifest ? `v${local.manifest.version} (local)` : "Local checkout" });
+  if (local && installedLocal?.local && isSameLocalBuild(installedLocal, local)) {
+    options.push({ value: LOCAL_VERSION, label: `v${local.manifest?.version ?? installedLocal.version} (local, installed)` });
+  } else {
+    if (local) {
+      const rebuilt = !!installedLocal?.local && local.manifest?.version === installedLocal.version;
+      options.push({
+        value: LOCAL_VERSION,
+        label: local.manifest ? `v${local.manifest.version} (${rebuilt ? "local, rebuilt" : "local"})` : "Local checkout",
+      });
+    }
+    if (installedLocal?.local) {
+      options.push({ value: INSTALLED_LOCAL_VERSION, label: `v${installedLocal.version} (installed, local)` });
+    }
+  }
   return options;
 }
 
@@ -83,7 +206,7 @@ export function catalogChoices<T extends KnownMod & { trusted: boolean }>(
   mods: T[], installed: InstalledMod[], allowUntrusted: boolean, platform: string, firmware: string, allowUnknown = false, sdk = device.sdk,
   showAlpha = true,
 ): T[] {
-  const permitted = mods.filter((mod) => allowUntrusted || mod.trusted);
+  const permitted = mods.filter((mod) => allowUntrusted || mod.trusted || installedFrom(installed, mod.source.url, mod.id));
   const listed = showAlpha ? permitted : permitted.filter((mod) => modMaturity(mod.manifest) !== "alpha" || isInstalledAlpha(mod, installed));
   const compatible = compatibleReleases(listed, platform, firmware, allowUnknown, sdk);
   const selected = new Set(compatible);
@@ -189,13 +312,19 @@ export function replacedOwner(mod: Listed, installed: readonly InstalledMod[]): 
 const allowed = <T extends string>(value: OneOrMany<T>): readonly T[] | null =>
   typeof value === "string" ? value === "all" ? null : [value as T] : value.length ? value : null;
 
-/** A filter takes one value or several; a mod passes when it matches any of them. */
+/** The manifest of the listed entry itself, whatever version its card shows. */
+export const listedManifest = (item: ListedMod): Manifest | undefined =>
+  item.kind === "installed" ? item.mod.release?.manifest ?? item.mod.local?.meta.manifest : item.mod.manifest;
+
+/** A filter takes one value or several; a mod passes when it matches any of them. `manifestOf`: what a card shows,
+ *  so that the search finds what can be read on it. */
 export function filterMods(
   mods: ListedMod[], query: string, origin: OneOrMany<"local" | "remote">,
   status: OneOrMany<ModMaturity>, sort: "name" | "stars" | "downloads" | "attestations" | "author",
   attested: "all" | "yes" | "no" = "all",
   trust: OneOrMany<TrustRole> = "all",
   untrusted: (item: ListedMod) => boolean = isUntrustedItem,
+  manifestOf: (item: ListedMod) => Manifest | undefined = listedManifest,
 ): ListedMod[] {
   const origins = allowed(origin), statuses = allowed(status), trusts = allowed(trust);
   const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -205,9 +334,9 @@ export function filterMods(
     const itemOrigin = kind === "installed" ? (mod.release ? "remote" : "local") : kind;
     const hasLocal = kind === "remote" && !!local;
     if (origins && !origins.some((wanted) => wanted === itemOrigin || wanted === "local" && hasLocal)) return false;
-    const manifest = kind === "installed" ? mod.release?.manifest ?? mod.local?.meta.manifest : mod.manifest;
+    const manifest = manifestOf(item);
     if (statuses && (!manifest || !statuses.includes(modMaturity(manifest)))) return false;
-    const count = kind === "remote" ? mod.attestations : 0;
+    const count = kind === "remote" ? mod.attestations?.length : 0;
     if (attested === "yes" && !count || attested === "no" && count) return false;
     if (trusts && !(kind === "remote" && mod.trust && trusts.some((wanted) => matchesTrust(mod.trust!, wanted)))) return false;
     const text = [
@@ -223,17 +352,15 @@ export function filterMods(
     const group = Number(untrusted(a)) - Number(untrusted(b));
     if (group) return group;
     if (sort === "attestations") {
-      const order = compareModCounts(a.kind === "remote" ? a.mod.attestations : null, b.kind === "remote" ? b.mod.attestations : null);
+      const order = compareModCounts(a.kind === "remote" ? a.mod.attestations?.length ?? null : null, b.kind === "remote" ? b.mod.attestations?.length ?? null : null);
       if (order) return order;
     }
     if (sort === "stars" || sort === "downloads") {
       const order = compareModCounts(a.kind === "remote" ? a.mod[sort] : null, b.kind === "remote" ? b.mod[sort] : null);
       if (order) return order;
     }
-    const manifestFor = (item: ListedMod) => item.kind === "installed"
-      ? item.mod.release?.manifest ?? item.mod.local?.meta.manifest : item.mod.manifest;
     if (sort === "author") {
-      const aManifest = manifestFor(a), bManifest = manifestFor(b);
+      const aManifest = manifestOf(a), bManifest = manifestOf(b);
       const aAuthor = aManifest && authorNames(aManifest)[0];
       const bAuthor = bManifest && authorNames(bManifest)[0];
       if (!aAuthor && bAuthor) return 1;
@@ -243,7 +370,7 @@ export function filterMods(
         if (order) return order;
       }
     }
-    return (manifestFor(a)?.name ?? a.mod.id).localeCompare(manifestFor(b)?.name ?? b.mod.id)
+    return (manifestOf(a)?.name ?? a.mod.id).localeCompare(manifestOf(b)?.name ?? b.mod.id)
       || a.mod.id.localeCompare(b.mod.id)
       || a.kind.localeCompare(b.kind)
       || (a.kind === "remote" && b.kind === "remote" ? a.mod.source.url.localeCompare(b.mod.source.url) : 0);

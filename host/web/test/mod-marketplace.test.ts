@@ -33,7 +33,7 @@ test("trust needs a verified attestation of this archive from the organization o
     clearTrustCache();
     globalThis.fetch = async () => Response.json({ bundles: [], githubIds: [] });
     assert.equal(await trustedMod(source, "v0.8.1", "doom", fixture.sha256), false);
-    assert.equal((await trustOf(source, "v0.8.1", "doom", fixture.sha256, 0)).provenance, false, "no attestation count, no lookup");
+    assert.equal((await trustOf(source, "v0.8.1", "doom", fixture.sha256, [])).provenance, false, "no attestations listed, no lookup");
   } finally {
     clearTrustCache();
     globalThis.fetch = original;
@@ -121,6 +121,7 @@ test("add repository announces an exact tag and selects a verified variant", asy
       if (url.endsWith("/-/latest") && init?.method === "POST")
         return Response.json({ tag: "v1.0.0", repo: announcement });
       if (url.endsWith("/repos")) return Response.json({ repos: [announcement] });
+      if (url.endsWith("/repos/github.com/owner/example")) return Response.json(announcement);
       if (url.endsWith("/-/stars")) return Response.json({ stars: 4 });
       if (url.endsWith("/-/mods/alpha/downloads")) return Response.json({ downloads: 0 });
       if (url.endsWith("/-/releases/v1.0.0/mods"))
@@ -145,6 +146,10 @@ test("add repository announces an exact tag and selects a verified variant", asy
     await assert.rejects(addBrowserRepository(source, [], "1.0.1600"), /is not trusted \(no attestation stored\)/);
     const added = await addBrowserRepository("https://github.com/OWNER/Example.git", [], "1.0.1600", device.sdk, true);
     assert.deepEqual(added.map(({ id, tag }) => [id, tag]), [["alpha", "v1.0.0"]]);
+    const live = globalThis.fetch;
+    globalThis.fetch = async (input, init) => String(input).endsWith("/repos") ? Response.json({ repos: [] }) : live(input, init);
+    assert.equal((await addBrowserRepository(source, [], "1.0.1600", device.sdk, true)).length, 1, "a shared cache may still serve the list from before");
+    globalThis.fetch = live;
     await assert.rejects(addBrowserRepository(source, [], "1.0.1600", "2.0.0", true), /No non-yanked variants are compatible/);
     announcement.releases[0].mods.alpha.unshift({
       assetId: 3, sha256: "0".repeat(64), size: archive.length,
@@ -181,6 +186,7 @@ test("add repository announces an exact tag and selects a verified variant", asy
       const url = String(input);
       if (url.endsWith("/-/latest")) return Response.json({ tag: "v1.0.0", repo: announcement });
       if (url.endsWith("/repos")) return Response.json({ repos: [announcement] });
+      if (url.endsWith("/repos/github.com/owner/example")) return Response.json(announcement);
       if (url.endsWith("/-/stars")) return Response.json({ stars: 4 });
       if (url.endsWith("/-/mods/alpha/downloads")) return Response.json({ downloads: 0 });
       if (new URL(url).pathname.endsWith("/attestations")) return Response.json({ bundles: [], githubIds: [], github: null });
@@ -202,39 +208,48 @@ test("trustOf caches verified results, deduplicates concurrent calls, and skips 
   const location = Object.getOwnPropertyDescriptor(globalThis, "location");
   Object.defineProperty(globalThis, "location", { configurable: true, value: new URL("https://tinkerglass.example") });
   const source = modSource("https://github.com/owner/example");
-  const digest = "a".repeat(64);
+  const listed = (...types: string[]) => types.map((type) => ({ type }));
   let calls = 0;
   let fail = false;
   let release!: () => void;
   let hold: Promise<void> | null = null;
+  const fixture = JSON.parse(readFileSync(new URL("../../core/test/fixtures/attestation-set.json", import.meta.url), "utf8"));
+  const bundles = fixture.bundles.slice(0, 1);
+  const digest: string = fixture.sha256;
   try {
     clearTrustCache();
     globalThis.fetch = async () => {
       calls++;
       if (hold) await hold;
       if (fail) throw new TypeError("fetch failed");
-      return Response.json({ bundles: [], githubIds: [] });
+      return Response.json({ bundles, githubIds: [null] });
     };
     hold = new Promise<void>((resolve) => { release = resolve; });
-    const first = trustOf(source, "v1.0.0", "alpha", digest, 1);
-    const second = trustOf(source, "v1.0.0", "alpha", digest, 1);
+    const first = trustOf(source, "v1.0.0", "alpha", digest, listed("a"));
+    const second = trustOf(source, "v1.0.0", "alpha", digest, listed("a"));
     release();
     hold = null;
     await Promise.all([first, second]);
     assert.equal(calls, 1, "concurrent identical lookups share one request");
-    await trustOf(source, "v1.0.0", "alpha", digest, 1);
+    await trustOf(source, "v1.0.0", "alpha", digest, listed("a"));
     assert.equal(calls, 1, "subsequent lookup hits the cache");
-    await trustOf(source, "v1.0.0", "alpha", digest, 2);
-    assert.equal(calls, 2, "changing attestation count invalidates the cached entry");
+    await trustOf(source, "v1.0.0", "alpha", digest, listed("b"));
+    assert.equal(calls, 2, "as many attestations but others invalidate the cached entry");
+    await trustOf(source, "v1.0.0", "alpha", digest, listed("b", "c"));
+    await trustOf(source, "v1.0.0", "alpha", digest, listed("b", "c"));
+    assert.equal(calls, 4, "fewer bundles than listed are not remembered");
+    await trustOf(source, "v1.0.0", "alpha", digest, listed("a"));
+    await trustOf(source, "v1.0.0", "alpha", digest, []);
+    await trustOf(source, "v1.0.0", "alpha", digest, listed("a"));
+    assert.equal(calls, 5, "a listing without attestations drops what was held");
     await trustOf(source, "v1.0.0", "alpha", digest);
-    assert.equal(calls, 3, "omitting attestation count bypasses the cache");
+    assert.equal(calls, 6, "without a listing the cache is bypassed");
 
     fail = true;
-    const otherDigest = "b".repeat(64);
-    await assert.rejects(trustOf(source, "v1.0.0", "alpha", otherDigest, 1), /cannot reach the marketplace/);
+    await assert.rejects(trustOf(source, "v1.0.0", "beta", digest, listed("a")), /cannot reach the marketplace/);
     fail = false;
-    await trustOf(source, "v1.0.0", "alpha", otherDigest, 1);
-    assert.equal(calls, 5, "failed lookup is not cached and retries");
+    await trustOf(source, "v1.0.0", "beta", digest, listed("a"));
+    assert.equal(calls, 8, "failed lookup is not cached and retries");
   } finally {
     clearTrustCache();
     globalThis.fetch = originalFetch;
@@ -243,58 +258,46 @@ test("trustOf caches verified results, deduplicates concurrent calls, and skips 
   }
 });
 
-test("listKnownMods bounds concurrent attestation lookups and preserves mod order", async () => {
+test("listing verifies nothing; a variant's attestations are fetched once, when its trust is checked", async () => {
   const fixture = JSON.parse(readFileSync(new URL("../../core/test/fixtures/attestation-set.json", import.meta.url), "utf8"));
-  const originalFetch = globalThis.fetch;
-  const location = Object.getOwnPropertyDescriptor(globalThis, "location");
+  const original = { fetch: globalThis.fetch, caches: Object.getOwnPropertyDescriptor(globalThis, "caches"),
+    location: Object.getOwnPropertyDescriptor(globalThis, "location") };
+  const entries = new Map<string, Response>();
+  const cache = { match: async (url: string) => entries.get(url)?.clone(), put: async (url: string, r: Response) => void entries.set(url, r) };
+  Object.defineProperty(globalThis, "caches", { configurable: true, value: { open: async () => cache } });
   Object.defineProperty(globalThis, "location", { configurable: true, value: new URL("https://tinkerglass.example") });
-  const total = 15;
-  let attCalls = 0;
-  let inFlight = 0;
-  let peak = 0;
+  const source = modSource("https://github.com/tinkerglass-org/alpha");
   const manifest = {
     schema: 3, id: "alpha", name: "Alpha", summary: "Example", version: "1.0.0",
     platforms: { zv902: "1.0.1600" }, sdk: "^1.0.0", build: { preload: { src: ["main.c"] } },
   };
-  const repos = Array.from({ length: total }, (_, i) => ({
-    url: `https://github.com/owner/mod-${i}`,
-    releases: [{
-      tag: "v1.0.0", releaseId: i + 1,
-      mods: {
-        [`mod_${i}`]: [{
-          assetId: i + 1, sha256: fixture.sha256, size: 10,
-          attestations: 1, manifest: { ...manifest, id: `mod_${i}`, name: `Mod ${i}` },
-        }],
-      },
-    }],
-  }));
+  let attestationRequests = 0;
   try {
     clearTrustCache();
     globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.endsWith("/repos")) return Response.json({ repos });
-      if (url.endsWith("/-/stars")) return Response.json({ stars: 4 });
-      if (url.endsWith("/downloads")) return Response.json({ downloads: 0 });
-      if (new URL(url).pathname.endsWith("/attestations")) {
-        const idx = ++attCalls;
-        if (idx > total) {
-          inFlight++;
-          if (inFlight > peak) peak = inFlight;
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          inFlight--;
-        }
-        return Response.json({ bundles: fixture.bundles, githubIds: [null] });
-      }
-      throw new Error(`unexpected request: ${url}`);
+      if (String(input).endsWith("/repos")) return Response.json({ repos: [{ url: source.url, releases: [{
+        tag: "v1.0.0", releaseId: 1, mods: { alpha: [{ assetId: 1, sha256: fixture.sha256, size: 10, manifest,
+          attestations: [{ type: "https://slsa.dev/provenance/v1", issuer: "https://token.actions.githubusercontent.com",
+            repository: "https://github.com/tinkerglass-org/alpha", ref: "refs/tags/v1.0.0" }] }] } }] }] });
+      attestationRequests++;
+      return Response.json({ bundles: fixture.bundles, githubIds: [null] });
     };
-    const result = await listKnownMods();
-    assert.equal(attCalls, total * 2);
-    assert.ok(peak > 1 && peak <= 6, `expected bounded concurrency <= 6, got ${peak}`);
-    assert.deepEqual(result.map((mod) => mod.id), Array.from({ length: total }, (_, i) => `mod_${i}`));
+    const [mod] = await listKnownMods();
+    assert.equal(attestationRequests, 0);
+    // filtering goes by what the listing claims; verifying the bundles themselves can say otherwise
+    assert.deepEqual([mod.trust.org, mod.trusted], [true, true]);
+    const check = () => trustOf(source, mod.tag, mod.id, mod.sha256, mod.attestations);
+    assert.equal((await check()).org, false);
+    await Promise.all([check(), check()]);
+    clearTrustCache();                          // a reload: the bundles come from Cache Storage
+    await check();
+    assert.equal(attestationRequests, 1);
   } finally {
     clearTrustCache();
-    globalThis.fetch = originalFetch;
-    if (location) Object.defineProperty(globalThis, "location", location);
-    else Reflect.deleteProperty(globalThis, "location");
+    globalThis.fetch = original.fetch;
+    for (const key of ["caches", "location"] as const) {
+      const before = original[key];
+      if (before) Object.defineProperty(globalThis, key, before); else Reflect.deleteProperty(globalThis, key);
+    }
   }
 });

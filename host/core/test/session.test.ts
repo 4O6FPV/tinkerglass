@@ -1,13 +1,14 @@
 // Session progress and boot start, as the CLI and the web app show them (pure parts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bootStartNote, bootStartPause, bootStartState, bootStartText, failedStarts, lastBoot } from "../src/bootstart.ts";
+import { bootStartNote, bootStartPause, bootStartState, bootStartText, failedStarts, installBootStart, lastBoot } from "../src/bootstart.ts";
 import { device } from "../src/contract.ts";
 import { SessionMode } from "../src/gen/tinkerglass-control.ts";
-import { bootUnconfirmed, enterUsbMode, uninstall, usbSwitchWanted } from "../src/install.ts";
+import { bootTurnedOff, bootUnconfirmed, enterUsbMode, uninstall, usbSwitchWanted } from "../src/install.ts";
 import type { LinkGoggles } from "../src/goggles.ts";
 import type { TgdStatus } from "../src/tgd.ts";
 import { isRunning, sessionPhase, sessionView, settleLeft, waitHealthy } from "../src/session.ts";
+import { UsbHeld } from "../src/usb.ts";
 
 /** "a=1 b=2" → { a: 1, b: 2 } */
 const kv = (line: string | null | undefined) =>
@@ -19,8 +20,8 @@ const st = (p: Partial<TgdStatus> & { info?: string | null; health?: string | nu
   const i = kv(info), h = kv(health), mode = /mode=(\w+)/.exec(info ?? "")?.[1];
   return {
     ok: true, tgd: "x", installed: true, other_versions: [], boot_start_installed: true, boot_trigger: true,
-    armed: false, disabled: false, attempts: 0, attempts_max: 2, build: { current: "b1", installed: "b1" },
-    last_boot: null, last_crash: null, stock_ui: "stopped", vendor_ro: true, ram: false, tree: null,
+    armed: false, attempts: 0, attempts_max: 2, build: { current: "b1", installed: "b1" },
+    last_boot: null, last_crash: null, stock_ui: "stopped", vendor_ro: true, tree: null,
     usb: { enabled: true, active: false, restart: false }, battery: null,
     ...rest,
     session: {
@@ -75,6 +76,12 @@ test("boot start note: one text for tg and the app, numbers from the contract", 
   const text = bootStartText("with tg boot on");
   for (const s of [...n.oneBoot.items, n.untilOn.items[1], n.untilOn.items[2]]) assert.ok(text.includes(s), s);
   assert.match(text, /with tg boot on/);
+});
+
+test("boot start at an install: kept, but turned off for an untried build", () => {
+  assert.deepEqual(installBootStart(st({ armed: true }), false), { bootStart: true, turnOff: false });
+  assert.deepEqual(installBootStart(st({ armed: true }), true), { bootStart: false, turnOff: true });
+  assert.deepEqual(installBootStart(st({}), true), { bootStart: false, turnOff: false });
 });
 
 test("boot start state: off, on, paused (ladder, firmware update, wiped hook), unavailable", () => {
@@ -150,6 +157,14 @@ test("USB switch: a link that goes with the switch request is relinked, a refusa
   assert.equal(await enterUsbMode(refused, { log: () => {}, reconnect: async () => { throw new Error("no relink expected"); } }), refused);
 });
 
+test("USB switch: goggles that another program took are given up after two tries, not after a minute", { timeout: 20_000 }, async () => {
+  const link = { lost: null, close: async () => {}, usb: async () => ({ enabled: true, active: false, config: "", switching: true, message: "" }) };
+  const g = { via: "adb", link, status: async () => st({ running: false }) } as unknown as LinkGoggles;
+  let tries = 0;
+  await assert.rejects(enterUsbMode(g, { log: () => {}, reconnect: async () => { tries++; throw new UsbHeld("in use by another program"); } }), UsbHeld);
+  assert.equal(tries, 2);
+});
+
 test("a stop this host sent over the USB link reconnects as ended (ADB at once)", async () => {
   const link = { lost: null as Error | null, close: async () => {},
     stop: async () => { link.lost = new Error("gone"); return { ending: true }; },
@@ -187,6 +202,11 @@ test("a stop over the USB link: a session still reporting running a moment is wa
 test("the boot setting after a settle: confirmed only by a status that shows it", () => {
   assert.match(bootUnconfirmed(null, false)!, /unknown: no status/);
   assert.match(bootUnconfirmed(null, true)!, /unknown: no status/);
+  const on = st({ armed: true });
+  assert.equal(bootTurnedOff(on, on, {}), false);
+  assert.equal(bootTurnedOff(on, on, { bootStartWanted: () => false }), true);
+  assert.equal(bootTurnedOff(on, st({ armed: false }), {}), true);
+  assert.equal(bootTurnedOff(on, null, {}), true, "an unknown state is no reason to turn it on");
   assert.equal(bootUnconfirmed(st({ armed: false }), false), null);
   assert.equal(bootUnconfirmed(st({ armed: true }), true), null);
   assert.match(bootUnconfirmed(st({ armed: false }), true)!, /boot start off/);

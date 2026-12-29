@@ -6,8 +6,11 @@
   "platforms": {
     "zv902": {
       "name": "DJI Goggles 3",
+      "short": "G3",
       "latest": "01.00.1600",
       "selinux_state": ["0x17b6648", "0x17e6888"],
+      "$comment_clock": "Values that differ from device.json's clock block. send_lead_ms: with 600 the clock ended 379 to 401 ms ahead, with 200 22 ms behind to 8 ms ahead (01.00.1600, 8 runs each). sender: test/0, so that a set works during head tracking; DJI's dji.json (build 38460) gives it to nobody and routes answers to it. Measured during head tracking (docs/safety.md).",
+      "clock": { "send_lead_ms": 200, "sender": 7680 },
       "$comment_adb": "adb_cmd_id: the DUML command that enables ADB; scan_cmd_ids: what the host tries next when it does not (Developer mode).",
       "adb_cmd_id": 100,
       "scan_cmd_ids": [100, 101, 102, 99, 103, 96, 97, 98, 104, 105, 106, 107, 108, 109, 110, 111],
@@ -32,6 +35,7 @@
     },
     "zv300": {
       "name": "DJI Goggles N3",
+      "short": "N3",
       "latest": "01.00.0900",
       "install": "vendor_flat",
       "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries, programs and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current. tgd is built for this layout (device/runtime/tgd/flat.c). Boot start uses the same /cache/upgrade_test saved command as the Goggles 3 to load /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which becomes `/vendor/tg_tgd boot`. No stock library is patched. See docs/architecture.md, 'Two layouts, two backends'.",
@@ -52,6 +56,8 @@
         "channel": "zv900_liveview_pigeon_chn", "channel_id": 1,
         "fallback_channel": "liveview_wlvdec_chn", "fallback_channel_id": 10
       },
+      "$comment_clock": "Values that differ from device.json's clock block. send_lead_ms: the clock ended 0.22 to 0.33 s behind without it (01.00.0900, 8 runs).",
+      "clock": { "send_lead_ms": 200 },
       "$comment_selinux": "No physical selinux_state address is known for zv300 yet, so SELinux stays enforcing and requirePermissive refuses installs and starts.",
       "selinux_state": [],
       "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. ADB is enabled through the dji_blackbox command below instead.",

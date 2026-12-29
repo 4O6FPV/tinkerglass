@@ -29,8 +29,6 @@ export interface CompatProfile {
   enforcing: boolean;
   /** N3 flat layout: flat /vendor/tg_* files and data under /data/tinkerglass/current. */
   flatVendor: boolean;
-  /** RAM try (tg dev push) is available on this target. */
-  ram: boolean;
   /** The tinkerglass USB mode is available on this target. */
   usbMode: boolean;
   bootStart: boolean;
@@ -72,7 +70,7 @@ export function getCompatProfile(target: CompatTarget = "n3", firmwareVersion?: 
     const flatVendor = info.flat !== null;
     return {
       target, name: platformName(info.platform), platform: info.platform, firmware: fw, sdk: device.sdk,
-      enforcing: flatVendor, flatVendor, ram: !flatVendor,
+      enforcing: flatVendor, flatVendor,
       usbMode: !flatVendor, bootStart: info.bootStart,
       vendorRoot: info.flat?.data_current ?? device.paths.vendor_root,
       dataRoot: device.paths.data_root,
@@ -87,7 +85,7 @@ export function getCompatProfile(target: CompatTarget = "n3", firmwareVersion?: 
     const flatVendor = info.flat !== null;
     return {
       target, name: platformName(info.platform), platform: info.platform, firmware: fw, sdk: device.sdk,
-      enforcing: flatVendor, flatVendor, ram: !flatVendor,
+      enforcing: flatVendor, flatVendor,
       usbMode: !flatVendor, bootStart: info.bootStart,
       vendorRoot: device.paths.vendor_root, dataRoot: device.paths.data_root,
     };

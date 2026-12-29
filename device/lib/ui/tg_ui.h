@@ -43,6 +43,7 @@ enum tg_ui_zone {
     TG_UI_TAB,        /* a category in the rail */
     TG_UI_ITEM,       /* a selectable item */
     TG_UI_CARD,       /* the screen's card, a dialog or a list, but none of its targets */
+    TG_UI_CUSTOM,     /* a tg_ui_target_add target; index is its id */
 };
 enum tg_ui_part {
     TG_UI_WHOLE,      /* the tab or item, outside its controls */
@@ -119,6 +120,11 @@ void tg_ui_motion(tg_ui *ui, int on);
 void tg_ui_pointer(tg_ui *ui, int on);
 /* The target of the last TG_UI_POINT or TG_UI_CLICK on the last screen drawn. */
 tg_ui_target tg_ui_hit(const tg_ui *ui);
+/* A pointer target over what the app drew itself, in screen pixels; later targets are on top.
+ * tg_ui_pane, tg_ui_message and the dialogs drop all targets: add yours after them. An app
+ * without those clears the old ones before each redraw. */
+void tg_ui_target_add(tg_ui *ui, int x, int y, int w, int h, int id);
+void tg_ui_targets_clear(tg_ui *ui);
 /* Enable key sounds through the stock UI, including any installed sounds mod. */
 void tg_ui_key_sounds(tg_ui *ui);
 /* Play the opening key sound when the key was handled before opening the UI. */
@@ -154,6 +160,7 @@ enum tg_ui_item_kind {
     TG_ITEM_METER,        /* a read-only reading tile: icon, label, value, detail; a usage bar of pos within
                            * min..max when max > min, filled in `dot` (0: the accent); two in a row stand
                            * side by side; not selectable */
+    TG_ITEM_TILE,         /* a catalog card: up to three share a row, squarish */
 };
 typedef struct {
     const char *label;
@@ -165,7 +172,7 @@ typedef struct {
     uint32_t dot;
     int danger;
     const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
-    const char *keys;     /* hero and live only: the key hint ("OK  switch"), which makes it selectable; NULL: read-only */
+    const char *keys;     /* hero, tile and live: the key hint ("OK  switch"); on hero and live it makes the item selectable, NULL: read-only */
 } tg_ui_item;
 
 #define TG_UI_DOT_GREY  0xff6b7b7eu
@@ -210,6 +217,8 @@ typedef struct {
     int n, sel;
     int pinned;           /* the last `pinned` items (before a trailing bar): read-only rows held at the pane's foot,
                            * above the bar, while the rows above them scroll; they scroll too if they need over half */
+    int pinned_top;       /* the first `pinned_top` items: rows held at the pane's head, while those below them scroll;
+                           * they scroll too if they need over half the content */
     const char *hint;     /* after the key hint, e.g. "BACK  close" */
     int scroll;           /* read-only content that scrolls: `sel` is how many rows are above the first shown (0
                            * while the rail has the keys) and no row is highlighted; the rail offers OK while rows are hidden below */

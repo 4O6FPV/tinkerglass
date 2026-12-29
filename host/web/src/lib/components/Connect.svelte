@@ -1,9 +1,12 @@
 <script lang="ts">
   // Start: connect the goggles. One button; the stages show while it works, and a second
   // click is asked for only when the browser needs a fresh permission for the ADB device.
+  import { onMount } from "svelte";
+  import { desktopBridge } from "#web/desktop.ts";
   import { app, type ConnectStage } from "#web/app.svelte.ts";
   import { resolve } from "$app/paths";
   import Icon from "./Icon.svelte";
+  import WindowsDriver from "./WindowsDriver.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -15,6 +18,8 @@
     ["reading", "Reading what's on the goggles"],
   ];
   const at = $derived(stages.findIndex(([k]) => k === app.stage));
+  let inApp = $state(false);
+  onMount(() => { inApp = !!desktopBridge(); });
   const connecting = $derived(app.screen === "connecting");
 </script>
 
@@ -32,7 +37,7 @@
       <Icon name="unlink" />
       <strong>Disconnected</strong>
       <span>This page let go of the USB connection, nothing else. Nothing on the goggles changed: the mods, start at
-        power-on and every setting are as they were. Other programs (adb, tg, eyepiece-pc) can use the connection now.
+        power-on and every setting are as they were. Other programs (adb, tg, PC Display) can use the connection now.
         Connect again any time.</span>
     </div>
   {/if}
@@ -41,7 +46,7 @@
     <div class="note info" role="status">
       <Icon name="info" />
       <strong>No device chosen</strong>
-      <span>Goggles not in the list? Check that they are switched on and the USB cable is plugged in, then try again.</span>
+      <span>Goggles not in the list? Check that they are switched on and connected with a suitable USB data cable (see below), then try again.</span>
     </div>
   {/if}
 
@@ -60,7 +65,7 @@
     <ol class="how">
       <li>Switch the goggles on and wait for their menu.</li>
       <li>Plug them into this {mobile ? "phone" : "computer"} with a USB-C cable.</li>
-      <li>{mobile ? "Tap" : "Click"} Connect and choose the goggles in the list.</li>
+      <li>{mobile ? "Tap" : "Click"} Connect{inApp ? "" : " and choose the goggles in the list"}.</li>
     </ol>
   {/if}
 
@@ -78,12 +83,24 @@
 
   {#if !connecting}
     <div class="help">
+      <details open={app.noneChosen}>
+        <summary>USB cable: USB-A to USB-C is the safest choice</summary>
+        <p class="small">USB-C ports can take either role, so over a USB-C to USB-C cable the goggles may become the USB host,
+          with this {mobile ? "phone" : "computer"} as the device. Then they don't show up in the list. A USB-A to USB-C data
+          cable (not a charge-only one) avoids that: the USB-A end is always the host.</p>
+        {#if mobile}
+          <p class="small">Connect its USB-A plug to the phone through a USB-C (OTG) adapter with a USB-A socket.</p>
+        {:else}
+          <p class="small">Only USB-C ports on this computer? Plug the cable's USB-A end into a USB-C adapter with a USB-A socket.</p>
+          <p class="small">Only have a USB-C to USB-C cable? Turn on <b>OTG Wired Connection</b> in the goggles under
+            Settings → About, and turn it off again before you fly.</p>
+        {/if}
+        <p class="small">The Goggles 3 port is USB 2.0, so a faster cable (USB 3, 5 Gbit/s or more) makes no difference.</p>
+      </details>
       {#if !mobile && app.claimError === null}
         <details>
           <summary>Windows: the goggles don't show up in the list</summary>
-          <p class="small">Install the WinUSB driver once: open <a href="https://zadig.akeo.ie">Zadig</a>, Options → List All Devices, choose
-            <b>BULK Interface (Interface 4)</b> (USB ID 2CA3 0020 04), WinUSB, Install or Replace Driver. Only interface 4 is needed.
-            Then replug the goggles and reload this page.</p>
+          <p class="small"><WindowsDriver /></p>
           <p class="small">Still missing after Connect? Close other programs that use the goggles, e.g. a running <code>adb</code>
             (<code>adb kill-server</code>): on Windows only one program can use them at a time.</p>
         </details>

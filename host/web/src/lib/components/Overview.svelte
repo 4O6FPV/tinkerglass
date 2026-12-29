@@ -1,7 +1,7 @@
 <script lang="ts">
   // Installed: what runs, start at power-on, the mods with their settings; logs and the rest
   // (developer, uninstall) one tab away. No pause switch: Stop plus start at power-on off does the
-  // same; the kill switch (`tg boot never`) still shows here, with Resume, when it is on.
+  // same.
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
@@ -11,8 +11,10 @@
   import { modIcon } from "#web/mod-icons.ts";
   import Logs from "./Logs.svelte";
   import SystemStats from "./SystemStats.svelte";
+  import Clock from "./Clock.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
+  import ErrorNote from "./ErrorNote.svelte";
   import type { Manifest } from "#core/mod/manifest.ts";
   import { readInstalledMods, type InstalledMods } from "#core/mod/installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
@@ -20,12 +22,10 @@
 
   const s = $derived(app.status);
   const installedDir = $derived(app.status?.dir);
-  const installedRam = $derived(!!app.status?.ram);
   let marketplace = $state<InstalledMods | null>(null);
   let marketplaceError = $state("");
   $effect(() => {
     const g = app.g, dir = installedDir;
-    void installedRam;
     marketplace = null;
     marketplaceError = "";
     if (!g || !dir) return;
@@ -37,14 +37,14 @@
   });
   // lost: the page has no connection (what `s` says is the last sighting); the goggles keep going
   const phase = $derived(
-    app.lost ? "lost" : !s?.session.running ? (s?.disabled ? "paused" : "stopped") : app.running ? "running" : "starting",
+    app.lost ? "lost" : !s?.session.running ? "stopped" : app.running ? "running" : "starting",
   );
   const installedMods = $derived(
     (s?.mods ?? []).filter((m) => m.kind !== "core").map((m) => ({
       ...m, manifest: marketplace?.mods.find((item) => item.id === m.id)?.release?.manifest ??
         marketplace?.mods.find((item) => item.id === m.id)?.local?.meta.manifest ??
         app.bundle?.meta.mods.find((b) => b.manifest.id === m.id)?.manifest,
-    })),
+    })).sort((a, b) => (a.manifest?.name ?? a.id).localeCompare(b.manifest?.name ?? b.id)),
   );
   let selectedId = $state<string | null>(null);
   let dirtyMods = $state<Record<string, boolean>>({});
@@ -64,15 +64,15 @@
   };
   const without = (_id: string) => { openInstall("install"); };
   // a full install of the installed mods (a new version, switched as a whole: no half-updated mix)
-  const update = (ram: boolean) => {
+  const update = () => {
     if (installedMods.length) openInstall("marketplace");
-    else void app.install(app.update?.selection ?? app.selection(), { ram });
+    else void app.install(app.update?.selection ?? app.selection());
   };
   const upd = $derived(app.update);
   const down = $derived(upd ? null : app.downgrade);
-  const downgrade = (ram: boolean) => {
+  const downgrade = () => {
     if (installedMods.length) openInstall("marketplace");
-    else void app.install(app.downgrade?.selection ?? app.selection(), { ram, downgrade: true });
+    else void app.install(app.downgrade?.selection ?? app.selection(), { downgrade: true });
   };
   // a crash notice can be dismissed; it comes back only for a different crash
   const dismissedKey = "tg.crash.dismissed";
@@ -89,11 +89,11 @@
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
-  const titles = { running: "Mods are running", starting: "Mods are starting", paused: "Mods are paused", stopped: "Mods are stopped", lost: "Lost the goggles" };
+  const titles = { running: "Mods are running", starting: "Mods are starting", stopped: "Mods are stopped", lost: "Lost the goggles" };
 </script>
 
 <div class="stack">
-  <div class="card status {phase}">
+  <div class="card toned status {phase}">
     <div class="row between">
       <div class="lead">
         <span class="state"><span class="dot" class:live={phase === "running"}></span></span>
@@ -103,9 +103,8 @@
             {#if phase === "lost"}The page lost its connection to the goggles (the cable, the USB port,
             or another program took them over). This page picks them up again by itself once
             they are back. If the goggles were switched off and on, click Reconnect.
-            {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
+            {:else if phase === "running"}Find them in the goggles' menu{app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
-            {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
             {:else}The goggles show their normal menu. Start the mods to use them.{/if}
           </p>
         </div>
@@ -113,8 +112,6 @@
       <div class="row acts">
         {#if phase === "lost"}
           <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
-        {:else if phase === "paused"}
-          <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
         {:else if phase === "stopped"}
           <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
         {:else}
@@ -126,15 +123,13 @@
     {#if app.linkBusy}
       <div class="note warn">
         <Icon name="alert" />
-        <span>The goggles' USB control link is in use by another tab, browser window or program (eyepiece-pc, a tg command), so this page uses ADB. Close the other one, then <button class="link" onclick={app.reconnect} disabled={!!app.busy}>Reconnect</button>.</span>
+        <span>The goggles' USB control link is in use by another tab, browser window or program (the desktop app, PC Display, a tg command), so this page uses ADB. Close the other one, then <button class="link" onclick={app.reconnect} disabled={!!app.busy}>Reconnect</button>.</span>
       </div>
     {/if}
     {#if app.finalCheck && app.progress}<Working slim />{/if}
     <div class="chips">
       <span class="chip" class:warn={!fwOk}><Icon name={fwOk ? "check" : "alert"} size={15} /> Firmware {app.fw?.version ?? "unknown"}{fwOk ? "" : " · untested"}</span>
-      <span class="chip"><Icon name="chip" size={15} /> tinkerglass {s?.version ?? ""}{s?.ram ? " · try" : ""}{#if s?.ram}
-          <button class="link" onclick={app.endTry} disabled={!!app.busy}
-            title="Ends the temporary install now, as a restart would: the stock UI comes back and the installed version on the goggles is current again.">End try</button>{/if}</span>
+      <span class="chip"><Icon name="chip" size={15} /> tinkerglass {s?.version ?? ""}</span>
       {#if s?.battery}
         {@const b = s.battery}
         {@const temp = (b.temp_c10 / 10).toFixed(1)}
@@ -152,7 +147,7 @@
         <button class="link" onclick={app.disconnect} disabled={!!app.busy}
           title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
       {#if app.usbStock}
-        <span class="chip warn" title="PC apps (eyepiece-pc, the PC Display panel) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
+        <span class="chip warn" title="Programs on the PC (PC Display, Screen Cast) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
           <button class="link" onclick={app.switchUsb} disabled={!!app.busy}>Switch for PC apps</button></span>
       {:else if app.usbRestart}
         <span class="chip warn" title="This update changed the USB layout; the goggles still run the previous USB rules until they restart."><Icon name="alert" size={15} /> Restart the goggles once to use the new USB mode</span>
@@ -164,18 +159,14 @@
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
 
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
-    <div class="note bad">
-      <Icon name="alert" />
-      <strong>The mods stopped after a crash.</strong>
-      <span class="small mono">{s.last_crash}</span>
+    <ErrorNote title="The mods stopped after a crash." text={s.last_crash} report ondismiss={dismissCrash}>
       {#if app.suspect && !app.suspect.startsWith("core") && app.suspect !== "loader"}
         <div class="row">
           <span>Most likely cause: <strong>{app.suspect}</strong>.</span>
-          <button onclick={() => without(app.suspect!)} disabled={!!app.busy}>Reinstall without it</button>
+          <button class="small" onclick={() => without(app.suspect!)} disabled={!!app.busy}><Icon name="refresh" size={16} /> Reinstall without it</button>
         </div>
       {/if}
-      <div><button class="ghost" onclick={dismissCrash}>Dismiss</button></div>
-    </div>
+    </ErrorNote>
   {/if}
 
   {#if upd}
@@ -184,10 +175,10 @@
       <div class="upd-head">
         <div class="upd-copy">
           <strong>Update available{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
-          {#if installedMods.length}<span>Review the update{app.backend.ram ? " and choose a permanent install or a try" : " before it is installed"}.</span>{/if}
+          {#if installedMods.length}<span>Review the update before it is installed.</span>{/if}
         </div>
         {#if installedMods.length}
-          <button class="primary" onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Review update</button>
+          <button class="primary" onclick={update} disabled={!!app.busy}><Icon name="download" size={18} /> Review update</button>
         {/if}
       </div>
       {#if upd.changed.length || upd.core}
@@ -197,15 +188,9 @@
         </ul>
       {/if}
       {#if upd.gone.length}<span>Not in this version any more{IS_DEV ? "" : ", so the update removes it"}: <strong>{upd.gone.join(", ")}</strong>.</span>{/if}
-      {#if installedMods.length}{:else if IS_DEV}
-        <span>Try runs this version until the goggles restart; the installed version comes back afterwards. A persistent update replaces the installed version{app.bootState === "on" ? " and keeps start at power-on" : ""}.</span>
-        <div class="row">
-          <button class="primary" onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Update permanently</button>
-          {#if app.backend.ram}<button onclick={() => update(true)} disabled={!!app.busy}><Icon name="play" size={18} /> Try until restart</button>{/if}
-        </div>
-      {:else}
+      {#if !installedMods.length}
         <span>Everything is installed anew, as one piece. Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
-        <div><button class="primary" onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Update</button></div>
+        <div class="row"><button class="primary" onclick={update} disabled={!!app.busy}><Icon name="download" size={18} /> Update</button></div>
       {/if}
     </div>
   {/if}
@@ -221,13 +206,12 @@
         </ul>
       {/if}
       {#if down.gone.length}<span>Not in this version: <strong>{down.gone.join(", ")}</strong>. It is left out; its settings stay on the goggles.</span>{/if}
-      <span>Developer mode only. Installed like an update (a new version directory, checked and switched as a whole). A permanent downgrade that fails its health check is rolled back to the installed version. A try until restart returns to the installed version after restart. Newer settings that the older version does not know are ignored.</span>
+      <span>Developer mode only. Installed like an update (a new version directory, checked and switched as a whole). A downgrade that fails its health check is rolled back to the installed version. Newer settings that the older version does not know are ignored.</span>
       <div class="row">
         {#if installedMods.length}
-          <button class="danger" onclick={() => downgrade(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Review downgrade</button>
+          <button class="danger" onclick={downgrade} disabled={!!app.busy}><Icon name="download" size={18} /> Review downgrade</button>
         {:else}
-          {#if app.backend.ram}<button onclick={() => downgrade(true)} disabled={!!app.busy}><Icon name="play" size={18} /> Try until restart</button>{/if}
-          <button class="danger" onclick={() => downgrade(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Downgrade permanently</button>
+          <button class="danger" onclick={downgrade} disabled={!!app.busy}><Icon name="download" size={18} /> Downgrade permanently</button>
         {/if}
       </div>
     </div>
@@ -296,6 +280,7 @@
         </div>
       </div>
       {#if app.devMode}<Developer />{/if}
+      <Clock />
       <SystemStats {info} />
       <div class="card danger-zone">
         <h3>Uninstall</h3>
@@ -316,19 +301,16 @@
 
 <style>
   /* the phase's colour: a stripe on the left and a wash from the top left corner */
-  .status { --tone: var(--line-strong); padding: 24px 24px 24px 29px; gap: 18px; position: relative; overflow: hidden; box-shadow: var(--shadow-lg);
-    background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 55%), var(--surface); }
-  .status::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone); }
-  .status.running { --tone: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); }
-  .status.starting { --tone: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+  .status { gap: 18px; }
+  .status.running { --tone: var(--ok); }
+  .status.starting { --tone: var(--accent); }
   .status.starting::before { background: var(--grad); }
-  .status.paused, .status.lost { --tone: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
+  .status.lost { --tone: var(--warn); }
   .lost .state { background: var(--warn-soft); color: var(--warn); }
   .lead { display: flex; gap: 16px; align-items: center; min-width: 0; flex: 1 1 320px; }
   .state { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; flex: none; background: var(--surface-2); color: var(--muted); }
   .running .state { background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 10%, transparent), 0 0 24px color-mix(in srgb, var(--ok) 30%, transparent); }
   .starting .state { background: var(--accent-soft); color: var(--accent); }
-  .paused .state { background: var(--warn-soft); color: var(--warn); }
   .state .dot { width: 14px; height: 14px; }
   .starting .dot { animation: blink 1.2s ease-in-out infinite; }
   @keyframes blink { 50% { opacity: 0.35; } }
@@ -380,6 +362,5 @@
     .lead { gap: 12px; align-items: flex-start; }
     .acts { width: 100%; }
     .acts button { flex: 1; }
-    .status { padding: 18px 18px 18px 23px; }
   }
 </style>

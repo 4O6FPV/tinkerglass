@@ -26,7 +26,7 @@ test("in-tree mod panels build as standalone releases", async () => {
 });
 
 test("legacy first-party mods package without standalone panels", async () => {
-  for (const id of ["network", "screencast"]) {
+  for (const id of ["network"]) {
     const dir = join(root, "mods", id);
     const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
     const bytes = new Uint8Array([1]);

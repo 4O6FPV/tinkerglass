@@ -71,7 +71,7 @@
             inherit version;
             src = self;
             fetcherVersion = 5;
-            hash = "sha256-ZwxIkuDzEpsVhBIO7X1chiVh46AQzFgIqXyPivjGjmM=";
+            hash = "sha256-Gn0fbtmTQPezXXhy+bP+5kgRNiEc+2xwSG6wKzd/SlQ=";
           };
           common = {
             inherit version pnpmDeps;

@@ -1,0 +1,39 @@
+appId: org.tinkerglass.desktop
+productName: tinkerglass
+directories:
+  app: ../../out/desktop/app
+  output: ../../out/desktop/dist
+asar: false
+npmRebuild: false
+# not maximum: an AppImage is unpacked at every start, which then took 25 s instead of 1. The .deb (below), the Windows setup
+# and the dmg (build.mjs) are unpacked once and get the strongest
+compression: normal
+electronLanguages: [en, en-US]
+# build.mjs puts exactly what runs into the app folder; electron-builder's own search would look for this folder's dependencies
+files: ["**/*", "!node_modules"]
+extraResources:
+  - from: ../../out/desktop/app/node_modules
+    to: app/node_modules
+# where the installed app looks for updates (src/updates.ts); the files are uploaded by release.yml
+publish: { provider: github, owner: tinkerglass-org, repo: tinkerglass }
+linux:
+  target: [AppImage, deb]
+  executableName: tinkerglass
+  syncDesktopName: true
+  icon: ../../out/desktop/app/site/icons/icon-512.png
+  maintainer: tinkerglass contributors <https://github.com/tinkerglass-org/tinkerglass>
+  category: Utility
+deb:
+  fpm: ["--deb-compression-level=9"]
+win:
+  target: [nsis]
+  icon: ../../out/desktop/app/site/icons/icon-512.png
+mac:
+  target: [dmg]
+  icon: assets/icon-mac.png
+  category: public.app-category.utilities
+  # Ad-hoc: packaging breaks Electron's own signature, and macOS then calls a downloaded app "damaged". Without a
+  # Developer ID and notarization the first start still needs System Settings → Privacy & Security → Open Anyway.
+  identity: "-"
+dmg:
+  writeUpdateInfo: false

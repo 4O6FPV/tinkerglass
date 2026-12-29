@@ -618,6 +618,9 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 #define P_ROW_GAP 10
 #define P_HERO 152
 #define P_HERO_GAP 12
+#define P_TILE 220
+#define P_TILE_GAP 14
+#define P_TILE_COLS 3
 #define P_HEAD 40
 #define P_HEAD_GAP 6
 #define P_LIVE 48
@@ -778,6 +781,33 @@ static void draw_hero(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     if (it->detail) text_fit(ui, TG_FONT_SMALL, r.x + 22, r.y + r.h - 42, it->detail, r.w - 44, C_MUTED);
 }
 
+/* catalog card: a dot in the corner, the title on top, a short description under it, a
+ * version/status chip at the foot; up to P_TILE_COLS of these share a row */
+static void draw_tile(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
+    tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, focused ? C_PANE_SEL : C_PANE_TILE);
+    if (focused) tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 2, C_ACCENT);
+    else edge(ui, r.x, r.y, r.w, r.h, 20, 1, 0x18ffffff, 0);
+    int lx = r.x + 20, rx = r.x + r.w - 20;
+    int ty = r.y + 18;
+    if (it->dot) {
+        tg_ui_rect(ui, rx - 14, ty + 10, 14, 14, 7, it->dot);
+        rx -= 24;
+    }
+    if (it->tag) {
+        int w = chip_width(ui, it->tag, r.w / 2);
+        chip(ui, lx, r.y + r.h - 42, w, it->tag, C_ACCENT, C_ACCENT_DEEP);
+    }
+    text_fit(ui, TG_FONT_STRONG, lx, ty, it->label ? it->label : "", rx - lx, C_TEXT);
+    int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
+    if (it->value) text_fit(ui, TG_FONT_SMALL, lx, ty + lh + 2, it->value, r.x + r.w - 20 - lx, C_MUTED);
+    if (it->detail) {
+        int sh = tg_ui_line_height(ui, TG_FONT_SMALL);
+        int dy = ty + lh + (it->value ? sh + 10 : 6);
+        int available = r.y + r.h - 60 - dy;
+        if (available > sh) text_fit(ui, TG_FONT_SMALL, lx, dy, it->detail, r.x + r.w - 20 - lx, C_MUTED);
+    }
+}
+
 static void draw_reading(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     int slim = it->kind == TG_ITEM_ROW, size = slim ? 24 : 30;
     if (!slim) row_shell(ui, r, focused, 0);
@@ -879,6 +909,7 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     }
     if (it->kind == TG_ITEM_LIVE || it->kind == TG_ITEM_ROW) { draw_reading(ui, it, r, focused); return; }
     if (it->kind == TG_ITEM_METER) { draw_meter(ui, it, r); return; }
+    if (it->kind == TG_ITEM_TILE) { draw_tile(ui, it, r, focused); return; }
     if (it->kind == TG_ITEM_ALERT) { draw_alert(ui, it, r, focused); return; }
     if (it->kind == TG_ITEM_LOG) { draw_log(ui, it, r, focused); return; }
     int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
@@ -1007,6 +1038,7 @@ static int item_h(const tg_ui_item *it) {
     switch (it->kind) {
     case TG_ITEM_HEADER: return P_HEAD;
     case TG_ITEM_HERO: return P_HERO;
+    case TG_ITEM_TILE: return P_TILE;
     case TG_ITEM_LIVE: return P_LIVE;
     case TG_ITEM_ROW: return P_SLIM;
     case TG_ITEM_ALERT: return P_ALERT;
@@ -1025,6 +1057,7 @@ static int item_gap(const tg_ui_item *it) {
     case TG_ITEM_HEADER: return P_HEAD_GAP;
     case TG_ITEM_LIVE: return P_LIVE_GAP;
     case TG_ITEM_HERO: return P_HERO_GAP;
+    case TG_ITEM_TILE: return P_TILE_GAP;
     case TG_ITEM_ROW: return P_SLIM_GAP;
     case TG_ITEM_ALERT: return P_ALERT_GAP;
     case TG_ITEM_NOTE: return P_SLIM_GAP;
@@ -1038,14 +1071,18 @@ static int strip_item(int kind) { return kind == TG_ITEM_FILTER; }
 static int next_row(const tg_ui_item *items, int n, int i) {
     int kind = items[i++].kind;
     if (kind == TG_ITEM_HERO) while (i < n && items[i].kind == kind) i++;
+    if (kind == TG_ITEM_TILE) {
+        int cols = 1;
+        while (i < n && items[i].kind == kind && cols < P_TILE_COLS) { i++; cols++; }
+    }
     if (kind == TG_ITEM_METER && i < n && items[i].kind == kind) i++;   /* two side by side */
     if (strip_item(kind)) while (i < n && strip_item(items[i].kind)) i++;
     return i;
 }
 
-static int first_visible(const tg_ui_item *items, int n, int target, int height) {
-    int first = 0, used = 0;
-    for (int i = 0; i < n && i <= target; i = next_row(items, n, i)) {
+static int first_visible(const tg_ui_item *items, int n, int from, int target, int height) {
+    int first = from, used = 0;
+    for (int i = from; i < n && i <= target; i = next_row(items, n, i)) {
         used += item_h(&items[i]);
         while (used > height && first < i) {
             used -= item_h(&items[first]) + item_gap(&items[first]);
@@ -1069,8 +1106,8 @@ static int rows_fit(const tg_ui_item *items, int n, int first, int height) {
 
 /* whether the list may stay scrolled to `first`: the target's row still shows. Under the pointer
  * it must not move, or the pointer would be on another row each time. */
-static int stays(const tg_ui_item *items, int n, int first, int target, int height) {
-    int i = 0, used = 0;
+static int stays(const tg_ui_item *items, int n, int from, int first, int target, int height) {
+    int i = from, used = 0;
     while (i < n && i < first) i = next_row(items, n, i);
     if (i != first || target < first) return 0;
     for (; i < n; i = next_row(items, n, i)) {
@@ -1084,6 +1121,7 @@ static int stays(const tg_ui_item *items, int n, int first, int target, int heig
 static const char *pane_keys(const tg_ui_item *it) {
     switch (it->kind) {
     case TG_ITEM_HERO:
+    case TG_ITEM_TILE:
     case TG_ITEM_LIVE: return it->keys;
     case TG_ITEM_SUBMENU: return "OK  open";
     case TG_ITEM_TOGGLE: return "OK  switch";
@@ -1191,6 +1229,37 @@ static void draw_strip(tg_ui *ui, const tg_ui_item *items, int n, pb r, int sel,
     }
 }
 
+/* a run of k items from `i` that share one line (heroes, tiles, meters, filters) or a row of its own,
+ * drawn at y; its height is item_h. `sel` is the highlighted item or -1. */
+static void draw_run(tg_ui *ui, const tg_ui_item *items, int i, int k, int y, int px, int pw, int sel, int focus) {
+    const tg_ui_item *it = &items[i];
+    int h = item_h(it);
+    if (it->kind == TG_ITEM_HERO || it->kind == TG_ITEM_TILE) {
+        int hero = it->kind == TG_ITEM_HERO, gap = hero ? P_HERO_GAP : P_TILE_GAP;
+        /* tiles always slot by P_TILE_COLS so a partial trailing row aligns with the full rows above */
+        int cols = hero ? k : P_TILE_COLS, tw = (pw - gap * (cols - 1)) / cols;
+        for (int j = 0; j < k; j++) {
+            pb r = { px + j * (tw + gap), y, tw, h };
+            part(ui);
+            if (hero) draw_hero(ui, &items[i + j], r, i + j == sel);
+            else draw_tile(ui, &items[i + j], r, i + j == sel);
+            if (selectable(&items[i + j])) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i + j);
+        }
+    } else if (it->kind == TG_ITEM_METER) {
+        int tw = (pw - P_METER_GAP * (k - 1)) / k;
+        for (int j = 0; j < k; j++) {
+            part(ui);
+            draw_meter(ui, &items[i + j], (pb){ px + j * (tw + P_METER_GAP), y, tw, h });
+        }
+    } else if (strip_item(it->kind)) {
+        draw_strip(ui, it, k, (pb){ px, y, pw, h }, sel - i, focus, i);
+    } else {
+        pb r = { px, y, pw, h };
+        pane_row(ui, it, r, i == sel && focus == 1);
+        if (selectable(it)) hit_row(ui, r.x, r.y, r.w, r.h, i);
+    }
+}
+
 #ifdef TG_HOST
 /* host tests read what each screen says from $TG_UI_TEXT: a block of tab-separated lines per frame */
 static void pane_text(const tg_ui_screen *s) {
@@ -1237,6 +1306,26 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     if (pin_h > (foot - top) / 2) pin = pin_h = 0;
     int pin_y = foot - pin_h;
     int bottom = pin ? pin_y - 12 : foot;
+    /* rows held at the head of the pane while those below them scroll; capped at half the content */
+    int top_pin = s->pinned_top > 0 && s->pinned_top < rows - pin ? s->pinned_top : 0, top_h = 0;
+    for (int i = 0; i < top_pin; i = next_row(s->items, top_pin, i)) {
+        int next = next_row(s->items, top_pin, i);
+        top_h += item_h(&s->items[i]) + (next < top_pin ? item_gap(&s->items[i]) : 0);
+    }
+    if (top_h > (bottom - top) / 2) top_pin = top_h = 0;
+    int body_top = top + (top_pin ? top_h + 12 : 0);
+    int mark_h = tg_ui_line_height(ui, TG_FONT_SMALL) + 8;
+    /* the pins together may leave no room for the tallest scrolling row and its marker: the head pin
+     * scrolls with the rest then, and the foot pin too if that is still not enough */
+    if (top_pin) {
+        int need = mark_h;
+        for (int i = top_pin; i < rows - pin; i++) if (item_h(&s->items[i]) + mark_h > need) need = item_h(&s->items[i]) + mark_h;
+        if (!rows_fit(s->items, rows - pin, top_pin, bottom - body_top) && bottom - body_top < need) {
+            top_pin = top_h = 0;
+            body_top = top;
+            if (pin && bottom - top < need) { pin = pin_h = 0; pin_y = foot; bottom = foot; }
+        }
+    }
 
     tg_ui_rect(ui, rail.x, rail.y, rail.w, rail.h, 28, C_RAIL);
     edge(ui, rail.x, rail.y, rail.w, rail.h, 28, 1, C_LINE, 1);
@@ -1260,71 +1349,40 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     ui->row_box_ok = 0;
     int n = rows - pin;
     int sel = s->focus && !s->scroll ? s->sel : -1;
-    int target = sel >= n ? n - 1 : sel;
-    int first = s->scroll ? 0 : first_visible(s->items, n, target, bottom - top);
+    /* the head-pinned rows, drawn as the body draws its own */
+    for (int i = 0, ty = top; i < top_pin;) {
+        int k = next_row(s->items, top_pin, i) - i;
+        part(ui);
+        draw_run(ui, s->items, i, k, ty, px, pw, sel, s->focus);
+        ty += item_h(&s->items[i]) + item_gap(&s->items[i]);
+        i += k;
+    }
+    /* the top pin never claims the scroll focus; target the first scrollable row otherwise */
+    int target = sel >= n ? n - 1 : sel < top_pin ? top_pin : sel;
+    int first = s->scroll ? top_pin : first_visible(s->items, n, top_pin, target, bottom - body_top);
     for (int k = s->scroll && s->focus ? s->sel : 0; k > 0; k--) {
         int next = first < n ? next_row(s->items, n, first) : n;
         if (next >= n) break;
         first = next;
     }
     /* rows hidden below: a marker under the last row shown says how many, in room kept for it */
-    int mark_h = tg_ui_line_height(ui, TG_FONT_SMALL) + 8;
-    if (!rows_fit(s->items, n, first, bottom - top)) {
+    if (!rows_fit(s->items, n, first, bottom - body_top)) {
         bottom -= mark_h;
-        if (!s->scroll) first = first_visible(s->items, n, target, bottom - top);
+        if (!s->scroll) first = first_visible(s->items, n, top_pin, target, bottom - body_top);
     }
-    if (ui->pointing && !rows_fit(s->items, n, 0, bottom - top) &&
-        stays(s->items, n, ui->scroll_first, target, bottom - top)) first = ui->scroll_first;
+    if (ui->pointing && !rows_fit(s->items, n, top_pin, bottom - body_top) &&
+        stays(s->items, n, top_pin, ui->scroll_first, target, bottom - body_top)) first = ui->scroll_first;
     ui->scroll_first = first;
-    int y = top, end = top, more = 0;
+    int y = body_top, end = body_top, more = 0;
     for (int i = first; i < n;) {
         const tg_ui_item *it = &s->items[i];
-        int k = next_row(s->items, n, i) - i;
-        part(ui);
-        if (it->kind == TG_ITEM_HERO) {
-            int h = item_h(it);
-            if (y + h > bottom) { more = n - i; break; }
-            int tw = (pw - P_HERO_GAP * (k - 1)) / k;
-            for (int j = 0; j < k; j++) {
-                pb r = { px + j * (tw + P_HERO_GAP), y, tw, h };
-                part(ui);
-                draw_hero(ui, &s->items[i + j], r, i + j == sel);
-                if (selectable(&s->items[i + j])) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i + j);
-            }
-            end = y + h;
-            y += h + item_gap(it);
-            i += k;
-            continue;
-        }
-        if (it->kind == TG_ITEM_METER) {
-            if (y + P_METER > bottom) { more = n - i; break; }
-            int tw = (pw - P_METER_GAP * (k - 1)) / k;
-            for (int j = 0; j < k; j++) {
-                part(ui);
-                draw_meter(ui, &s->items[i + j], (pb){ px + j * (tw + P_METER_GAP), y, tw, P_METER });
-            }
-            end = y + P_METER;
-            y = end + P_METER_GAP;
-            i += k;
-            continue;
-        }
-        if (strip_item(it->kind)) {
-            if (y + P_STRIP > bottom) { more = n - i; break; }
-            pb r = { px, y, pw, P_STRIP };
-            draw_strip(ui, it, k, r, sel - i, s->focus, i);
-            end = y + P_STRIP;
-            y += P_STRIP + P_STRIP_GAP;
-            i += k;
-            continue;
-        }
-        int h = item_h(it);
+        int k = next_row(s->items, n, i) - i, h = item_h(it);
         if (y + h > bottom) { more = n - i; break; }
-        pb r = { px, y, pw, h };
-        pane_row(ui, it, r, i == sel && s->focus == 1);
-        if (selectable(it)) hit_row(ui, r.x, r.y, r.w, r.h, i);
+        part(ui);
+        draw_run(ui, s->items, i, k, y, px, pw, sel, s->focus);
         end = y + h;
         y += h + item_gap(it);
-        i++;
+        i += k;
     }
     ui->pane_more = more;
     part(ui);
@@ -1333,7 +1391,11 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         snprintf(m, sizeof m, "···  %d more", more);
         tg_ui_text(ui, TG_FONT_SMALL, px + (pw - tg_ui_text_width(ui, TG_FONT_SMALL, m)) / 2, end + 6, m, C_ACCENT);
     }
-    if (first > 0) tg_ui_text(ui, TG_FONT_SMALL, px + pw / 2, top - 28, "···", C_MUTED);
+    if (first > top_pin) {
+        /* above the first row; under the head pin it sits in the gap that separates the two */
+        int my = top_pin ? body_top - 6 - tg_ui_line_height(ui, TG_FONT_SMALL) / 2 : top - 28;
+        tg_ui_text(ui, TG_FONT_SMALL, px + pw / 2, my, "···", C_MUTED);
+    }
     for (int i = n, py = pin_y; i < rows; i++) {
         const tg_ui_item *it = &s->items[i];
         pb r = { px, py, pw, item_h(it) };

@@ -147,9 +147,9 @@ export function refusal(w: Want, refused: [Codec, Accel][]): string {
   const what = refused.map(([c, a]) => pairName(c, a)).join(", ");
   const size = `${w.width}x${w.height}`;
   if (w.codec === "auto" && w.accel === "auto")
-    return `this browser did not confirm any encoder for ${size} (tried ${what}); use eyepiece-pc`;
+    return `this browser did not confirm any encoder for ${size} (tried ${what}); update PC Display to a release with its own PC program`;
   return `this browser did not confirm ${what} encoding for ${size} (also tried lower frame-rate hints ` +
-    `and both rate-control modes); choose Auto or another codec/encoder, or use eyepiece-pc`;
+    `and both rate-control modes); choose Auto or another codec/encoder, or update PC Display to a release with its own PC program`;
 }
 
 /** One line for the panel: what will be (or is) used. */

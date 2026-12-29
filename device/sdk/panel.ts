@@ -23,6 +23,16 @@ export interface PanelCapture {
   stop(): Promise<void>;
 }
 
+/** The mod's program, running on the PC. The panel and it agree on what goes over these streams (or beside them). */
+export interface HostProgram {
+  stdin: WritableStream<Uint8Array>;
+  stdout: ReadableStream<Uint8Array>;
+  stderr: ReadableStream<Uint8Array>;
+  /** The exit code, or null when a signal ended it. */
+  exited: Promise<number | null>;
+  kill(): Promise<void>;
+}
+
 export interface PanelClient {
   manifest: PanelManifest;
   asset(path: string): Promise<Uint8Array>;
@@ -50,6 +60,11 @@ export interface PanelClient {
     /** Asks the browser to share a screen or window (call it from a click); one capture at a time. */
     start(opts: { fps: number; width: number; height: number }): Promise<PanelCapture>;
   };
+  /**
+   * Start the mod's program for the PC (`host` in mod.json) with these arguments. Only in the desktop app: undefined in a
+   * browser. One runs at a time, and it ends with the panel. The app downloads it on first use and asks the user once.
+   */
+  launchHost?(args?: string[]): Promise<HostProgram>;
   close(): void;
 }
 
@@ -158,9 +173,9 @@ export function connectPanel(): Promise<PanelClient> {
       }
       clearTimeout(timer);
       window.removeEventListener("message", init);
-      const port = event.ports[0];
+      const port = event.ports[0], canLaunchHost = event.data.host === true;
       let next = 1, closed = false;
-      const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+      const pending = new Map<number, { counts: boolean; resolve(value: unknown): void; reject(error: Error): void }>();
       let capture: CaptureQueue | null = null;
       let captureIds = 0;
       const close = () => {
@@ -199,10 +214,12 @@ export function connectPanel(): Promise<PanelClient> {
       const request = (method: string, params: Record<string, unknown> = {}, transfer: Transferable[] = []): Promise<unknown> => {
         if (closed) return Promise.reject(new Error("panel connection closed"));
         // a stop only releases something: a full queue must not keep the screen shared
-        if (pending.size >= 8 && method !== "capture.stop") return Promise.reject(new Error("too many pending panel requests"));
+        // and the reads of a program's output wait as long as it runs, so they do not count
+        const counts = !method.startsWith("host.");
+        if (counts && method !== "capture.stop" && [...pending.values()].filter((r) => r.counts).length >= 8) return Promise.reject(new Error("too many pending panel requests"));
         const id = next++;
         return new Promise((ok, fail) => {
-          pending.set(id, { resolve: ok, reject: fail });
+          pending.set(id, { counts, resolve: ok, reject: fail });
           try { port.postMessage({ version: 1, id, method, params }, transfer); }
           catch (error) { pending.delete(id); fail(error); }
         });
@@ -291,6 +308,30 @@ export function connectPanel(): Promise<PanelClient> {
             }
           },
         },
+        ...(canLaunchHost ? {
+          launchHost: async (args: string[] = []) => {
+            const started = await request("host.launch", { args });
+            if (!record(started) || typeof started.run !== "number") throw new Error("invalid panel program response");
+            const { run } = started;
+            const output = (stream: "stdout" | "stderr") => new ReadableStream<Uint8Array>({
+              pull: async (controller) => {
+                const value = await request("host.read", { run, stream });
+                if (value instanceof Uint8Array) controller.enqueue(value);
+                else controller.close();
+              },
+            }, { highWaterMark: 0 });
+            const exited = request("host.exited", { run }).then((code) => typeof code === "number" ? code : null);
+            exited.catch(() => {});   // the panel closed; who waits for it is still told
+            return {
+              stdin: new WritableStream<Uint8Array>({
+                write: (data) => sendBytes("host.write", data, { run }),
+                close: () => done("host.write", { run }),
+              }),
+              stdout: output("stdout"), stderr: output("stderr"), exited,
+              kill: () => done("host.kill", { run }),
+            };
+          },
+        } : {}),
         close,
       });
     }

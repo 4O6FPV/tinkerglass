@@ -79,12 +79,12 @@ export const program = new Command("tg")
 /** `tg mod …`: the marketplace. */
 export const mod = program.command("mod").description("mod marketplace commands");
 
-/** `tg dev …`: building, trying and testing tinkerglass itself. */
-export const dev = program.command("dev").description("develop tinkerglass: build this tree, try it in RAM, drive the goggles, test")
+/** `tg dev …`: building, installing and testing tinkerglass itself. */
+export const dev = program.command("dev").description("develop tinkerglass: build this tree, install it, drive the goggles, test")
   .enablePositionalOptions();   // `dev shell` passes its command's options through only below a positional parent
 
 /** What builds or generates from the sources. */
-const CHECKOUT_ONLY = new Set(["build", "pack", "panel", "proto", "proto-mod", "schema", "test"]);
+const CHECKOUT_ONLY = new Set(["build", "host", "pack", "panel", "proto", "proto-mod", "schema", "test"]);
 dev.hook("preAction", (_, action) => {
   if (CHECKOUT_ONLY.has(action.name())) requireCheckout(`tg dev ${action.name()}`);
 });
@@ -207,6 +207,7 @@ function inspectArgv(argv: string[]): Inspected {
     const sub = found.cmd.commands.find((c) => c.name() === a || c.aliases().includes(a));
     if (sub) { found.cmd = sub; continue; }
     if (found.cmd.commands.length) { found.unknown ??= a; continue; }
+    if (found.cmd.parent === program && found.cmd.name() === "run") break;   // the rest is the program's
     if (found.cmd.parent === dev && found.cmd.name() === "shell") {
       const rest = argv.slice(i + 1), end = rest.indexOf("--");
       found.stray = (end < 0 ? rest : rest.slice(0, end)).find((t) => /^--(serial|adb|verbose)(=|$)/.test(t));
@@ -246,8 +247,10 @@ export async function run(argv: string[], out?: Out): Promise<number> {
     // a mistyped `--psk=SECRET` or `--show-psk SECRET` must not echo the secret
     let msg = (switchWithValue(raw, found.cmd) ?? raw).replace(/(too many arguments.* but got \d+): .*$/s, "$1.");
     for (const a of argv) if (a.startsWith("-") && a.includes("=")) msg = msg.split(a).join(a.slice(0, a.indexOf("=")));
-    // with --stdout the frames own stdout, here as in the command's own errors
-    if (found.cmd.name() === "screencast" && argv.includes("--stdout")) process.stderr.write(`error: ${msg}\n`);
+    if (e instanceof CommanderError && e.code === "commander.unknownCommand" && found.cmd === program && found.unknown && /^[a-z][a-z0-9_]+$/.test(found.unknown))
+      msg += ` (a mod's program runs with tg run ${found.unknown})`;
+    // `tg run mod > file`: stdout is the program's
+    if (!out && found.cmd.parent === program && found.cmd.name() === "run") process.stderr.write(`error: ${msg}\n`);
     else output(json)(`error: ${msg}`, { ok: false, error: msg });
     return e instanceof CommanderError && e.code === "commander.unknownCommand" ? 2 : 1;
   } finally {

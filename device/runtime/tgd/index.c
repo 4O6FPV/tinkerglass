@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,11 +59,44 @@ static int flat_fields(char **tok, int *nt) {
 #define path_ok tgc_valid_relpath
 #endif
 
+/* One SemVer component as a number. The host accepts components beyond INT_MAX, which `%d` would read as
+ * something else; one that does not fit is refused rather than compared. */
+static int sdk_part(const char **s, int *out) {
+    const char *p = *s;
+    if (*p < '0' || *p > '9') return 0;
+    long v = 0;
+    for (; *p >= '0' && *p <= '9'; p++) {
+        v = v * 10 + (*p - '0');
+        if (v > INT_MAX) return 0;
+    }
+    *out = (int)v;
+    *s = p;
+    return 1;
+}
+
+/* Whether a runtime of SDK `have` runs an install of SDK `want`: the same major, and no newer than the
+ * runtime, as the loader asks of every module. Exact equality would refuse the version a rollback
+ * returns to: after an SDK bump the retained one names the SDK it was built with, not this one. */
+static int sdk_fits(const char *want, const char *have) {
+    int w[3] = { 0, 0, 0 }, h[3] = { 0, 0, 0 };
+    for (int i = 0; i < 3; i++) {
+        if (!sdk_part(&want, &w[i]) || (i < 2 && *want++ != '.')) return 0;
+        if (!sdk_part(&have, &h[i]) || (i < 2 && *have++ != '.')) return 0;
+    }
+    if (*want || *have) return 0;       /* exactly major.minor.patch: nothing to guess at */
+    if (w[0] != h[0]) return 0;
+    for (int i = 1; i < 3; i++)
+        if (w[i] != h[i]) return w[i] < h[i];
+    return 1;
+}
+
 #define FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); goto bad; } while (0)
 
 int idx_load(idx_t *x, const char *path, char *err, int errlen) {
     if (idx_read(x, path, err, errlen) < 0) return -1;
-    if (strcmp(x->sdk, TG_SDK_VERSION) != 0) {
+    /* An install of a newer SDK is refused (this runtime cannot run it); one of an older SDK is not, since
+     * a retained version comes back through here on a rollback and keeps the SDK it was built with. */
+    if (!sdk_fits(x->sdk, TG_SDK_VERSION)) {
         snprintf(err, (size_t)errlen, "index SDK %s, runtime SDK %s", x->sdk, TG_SDK_VERSION);
         idx_free(x);
         return -1;

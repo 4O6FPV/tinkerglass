@@ -39,6 +39,7 @@
   --f-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --r: 14px;
   --r-sm: 10px;
+  --box-pad: 20px 20px 20px 25px;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -113,8 +114,6 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-/* the scrollbar's width is always reserved: pages of different height must not shift the header */
-html { scrollbar-gutter: stable; }
 body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--f-ui); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 a { color: var(--accent); text-underline-offset: 2px; }
 h1, h2, h3 { line-height: 1.15; margin: 0; text-wrap: balance; letter-spacing: -0.015em; }
@@ -132,6 +131,13 @@ code { overflow-wrap: anywhere; }
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
+/* the desktop app (host/desktop): a header of its own (+layout.svelte), no footer, and the page fills the window */
+html[data-desktop] .wrap { max-width: none; padding: 16px; }
+html[data-desktop] footer { display: none; }
+/* only the page under the header scrolls, so the header reaches the window's edge */
+html[data-desktop] { scrollbar-gutter: auto; }
+html[data-desktop] body { display: flex; flex-direction: column; height: 100vh; }
+html[data-desktop] main { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .stack { display: grid; gap: 16px; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .between { justify-content: space-between; }
@@ -166,6 +172,7 @@ button svg, .btn svg { flex: none; }
   transform: translateY(-1px); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.18), 0 10px 28px color-mix(in srgb, var(--accent) 45%, transparent); }
 .primary:active:not(:disabled), .btn.primary:active { transform: translateY(0); filter: brightness(0.97); }
 .big { font-size: 16px; padding: 15px 24px; min-height: 52px; border-radius: 12px; }
+.btn.small { font-size: 13.5px; }   /* a link button is as small as a small button */
 .danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .danger:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
 .ghost { background: none; border-color: transparent; color: var(--muted); }
@@ -185,18 +192,26 @@ button svg, .btn svg { flex: none; }
 .dot.live { animation: live 2s ease-out infinite; }
 @keyframes live { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
 
-.note { border-radius: var(--r-sm); padding: 14px 16px; font-size: 14.5px; display: grid; gap: 4px 12px; align-items: start; border: 1px solid transparent; }
+/* one box for the status, notices and errors: tinted from the top left in its tone, with a bar of it */
+.note, .toned { --tone: var(--line-strong); position: relative; overflow: hidden; border-radius: var(--r); padding: var(--box-pad);
+  border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--line)); box-shadow: var(--shadow);
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--tone) 14%, transparent), transparent 75%), var(--surface); }
+.note::before, .toned::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone); }
+.note { font-size: 14.5px; display: grid; gap: 4px 12px; align-items: start; }
+/* also on a card, over its own padding */
+.card.toned { padding: var(--box-pad); }
+/* buttons stand apart from the text above them */
+.note > .row { margin-top: 10px; }
 /* with a leading icon: the icon in its own column */
 .note:has(> svg:first-child) { grid-template-columns: auto 1fr; }
 .note > svg:first-child { grid-row: span 4; margin-top: 2px; }
 .note:has(> svg:first-child) > :not(svg) { grid-column: 2; }
-.note.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.note.warn { --tone: var(--warn); }
 .note.warn > svg { color: var(--warn); }
-.note.bad { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 30%, transparent); }
+.note.bad { --tone: var(--bad); }
 .note.bad > svg { color: var(--bad); }
-.note.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 25%, transparent); }
+.note.info { --tone: var(--accent); }
 .note.info > svg { color: var(--accent); }
-.note.plain { background: var(--surface-2); }
 .note.plain > svg { color: var(--muted); }
 
 label.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
@@ -235,6 +250,7 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent); co
   input[type="range"] { height: 44px; }
   input[type="file"]::file-selector-button { min-height: 44px; padding-inline: 14px; }
   .card { padding: 18px; }
+  :root { --box-pad: 16px 16px 16px 21px; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
