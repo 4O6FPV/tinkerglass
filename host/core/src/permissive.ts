@@ -157,7 +157,7 @@ async function rollbackPolicy(dev: Device, stock: Uint8Array): Promise<void> {
   await cleanStagedPolicy(dev);
 }
 
-/** Makes the goggles permissive until their next restart. Throws when they stay enforcing.
+/** Makes the goggles permissive until their next restart. Throws when that is not confirmed.
  *  `policy` saves reading it when the caller has it. */
 export async function makePermissive(dev: Device, log: Log, policy?: UnitPolicy): Promise<void> {
   const before = await permissiveState(dev);
@@ -196,7 +196,7 @@ export async function ensurePermissive(dev: Device, log: Log, policy?: UnitPolic
   try {
     await makePermissive(dev, log, policy);
   } catch (error: unknown) {
-    log(`warning: the goggles stay enforcing: ${error instanceof Error ? error.message : error}`);
+    log(`warning: could not confirm permissive SELinux: ${error instanceof Error ? error.message : error}`);
   }
 }
 

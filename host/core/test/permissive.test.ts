@@ -155,8 +155,9 @@ test("restoreEnforcing keeps the staged stock policy when the copy never takes",
 });
 
 test("restoreEnforcing restores stock when getenforce loses its exit marker", async () => {
-  const fake = fakeDevice({ state: "permissive", patched: true, incompleteProbes: 1 });
+  const fake = fakeDevice({ state: "permissive", patched: true, incompleteProbes: 2 });
   assert.equal(await permissiveState(fake.dev), "unknown", "an incomplete reply is not a denial");
+  // the second incomplete reply is for restoreEnforcing
   const logs: string[] = [];
   await restoreEnforcing(fake.dev, (s) => logs.push(s));
   assert.equal(fake.cleaned, true);
