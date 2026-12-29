@@ -1,5 +1,9 @@
 // The N3 01.00.1000+ dji_services service over root ADB and the stock sys_perf monitor.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
@@ -298,4 +302,23 @@ test("openSysPerfService cleans hooks again when a timed-out arm settles later",
 test("openSysPerfService refuses a firmware that does not use sys_perf", async () => {
   const { dev } = fakeDevice();
   await assert.rejects(openSysPerfService(dev, N3_0900, { timeoutMs: 20 }), /does not use the sys_perf/);
+});
+
+test("the service loop ends when a purge removes its folder with the stop marker", { skip: process.platform === "win32" }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "tg-sysperf-")), dir = join(root, "tmp"), base = join(dir, ".t1");
+  mkdirSync(dir);
+  const script = join(root, "loop.sh");
+  writeFileSync(script, sysPerfServiceScript({ ...N3_1500.sysPerf!, cpu_tasks: join(root, "tasks") }, base));
+  const loop = spawn("sh", [script], { stdio: "ignore" });
+  const ended = new Promise<number | null>((done) => loop.on("exit", (code) => done(code)));
+  try {
+    for (let i = 0; i < 200 && !existsSync(`${base}.ready`); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(existsSync(`${base}.ready`), "the loop runs");
+    rmSync(dir, { recursive: true });
+    const timeout = new Promise<string>((r) => setTimeout(r, 5000, "still running").unref());
+    assert.equal(await Promise.race([ended, timeout]), 0);
+  } finally {
+    loop.kill("SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -1161,9 +1161,7 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       // offline; restart it once, halfway through the wait, but never drop other devices
       if (i === 10) {
         const devices = await adbDevices().catch(() => []);
-        const others = ser !== undefined
-          ? devices.filter((device) => device.serial !== ser)
-          : devices.length > 1 ? devices : [];
+        const others = devices.filter((device) => device.state === "device" && device.serial !== ser);
         if (others.length === 0) await adbKillServer().catch(() => undefined);
         else keptSharedServer = true;
         await sleep(2000);

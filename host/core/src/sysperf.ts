@@ -61,9 +61,10 @@ export function sysPerfCleanupScript(cfg: SysPerfConfig, command: string): strin
 /** The device-side loop started by the hook. It polls `base.in` (first line: a per-command
  *  nonce, rest: the shell command), writes `base.out.<nonce>` atomically with a final
  *  `__TG_RC=<code>` line, reports `base.ready` from the hook's domain, and exits on `base.stop`,
- *  after 5 min idle or 30 min total. A lock stops duplicate hook launches from racing. It first
- *  leaves the monitor's CPU group (capped at 10 % of a core), or every command would crawl and a
- *  session started from here would keep the cap until the next restart. */
+ *  once its folder is gone (a purge removes the stop marker too), after 5 min idle or 30 min
+ *  total. A lock stops duplicate hook launches from racing. It first leaves the monitor's CPU
+ *  group (capped at 10 % of a core), or every command would crawl and a session started from here
+ *  would keep the cap until the next restart. */
 export function sysPerfServiceScript(cfg: SysPerfConfig, base: string): string {
   return [
     "#!/system/bin/sh",
@@ -81,7 +82,7 @@ export function sysPerfServiceScript(cfg: SysPerfConfig, base: string): string {
     'touch "$READY"',
     "idle=0",
     "total=0",
-    'while [ ! -f "$STOP" ] && [ "$total" -lt 36000 ] && [ "$idle" -lt 6000 ]; do',
+    'while [ -d "$LOCK" ] && [ ! -f "$STOP" ] && [ "$total" -lt 36000 ] && [ "$idle" -lt 6000 ]; do',
     '  if [ -f "$IN" ]; then',
     '    W="$IN.work"',
     '    if mv -f "$IN" "$W" 2>/dev/null; then',

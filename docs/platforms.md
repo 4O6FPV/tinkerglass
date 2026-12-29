@@ -25,6 +25,9 @@ through the stock DCS/sys_perf root path and runs the `dji_services` channel thr
 `/blackbox/system/sys_perf`-started file-driven service loop under `/data/tinkerglass/tmp` over root
 ADB (no network listener).
 
+New work targets `01.00.1500`. `01.00.0900` keeps the path it has: it stays enforcing, and new mod
+releases may require `01.00.1500` while the older ones stay installable.
+
 ## Porting a mod
 
 - Check the mod's dependencies as well as its firmware range. A network mod
