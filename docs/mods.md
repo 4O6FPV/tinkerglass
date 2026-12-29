@@ -678,7 +678,9 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   filters them instead, untested). A program that reads the
   controller itself calls `tg_ui_motion(ui, 0)`. `tg_ui_pointer(ui, 1)` reports the pointer as
   `TG_UI_POINT`/`TG_UI_CLICK` with `tg_ui_hit()` naming the `tg_ui_pane` target under it (the
-  console does; the toolkit's dialogs and lists take the pointer in every program). Preview its
+  console does; the toolkit's dialogs and lists take the pointer in every program). What a program
+  draws itself becomes a target with `tg_ui_target_add()` (`TG_UI_CUSTOM`, its id in `index`),
+  added after `tg_ui_pane`, or after `tg_ui_targets_clear()` without a pane. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,CLICK@900:375,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`. `tg_ui_set_palette()` swaps the
   16-role `tg_palette` (`device/sdk/tg_palette.h`), and `tg_ui_load_palette()` syncs it live from
