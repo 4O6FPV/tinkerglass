@@ -342,6 +342,39 @@ static void move_legacy_data(void) {
     else tgc_log('I', "tgd", "data tree moved from %s to %s", TG_PATH_LEGACY_DATA_ROOT, TG_PATH_DATA_ROOT);
 }
 
+#ifdef TG_FLAT_PREFIX
+/* What an install of these goggles' older firmware left (the flat layout, host/core/src/flat.ts):
+ * its files next to the vendor root and its tree under /data. Its settings and state are in the
+ * folders every version uses. A file in use stays (deleted, it would keep /vendor writable) until
+ * a later call. /vendor must be writable. */
+static void remove_flat_install(void) {
+    char dir[TGC_PATH_MAX], p[TGC_PATH_MAX];
+    int gone = 0, kept = 0;
+    tgc_path(dir, sizeof dir, TG_PATH_VENDOR_MOUNT);
+    const char *prefix = strrchr(TG_FLAT_PREFIX, '/') + 1;
+    DIR *d = opendir(dir);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        struct stat st;
+        if (strncmp(e->d_name, prefix, strlen(prefix))) continue;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (lstat(p, &st) < 0 || !S_ISREG(st.st_mode)) continue;
+        if (busy(p) || unlink(p) < 0) kept++; else gone++;
+    }
+    if (d) closedir(d);
+    tgc_path(p, sizeof p, TG_FLAT_CURRENT);
+    if (tgc_is_dir(p) && tgc_rm_rf(p) < 0) tgc_log('W', "tgd", "cannot remove %s", p);
+    if (gone || kept) tgc_log('I', "tgd", "removed %d file(s) of an install from older firmware, kept %d in use", gone, kept);
+}
+
+/* Such an install has no version here, so no host can have its session stopped before the commit. */
+static int stop_flat_session(const char *current) {
+    return current[0] || !tgc_session_running() ? 0 : tgd_stop_to_stock();
+}
+#else
+#define remove_flat_install() ((void)0)
+#define stop_flat_session(current) 0
+#endif
+
 int cmd_commit(const char *stage_arg, const char *forced_id) {
     char stage[TGC_PATH_MAX], index_src[TGC_PATH_MAX], err[300];
     if (forced_id && !valid_install_id(forced_id)) return tgd_fail("install id must be 32 lowercase hex digits");
@@ -389,6 +422,7 @@ int cmd_commit(const char *stage_arg, const char *forced_id) {
     int identical = !strcmp(old, dirname), known = !old[0] || read_receipt(old, NULL, prev);
     if (!identical && (!prev[0] || !strcmp(prev, dirname))) strcpy(prev, old);
 
+    if (stop_flat_session(old) < 0) { idx_free(&x); return tgd_fail("the session of the older install did not stop"); }
     tgc_log('I', "tgd", "commit %s (%d files, %lld KB)", dirname, x.nfiles, total / 1024);
     if (vendor_rw() < 0) { idx_free(&x); vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
 
@@ -424,7 +458,10 @@ int cmd_commit(const char *stage_arg, const char *forced_id) {
     }
     if (!fail && sw) { fail = 1; what = sw > 0 ? "sync current (it is swapped)" : "swap current"; }
     /* the new version is current: a cleanup error is logged, it does not fail the commit */
-    if (!fail) prune_versions(dirname, prev, known ? PRUNE_VERSIONS : 0, NULL);
+    if (!fail) {
+        prune_versions(dirname, prev, known ? PRUNE_VERSIONS : 0, NULL);
+        remove_flat_install();
+    }
     int ro_fail = vendor_ro() < 0;
 
     char terr[300] = "";
@@ -467,6 +504,7 @@ int cmd_finalize(const char *expect, const char *id, int arm) {
     if (!id && discard_receipt() < 0) return tgd_fail("cannot clear the pending install");
     if (vendor_rw() < 0) { vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
     int clean = prune_versions(cur, NULL, PRUNE_VERSIONS, NULL) == 0;
+    remove_flat_install();
     if (vendor_ro() < 0) return tgd_fail("%s/vendor is NOT read-only", clean ? "" : "cleanup failed (see the log); ");
     /* /vendor is read-only again: a cleanup failure is a warning, the install stands */
     char berr[300] = "";
@@ -594,6 +632,7 @@ int cmd_uninstall(int purge) {
         if (vendor_rw() < 0) { vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
         if (remove_rc() < 0) fail = 1;
         if (rm_vendor_tree(root, &left) < 0) fail = 1;
+        remove_flat_install();
         ro_fail = vendor_ro() < 0;
         if (left) tgc_log('I', "tgd", "%d busy version(s) stay on /vendor until idle", left);
     }

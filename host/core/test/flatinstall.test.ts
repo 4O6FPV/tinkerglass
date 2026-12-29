@@ -8,7 +8,6 @@ import type { Device, ShellResult } from "../src/device.ts";
 import { backendOf } from "../src/backend.ts";
 import { OtherModInstalledError } from "../src/other-mods.ts";
 import { parseFlatIndex } from "../src/flat.ts";
-import { readFlatSnapshot, rollbackFlat } from "../src/flatinstall.ts";
 import { ModKind, SessionMode, type TgdStatus as LinkStatus } from "../src/gen/tinkerglass-control.ts";
 import type { LinkGoggles } from "../src/goggles.ts";
 import { fromLink } from "../src/tgd.ts";
@@ -287,20 +286,6 @@ test("installing again after a cut leaves the boot files alone, and repairs a fi
   assert.equal(res.ok, true);
   assert.deepEqual(logs.filter((l) => l.startsWith("dji_services: installing")), ["dji_services: installing /vendor/tg_tgd"]);
   assert.equal(g.dev.files.get("/vendor/tg_tgd")!.mode, "0755");
-});
-
-test("rollback removes a policy pair the restored index did not authorize", async () => {
-  const g = goggles();
-  await install(g, "0.1.0", []);
-  const fw = firmwareInfo("01.00.1500", "zv300");
-  const previous = await readFlatSnapshot(g.dev, fw, () => {});
-  assert.ok(previous);
-  const rc = fw.flat!.boot_policy_rc, policy = fw.flat!.policy;
-  g.put(rc, "leftover policy rc");
-  g.put(policy, "leftover policy");
-  await rollbackFlat(g.dev, fw, previous, g.svc, () => {});
-  assert.equal(g.dev.files.has(rc), false);
-  assert.equal(g.dev.files.has(policy), false);
 });
 
 test("a damaged previous version is not returned to", async () => {

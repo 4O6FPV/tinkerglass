@@ -48,30 +48,16 @@
  * same millisecond), and every millisecond between the stock reader deleting
  * the trigger and `tgd boot` planting it again is a window in which an
  * interrupted boot (power-on from charger mode) loses it. */
-#define TG_BOOT_PAYLOAD_(more_rc)                                                \
-    "/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_RC "; " more_rc               \
+#ifdef TG_POLICY_FILE
+/* tgd may not ask init to read this rc itself (ctl.* needs permissive), only set its property. */
+#define LOAD_POLICY_RC "/system/bin/setprop ctl.loadrc " TG_PATH_POLICY_RC "; "
+#else
+#define LOAD_POLICY_RC
+#endif
+#define TG_BOOT_PAYLOAD                                                          \
+    "/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_RC "; " LOAD_POLICY_RC        \
     "/system/bin/setprop " TG_INIT_BOOT_TRIGGER_PROPERTY " 1; : "                \
     TG_INIT_PAYLOAD_MARKER
-#define TG_BOOT_PAYLOAD TG_BOOT_PAYLOAD_("")
-#ifdef TG_FLAT
-/* With a permissive policy installed, init also reads the rc that loads it: tgd may not ask for
- * that itself (ctl.* needs permissive), only set the property its action waits for. */
-#define TG_BOOT_PAYLOAD_POLICY TG_BOOT_PAYLOAD_("/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_POLICY_RC "; ")
-
-/* Only a policy rc named by the committed flat.index may authorize the load: an update cut off
- * or rolled back can leave the files behind while the restored index does not include them. */
-static int has_policy_rc(void) {
-    char p[TGC_PATH_MAX], idxp[TGC_PATH_MAX], err[160];
-    P(p, TG_PATH_BOOT_POLICY_RC);
-    if (!tgc_exists(p)) return 0;
-    idx_t x;
-    PJ(idxp, TG_PATH_CURRENT, TG_FILE_INDEX);
-    if (idx_read(&x, idxp, err, sizeof err) < 0) return 0;
-    int has = idx_find(&x, TG_PATH_BOOT_POLICY_RC) != NULL;
-    idx_free(&x);
-    return has;
-}
-#endif
 
 /* A tag file longer than this is not ours to rewrite. The stock parser accepts
  * 256 tags of <= 143 + 271 bytes each. */
@@ -80,34 +66,36 @@ static int has_policy_rc(void) {
 #define TAG_LINE "upgrade_tag:" TG_INIT_CACHE_TAG_KEY
 #define TAG_LINE_LEN (sizeof TAG_LINE - 1)
 
-const char *boot_payload(void) {
-#ifdef TG_FLAT
-    if (has_policy_rc()) return TG_BOOT_PAYLOAD_POLICY;
-#endif
-    return TG_BOOT_PAYLOAD;
+const char *boot_payload(void) { return TG_BOOT_PAYLOAD; }
+
+#ifdef TG_POLICY_FILE
+static const char POLICY_RC[] =
+    "# written by tgd with the boot trigger; loads the installed version's permissive policy\n"
+    "on property:" TG_POLICY_PROPERTY "=1\n"
+    "    copy " TG_PATH_CURRENT "/" TG_POLICY_FILE " /sys/fs/selinux/load\n"
+    "    write /sys/fs/selinux/enforce 0\n";
+
+static int policy_rc_present(void) {
+    char p[TGC_PATH_MAX], v[sizeof POLICY_RC + 1];
+    return tgc_read(P(p, TG_PATH_POLICY_RC), v, sizeof v) == (long)sizeof POLICY_RC - 1 && !strcmp(v, POLICY_RC);
 }
 
-#ifdef TG_FLAT
-/* The load took 0.2 s on an N3 (01.00.1500). */
-#define POLICY_WAIT_MS 3000
-
-/* Reading the mode is itself denied under enforcing, so only a 0 says permissive. */
-static int is_permissive(void) {
-    char p[TGC_PATH_MAX], v[8] = "";
-    P(p, "/sys/fs/selinux/enforce");
-    return tgc_read(p, v, sizeof v) > 0 && v[0] == '0';
+static int policy_rc_write(void) {
+    char p[TGC_PATH_MAX];
+    /* init ignores an rc that others may write */
+    if (policy_rc_present() || tgc_write_atomic(P(p, TG_PATH_POLICY_RC), POLICY_RC, sizeof POLICY_RC - 1, 0600) == 0) return 0;
+    tgc_log('E', "tgd", "cannot write %s: %s", p, strerror(errno));
+    return -1;
 }
 
-void boot_permissive(void) {
-    if (!has_policy_rc() || is_permissive()) return;
-    int64_t end = tgc_mono_ms() + POLICY_WAIT_MS;
-    if (plat_prop_set(TG_FLAT_POLICY_PROPERTY, "1") == 0)
-        while (tgc_mono_ms() < end) {
-            if (is_permissive()) { tgc_log('I', "tgd", "boot: SELinux permissive (patched policy)"); return; }
-            tgc_sleep_ms(20);
-        }
-    tgc_log('W', "tgd", "boot: the permissive policy did not take, SELinux stays enforcing");
+static void policy_rc_remove(void) {
+    char p[TGC_PATH_MAX];
+    unlink(P(p, TG_PATH_POLICY_RC));
 }
+#else
+#define policy_rc_present() 1
+#define policy_rc_write() 0
+#define policy_rc_remove() ((void)0)
 #endif
 
 /* ---- reading small files -------------------------------------------------- */
@@ -165,7 +153,7 @@ int boot_mode_skip(char *why, size_t n) {
 /* ---- the trigger files ---------------------------------------------------- */
 
 static int payload_ok(void) {
-    const char *s = boot_payload();
+    const char *s = TG_BOOT_PAYLOAD;
     size_t len = strlen(s);
     return len > 0 && len < TG_LIMIT_BOOT_BLOCK_MAX && strstr(s, TG_INIT_PAYLOAD_MARKER) &&
            !strchr(s, '\n') && !strchr(s, '\r');
@@ -233,7 +221,7 @@ static int foreign_pending(const char *tp, const char *bp) {
     struct stat st;
     if (lstat(bp, &st) < 0) return 0;
     if (!S_ISREG(st.st_mode)) return 1;
-    if (file_matches(bp, boot_payload(), strlen(boot_payload()))) return 0;
+    if (file_matches(bp, TG_BOOT_PAYLOAD, strlen(TG_BOOT_PAYLOAD))) return 0;
     char *tags = malloc(TAG_FILE_MAX);
     if (!tags) return 1;
     long v = read_all(tp, tags, TAG_FILE_MAX) == 0 ? tag_value(tags) : -2;
@@ -252,13 +240,13 @@ static int foreign_pending(const char *tp, const char *bp) {
 }
 
 int boot_trigger_present(void) {
-    if (!payload_ok()) return 0;
+    if (!payload_ok() || !policy_rc_present()) return 0;
     char bp[TGC_PATH_MAX], tp[TGC_PATH_MAX], *buf;
     block_path(bp, sizeof bp);
     tag_path(tp, sizeof tp);
-    if (!file_matches(bp, boot_payload(), strlen(boot_payload()))) return 0;
+    if (!file_matches(bp, TG_BOOT_PAYLOAD, strlen(TG_BOOT_PAYLOAD))) return 0;
     if (!(buf = malloc(TAG_FILE_MAX))) return 0;
-    int ok = read_all(tp, buf, TAG_FILE_MAX) == 0 && tag_value(buf) == (long)strlen(boot_payload());
+    int ok = read_all(tp, buf, TAG_FILE_MAX) == 0 && tag_value(buf) == (long)strlen(TG_BOOT_PAYLOAD);
     free(buf);
     return ok;
 }
@@ -284,6 +272,7 @@ int boot_trigger_remove(void) {
         tgc_log('I', "tgd", "a saved command that is not ours is pending in %s; left alone", dir);
         return 0;
     }
+    policy_rc_remove();
 
     char *old = malloc(TAG_FILE_MAX), *neu = malloc(TAG_FILE_MAX);
     if (!old || !neu) { free(old); free(neu); return -1; }
@@ -306,7 +295,7 @@ int boot_trigger_plant(void) {
         tgc_log('E', "tgd", "boot payload is invalid (length, newline or marker)");
         return -1;
     }
-    const char *payload = boot_payload();
+    const char *payload = TG_BOOT_PAYLOAD;
     size_t plen = strlen(payload);
     char tp[TGC_PATH_MAX], bp[TGC_PATH_MAX], dir[TGC_PATH_MAX];
     tag_path(tp, sizeof tp);
@@ -322,6 +311,7 @@ int boot_trigger_plant(void) {
                 "not planting, the next boot belongs to it", dir);
         return BOOT_TRIGGER_FOREIGN;
     }
+    if (policy_rc_write() < 0) return -1;
 
     /* block first: a tag whose block is missing would only be deleted again by
      * the stock reader at the next boot */

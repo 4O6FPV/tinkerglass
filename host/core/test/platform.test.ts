@@ -112,18 +112,17 @@ test("firmware 01.00.0900 resolves to distinct entries on zv300 vs zv902", () =>
   assert.equal(firmwareFromIncremental("29024", "zv902"), null);
 });
 
-test("the two N3 versions resolve and select the right service channel", () => {
+test("the two N3 versions resolve; only 01.00.0900 keeps the flat layout", () => {
   const rows = [
-    ["01.00.0900", "10.00.59.41", "29024", "blackbox", false],
-    ["01.00.1500", "10.00.69.07", "41539", "sys_perf", true],
+    ["01.00.0900", "10.00.59.41", "29024", "vendor_flat", null],
+    ["01.00.1500", "10.00.69.07", "41539", "versioned", "sepolicy"],
   ] as const;
   assert.deepEqual(firmwareInfo(null, "zv300").supported, rows.map(([formal]) => formal));
-  for (const [formal, build, incremental, channel, policyLoad] of rows) {
+  for (const [formal, build, incremental, layout, policy] of rows) {
     const fw = firmwareInfo(formal, "zv300");
     assert.equal(fw.status, "supported", formal);
     assert.equal(fw.bootStart, true, formal);
-    assert.equal(fw.serviceChannel, channel, formal);
-    assert.equal(fw.policyLoad, policyLoad, formal);
+    assert.deepEqual([fw.installLayout, !!fw.flat, fw.policy?.file ?? null], [layout, layout === "vendor_flat", policy], formal);
     assert.equal(firmwareFromBuild(build, "zv300"), formal);
     assert.equal(firmwareFromIncremental(incremental, "zv300"), formal);
     assert.equal(firmwareFromBuild(build, "zv902"), null, `${formal} build on G3`);
@@ -133,11 +132,11 @@ test("the two N3 versions resolve and select the right service channel", () => {
 
 test("any other N3 version is unknown and gets no start at power-on", () => {
   const fw = firmwareInfo("01.00.1300", "zv300");
-  assert.deepEqual([fw.status, fw.bootStart, fw.policyLoad], ["unknown", false, false]);
+  assert.deepEqual([fw.status, fw.bootStart, fw.installLayout, fw.policy?.file], ["unknown", false, "versioned", "sepolicy"]);
   assert.equal(firmwareFromBuild("10.00.67.15", "zv300"), null);
 });
 
-test("a connection only records the firmware: the N3 installs under enforcing, the Goggles 3 do not", async () => {
+test("a connection only records the firmware: the N3 on 01.00.0900 installs under enforcing, the others do not", async () => {
   const n3 = mockDevice({ "ro.product.device": "e3t_zv300", "ro.dji.build.version": "", "ro.build.version.incremental": "29024" });
   await connected(n3);
   assert.deepEqual([n3.firmware?.platform, n3.firmware?.version, n3.firmware?.status, n3.firmware?.bootStart], ["zv300", "01.00.0900", "supported", true]);
@@ -145,7 +144,7 @@ test("a connection only records the firmware: the N3 installs under enforcing, t
   const n3_1500 = mockDevice({ "ro.product.device": "e3t_zv300", "ro.dji.build.version": "10.00.69.07", "ro.build.version.incremental": "41539" });
   await connected(n3_1500);
   assert.deepEqual([n3_1500.firmware?.platform, n3_1500.firmware?.version, n3_1500.firmware?.status, n3_1500.firmware?.bootStart], ["zv300", "01.00.1500", "supported", true]);
-  assert.equal(installsEnforcing(n3_1500.firmware), true);
+  assert.equal(installsEnforcing(n3_1500.firmware), false);
   const g3 = mockDevice({ "ro.product.device": "e3t_zv902", "ro.dji.build.version": "10.00.67.17" });
   await connected(g3);
   assert.deepEqual([g3.firmware?.platform, g3.firmware?.version], ["zv902", "01.00.1600"]);

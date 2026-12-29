@@ -82,6 +82,10 @@ on property:sys.usb.config=none
     write /sys/kernel/config/usb_gadget/g1/os_desc/use 0
     write /sys/kernel/config/usb_gadget/g1/bcdDevice 0x0504
 
+# DJI's own modes on the Goggles N3 set this; the Goggles 3's do not
+on property:dji.tinkerglass.usb=1 && property:ro.product.device=e3t_zv300
+    write /sys/kernel/config/usb_gadget/g1/functions/ffs.bulk4/maxpacket "65536"
+
 on property:sys.usb.config=tinkerglass,rndis,mass_storage
     start adbd
     wait /dev/usb-ffs/adb/ep2 5

@@ -21,15 +21,18 @@ interface PlatformContract {
   selinux_state?: string[];
   limits?: Record<string, number>;
   clock?: Record<string, number>;
-  install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; boot_policy_rc: string; policy_property: string; data_current: string };
+  install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; data_current: string };
+  selinux_policy?: { file: string; boot_rc: string; property: string };
 }
 
 /** The platform contract as C defines. A platform's own limits and clock values
- *  (firmware.json) replace device.json's; one with the flat layout also has its own paths, and
- *  TG_FLAT, which picks tgd's flat variant. */
-export function genHeader(platform: string = targetPlatform()): string {
-  const own = (firmware.platforms as Record<string, PlatformContract>)[platform], flat = own?.install_flat;
-  const devicePaths = flat ? { ...device.paths, current: flat.data_current, boot_rc: flat.boot_rc, boot_policy_rc: flat.boot_policy_rc } : device.paths;
+ *  (firmware.json) replace device.json's. `flatLayout`: for the platform's flat layout, with its
+ *  paths and TG_FLAT, which picks tgd's flat variant. */
+export function genHeader(platform: string = targetPlatform(), flatLayout = false): string {
+  const own = (firmware.platforms as Record<string, PlatformContract>)[platform], flat = flatLayout ? own?.install_flat : undefined;
+  if (flatLayout && !flat) throw new Error(`contract firmware ${platform}: no install_flat`);
+  const policy = flat ? undefined : own?.selinux_policy;
+  const devicePaths = flat ? { ...device.paths, current: flat.data_current, boot_rc: flat.boot_rc } : device.paths;
   const files = flat ? { ...device.files, index: FLAT_INDEX } : device.files;
   const sdk = parse(device.sdk);
   if (!sdk || valid(device.sdk) !== device.sdk) throw new Error(`contract device.sdk must be a SemVer version: ${device.sdk}`);
@@ -110,12 +113,19 @@ export function genHeader(platform: string = targetPlatform()): string {
   }
   L.push("");
   L.push(...selinuxDefines(platform), "");
+  if (policy) {
+    L.push("/* permissive through a patched copy of the unit's own policy (contract/firmware.json selinux_policy) */",
+      `#define TG_POLICY_FILE ${str(policy.file)}`, `#define TG_PATH_POLICY_RC ${str(policy.boot_rc)}`, `#define TG_POLICY_PROPERTY ${str(policy.property)}`, "");
+  }
+  if (own?.install_flat && !flat) {
+    L.push("/* the flat layout of these goggles' older firmware: a commit removes what such an install left */",
+      `#define TG_FLAT_PREFIX ${str(own.install_flat.vendor_prefix)}`, `#define TG_FLAT_CURRENT ${str(own.install_flat.data_current)}`, "");
+  }
   if (flat) {
     const tgd = flatBinName(device.files.tgd, flat);
     if (!tgd) throw new Error(`contract firmware ${platform}: ${device.files.tgd} has no flat name`);
     L.push("/* the flat layout (contract/firmware.json install_flat): programs and libraries are TG_FLAT_PREFIX<name> */", "#define TG_FLAT 1",
-      `#define TG_FLAT_PREFIX ${str(flat.vendor_prefix)}`, `#define TG_FLAT_LOADER ${str(flat.loader)}`, `#define TG_FLAT_TGD ${str(tgd)}`,
-      `#define TG_FLAT_POLICY_PROPERTY ${str(flat.policy_property)}`, "");
+      `#define TG_FLAT_PREFIX ${str(flat.vendor_prefix)}`, `#define TG_FLAT_LOADER ${str(flat.loader)}`, `#define TG_FLAT_TGD ${str(tgd)}`, "");
   }
   L.push(`#define TG_SCREEN_W ${device.screen.w}`);
   L.push(`#define TG_SCREEN_H ${device.screen.h}`);

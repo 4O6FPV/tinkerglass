@@ -166,11 +166,9 @@ test("N3 and G3 compatibility profiles come from the contract", () => {
   const n3 = getCompatProfile("n3");
   assert.equal(n3.platform, "zv300");
   assert.equal(n3.firmware, "01.00.1500");
-  assert.equal(n3.enforcing, true);
-  assert.equal(n3.flatVendor, true);
-  assert.equal(n3.usbMode, false);
+  assert.deepEqual([n3.enforcing, n3.flatVendor, n3.usbMode], [false, false, true]);
   const n3_0900 = getCompatProfile("n3", "01.00.0900");
-  assert.deepEqual([n3_0900.platform, n3_0900.firmware, n3_0900.enforcing, n3_0900.flatVendor, n3_0900.bootStart], ["zv300", "01.00.0900", true, true, true]);
+  assert.deepEqual([n3_0900.platform, n3_0900.firmware, n3_0900.enforcing, n3_0900.flatVendor, n3_0900.usbMode, n3_0900.bootStart], ["zv300", "01.00.0900", true, true, false, true]);
   const g3 = getCompatProfile("g3");
   assert.equal(g3.platform, "zv902");
   assert.equal(g3.firmware, "01.00.1600");
@@ -248,19 +246,26 @@ test("source rules catch N3 hazards, strip comments and skip tests", () => {
     assert.equal(r.mod?.id, "demo");
     const count = (rule: string) => byRule(r, rule).length;
     assert.equal(count("source.hardcoded-path"), 2);
-    assert.equal(count("n3.selinux-bypass"), 2);
+    assert.equal(count("n3.selinux-bypass"), 0, "01.00.1500 runs permissive, as the Goggles 3");
     assert.equal(count("n3.vendor-write"), 2);
     assert.equal(count("n3.boot-trigger"), 1);
     assert.equal(count("n3.data-exec"), 1);
-    assert.equal(count("n3.usb-mode"), 1);
+    assert.equal(count("n3.usb-mode"), 0, "01.00.1500 has the tinkerglass USB mode");
     assert.equal(count("n3.g3-symbol"), 1);
+    assert.ok(byRule(r, "source.hardcoded-path").every((i) => i.severity === "warning"));
     for (const i of r.issues) {
       assert.ok((i.file ?? "").startsWith("main.c"), `unexpected file ${i.file}`);
       assert.ok((i.line ?? 0) > 0);
     }
-    assert.equal(byRule(r, "n3.selinux-bypass")[0].line, 5);
     assert.equal(byRule(r, "n3.data-exec")[0].line, 10);
     assert.equal(byRule(r, "n3.boot-trigger")[0].file, "main.c");
+    const old = checkModDir(dir, { target: "n3", firmware: "01.00.0900" });
+    const oldCount = (rule: string) => byRule(old, rule).length;
+    assert.equal(oldCount("n3.selinux-bypass"), 2);
+    assert.equal(oldCount("n3.usb-mode"), 1);
+    assert.equal(oldCount("source.hardcoded-path"), 2);
+    assert.ok(byRule(old, "source.hardcoded-path").every((i) => i.severity === "error"));
+    assert.equal(byRule(old, "n3.selinux-bypass")[0].line, 5);
 
     const g3 = checkModDir(dir, { target: "g3" });
     assert.ok(byRule(g3, "source.hardcoded-path").every((i) => i.severity === "warning"));
@@ -330,10 +335,12 @@ test("built release checks read the archive and scan artifacts for N3 hazards", 
 
   const risky = preloadElf({ usb: "/dev/usb-ffs/tgv/ep1", g3: "ZV902Resources_GetBackgroundExternalBitmap" });
   const badZip = await releaseZip(manifest, [{ path: "mods/demo/demo.so", data: risky, mode: "0644", label: "lib" }]);
-  const bad = await checkRelease(badZip, { target: "n3" });
+  const bad = await checkRelease(badZip, { target: "n3", firmware: "01.00.0900" });
   assert.equal(bad.ok, false);
   assert.ok(byRule(bad, "n3.usb-mode").some((i) => i.file === "mods/demo/demo.so"));
   assert.ok(byRule(bad, "n3.g3-symbol").some((i) => i.file === "mods/demo/demo.so"));
+  const current = await checkRelease(badZip, { target: "n3" });
+  assert.deepEqual(byRule(current, "n3.usb-mode"), [], "01.00.1500 supports the USB mode");
 
   const invalid = await checkRelease(new Uint8Array([1, 2, 3]), { target: "n3" });
   assert.equal(invalid.ok, false);

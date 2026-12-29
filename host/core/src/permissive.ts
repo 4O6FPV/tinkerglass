@@ -190,16 +190,6 @@ export async function makePermissive(dev: Device, log: Log, policy?: UnitPolicy)
   }
 }
 
-/** makePermissive for an install or a start: these work under enforcing too, so a switch that
- *  does not take is only a warning. */
-export async function ensurePermissive(dev: Device, log: Log, policy?: UnitPolicy): Promise<void> {
-  try {
-    await makePermissive(dev, log, policy);
-  } catch (error: unknown) {
-    log(`warning: could not confirm permissive SELinux: ${error instanceof Error ? error.message : error}`);
-  }
-}
-
 /** Back to enforcing with the stock policy, without a restart. */
 export async function restoreEnforcing(dev: Device, log: Log): Promise<void> {
   const probe = await probePolicy(dev);

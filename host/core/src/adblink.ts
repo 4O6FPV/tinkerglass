@@ -3,19 +3,23 @@
 // abstract socket (adb forward, or WebADB's own socket) as on the USB mode's control interfaces.
 // The server is always the host's version, so there is no protocol to match; it works with
 // nothing installed, a broken install or an older one. It makes SELinux permissive before it
-// serves, and refuses with `enforcing` (exit 3) when that does not take.
-import type { Bundle } from "./bundle.ts";
-import { device } from "./contract.ts";
+// serves, and refuses with `enforcing` (exit 3) when that does not take. Where only a patched
+// policy can do that (the Goggles N3) the host switches first (permissive.ts).
+import { flatVariant, type Bundle } from "./bundle.ts";
+import { device, type FirmwareInfo } from "./contract.ts";
 import { pushFile, shOk, shq, type Device } from "./device.ts";
 import { ControlLink, type Role } from "./link.ts";
+import { makePermissive, permissiveState } from "./permissive.ts";
 import { StaysEnforcing } from "./selinux.ts";
 
 /** The server program of a bundle and its sha256 (from the bundle's file list). */
 export interface Server { data: Uint8Array; sha256: string }
 
-export function serverOf(bundle: Bundle): Server {
-  const path = device.files.link;
-  const entry = [...bundle.meta.runtime.files, ...bundle.meta.mods.flatMap((m) => m.files)].find((f) => f.path === path);
+/** The one for goggles with firmware `fw`: the flat layout has its own. */
+export function serverOf(bundle: Bundle, fw?: FirmwareInfo): Server {
+  const own = flatVariant(device.files.link), flat = fw?.flat ? bundle.meta.flat?.files ?? [] : [];
+  const path = flat.some((f) => f.path === own) ? own : device.files.link;
+  const entry = [...bundle.meta.runtime.files, ...bundle.meta.mods.flatMap((m) => m.files), ...flat].find((f) => f.path === path);
   const data = bundle.files.get(path);
   if (!entry || !data) throw new Error(`the bundle ${bundle.meta.version} has no ${path}`);
   return { data, sha256: entry.sha256 };
@@ -30,8 +34,9 @@ const hex = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].map((b
  *  was cut off is never run), start it and say hello. The server empties the temp folder of an
  *  earlier boot when it starts (tgc_tmp_dir), keeping itself, and removes other builds' copies:
  *  so nothing else of ours is written there before it runs. */
-export async function connectAdb(dev: Device, server: Server, role: Role, client: string): Promise<ControlLink> {
+export async function connectAdb(dev: Device, server: Server, role: Role, client: string, log: (s: string) => void = () => {}): Promise<ControlLink> {
   if (!dev.connectServer) throw new Error(`${dev.label}: cannot reach a server on the goggles`);
+  if (dev.firmware?.policy && (await permissiveState(dev)) !== "permissive") await makePermissive(dev, log);
   const bin = serverPath(server.sha256);
   // checked, not just found: a damaged copy (a full disk, someone's test) would fail every read
   // until the next boot empties the folder

@@ -15,8 +15,7 @@ import { Code, Role, Topic, UsbAction } from "../../core/src/link.ts";
 import { bootStartText, installBootStart } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { backendOf, requirePart, type ServiceChannel } from "../../core/src/backend.ts";
-import { openServiceWithFallback } from "../../core/src/service.ts";
-import { makePermissive, permissiveState, restoreEnforcing, type PermissiveState } from "../../core/src/permissive.ts";
+import { makePermissive, permissiveState, readUnitPolicy, restoreEnforcing, type PermissiveState } from "../../core/src/permissive.ts";
 import { installsEnforcing } from "../../core/src/selinux.ts";
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
@@ -99,24 +98,24 @@ async function loadBundle(r: DevRun<BundleOpts & { experimental?: boolean }>, pl
 /** The server of --bundle= (or --pr=), else the bundle an installed package carries, else this tree's
  *  (treeserver.ts), built for these goggles; found once per command. */
 const serverFor = new Map<string, Promise<{ server: Server; version: string }>>();
-function hostServer(opts: BundleOpts, platform: string) {
-  const file = opts.bundle;
-  let s = serverFor.get(platform);
+function hostServer(opts: BundleOpts, fw: FirmwareInfo) {
+  const file = opts.bundle, { platform } = fw, key = `${platform} ${fw.flat ? "flat" : "versioned"}`;
+  let s = serverFor.get(key);
   if (!s) {
     s = file
-      ? readBundle(new Uint8Array(readFileSync(file)), "local").then((b) => { requireBundleFor(b, platform); return { server: serverOf(b), version: b.meta.version }; })
-      : INSTALLED ? embeddedBundle(ROOT, platform).then((b) => ({ server: serverOf(b), version: b.meta.version }))
-      : treeServer(ROOT, (line) => process.stderr.write(`${line}\n`), platform);
-    serverFor.set(platform, s);
+      ? readBundle(new Uint8Array(readFileSync(file)), "local").then((b) => { requireBundleFor(b, platform); return { server: serverOf(b, fw), version: b.meta.version }; })
+      : INSTALLED ? embeddedBundle(ROOT, platform).then((b) => ({ server: serverOf(b, fw), version: b.meta.version }))
+      : treeServer(ROOT, (line) => process.stderr.write(`${line}\n`), fw);
+    serverFor.set(key, s);
   }
   return s;
 }
 
 /** The goggles through the control protocol over ADB: the host's own server, run from the goggles'
- *  temp folder (on the Goggles 3 it makes SELinux permissive first, and refuses where that does not take). */
+ *  temp folder (once SELinux is permissive; it refuses where that does not take). */
 async function adbGoggles(opts: BundleOpts, dev: AdbDevice): Promise<LinkGoggles> {
-  const { server, version } = await hostServer(opts, deviceFirmware(dev).platform);
-  return new LinkGoggles(await connectAdb(dev, server, Role.CLI, `tg ${version}`), "adb");
+  const { server, version } = await hostServer(opts, deviceFirmware(dev));
+  return new LinkGoggles(await connectAdb(dev, server, Role.CLI, `tg ${version}`, (line) => process.stderr.write(`${line}\n`)), "adb");
 }
 
 /** The firmware a status' build identity is of. */
@@ -125,36 +124,16 @@ const buildFirmware = (build: string): FirmwareInfo => {
   return firmwareInfo(firmwareFromBuild(build, platform), platform);
 };
 
-/** Opens the goggles' dji_services channel. Unknown N3 firmware falls back from blackbox to sys_perf
- *  when the unit rejects the blackbox command (0xd6). */
-const serviceChannel = (r: DevRun, fw: FirmwareInfo, dev: Device) => async (): Promise<ServiceChannel> => {
-  const openSysPerf = async (target: FirmwareInfo): Promise<ServiceChannel> => {
-    const { openSysPerfService } = await import("../../core/src/sysperf.ts");
-    return openSysPerfService(dev, target, { log: progress(r) });
-  };
-  if (fw.serviceChannel === "sys_perf") return openSysPerf(fw);
-  const blackbox = fw.blackbox;
-  if (fw.serviceChannel !== "blackbox" || !blackbox) {
-    throw new Error(`${fw.platform} has no dji_services channel`);
-  }
-
-  return openServiceWithFallback({
-    log: progress(r),
-    probe: fw.status === "unknown",
-    sysPerf: fw.sysPerf ? () => openSysPerf({ ...fw, serviceChannel: "sys_perf" }) : undefined,
-    blackbox: async () => {
-      const { openBlackboxLink } = await import("../../core/src/usb.ts");
-      const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
-      const { usb } = await dumlUsb();
-      const picked = pickGoggles(await usb.getDevices(), await usbSerialFor(r.opts.serial, adbGoggles_, "the dji_services channel"));
-      if (!picked) throw new Error("the dji_services channel needs the goggles on USB");
-      const handle = await openBlackboxLink(usb, { pick: async () => picked, log: progress(r) });
-      return {
-        run: makeBlackboxServiceRunner(blackbox, handle.link),
-        close: handle.close,
-      };
-    },
-  });
+/** Opens the goggles' dji_services channel over USB, for the backend that works through it. */
+const serviceChannel = (r: DevRun, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
+  if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
+  const { openBlackboxLink } = await import("../../core/src/usb.ts");
+  const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
+  const { usb } = await dumlUsb();
+  const d = pickGoggles(await usb.getDevices(), await usbSerialFor(r.opts.serial, adbGoggles_, "the dji_services channel"));
+  if (!d) throw new Error("the dji_services channel needs the goggles on USB");
+  const h = await openBlackboxLink(usb, { pick: async () => d, log: progress(r) });
+  return { run: makeBlackboxServiceRunner(fw.blackbox, h.link), close: h.close };
 };
 
 /** The goggles this command reached over ADB: a USB interface opened next to it must be theirs. One
@@ -207,8 +186,8 @@ export async function withGoggles<T>(
   let live = g;
   const track: Reconnect = async (o) => (live = await reconnect(o));
 
-  // Follow the identity-checked live link across reconnects: long operations (the sys_perf service
-  // channel, uploads, screenshots) must use the new connection after Conn.relink(), not the old one.
+  // Follow the identity-checked live link across reconnects: long operations (uploads, screenshots,
+  // the flat layout's service channel) must use the new connection after Conn.relink(), not the old one.
   const current = () => live.device(track);
   const dev: Device = {
     get label() {
@@ -474,7 +453,7 @@ function reviewLines(prepared: LocalPlan | MarketplacePlan, version: string, boo
 /** The one install path of `tg install` and `tg dev push`: the review, the question (--yes skips it,
  *  --dry-run stops after the review), then the install, checked against what was reviewed. */
 async function reviewAndInstall(r: Run<ReviewOpts>, i: {
-  g: LinkGoggles; goggles: Device; firmware: FirmwareInfo; o: (out: Out) => SessionOpts & { log: (s: string) => void };
+  g: LinkGoggles; firmware: FirmwareInfo; o: (out: Out) => SessionOpts & { log: (s: string) => void };
   snapshot: InstalledMods | null; prepared: LocalPlan | MarketplacePlan; version: string; client: string;
   /** warnings about untrusted releases, by archive hash */
   untrusted: ReadonlyMap<string, string>;
@@ -515,7 +494,7 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
   } else if (!r.json) out(lines.join("\n"));
   let live = g;   // the USB switch replaces the ADB connection
   const base = i.o(out);
-  const phase = progress(r), service = serviceChannel(r, firmware, i.goggles), backend = backendOf(firmware);
+  const phase = progress(r), service = serviceChannel(r, firmware), backend = backendOf(firmware);
   const res = await backend.install(g, prepared.bundle, {
     mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
     bootStart,
@@ -599,18 +578,19 @@ async function installCmd(r: Run<InstallOpts>): Promise<number> {
   if (remove.some((id) => !/^[a-z][a-z0-9_]{1,31}$/.test(id))) throw new Error("--remove needs comma-separated mod IDs");
   const sources = args.filter(isUrl).map((arg) => variant ? { source: modSource(arg), ...variant } : modSource(arg));
   const zips = await modZips(args.filter((arg) => !isUrl(arg)));
-  return withGoggles(r, async ({ g, dev, firmware: fwOf, o }) => {
+  return withGoggles(r, async ({ g, firmware: fwOf, o }) => {
     const fw = fwOf(await g.status());
     firmwareNote(fw, out);
     const platform = await loadBundle(r, fw.platform, false, []);
     if (platform.meta.mods.some((mod) => !isCore(mod.manifest.id)))
       throw new Error("this bundle contains mods, tg install takes a platform-only one: use tg dev push --bundle=<zip>");
     const snapshot = await readInstalledMods(g);
+    const policy = fw.policy ? (await readUnitPolicy(g.device())).patched : undefined;
     const { readExact, readLatest, readLocal, untrusted } = modReaders(opts, g, snapshot, { platform: fw.platform, firmware: fw.version, sdk: platform.meta.sdk });
     const prepared = opts.updates
-      ? await planMarketplaceUpdates(platform, snapshot, remove, fw.version, readExact, readLatest, readLocal, fw.platform)
-      : await planMarketplace(platform, snapshot, sources, remove, fw.version, readExact, readLatest, zips, readLocal, fw.platform);
-    return reviewAndInstall(r, { g, goggles: dev, firmware: fw, o, snapshot, prepared, untrusted, version: platform.meta.version, client: `tg ${platform.meta.version}` });
+      ? await planMarketplaceUpdates(platform, snapshot, remove, fw.version, readExact, readLatest, readLocal, fw.platform, policy)
+      : await planMarketplace(platform, snapshot, sources, remove, fw.version, readExact, readLatest, zips, readLocal, fw.platform, policy);
+    return reviewAndInstall(r, { g, firmware: fw, o, snapshot, prepared, untrusted, version: platform.meta.version, client: `tg ${platform.meta.version}` });
   });
 }
 
@@ -630,19 +610,20 @@ async function devPush(r: Run<PushOpts>): Promise<number> {
   const hasLocalMods = !opts.bundle && [...trackedBuildModDirs(ROOT), ...localBuildModDirs(ROOT)].length > 0;
   const localNames = args.filter((arg) => !isUrl(arg));
   const sources = args.filter(isUrl).map((arg) => modSource(arg));
-  return withGoggles(r, async ({ g, dev, firmware: fwOf, o }) => {
+  return withGoggles(r, async ({ g, firmware: fwOf, o }) => {
     const fw = fwOf(await g.status());
     firmwareNote(fw, out);
     const bundle = await loadBundle(r, fw.platform, hasLocalMods, localNames);
     const snapshot = await readInstalledMods(g);
+    const policy = fw.policy ? (await readUnitPolicy(g.device())).patched : undefined;
     const { readExact, readLatest, readLocal, untrusted } = modReaders(opts, g, snapshot, { platform: fw.platform, firmware: fw.version, sdk: bundle.meta.sdk });
     const localIds = bundle.meta.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id);
     if (localNames.some((id) => !localIds.includes(id))) throw new Error("mod IDs must name local mods in ./mods-external");
     const prepared = localIds.length
       ? await planLocalMods(bundle, snapshot, localNames.length ? localNames : localIds, fw.version, readExact, readLocal,
-        { sources, readLatest }, fw.platform)
-      : await planMarketplace(bundle, snapshot, sources, [], fw.version, readExact, readLatest, [], readLocal, fw.platform);
-    return reviewAndInstall(r, { g, goggles: dev, firmware: fw, o, snapshot, prepared, untrusted, dev: true, version: bundle.meta.version, client: `tg dev ${bundle.meta.version}` });
+        { sources, readLatest }, fw.platform, policy)
+      : await planMarketplace(bundle, snapshot, sources, [], fw.version, readExact, readLatest, [], readLocal, fw.platform, policy);
+    return reviewAndInstall(r, { g, firmware: fw, o, snapshot, prepared, untrusted, dev: true, version: bundle.meta.version, client: `tg dev ${bundle.meta.version}` });
   });
 }
 
@@ -655,9 +636,9 @@ reviewOptions(bundleOptions(dev.command("push").description("the dev loop: build
 deviceOptions(program.command("uninstall").description("remove tinkerglass from the goggles"))
   .option("--purge", "also remove settings and data")
   .action(act<DeviceOpts & { purge?: boolean }>(async (r) => {
-    const { left } = await withGoggles(r, async ({ g, dev, firmware, o }) => {
+    const { left } = await withGoggles(r, async ({ g, firmware, o }) => {
       const fw = firmware(await g.status());
-      return backendOf(fw).uninstall(g, !!r.opts.purge, { ...o(r.out), service: serviceChannel(r, fw, dev) });
+      return backendOf(fw).uninstall(g, !!r.opts.purge, { ...o(r.out), service: serviceChannel(r, fw) });
     });
     r.out(left ? `removed; ${left} old version(s) were still in use and stay on /vendor. To delete now: restart the goggles, then run tg uninstall again.` : "removed", { ok: true, left });
     return 0;
@@ -722,12 +703,12 @@ deviceOptions(program.command("boot").description("start at power-on: on = at ev
   .addArgument(new Argument("<mode>").choices(BOOT_MODES))
   .action(act<DeviceOpts>(async (r) => {
     const mode = r.args[0] as BootMode;
-    return withGoggles(r, async ({ g, dev, firmware, o }) => {
+    return withGoggles(r, async ({ g, firmware, o }) => {
       const s = await g.status().catch(() => null);
       const fw = firmware(s);
       const res = {
         ok: true,
-        message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw, dev) }),
+        message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw) }),
       };
       if (mode === "on") await usbIfWanted(g, o(r.out));
       r.out(mode === "on" ? ARMED_NOTE : "boot start off (the trigger is removed)", res);
@@ -767,10 +748,10 @@ program.command("permissive")
 
 deviceOptions(program.command("start").description("start the mods exactly as at boot (stock UI's SELinux domain, permissive), wait until healthy; a running session reloads its UI instead (no stock UI in between, no settle wait)"))
   .option("--full", "stop a running session and start anew")
-  .action(act<DeviceOpts & { full?: boolean }>((r) => withGoggles(r, async ({ g: g0, dev, firmware, o }) => {
+  .action(act<DeviceOpts & { full?: boolean }>((r) => withGoggles(r, async ({ g: g0, firmware, o }) => {
     let g = g0;
     const fw = firmware(await g.status()), backend = backendOf(fw);
-    const sessionOpts = { ...o(r.out), service: serviceChannel(r, fw, dev), reconnected: (n: LinkGoggles) => { g = n; } };
+    const sessionOpts = { ...o(r.out), service: serviceChannel(r, fw), reconnected: (n: LinkGoggles) => { g = n; } };
     g = await usbIfWanted(g, sessionOpts);
     const s = r.opts.full ? await backend.start(g, sessionOpts) : await backend.reload(g, sessionOpts);
     r.out(s.ok ? "running and healthy"
@@ -804,7 +785,7 @@ deviceOptions(program.command("clock").description("the goggles' clock next to t
     return withGoggles(r, async ({ g, dev, firmware, o }) => {
       const fw = what ? firmware(await g.status()) : null;
       const c = !fw ? await readClock(dev) : await setClock(g, fw, {
-        ...o(r.out), service: serviceChannel(r, fw, dev),
+        ...o(r.out), service: serviceChannel(r, fw),
         ...(wanted === null ? {} : { time: () => wanted + Date.now() - start, zoneMin: zoneAtWall(wanted) }),
       });
       r.out(clockText(c), clockJson(c));
@@ -815,10 +796,10 @@ deviceOptions(program.command("clock").description("the goggles' clock next to t
 /** Show a mod's settings, or change some through the goggles' one writer once they pass the
  *  installed schema; a change that is not live reloads the session, or starts one. */
 async function config(c: Run<DeviceOpts & BundleOpts>, mod: string, values: Record<string, string>) {
-  return withGoggles(c, async ({ g, dev, firmware, o }) => {
+  return withGoggles(c, async ({ g, firmware, o }) => {
     const r = await changeConfig(g, mod, values);
     if (r.reload) {
-      const fw = firmware(await g.status()), s = await backendOf(fw).reload(g, { ...o(c.out), service: serviceChannel(c, fw, dev) });
+      const fw = firmware(await g.status()), s = await backendOf(fw).reload(g, { ...o(c.out), service: serviceChannel(c, fw) });
       if (!s.ok) throw new Error("the mods did not come back after the reload (tg logs)");
     }
     return r;
@@ -1010,7 +991,7 @@ readingOptions(program.command("doctor").description("read-only check of this ma
         const mode = installsEnforcing(fw) ? await permissiveState(g.device()).catch(() => "unknown") : "permissive";
         const modeText = mode !== "enforcing"
           ? mode
-          : `enforcing (${fw.policyLoad ? "an install or a start switches it" : "these goggles install and run the mods that way"})`;
+          : "enforcing (this firmware installs and runs the mods that way)";
         add("selinux", true, modeText);
         if (t) add("/vendor read-only", t.vendor_ro === true, t.vendor_ro === null ? "?" : t.vendor_ro ? "ro" : "rw");
         await g.link.diskUsage().then((mounts) => {

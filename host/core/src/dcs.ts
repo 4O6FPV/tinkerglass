@@ -9,7 +9,6 @@
 import { parseDumlFrames, type DumlFrame, type UsbLike } from "./blackbox.ts";
 import type { DcsConfig, SysPerfConfig } from "./contract.ts";
 import { frame } from "./duml.ts";
-import { sysPerfHookPaths } from "./sysperf.ts";
 
 export interface TarEntry {
   path: string;
@@ -181,6 +180,37 @@ export function traversalPath(abs: string): string {
 }
 
 // --- ADB switch script and tar ----------------------------------------------
+
+/** Encode a shell command for a sys_perf hook filename: "/" cannot be in a filename. */
+export function encodeSysPerfCommand(command: string): string {
+  if (!command) throw new Error("sys_perf command must not be empty");
+  if (/[\0\n\r\t]/.test(command)) throw new Error("sys_perf command contains control characters");
+  return `x=\${PATH:0:1};${command.replaceAll("/", "${x}")}`;
+}
+
+/** The sys_perf_monitor hook filename for one index; it must fit the monitor's 255-byte tar command. */
+export function sysPerfHookName(cfg: SysPerfConfig, index: string, command: string): string {
+  const name = `${cfg.hook_prefix}${index};${encodeSysPerfCommand(command)}${cfg.hook_suffix}`;
+  if (name.includes("/") || name.includes("\0") || name.includes(".tar.gz")) {
+    throw new Error(`invalid sys_perf hook name: ${name}`);
+  }
+  const bytes = enc.encode(name).length;
+  if (bytes > cfg.max_filename_bytes) {
+    throw new Error(`sys_perf hook name is ${bytes} bytes, over the ${cfg.max_filename_bytes}-byte limit`);
+  }
+  return name;
+}
+
+/** Every hook path to arm (all flight dirs and indices, as the monitor scans any active dir). */
+export function sysPerfHookPaths(cfg: SysPerfConfig, command: string): string[] {
+  const paths: string[] = [];
+  for (const dir of cfg.hook_dirs) {
+    for (const index of cfg.hook_indices) {
+      paths.push(`${cfg.hook_dir}/${dir}/${sysPerfHookName(cfg, index, command)}`);
+    }
+  }
+  return paths;
+}
 
 /** The switch script the sys_perf hook runs, matching OpenDJI's live N3 1000/1300 DCS chain,
  *  plus cleanup of the hooks, tar and itself so queued hook runs cannot switch USB twice. */

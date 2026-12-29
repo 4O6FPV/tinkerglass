@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
+import { BUNDLE_SCHEMA, bundleFileName, flatVariant, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
+import { flatLayoutOf, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
@@ -302,7 +302,8 @@ export async function build(root: string, opts: BuildOpts = {}): Promise<BuildRe
  *  they are the tree's own (written when stale, CI checks them). For other goggles they are written
  *  under out/cache/gen/<platform> (a fixed place: the object cache keys on the flags) and included
  *  first with -include: their include guards then make the tree's copies empty, also where a source
- *  names one by a path of its own (`"../gen/…"`) or a header finds the one next to it. */
+ *  names one by a path of its own (`"../gen/…"`) or a header finds the one next to it.
+ *  `flat`: the same for the programs built a second time for the platform's flat layout, if it has one. */
 function contractHeaders(root: string, out: string, mods: { dir: string; manifest: Manifest }[], log: (s: string) => void) {
   const platform = targetPlatform(), mine = platform === device.platform;
   const modFlags = new Map<string, string[]>();
@@ -310,11 +311,18 @@ function contractHeaders(root: string, out: string, mods: { dir: string; manifes
     for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
     for (const mod of mods) for (const g of genMod(mod.dir, mod.manifest.id, false)) if (g.changed) log(`updated ${g.path}`);
     for (const mod of mods) if (existsSync(join(mod.dir, MOD_CONTRACT))) modFlags.set(mod.dir, ["-I", join(mod.dir, "gen")]);
-    return { common: [], mod: (dir: string) => modFlags.get(dir) ?? [] };
+    return { common: [], flat: null, mod: (dir: string) => modFlags.get(dir) ?? [] };
   }
   const at = join(out, "cache/gen", platform), header = join(at, basename(HEADER_PATH));
   mkdirSync(at, { recursive: true });
   writeWhole(header, genHeader(platform));
+  let flat: string[] | null = null;
+  if (flatLayoutOf(platform)) {
+    const dir = join(at, "flat"), file = join(dir, basename(HEADER_PATH));
+    mkdirSync(dir, { recursive: true });
+    writeWhole(file, genHeader(platform, true));
+    flat = ["-include", file, "-I", dir];
+  }
   for (const mod of mods) {
     const src = join(mod.dir, MOD_CONTRACT);
     if (!existsSync(src)) continue;
@@ -323,7 +331,7 @@ function contractHeaders(root: string, out: string, mods: { dir: string; manifes
     writeWhole(file, genModHeader(mod.manifest.id, JSON.parse(readFileSync(src, "utf8")), platform));
     modFlags.set(mod.dir, ["-include", file, "-I", dir, "-I", join(mod.dir, "gen")]);
   }
-  return { common: ["-include", header, "-I", at], mod: (dir: string) => modFlags.get(dir) ?? [] };
+  return { common: ["-include", header, "-I", at], flat, mod: (dir: string) => modFlags.get(dir) ?? [] };
 }
 
 async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> {
@@ -376,8 +384,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 
   const sdk = join(root, "device/sdk");
   const common = join(root, "device/runtime/common");
-  const COMMON = ["-O2", "-g0", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
-    "-fdata-sections", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", `-DTG_BUILD_VERSION="${version}"`, ...contract.common, "-I", sdk, "-I", common];
+  const commonFlags = (headers: string[]) => ["-O2", "-g0", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
+    "-fdata-sections", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", `-DTG_BUILD_VERSION="${version}"`, ...headers, "-I", sdk, "-I", common];
   const LD = ["-Wl,--gc-sections", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now"];
   const warnings: string[] = [];
   const files = new Map<string, { local: string; mode: "0755" | "0644"; label: Label }>();
@@ -389,8 +397,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   const jobs: Promise<string>[] = [];
   const lines: (string | Promise<string>)[] = [];
   const say = (s: string) => lines.push(s);
-  const compile = (kind: "exe" | "lib" | "preload", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
-    const shared = kind !== "exe";
+  const compile = (kind: "exe" | "lib" | "preload", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}, headers = contract.common) => {
+    const shared = kind !== "exe", COMMON = commonFlags(headers);
     const dst = join(stage, relOut);
     mkdirSync(dirname(dst), { recursive: true });
     const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(shared ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
@@ -416,23 +424,19 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 
   // runtime
   say("runtime");
-  const { flat } = firmwareInfo(null);
   // tgd fills the control protocol's TgdStatus struct (state.c, shared with core.link): headers only
   const pb = join(root, "device/lib/nanopb");
-  compile("exe", device.files.tgd, [...tgdSources(root, !!flat), join(common, "tgc.c")],
-    { cflags: ["-I", pb, "-I", join(root, "device/core/link/gen")], libs: ["dl"] });
+  const tgdUnit = { cflags: ["-I", pb, "-I", join(root, "device/core/link/gen")], libs: ["dl"] };
+  compile("exe", device.files.tgd, [...tgdSources(root, false), join(common, "tgc.c")], tgdUnit);
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
-  if (flat) {
-    // what boot.flat.rc starts tgd with (docs/architecture.md, "Two layouts, two backends")
-    compile("lib", "lib/bootstrap.so", [join(root, "device/runtime/boot/bootstrap.c")]);
-  }
-  const rcRel = device.files.boot_rc;
-  const rcSrc = join(root, flat ? "device/runtime/boot/boot.flat.rc" : "device/runtime/boot/boot.rc");
-  const rcText = readFileSync(rcSrc, "utf8");
-  if (flat) checkFlatBootRc(rcText, flat); else checkBootRc(rcText);
-  copyFileSync(rcSrc, join(stage, rcRel));
-  files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
+  const bootRc = (rel: string, src: string, check: (text: string) => void) => {
+    check(readFileSync(join(root, src), "utf8"));
+    mkdirSync(dirname(join(stage, rel)), { recursive: true });
+    copyFileSync(join(root, src), join(stage, rel));
+    files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
+  };
+  bootRc(device.files.boot_rc, "device/runtime/boot/boot.rc", checkBootRc);
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime, with their licence
   for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || n === "OFL.txt").sort()) {
     const rel = `${device.files.ui_fonts}/${f}`;
@@ -441,6 +445,13 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
   }
   const runtimeFiles = [...files.keys()];
+  // what differs on the flat layout (docs/architecture.md, "Two layouts, two backends"); core.link's
+  // program, which has tgd's code in it, joins below
+  if (contract.flat) {
+    compile("exe", flatVariant(device.files.tgd), [...tgdSources(root, true), join(common, "tgc.c")], tgdUnit, contract.flat);
+    compile("lib", flatVariant("lib/bootstrap.so"), [join(root, "device/runtime/boot/bootstrap.c")], {}, contract.flat);
+    bootRc(flatVariant(device.files.boot_rc), "device/runtime/boot/boot.flat.rc", (text) => checkFlatBootRc(text, flatLayoutOf(targetPlatform())!));
+  }
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
@@ -471,8 +482,11 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       compile("preload", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
     }
 
-    for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
-      compile("exe", `${rootRel}/bin/${name}`, ...withLibs(unit, expand(dir, unit.src), dir));
+    for (const [name, unit] of Object.entries(m.build?.bins ?? {})) {
+      const rel = `${rootRel}/bin/${name}`, how = withLibs(unit, expand(dir, unit.src), dir);
+      compile("exe", rel, ...how);
+      if (contract.flat && rel === device.files.link) compile("exe", flatVariant(rel), ...how, contract.flat);
+    }
     for (const [name, img] of Object.entries(m.build?.images ?? {})) {
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
@@ -493,7 +507,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       copyFileSync(a, join(stage, rel));
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
     }
-    modFiles.set(m.id, [...files.keys()].filter((k) => !before.has(k)));
+    modFiles.set(m.id, [...files.keys()].filter((k) => !before.has(k) && !k.startsWith(flatVariant(""))));
     if (isCore(m.id) && dirName(m.id) !== basename(dir)) warnings.push(`${m.id} lives in ${basename(dir)}`);
   }
 
@@ -523,6 +537,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     built: new Date().toISOString(),
     runtime: { files: await Promise.all(runtimeFiles.map(entry)) },
     mods: [],
+    ...(contract.flat ? { flat: { files: await Promise.all([...files.keys()].filter((k) => k.startsWith(flatVariant(""))).map(entry)) } } : {}),
   };
   for (const { manifest } of mods) {
     const bm: BundleMod = { manifest, files: await Promise.all((modFiles.get(manifest.id) ?? []).map(entry)) };
@@ -570,7 +585,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     version,
     zip: relative(root, zipPath),
     bytes: total,
-    files: [...meta.runtime.files, ...meta.mods.flatMap((m) => m.files)],
+    files: [...meta.runtime.files, ...meta.mods.flatMap((m) => m.files), ...(meta.flat?.files ?? [])],
     mods: meta.mods.map((m) => m.manifest.id),
     warnings,
   };

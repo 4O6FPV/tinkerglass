@@ -207,6 +207,10 @@ int tgd_arm(int on, char *err, size_t n) {
     char rc[TGC_PATH_MAX];
     P(rc, TG_PATH_BOOT_RC);
     if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
+#ifdef TG_POLICY_FILE
+    PJ(rc, TG_PATH_CURRENT, TG_POLICY_FILE);
+    if (!tgc_exists(rc)) { snprintf(err, n, "this version has no SELinux policy to start with at power-on: reinstall"); return -1; }
+#endif
     if (tgc_never_to_off() < 0) { snprintf(err, n, "cannot remove the old kill switch: %s", strerror(errno)); return -1; }
     char a[TGC_PATH_MAX];
     PJ(a, TG_PATH_STATE, TG_FILE_ATTEMPTS);

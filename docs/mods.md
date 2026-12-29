@@ -513,10 +513,14 @@ archives as artifacts that the release job takes:
 
 ## Checking N3 compatibility
 
-Goggles N3 (`zv300`, firmware `01.00.0900` and `01.00.1500`; SELinux enforcing on the former) uses the flat `/vendor`
-layout: preload libraries and executables live as flat `/vendor/tg_*` files, data lives under
-`/data/tinkerglass/current`, `/vendor` cannot gain directories, and the tinkerglass USB mode is unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
-range covering the firmware, and its code must respect those constraints.
+Goggles N3 (`zv300`) supports `01.00.0900` and `01.00.1500`. `01.00.1500` installs like the
+Goggles 3: versioned directories under `/vendor/tinkerglass`, SELinux permissive (through a
+patched copy of the unit's own policy), and the tinkerglass USB mode. `01.00.0900` keeps the
+older flat `/vendor` layout: preload libraries and executables live as flat `/vendor/tg_*` files,
+data lives under `/data/tinkerglass/current`, `/vendor` cannot gain directories, SELinux stays
+enforcing and the tinkerglass USB mode is unavailable. A schema 3 mod installs there only when
+`platforms` lists `zv300` with a range covering the firmware, and its code must respect those
+constraints (paths through `h->path()` or the TG_* variables, so it works on both layouts).
 
 `tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
 
@@ -525,7 +529,7 @@ range covering the firmware, and its code must respect those constraints.
 | `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
-| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
+| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version, e.g. `--firmware=01.00.0900` for the older N3 constraints) |
 | `tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
 | `tg dev check --list-rules` | print the rule catalogue |
 
@@ -544,12 +548,12 @@ Errors fail the check; warnings fail only with `--strict`:
 | `manifest.sdk` | error | the manifest's `sdk` range does not accept the bundle/app SDK |
 | `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3) |
 | `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
-| `source.hardcoded-path` | error on N3, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
-| `n3.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 keeps SELinux enforcing) |
+| `source.hardcoded-path` | error on N3 `01.00.0900` (flat), warning elsewhere | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
+| `n3.selinux-bypass` | error on N3 `01.00.0900` | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 `01.00.0900` keeps SELinux enforcing; `01.00.1500` is permissive like the Goggles 3) |
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
 | `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
-| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3) |
+| `n3.usb-mode` | error on N3 `01.00.0900` | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3 `01.00.0900`; `01.00.1500` has it) |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
 | `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |

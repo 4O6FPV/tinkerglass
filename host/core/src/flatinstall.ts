@@ -21,8 +21,6 @@ const BUILD_FILE = devPath("state", device.files.build), LAST_CRASH_FILE = devPa
 export interface FlatInstallOpts {
   log?: Log;
   progress?: (done: number, total: number) => void;
-  /** the permissive copy of the unit's own policy (permissive.ts) */
-  policy?: Uint8Array;
 }
 
 export interface FlatInstallResult {
@@ -120,7 +118,7 @@ export async function installFlat(
 ): Promise<FlatInstallResult> {
   const log = opts.log ?? (() => {}), cfg = layout(fw);
   const plan = await makePlan(bundle, sel, fw.version, fw.platform);
-  const flat = await makeFlatPlan(plan, fw, opts.policy);
+  const flat = await makeFlatPlan(plan, fw);
   const index = flat.files.find((f) => f.dest === indexPath(cfg));
   if (!index) throw new Error("the flat plan has no flat.index");
   const dirs: string[] = device.tree.data_dirs.map((k) => device.paths[k as keyof typeof device.paths]);
@@ -132,15 +130,7 @@ export async function installFlat(
 
 /** Return to the version read before a failed install. */
 export async function rollbackFlat(dev: Device, fw: FirmwareInfo, previous: FlatSnapshot, runService: ServiceRunner, log: Log = () => {}): Promise<void> {
-  const keep = new Set(previous.files.map((file) => file.dest));
-  const cfg = layout(fw);
-  const extraPolicyFiles = fw.policyLoad
-    ? [cfg.boot_policy_rc, cfg.policy].filter((dest) => !keep.has(dest))
-    : [];
   await writeFlat(dev, fw, previous, await unchangedVendorFiles(dev, previous.files), [], runService, log);
-  if (extraPolicyFiles.length > 0) {
-    await shOk(dev, `rm -f ${extraPolicyFiles.map(shq).join(" ")} && sync`);
-  }
 }
 
 /** Our files in /vendor that `keep` does not name, a cut-off push's temporary ones included. The

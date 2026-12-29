@@ -131,10 +131,11 @@ Newest first.
 
 - Goggles N3 firmware `01.00.0900` and `01.00.1500` is supported. `01.00.1500` rejects `dji_blackbox`
   commands with status `0xd6` (firmware path whitelist), so `tg adb` falls back to the stock
-  DCS/sys_perf root path and the host's `dji_services` channel (install, start, uninstall, boot start)
-  uses a temporary file-driven sys_perf service loop under `/data/tinkerglass/tmp` over root ADB (no
-  network listener); `01.00.0900` keeps the `dji_blackbox` path.
-- Goggles N3 (`zv300`) core support on the flat backend: executables
+  DCS/sys_perf root path to enable root ADB, then uses the same ADB control protocol as the
+  Goggles 3. `01.00.1500` installs and runs like the Goggles 3: versioned directories, rollback, the
+  tinkerglass USB mode, and SELinux permissive through a patched copy of the unit's own policy carried
+  by every install. `01.00.0900` keeps the `dji_blackbox` path and the flat layout.
+- Goggles N3 `01.00.0900` (`zv300`) core support on the flat backend: executables
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
   in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
   `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
@@ -147,7 +148,8 @@ Newest first.
 - The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
   update keeps them and the plan shows what it removes.
 - Status, settings, files and logs of the Goggles N3 go through the same control protocol as the Goggles 3's:
-  `tg` and the app run their own server there over ADB, with SELinux left enforcing.
+  `tg` and the app run their own server there over ADB (with SELinux left enforcing on `01.00.0900`, and
+  permissive on `01.00.1500`). A versioned install on `01.00.1500` removes what an older flat install left.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
 - Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
@@ -189,16 +191,15 @@ Newest first.
 
 ### Added
 
-- Goggles N3: firmware 01.00.1500 is supported (root ADB through the DCS/sys_perf path, sys_perf
-  dji_services channel, flat install and `tg dev push`, start at power-on, all validated live on
-  01.00.1500). Mods can require the newest firmware alone.
-- Goggles N3 on 01.00.1500: permissive like the Goggles 3, by another mechanism. Before an install or
-  a start, and at power-on, init loads a patched copy of the unit's own SELinux policy, because the N3
-  kernel denies /dev/mem and the stock policy denies setenforce to everyone. A power-on start skipped by
-  BACK, a firmware change or failed starts stays enforcing, and any restart restores the stock policy.
+- Goggles N3: firmware 01.00.1500 is supported (root ADB through the DCS/sys_perf path, versioned
+  install, start at power-on, USB mode, all validated live on 01.00.1500). Mods can require the newest
+  firmware alone.
+- Goggles N3 on 01.00.1500: permissive like the Goggles 3, by another mechanism. The host loads a
+  patched copy of the unit's own SELinux policy before its server runs over ADB, and at power-on `tgd`
+  has init load it from the version's `sepolicy` file after every boot gate, because the N3 kernel
+  denies /dev/mem and the stock policy denies setenforce to everyone. A power-on start skipped by BACK,
+  a firmware change or failed starts stays enforcing, and any restart restores the stock policy.
   01.00.0900 stays enforcing as before. `tg permissive on|off|status` does the same by hand.
-- Goggles N3 on 01.00.1500: installs and starts from a computer are several times faster. They ran inside
-  a CPU group that DJI limits to 10 % of one core.
 - CLI: the adb server is restarted halfway through `tg adb`'s wait for the post-switch device,
   which the server would otherwise keep reporting offline.
 - Mod proxy: `discordWebhookUrl` (or `TG_PROXY_DISCORD_WEBHOOK_URL`) posts new mods, new versions and mods that became trusted to a Discord channel ([docs/mod-proxy.md](docs/mod-proxy.md)).

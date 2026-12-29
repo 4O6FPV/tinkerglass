@@ -1,7 +1,7 @@
 // Install planner: bundle + selection → the staging tree, the device index and
 // the generated menu file. Pure (no device access), shared by web and CLI.
-import { requireBundleFor, sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
-import { device, targetPlatform } from "./contract.ts";
+import { flatVariant, requireBundleFor, sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
+import { device, firmwareInfo, flatLayoutOf, targetPlatform } from "./contract.ts";
 import { dirName, isAlpha, isCore, modMaturity, modRoot, preloadPath, supportsFirmware, supportsPlatform } from "./mod/manifest.ts";
 import { satisfies, valid } from "semver";
 
@@ -181,8 +181,14 @@ export function settingsText(mods: BundleMod[]): string {
   return lines.join("\n") + "\n";
 }
 
-export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = targetPlatform()): Promise<Plan> {
+/** `policy`: the permissive copy of the unit's own SELinux policy (permissive.ts), where the firmware
+ *  needs one; it becomes a file of the version like any other. */
+export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = targetPlatform(), policy?: Uint8Array): Promise<Plan> {
   requireBundleFor(bundle, platform);
+  const fw = firmwareInfo(firmware, platform);
+  // built before these goggles had two layouts: its programs are the flat one's
+  if (!fw.flat && flatLayoutOf(platform) && !bundle.meta.flat)
+    throw new Error(`tinkerglass ${bundle.meta.version} does not support firmware ${firmware ?? "of an unknown version"} on these goggles; use a newer one`);
   const { mods, warnings } = resolveSelection(bundle, sel.mods, firmware, platform);
   /* the boot rc is part of every version; it only runs when init parses it
    * after the trigger set ctl.loadrc, and `tgd arm` is what plants that */
@@ -193,8 +199,29 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
     if (!data) throw new Error(`bundle lacks ${e.path}`);
     files.push({ path: e.path, data, entry: e });
   };
-  for (const e of bundle.meta.runtime.files) take(e);
-  for (const m of mods) for (const e of m.files) take(e);
+  const flat = new Map((fw.flat ? bundle.meta.flat?.files ?? [] : []).map((e) => [e.path, e]));
+  const variant = (e: FileEntry) => {
+    const f = flat.get(flatVariant(e.path));
+    if (!f) return take(e);
+    flat.delete(f.path);
+    const data = bundle.files.get(f.path);
+    if (!data) throw new Error(`bundle lacks ${f.path}`);
+    files.push({ path: e.path, data, entry: { ...f, path: e.path } });
+  };
+  for (const e of bundle.meta.runtime.files) variant(e);
+  for (const m of mods) for (const e of m.files) variant(e);
+  // files the flat layout has and no other entry names (its boot starter), but not those of unselected mods
+  for (const [key, f] of [...flat]) {
+    const path = key.slice(flatVariant("").length);
+    const owner = bundle.meta.mods.find((m) => m.files.some((e) => e.path === path));
+    if (owner && !mods.includes(owner)) continue;
+    flat.delete(key);
+    const data = bundle.files.get(key);
+    if (!data) throw new Error(`bundle lacks ${key}`);
+    files.push({ path, data, entry: { ...f, path } });
+  }
+  if (policy && fw.policy)
+    files.push({ path: fw.policy.file, data: policy, entry: { path: fw.policy.file, sha256: await sha256Hex(policy), size: policy.length, mode: "0644", label: "file" } });
 
   const menu = new TextEncoder().encode(menuText(mods));
   const menuEntry: FileEntry = {

@@ -446,8 +446,8 @@ static pid_t spawn_ui(const char *preload, int expected) {
     signal(SIGTERM, SIG_DFL);
     setenv("LD_PRELOAD", preload, 1);
     setenv("TG_EXPECT", exp, 1);
-#ifdef TG_FLAT
-    setenv("TG_CURRENT_DIR", TG_PATH_CURRENT, 1);   /* for mods built against an SDK that has it elsewhere */
+#ifdef TG_FLAT_PREFIX
+    setenv("TG_CURRENT_DIR", TG_PATH_CURRENT, 1);   /* for mods built for these goggles' other layout */
 #endif
     execl(ui, "dji_glasses", "-g", "-f", (char *)NULL);
     _exit(127);
@@ -727,8 +727,6 @@ static int session(int boot, int detach, int handover) {
         close(lock);
         return 0;
     }
-#else
-    if (boot) boot_permissive();
 #endif
 
     if (!detach && !boot) {
@@ -739,7 +737,9 @@ static int session(int boot, int detach, int handover) {
 
     clear_run();
     tgc_log('I', "tgd", "%s: starting dji_glasses with %d module(s)", mode, expected);
-    int kept = stop_stock();
+    /* A handover found no stock UI: the previous tgd killed the modded one and init does not start
+     * the stock one over it (on the N3 the wait for a stock UI would run out and skip the start). */
+    int kept = handover ? (stop_requested() ? 1 : 0) : stop_stock();
     if (kept) {
         /* stopped before anything was taken over: the stock UI simply stays */
         runf(p, sizeof p, TG_FILE_STOP_REQ);

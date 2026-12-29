@@ -12,11 +12,10 @@ interface FirmwareEntry {
   incremental?: string;
   boot_start?: boolean;
   boot_start_note?: string;
-  service_channel?: "blackbox" | "sys_perf";
-  policy_load?: boolean;
+  install?: "vendor_flat";
 }
 
-/** N3 root-ADB dji_services service through the stock sys_perf_monitor hook filenames. */
+/** The hook filenames the N3's stock sys_perf_monitor runs (the ADB enable, dcs.ts). */
 export interface SysPerfConfig {
   hook_dir: string;
   hook_dirs: string[];
@@ -24,8 +23,6 @@ export interface SysPerfConfig {
   hook_prefix: string;
   hook_suffix: string;
   max_filename_bytes: number;
-  /** the root CPU group's task list: the service leaves the monitor's capped group through it */
-  cpu_tasks: string;
 }
 
 /** Stock N3 DCS tar import used to enable ADB when dji_blackbox rejects commands. */
@@ -35,19 +32,21 @@ export interface DcsConfig {
   adb_script: string;
 }
 
-export type ServiceChannelKind = "blackbox" | "sys_perf";
+/** Permissive through a patched copy of the unit's own policy (permissive.ts). */
+export interface SelinuxPolicyConfig {
+  /** that copy in an installed version */
+  file: string;
+  /** the rc whose action loads it at power-on; tgd writes it with the boot trigger */
+  boot_rc: string;
+  /** the property that starts that action; tgd sets it once every boot gate has passed */
+  property: string;
+}
 
 export interface FlatInstallConfig {
   vendor_prefix: string;
   loader: string;
   boot_so: string;
   boot_rc: string;
-  /** the permissive copy of the unit's own policy; installed on firmware with policy_load only */
-  policy: string;
-  /** the rc whose action loads it at power-on */
-  boot_policy_rc: string;
-  /** the property that starts that action; tgd sets it once every boot gate has passed */
-  policy_property: string;
   stage_dir: string;
   data_current: string;
 }
@@ -57,8 +56,8 @@ interface PlatformFirmware {
   /** the badge of the mods page, e.g. "G3" */
   short?: string;
   latest: string | null;
-  install?: string;
   install_flat?: FlatInstallConfig;
+  selinux_policy?: SelinuxPolicyConfig;
   selinux_state?: string[];
   adb_cmd_id: number | null;
   scan_cmd_ids?: number[];
@@ -130,16 +129,15 @@ export interface FirmwareInfo {
   scanCmdIds: number[];
   /** dji_blackbox ADB command config when the platform has one (zv300), else null */
   blackbox: BlackboxConfig | null;
-  /** the host's dji_services channel for this firmware: blackbox (N3 through 0900) or sys_perf (1000+) */
-  serviceChannel: ServiceChannelKind | null;
   sysPerf: SysPerfConfig | null;
   dcs: DcsConfig | null;
   selinuxState: string[];
   selinuxEnforceOffset: number;
-  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902); "vendor_flat" = flat /vendor files on enforcing goggles (zv300) */
+  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id>; "vendor_flat" = flat /vendor files on enforcing goggles (zv300 up to 01.00.0900) */
   installLayout: "versioned" | "vendor_flat";
-  /** permissive through a patched copy of the unit's own policy (permissive.ts); false: a flat layout runs enforcing */
-  policyLoad: boolean;
+  /** how goggles without a known selinuxState become permissive; null on the others and on the flat layout, which runs enforcing */
+  policy: SelinuxPolicyConfig | null;
+  /** the flat layout, where installLayout says so */
   flat: FlatInstallConfig | null;
   /** whether init on this firmware reads our .rc (boot start possible) */
   bootStart: boolean;
@@ -163,6 +161,7 @@ function supportedVersions(platform: PlatformFirmware | undefined): string[] {
 export function firmwareInfo(version: string | null, platform: string = targetPlatform()): FirmwareInfo {
   const p = platforms[platform];
   const e = version ? p?.firmware[version] : undefined;
+  const flat = e?.install === "vendor_flat" ? flatLayoutOf(platform) : null;
   return {
     platform,
     version,
@@ -172,14 +171,13 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     adbCmdId: p?.adb_cmd_id ?? null,
     scanCmdIds: p?.scan_cmd_ids ?? [],
     blackbox: p?.blackbox ?? null,
-    serviceChannel: e?.service_channel ?? (p?.blackbox ? "blackbox" : null),
     sysPerf: p?.sys_perf ?? null,
     dcs: p?.dcs ?? null,
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
-    installLayout: p?.install === "vendor_flat" ? "vendor_flat" : "versioned",
-    policyLoad: e?.policy_load === true,
-    flat: p?.install_flat ?? null,
+    installLayout: flat ? "vendor_flat" : "versioned",
+    policy: flat ? null : p?.selinux_policy ?? null,
+    flat,
     bootStart: e?.boot_start === true,
     bootStartNote: e ? e.boot_start_note : "untested firmware",
   };
@@ -192,6 +190,9 @@ export const devPath = (dir: keyof typeof device.paths, name?: string) =>
 /** The running firmware's identity as a shell word in double quotes, as tgd_build_id has it. An install
  *  keeps it in state/build; tgd starts nothing at power-on on another one. */
 export const BUILD_ID_SH = device.init.build_properties.map((p) => `$(getprop ${p})`).join("|");
+
+/** The flat layout some firmware of these goggles uses (a bundle for them carries its variant too), or null. */
+export const flatLayoutOf = (platform: string): FlatInstallConfig | null => platforms[platform]?.install_flat ?? null;
 
 /** The flat layout whose directory this is (a status' `dir`), null for a versioned install's. */
 export const flatLayoutAt = (dir: string | undefined): FlatInstallConfig | null =>

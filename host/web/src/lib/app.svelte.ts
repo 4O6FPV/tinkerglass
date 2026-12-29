@@ -38,7 +38,7 @@ import { reportEnvironment } from "#core/report-environment.ts";
 import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { setClock, type ClockReading } from "#core/clock.ts";
-import { openServiceWithFallback } from "#core/service.ts";
+import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
@@ -244,29 +244,12 @@ class App {
 
   /** Opens the goggles' dji_services channel, for the backend that works through it. */
   private serviceChannel = async (): Promise<ServiceChannel> => {
-    const fw = this.fw, dev = this.dev;
-    const openSysPerf = async (target: FirmwareInfo): Promise<ServiceChannel> => {
-      if (!dev) throw new Error("the sys_perf dji_services channel needs root ADB");
-      const { openSysPerfService } = await import("#core/sysperf.ts");
-      return openSysPerfService(dev, target, { log: this.log });
-    };
-    if (fw?.serviceChannel === "sys_perf") return openSysPerf(fw);
-    const blackbox = fw?.blackbox;
-    if (fw?.serviceChannel !== "blackbox" || !blackbox) {
-      throw new Error(`${fw?.platform ?? "this platform"} has no dji_services channel`);
-    }
-    return openServiceWithFallback({
-      log: this.log,
-      probe: fw.status === "unknown",
-      sysPerf: fw.sysPerf ? () => openSysPerf({ ...fw, serviceChannel: "sys_perf" }) : undefined,
-      blackbox: async () => {
-        const usb = dev?.usb ?? this.usb;
-        if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
-        const duml = await dumlUsb();
-        const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log, pick: async () => sameGoggles(await duml.getDevices(), usb) });
-        return { run: makeBlackboxServiceRunner(blackbox, h.link), close: h.close };
-      },
-    });
+    if (!this.fw?.blackbox) throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
+    const usb = this.dev?.usb ?? this.usb;
+    if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
+    const duml = await dumlUsb();
+    const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log, pick: async () => sameGoggles(await duml.getDevices(), usb) });
+    return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
   };
 
   /** Sessions run as at boot, exactly as from tg (same core code). */
@@ -552,7 +535,7 @@ class App {
     mine.p = (async () => {
       let link: ControlLink;
       try {
-        link = await connectAdb(dev, serverOf(await this.loadBundle()), Role.WEB_APP, CLIENT);
+        link = await connectAdb(dev, serverOf(await this.loadBundle(), dev.firmware), Role.WEB_APP, CLIENT, this.log);
       } catch (e) {
         // goggles that stay enforcing: refused once, with why; nothing retries it (a retry
         // cannot change it), the page lets go of the goggles
@@ -1148,7 +1131,8 @@ class App {
       if (!snapshot) throw new Error("installed snapshot unavailable");
       return this.localRelease(snapshot, mod);
     };
-    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform);
+    const policy = this.fw?.policy ? (await readUnitPolicy(goggles.device())).patched : undefined;
+    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform, policy);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");

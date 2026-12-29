@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
+import { device, flatLayoutOf } from "../../../../host/core/src/contract.ts";
 import { describeLeftovers, killAll, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
 import { linuxC } from "../../../../host/testing.ts";
 import { buildHostTgd, FAKE_HUB, fakeEnv, makeFakeRoot, MEM_B } from "./hostbuild.ts";
@@ -15,11 +15,11 @@ import { parseStatus } from "./tgd.fixture.ts";
 
 const { test, before, after, afterEach } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const TMP = tmpDir("tgd-flat-"), TGD = join(TMP, "tgd"), FLAT = firmwareInfo(null, "zv300").flat!;
+const TMP = tmpDir("tgd-flat-"), TGD = join(TMP, "tgd"), FLAT = flatLayoutOf("zv300")!;
 const CURRENT = FLAT.data_current, STATE = device.paths.state, RUN = device.paths.run;
 const BLOCK = `${device.paths.cache_dir}/${device.files.cache_block}`;
 
-before(() => buildHostTgd(REPO, TGD, "zv300"));
+before(() => buildHostTgd(REPO, TGD, "zv300", true));
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
@@ -131,87 +131,6 @@ test("the gates: off, 0.4.0's never, BACK, another firmware, used-up attempts, a
     if (typeof lastBoot === "string") assert.equal(g.lastBoot(), lastBoot, name); else assert.match(g.lastBoot(), lastBoot, name);
     assert.equal(g.has(BLOCK), next, `${name}: the trigger for the next boot`);
   }));
-});
-
-/** Firmware whose installs carry the permissive policy (01.00.1500): init's side of its rc. */
-const POLICY_ASKED = `/props/${FLAT.policy_property}`, ENFORCE = "/sys/fs/selinux/enforce";
-const withPolicy = (g: Goggles) => {
-  const policy = "patched-policy";
-  g.put(FLAT.boot_policy_rc!, "rc");
-  g.put(FLAT.policy!, policy);
-  g.put(ENFORCE, "1");
-  const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-  const index = g.read(`${CURRENT}/flat.index`).trimEnd().split("\n");
-  index.push(
-    `file data ${FLAT.boot_policy_rc} 0644 ${hash("rc")} 2`,
-    `file data ${FLAT.policy} 0644 ${hash(policy)} ${policy.length}`,
-  );
-  g.put(`${CURRENT}/flat.index`, index.join("\n") + "\n");
-};
-
-test("the permissive policy: the trigger only has init read its rc, and tgd asks for the load after every gate", async () => {
-  const g = goggles();
-  withPolicy(g);
-  assert.equal(g.tgd("arm").ok, true);
-  assert.match(g.read(BLOCK), new RegExp(`setprop ctl\\.loadrc ${FLAT.boot_rc}; .*setprop ctl\\.loadrc ${FLAT.boot_policy_rc}; .*setprop ${device.init.boot_trigger_property.replaceAll(".", "\\.")} 1;`));
-  assert.ok(!g.read(BLOCK).includes(FLAT.policy_property!), "the trigger itself loads no policy");
-  const c = g.session("boot");
-  await until("the request", () => g.read(POLICY_ASKED).trim() === "1");
-  assert.equal(g.stockTouched(), false, "the UI is taken over only once the load is through");
-  g.put(ENFORCE, "0");
-  await until("healthy", () => g.lastBoot() === "ok");
-  assert.match(g.log(), /boot: SELinux permissive/);
-  g.tgd("stop");
-  await ended(c);
-});
-
-test("a leftover policy rc not named by the installed index cannot authorize the load", async () => {
-  const g = goggles();
-  g.put(FLAT.boot_policy_rc!, "leftover rc");
-  g.put(FLAT.policy!, "leftover policy");
-  assert.equal(g.tgd("arm").ok, true);
-  assert.ok(!g.read(BLOCK).includes(FLAT.boot_policy_rc!), "the trigger does not have init read an unindexed rc");
-  const c = g.session("boot");
-  await until("healthy", () => g.lastBoot() === "ok");
-  assert.equal(g.has(POLICY_ASKED), false, "tgd does not trigger an unindexed policy");
-  g.tgd("stop");
-  await ended(c);
-});
-
-test("a policy that does not take costs the permissive mode, not the start", async () => {
-  const g = goggles();
-  withPolicy(g);
-  g.tgd("arm");
-  const c = g.session("boot");
-  await until("healthy", () => g.lastBoot() === "ok", 12000);
-  assert.match(g.log(), /boot: the permissive policy did not take, SELinux stays enforcing/);
-  g.tgd("stop");
-  await ended(c);
-});
-
-test("no policy is asked for when a gate leaves the stock UI, nor where the install has none (01.00.0900)", async () => {
-  const cases: [string, (g: Goggles) => void][] = [
-    ["BACK", (g) => { g.env.TG_TEST_KEY_HELD = String(device.keys.BACK.code); }],
-    ["firmware", (g) => g.put("/props/ro.build.display.id", "another")],
-    ["attempts", (g) => g.put(`${STATE}/attempts`, "2\n")],
-    ["charger", (g) => g.put(device.paths.bootmode, "1\n")],
-  ];
-  await Promise.all(cases.map(async ([name, arrange]) => {
-    const g = goggles();
-    withPolicy(g);
-    g.tgd("arm");
-    arrange(g);
-    assert.equal(await ended(g.session("boot")), 0, name);
-    assert.equal(g.has(POLICY_ASKED), false, name);
-  }));
-  const old = goggles();
-  old.tgd("arm");
-  assert.ok(!old.read(BLOCK).includes(FLAT.boot_policy_rc!), "the trigger is the one validated on 01.00.0900");
-  const c = old.session("boot");
-  await until("healthy", () => old.lastBoot() === "ok");
-  assert.equal(old.has(POLICY_ASKED), false);
-  old.tgd("stop");
-  await ended(c);
 });
 
 test("the boot trigger can come before the stock UI: tgd waits for it, and gives up without counting the start", async () => {

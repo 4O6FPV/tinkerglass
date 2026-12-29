@@ -102,7 +102,7 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg desktop [--bundle=zip[,zip]] [--no-site]` | build the [desktop app](desktop.md) from this checkout and start it |
 | `tg run <mod> [args…]` | run the program an installed mod has for the PC ([mods.md](mods.md#programs-for-the-pc)), e.g. `tg run screencast --out=lv.h264`; `--adb`/`--serial` go before the mod's ID. Without goggles: the version that ran last, or a tinkerglass-org mod's latest release |
 | `tg dev host --dir=<checkout> [--from=<dir>]` | build a mod's program for the PC from its `host/index.ts`, or take the built archive from `<dir>`, for the mod's local builds |
-| `tg adb [--scan] [--accept-unknown-device]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones). It leaves SELinux as it is: on the Goggles 3 the next command that connects over ADB (`tg status`) makes it permissive until a restart, so run one before a plain `adb shell`; on the Goggles N3 the next session start (on `01.00.1500` only) or `tg permissive on` does. A device whose handshake id is not a known platform is refused without `--accept-unknown-device` (`--yes` is only about the firmware) |
+| `tg adb [--scan] [--accept-unknown-device]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones). It leaves SELinux as it is: on the Goggles 3 and the Goggles N3 `01.00.1500` the next command that connects over ADB (`tg status`) makes it permissive until a restart, so run one before a plain `adb shell`; on the Goggles N3 `01.00.0900` only `tg permissive on` does (the mods run enforcing). A device whose handshake id is not a known platform is refused without `--accept-unknown-device` (`--yes` is only about the firmware) |
 | `tg status` / `tg doctor` | what is installed and running (`*` after a mod: installed from a local build; with `--json` each entry of `status.mods` has `local`) / read-only checks of this machine's tools and the goggles. `status`, `config`, `network`, `logs` (not `-f`) and `doctor`'s goggles part read through the control protocol over ADB: this tree's server, or `--bundle=<zip>` / `--pr=<n>`. With an NDK it is built and kept in `out/cache/server` with a hash of `device/`, `contract/`, the build version and the NDK, so an unchanged tree builds nothing; without one it is the CI bundle's of this commit |
 | `tg mod installed` | read installed mod release identities; identify legacy mods |
 | `tg mod list [--sort=downloads\|stars] [--mod-proxy=<url>] [--allow-untrusted] [--trust=provenance\|org\|maintainer]` | list trusted marketplace mods: built in `tinkerglass-org` or trusted by maintainers. `--allow-untrusted` lists all, `--trust` keeps those with that verified attestation |
@@ -116,8 +116,8 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg reboot` | reboot the goggles: the running session stops its hub, link and apps and sets `sys.powerctl reboot` (refused to the ADB shell). The mods come back as they were. The web app asks the same session over the control link (`power`) |
 | `tg shutdown` | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press |
 | `tg boot on\|off` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started; a running one goes on, `tg stop` ends it) |
-| `tg permissive [on\|off\|status]` | SELinux until the next restart, over plain root ADB (the Goggles N3; on `01.00.1500` installs, starts and power-on do it by themselves, this is the by-hand switch): `on` pulls the goggles' own policy, patches it so the root shell may run `setenforce`, and has init load it — permissive in a few seconds, undone by `off` or any restart; `status` (the default) says which mode the goggles are in |
-| `tg dev usb [on\|off\|switch]` | the tinkerglass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
+| `tg permissive [on\|off\|status]` | SELinux until the next restart, over plain root ADB (the Goggles N3; on `01.00.1500` and other firmware with a policy, installs, ADB connects, starts and power-on do it by themselves, this is the by-hand switch; on `01.00.0900` it is the only switch and the mods run enforcing): `on` pulls the goggles' own policy, patches it so the root shell may run `setenforce`, and has init load it — permissive in a few seconds, undone by `off` or any restart; `status` (the default) says which mode the goggles are in |
+| `tg dev usb [on\|off\|switch]` | the tinkerglass USB mode (Goggles 3 and Goggles N3 `01.00.1500`; not `01.00.0900`): `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
 | `tg rollback` | swap back to the previous version and remove the version rolled back from; running mods are not stopped; `tg start` runs the restored version |
 | `tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `tg diagnostics [--out=file.zip] [--full-blackbox]` | read-only scan over plain ADB, for goggles where the rest fails: other mods and leftover shims (what an install refuses), and a ZIP with system state, directory listings, tinkerglass' files, crash dumps and `/blackbox` logs (`--full-blackbox`: all of it, several GB; what does not fit into a 4 GB ZIP is listed as skipped). Unlike `tg logs --report` it has serial numbers and Wi-Fi passwords: share it privately. The app has the same at `/app/diagnostics`; browsers that can't save straight to a file (Brave, Android) are limited to 256 MiB |
@@ -351,17 +351,19 @@ hand from `tg dev shell`, for debugging: `tgd help` lists them, each prints one 
 0 (done), 1 (failed), 2 (usage) or 3 (partly done); `tgd status` prints `name: value` lines.
 `--verbose` on `tg install`, `uninstall` and the other changes shows tgd's log lines as they come.
 
-On the Goggles 3 SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8; the
-Goggles N3 on `01.00.1500` through a policy load, older N3 firmware not at all, [architecture.md](architecture.md), "Two layouts, two
-backends"): a tinkerglass boot
-is, and the host's own server (`tinkerglass_link --socket`) switches goggles that booted stock
-(BACK bypass, boot start off) once, when it starts; only a reboot switches back. Everything after
-that assumes permissive (the session's domain, which `su` may not enter under enforcing;
-commits; `/cache` writes; the kernel log; the tree; the server's socket). Where no known
-`selinux_state` address matches, the goggles stay enforcing, the server exits with `enforcing`
-and the host refuses with why, once (`StaysEnforcing`: firmware without a known address; update
-the goggles to the tested firmware, or wait for a tinkerglass that knows it). Only
-the boot path itself (trigger, init, charger boots, timing) still needs a power-cycle.
+On the Goggles 3 SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8); on
+the Goggles N3 `01.00.1500` (and other non-flat N3 firmware) a patched copy of the unit's own
+policy does the same, loaded before the host's server and at power-on after the boot gates; on
+`01.00.0900` (flat layout) the goggles stay enforcing ([architecture.md](architecture.md), "Two
+layouts, two backends"): a tinkerglass boot is, and the host's own server
+(`tinkerglass_link --socket`) switches goggles that booted stock (BACK bypass, boot start off)
+once, when it starts; only a reboot switches back. Everything after that assumes permissive
+(the session's domain, which `su` may not enter under enforcing; commits; `/cache` writes; the
+kernel log; the tree; the server's socket). Where no known `selinux_state` address matches and
+no policy is loaded, the goggles stay enforcing, the server exits with `enforcing` and the host
+refuses with why, once (`StaysEnforcing`: firmware without a known address or policy; update the
+goggles to the tested firmware, or wait for a tinkerglass that knows it). Only the boot path
+itself (trigger, init, charger boots, timing) still needs a power-cycle.
 
 ### Driving the UI
 

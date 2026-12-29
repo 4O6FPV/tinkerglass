@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import device from "../../../contract/device.json" with { type: "json" };
-import { firmwareInfo } from "../../core/src/contract.ts";
+import { flatLayoutOf } from "../../core/src/contract.ts";
 import { checkBootRc, checkFlatBootRc } from "../src/build.ts";
 
 const rc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../device/runtime/boot/boot.rc"), "utf8");
@@ -19,7 +19,7 @@ test("a renamed function in boot.rc fails the check", () => {
   assert.throws(() => checkBootRc(rc.replaceAll("tgc1", "tgx1")), /tgc1/);
 });
 
-const flat = firmwareInfo(null, "zv300").flat!;
+const flat = flatLayoutOf("zv300")!;
 test("boot.flat.rc matches the N3 contract boot files and trigger property", () => {
   assert.doesNotThrow(() => checkFlatBootRc(flatRc, flat));
   assert.throws(() => checkFlatBootRc(flatRc.replaceAll("/vendor/tg_bootstrap.so", "/vendor/other.so"), flat), /tg_bootstrap/);

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { firmwareInfo } from "../src/contract.ts";
 import {
-  DcsSession, dcsAdbScript, dcsAdbTar, dcsShellFrame, md5, traversalPath, ustarTar,
+  DcsSession, dcsAdbScript, dcsAdbTar, dcsShellFrame, encodeSysPerfCommand, md5,
+  sysPerfHookName, sysPerfHookPaths, traversalPath, ustarTar,
   type DcsLink,
 } from "../src/dcs.ts";
 import { parseDumlFrames } from "../src/blackbox.ts";
@@ -11,6 +12,35 @@ import { frame } from "../src/duml.ts";
 
 const N3_1500 = firmwareInfo("01.00.1500", "zv300");
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+test("N3 firmware carries the sys_perf/DCS contract; the Goggles 3 have neither", () => {
+  for (const version of ["01.00.0900", "01.00.1500"]) {
+    const fw = firmwareInfo(version, "zv300");
+    assert.equal(fw.sysPerf?.hook_dir, "/blackbox/system/sys_perf");
+    assert.equal(fw.sysPerf?.max_filename_bytes, 85);
+    assert.equal(fw.dcs?.export_dir, "/data/export/exported");
+    assert.equal(fw.dcs?.adb_script, "/data/dji/tg-adb-dcs.sh");
+  }
+  const g3 = firmwareInfo("01.00.1600", "zv902");
+  assert.deepEqual([g3.sysPerf, g3.dcs], [null, null]);
+});
+
+test("sys_perf hook names encode /, fit the monitor limit, and cover every active dir and index", () => {
+  const cfg = N3_1500.sysPerf!;
+  const cmd = "sh /data/dji/tg-adb-dcs.sh";
+  assert.equal(encodeSysPerfCommand(cmd), "x=${PATH:0:1};sh ${x}data${x}dji${x}tg-adb-dcs.sh");
+  assert.throws(() => encodeSysPerfCommand("a\nb"), /control/);
+  assert.throws(() => encodeSysPerfCommand(""), /empty/);
+  const name = sysPerfHookName(cfg, "1", cmd);
+  assert.equal(name, "ktop.log.1;x=${PATH:0:1};sh ${x}data${x}dji${x}tg-adb-dcs.sh #.9999");
+  assert.ok(new TextEncoder().encode(name).length <= cfg.max_filename_bytes);
+  const paths = sysPerfHookPaths(cfg, cmd);
+  assert.equal(paths.length, 16);
+  assert.ok(paths.every((p) => p.startsWith("/blackbox/system/sys_perf/")));
+  assert.equal(new Set(paths).size, 16);
+  assert.equal(paths[0], `/blackbox/system/sys_perf/0/${name}`);
+  assert.throws(() => sysPerfHookName({ ...cfg, max_filename_bytes: 10 }, "1", "true"), /over the 10-byte limit/);
+});
 
 test("md5 matches known vectors and block data", () => {
   assert.equal(hex(md5(new Uint8Array())), "d41d8cd98f00b204e9800998ecf8427e");

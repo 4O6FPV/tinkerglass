@@ -49,13 +49,14 @@ test("the firmware picks the backend; unknown firmware gets the versioned one", 
   assert.deepEqual([g3.ownPaths, n3.ownPaths], [["/vendor/tinkerglass", "/data/tinkerglass"], ["/vendor/tg_*", "/data/tinkerglass"]]);
   assert.equal(backendOf(null), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv902")), g3);
-  assert.equal(backendOf(firmwareInfo(null, "zv300")).usbMode, n3.usbMode, "an unknown N3 firmware is still an N3");
+  for (const version of ["01.00.1500", null]) assert.equal(backendOf(firmwareInfo(version, "zv300")), g3, `N3 on ${version}`);
 });
 
 test("the optional parts: what each layout has, and an error that names the goggles", () => {
-  const parts = (platform: string) => { const b = backendOf(firmwareInfo(null, platform)); return [b.usbMode, b.rollback]; };
-  assert.deepEqual(parts("zv902"), [true, true]);
-  assert.deepEqual(parts("zv300"), [false, false]);
+  const parts = (platform: string, version: string) => { const b = backendOf(firmwareInfo(version, platform)); return [b.usbMode, b.rollback]; };
+  assert.deepEqual(parts("zv902", "01.00.1600"), [true, true]);
+  assert.deepEqual(parts("zv300", "01.00.1500"), [true, true]);
+  assert.deepEqual(parts("zv300", "01.00.0900"), [false, false]);
   assert.throws(() => requirePart(firmwareInfo("01.00.0900", "zv300"), "usbMode", "the tinkerglass USB mode"), /^Error: the tinkerglass USB mode is not available on the DJI Goggles N3$/);
   requirePart(null, "rollback", "a rollback");
 });

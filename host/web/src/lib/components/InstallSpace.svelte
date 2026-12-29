@@ -9,7 +9,7 @@
   let bytes = $state<{ vendor: number; data: number } | null>(null);
   let failed = $state(false);
   const rows = $derived(bytes ? storageEstimate(bytes, disks) : []);
-  const partial = $derived(!!app.fw?.policyLoad);
+  const partial = $derived(!!app.fw?.policy);
 
   // Changing the selection only recalculates the plan, never the device readings.
   $effect(() => {
