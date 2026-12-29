@@ -23,8 +23,19 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
   if (valid(bundle.meta.sdk) !== bundle.meta.sdk) throw new Error(`invalid mod SDK version ${bundle.meta.sdk}`);
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m]));
   if (byId.size !== bundle.meta.mods.length) throw new Error("duplicate mod id in bundle");
-  const chosen = new Set<string>(bundle.meta.mods.filter((m) => isCore(m.manifest.id)).map((m) => m.manifest.id));
   const warnings: string[] = [];
+  // a core module is always installed, except one that names the platforms it is for (schema 3) and is not for this
+  // one: it is left out, and so is one whose firmware range excludes the goggles' firmware
+  const chosen = new Set<string>();
+  for (const { manifest: m } of bundle.meta.mods) {
+    if (!isCore(m.id)) continue;
+    if (!supportsPlatform(m, platform)) continue;
+    if (m.schema === 3 && firmware !== null && !supportsFirmware(m, platform, firmware)) {
+      warnings.push(`${m.name} is left out: it supports ${platform} firmware ${m.platforms[platform]}, not ${firmware}`);
+      continue;
+    }
+    chosen.add(m.id);
+  }
   const add = (id: string, why: string) => {
     if (chosen.has(id)) return;
     const m = byId.get(id);
@@ -150,8 +161,8 @@ export function settingsText(mods: BundleMod[]): string {
     const fields = Object.entries(m.manifest.config ?? {});
     const h = m.manifest.home;
     const id = m.manifest.id;
-    // core entries are in the More menu, not on a page
-    const entries = isCore(id) ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.kind !== "hidden")
+    // the console's own entry is in the More menu, not on a page
+    const entries = id === "core.settings" ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.kind !== "hidden")
       .sort((a, b) => (a.e.priority ?? 500) - (b.e.priority ?? 500));
     if (!fields.length && !h && !entries.length) continue;
     lines.push(["mod", id, clean(m.manifest.name)].join("\t"));

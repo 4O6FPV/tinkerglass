@@ -884,10 +884,12 @@ test("a status card alone makes a page: the mod is in the Mods list", () => {
   assert.deepEqual(last(withMenu(radar, pcMod), MODS_LIST).items.map((i) => i.label), ["PC Display"], "without page: Home only");
 });
 
-test("a mod without settings has a page of its entries; a core mod's entries stay in the More menu", () => {
+test("a mod without settings has a page of its entries, a core module too, but not the console's own entry", () => {
   assert.match(settingsText(bundle(pcMod)), /^open\tpcdisplay\tpcdisplay\.0\tPC Display$/m);
   const core = validateManifest({ ...pcMod, id: "core.extra", name: "Extra" });
-  assert.doesNotMatch(settingsText(bundle(core)), /^open\t/m);
+  assert.match(settingsText(bundle(core)), /^open\tcore\.extra\tcore\.extra\.0\tPC Display$/m);
+  const console = validateManifest({ ...pcMod, id: "core.settings", name: "Console" });
+  assert.doesNotMatch(settingsText(bundle(console)), /^open\t/m);
   const page = last(withMenu(pcMod), `${MODS_LIST},OK`);
   assert.deepEqual(page.items.map((i) => [i.kind, i.label]), [[K.SUBMENU, "PC Display"]], "its home has no page block: no card");
 });

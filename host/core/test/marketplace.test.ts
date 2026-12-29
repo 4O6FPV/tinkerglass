@@ -75,7 +75,16 @@ test("schema 3 validates platform and mod version constraints", () => {
   assert.throws(() => mod("example", { web: { panel: true } }), /web.panel/);
   assert.throws(() => mod("example", { capabilities: ["bad\u001b[0m"] }), /capabilities/);
   assert.throws(() => mod("example", { capabilities: "not a list" }), /capabilities/);
-  assert.throws(() => mod("core.menu"), /id/);
+  assert.throws(() => mod("Core.menu"), /id/);
+});
+
+test("a release cannot take a core module's id", async () => {
+  const lib = strToU8("library"), path = "mods/menu/menu.so";
+  const meta: ModReleaseMeta = {
+    schema: 1, sdk: "1.1.0", manifest: mod("core.menu").manifest,
+    files: [{ path, size: lib.length, sha256: await sha256Hex(lib), mode: "0644", label: "lib" }],
+  };
+  await assert.rejects(readModRelease(writeModRelease(meta, new Map([[path, lib]])), "v1.0.0"), /reserved for the platform/);
 });
 
 test("schema 3 checks the selected platform including prereleases", () => {
