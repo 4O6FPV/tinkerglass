@@ -88,6 +88,7 @@ export async function demo(name: string) {
   const base = name.replace(/-untested$/, "");
   switch (base) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
+    case "connecting-dcs": app.screen = "connecting"; app.stage = "usb"; app.busy = "Connecting"; app.connectWait = { phase: "wait", startedAt: now - 18_000, expectedMaxS: 60 }; break;
     case "nonechosen": app.noneChosen = true; break;
     case "needclick": app.needClick = true; break;
     case "install": connect(); app.status = null; app.screen = "install"; break;

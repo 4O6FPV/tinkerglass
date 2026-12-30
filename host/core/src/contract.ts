@@ -25,6 +25,8 @@ export interface SysPerfConfig {
   hook_priority_suffix?: string;
   hook_suffix: string;
   max_filename_bytes: number;
+  /** Stock sys_perf_monitor rollback poll period in seconds (expected upper bound for the wait). */
+  poll_period_s?: number;
 }
 
 /** Stock N3 DCS tar import used to enable ADB when dji_blackbox rejects commands. */

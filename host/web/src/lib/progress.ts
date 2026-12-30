@@ -5,6 +5,7 @@
 import { device } from "#core/contract.ts";
 import type { Step } from "#core/install.ts";
 import type { SessionProgress } from "#core/session.ts";
+import type { EnableProgress } from "#core/usb.ts";
 
 export type StepKey = "check" | "prepare" | "upload" | "commit" | "start" | "health";
 
@@ -179,4 +180,60 @@ export function formatRemaining(s: number | null): string | null {
   if (r < 60) return `${r} s`;
   const m = Math.floor(r / 60), sec = Math.round((r % 60) / 5) * 5;
   return sec ? `${m} min ${sec} s` : `${m} min`;
+}
+
+export interface ConnectWait {
+  phase: "upload" | "wait";
+  startedAt: number;
+  done?: number;
+  total?: number;
+  expectedMaxS: number;
+}
+
+export interface ConnectEstimate {
+  detail: string;
+  fraction: number;
+  slow: boolean;
+}
+
+export function updateConnectWait(prev: ConnectWait | null, next: EnableProgress, now: number): ConnectWait {
+  return {
+    phase: next.phase,
+    startedAt: prev?.phase === next.phase ? prev.startedAt : now,
+    done: next.done,
+    total: next.total,
+    expectedMaxS: next.expectedMaxS ?? prev?.expectedMaxS ?? 60,
+  };
+}
+
+function formatElapsed(s: number): string {
+  const r = Math.max(0, Math.floor(s));
+  if (r < 60) return `${r} s`;
+  const m = Math.floor(r / 60), sec = r % 60;
+  return sec ? `${m} min ${sec} s` : `${m} min`;
+}
+
+export function connectEstimate(w: ConnectWait, now: number): ConnectEstimate {
+  const maxText = formatRemaining(w.expectedMaxS) ?? `${w.expectedMaxS} s`;
+  if (w.phase === "upload") {
+    const done = w.done ?? 0;
+    const total = w.total ?? 0;
+    return {
+      detail: total > 0
+        ? `Uploading unlock files (${done}/${total}) · usually up to ${maxText}`
+        : `Uploading unlock files… · usually up to ${maxText}`,
+      fraction: total > 0 ? Math.min(1, done / total) : 0,
+      slow: false,
+    };
+  }
+  const elapsedS = Math.max(0, (now - w.startedAt) / 1000);
+  const remainingS = w.expectedMaxS - elapsedS;
+  const slow = remainingS <= 0;
+  return {
+    detail: slow
+      ? `Taking longer than usual (${formatElapsed(elapsedS)} elapsed) — still waiting`
+      : `Waiting for the goggles to switch to ADB · up to ${formatRemaining(Math.ceil(remainingS)) ?? "1 s"} left`,
+    fraction: Math.min(0.95, elapsedS / Math.max(1, w.expectedMaxS)),
+    slow,
+  };
 }

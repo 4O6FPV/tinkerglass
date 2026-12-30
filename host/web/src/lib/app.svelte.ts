@@ -43,7 +43,7 @@ import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
-import { timeline, type Timeline } from "./progress.ts";
+import { timeline, updateConnectWait, type ConnectWait, type Timeline } from "./progress.ts";
 import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
@@ -89,6 +89,8 @@ class App {
   /** the user disconnected this page (the start screen says what that did and didn't do) */
   disconnected = $state(false);
   stage = $state<ConnectStage>("usb");
+  /** live progress while a slow ADB-enable path runs (e.g. N3 DCS/sys_perf wait) */
+  connectWait = $state<ConnectWait | null>(null);
   /** ADB, while connected without the control link (never with it) */
   dev = $state<WebAdbDevice | null>(null);
   /** the control link on a link interface, while the mods run in the tinkerglass USB mode */
@@ -676,6 +678,7 @@ class App {
   private connecting = (ask: boolean) => this.guard("Connecting", async () => {
     this.screen = "connecting";
     this.stage = "usb";
+    this.connectWait = null;
     // a restore that a disconnect overtook gives up only while `disconnected` is still set
     while (this.restoring) await sleep(100);
     this.linkBusy = null;
@@ -692,6 +695,7 @@ class App {
         const usb = await dumlUsb();
         const r = await enableAdb(usb, {
           log: this.log,
+          onProgress: (p) => { this.connectWait = updateConnectWait(this.connectWait, p, Date.now()); },
           // the desktop app grants DJI's devices, and its own connecting has no click, which requestDevice needs
           ...(desktopBridge() ? { pick: async () => (await usb.getDevices())[0] ?? usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] }) } : {}),
           allowScan: this.devMode && stored("tg.scan", false),
@@ -699,6 +703,7 @@ class App {
           confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
           confirmUnknownDevice: (id, d) => this.askUnknownDevice(id, d),
         });
+        this.connectWait = null;
         this.setFw(r.alreadyEnabled ? null : r.firmware);
         // the goggles picked just now may be in the tinkerglass mode
         if (r.alreadyEnabled && await this.tryLink()) return;
@@ -732,6 +737,8 @@ class App {
       if (this.linkBusy && !(e instanceof UsbClaimError || e instanceof UsbHeld))
         throw new Error(`${this.linkBusy} ADB did not answer either: ${e instanceof Error ? e.message : String(e)}`);
       throw e;
+    } finally {
+      this.connectWait = null;
     }
   });
 

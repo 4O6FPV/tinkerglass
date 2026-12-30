@@ -26,8 +26,21 @@ export interface UnknownDevice {
   assumedPlatform: string;
 }
 
+/** Live progress during a slow ADB-enable path (e.g. N3 DCS/sys_perf wait). */
+export interface EnableProgress {
+  /** "upload": uploading the trigger archive; "wait": waiting for the goggles to switch to ADB */
+  phase: "upload" | "wait";
+  /** uploaded blocks so far, while phase === "upload" */
+  done?: number;
+  total?: number;
+  /** typical upper bound in seconds for this step (e.g. 60 for the N3 sys_perf poll) */
+  expectedMaxS?: number;
+}
+
 export interface EnableOpts {
   log: (s: string) => void;
+  /** Live progress updates for slow ADB-enable paths (e.g. N3 DCS/sys_perf). */
+  onProgress?: (progress: EnableProgress) => void;
   /** Pick the device (default: requestDevice with DJI's vendor id). */
   pick?: () => Promise<USBDevice>;
   /** Called before anything is sent to goggles that still need ADB enabled; return false to stop. */
@@ -288,6 +301,7 @@ async function enableOverDcs(
   fw: FirmwareInfo,
   log: (s: string) => void,
   switchMs = 240000,
+  onProgress?: (progress: EnableProgress) => void,
 ): Promise<void> {
   const dcs = fw.dcs;
   const sysPerf = fw.sysPerf;
@@ -296,17 +310,23 @@ async function enableOverDcs(
   const suffix = Math.floor(Math.random() * 0xffff).toString(16).padStart(4, "0");
   const name = `tgroot-${Date.now().toString(16)}-${suffix}.tar`;
   const tar = dcsAdbTar(dcs, sysPerf, name);
+  const expectedMaxS = sysPerf.poll_period_s ?? 60;
+  const waitText = expectedMaxS % 60 === 0 ? `${expectedMaxS / 60} min` : `${expectedMaxS} s`;
+  const totalBlocks = tar.length / 512;
 
-  log("dji_blackbox is whitelisted on this firmware; enabling ADB through the N3 DCS/sys_perf root path (this can take up to a couple of minutes)…");
+  log(`dji_blackbox is whitelisted on this firmware; enabling ADB through the N3 DCS/sys_perf root path (usually takes up to ${waitText})…`);
+  onProgress?.({ phase: "upload", done: 0, total: totalBlocks, expectedMaxS });
   const link = makeUsbDcsLink(d as unknown as Parameters<typeof makeUsbDcsLink>[0], pipe.epOut, pipe.epIn);
   const session = new DcsSession(link);
   const watch = await beginUsbSwitchWatch(usb, d);
   try {
     await session.uploadAndImport(dcs.export_dir, name, tar, (done, total) => {
+      onProgress?.({ phase: "upload", done, total, expectedMaxS });
       if (done === total) {
-        log(`DCS/sys_perf root tar uploaded (${total} block${total === 1 ? "" : "s"}); waiting for the stock sys_perf monitor…`);
+        log(`DCS/sys_perf root tar uploaded (${total} block${total === 1 ? "" : "s"}); waiting for the stock sys_perf monitor (usually up to ${waitText})…`);
       }
     });
+    onProgress?.({ phase: "wait", expectedMaxS });
     if (!(await watch.wait(switchMs))) {
       throw new Error(`the DCS/sys_perf root hook did not switch the goggles to ADB within ${Math.round(switchMs / 1000)} s; wait a few seconds or power-cycle, then try again`);
     }
@@ -388,7 +408,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
         throw error;
       }
       try {
-        await enableOverDcs(usb, d, live, fw, log, opts.dcsSwitchMs);
+        await enableOverDcs(usb, d, live, fw, log, opts.dcsSwitchMs, opts.onProgress);
         viaDcs = true;
       } catch (dcsError) {
         await closeQuietly(d);

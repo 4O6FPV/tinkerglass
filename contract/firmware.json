@@ -77,7 +77,8 @@
         "hook_prefix": "ktop.log.",
         "hook_priority_suffix": " #.1",
         "hook_suffix": " #.9999",
-        "max_filename_bytes": 85
+        "max_filename_bytes": 85,
+        "poll_period_s": 60
       },
       "$comment_dcs": "Stock N3 fw 01.00.1000+ root entry when dji_blackbox 19/31 rejects (0xd6): DUML duss_event_shell (0x2a -> 0x8e, 00/89, msg_send host_id=0x1704) uploads a tar to export_dir and DCS 0x50/0x10 subcmd 2/8 imports it with ../ traversal as dji_services. Tinkerglass uses a small tar with adb_script and sys_perf hooks that start adb_script, which switches USB to root ADB and removes the hooks and tar; no /system or /vendor writes.",
       "dcs": {

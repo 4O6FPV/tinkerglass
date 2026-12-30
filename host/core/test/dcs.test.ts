@@ -18,6 +18,7 @@ test("N3 firmware carries the sys_perf/DCS contract; the Goggles 3 have neither"
     const fw = firmwareInfo(version, "zv300");
     assert.equal(fw.sysPerf?.hook_dir, "/blackbox/system/sys_perf");
     assert.equal(fw.sysPerf?.max_filename_bytes, 85);
+    assert.equal(fw.sysPerf?.poll_period_s, 60);
     assert.equal(fw.dcs?.export_dir, "/data/export/exported");
     assert.equal(fw.dcs?.adb_script, "/data/dji/tg-adb-dcs.sh");
   }

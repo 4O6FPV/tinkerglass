@@ -182,8 +182,10 @@ test("enableAdb falls back to the N3 DCS/sys_perf root path when dji_blackbox re
     return null;
   });
   const logs: string[] = [];
+  const progress: { phase: string; done?: number; total?: number; expectedMaxS?: number }[] = [];
   const r = await enableAdb(usb, {
     log: (s) => logs.push(s),
+    onProgress: (p) => progress.push(p),
     pick: async () => dev,
     confirmFirmware: async () => true,
     dcsSwitchMs: 1000,
@@ -192,8 +194,15 @@ test("enableAdb falls back to the N3 DCS/sys_perf root path when dji_blackbox re
   assert.equal(r.firmware.version, "01.00.0900");
   assert.equal(r.cmdId, undefined, "the DCS path has no dji_blackbox cmd_id");
   assert.ok(blocks > 0 && importFile && importExist, JSON.stringify({ blocks, importFile, importExist }));
-  assert.ok(logs.some((l) => /DCS\/sys_perf/.test(l)), logs.join("\n"));
+  assert.ok(logs.some((l) => /DCS\/sys_perf/.test(l) && /up to 1 min/.test(l)), logs.join("\n"));
   assert.ok(logs.some((l) => /left USB to switch to ADB/.test(l)), logs.join("\n"));
+  const uploads = progress.filter((p) => p.phase === "upload");
+  assert.ok(uploads.length >= 2, JSON.stringify(progress));
+  assert.equal(uploads[0].done, 0);
+  assert.equal(uploads[0].expectedMaxS, 60);
+  assert.equal(uploads.at(-1)!.done, uploads.at(-1)!.total);
+  assert.equal(uploads.at(-1)!.total, blocks);
+  assert.deepEqual(progress.at(-1), { phase: "wait", expectedMaxS: 60 });
   assert.equal(state.closed, 1);
   const cmds = sent.filter((p) => p[9] === 0x00 && p[10] === 0x89);
   assert.ok(cmds.length >= blocks * 3 + 2);
