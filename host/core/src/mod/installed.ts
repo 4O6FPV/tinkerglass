@@ -1,5 +1,5 @@
 import { sha256Hex, type FileEntry } from "../bundle.ts";
-import { device } from "../contract.ts";
+import { device, legacyFlatDir } from "../contract.ts";
 import type { LinkGoggles } from "../goggles.ts";
 import type { GitHubRelease } from "../github-mod.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
@@ -86,6 +86,18 @@ export async function readInstalledMods(g: LinkGoggles): Promise<InstalledMods |
     if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   });
+}
+
+/** What an install over an older flat one (Goggles N3) does not keep, as a warning for the review;
+ *  null without such an install. To the hosts it is not installed, so nothing else says so.
+ *  `planned`: the mods the new install has anyway. */
+export async function flatInstallWarning(g: LinkGoggles, platform: string | undefined, planned: readonly string[]): Promise<string | null> {
+  const dir = legacyFlatDir(platform);
+  const index = dir && await g.readFile(`${dir}/flat.index`, (device.limits.max_files + 256) * 1024).catch(() => null);
+  if (!index) return null;
+  const lost = [...new TextDecoder().decode(index).matchAll(/^mod (\S+) \S+ mod$/gm)].map((m) => m[1]).filter((id) => !planned.includes(id));
+  return `replaces an older tinkerglass install in another layout: settings are kept, start at power-on is turned off${
+    lost.length ? `, and these mods are removed until you add them again: ${lost.join(", ")}` : ""}`;
 }
 
 /** Read the same snapshot over a control link or another bounded, read-only transport. */

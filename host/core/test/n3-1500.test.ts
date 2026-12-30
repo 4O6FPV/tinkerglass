@@ -13,6 +13,7 @@ import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } f
 import { device, firmwareInfo } from "../src/contract.ts";
 import { LinkGoggles } from "../src/goggles.ts";
 import { Role } from "../src/link.ts";
+import { flatInstallWarning } from "../src/mod/installed.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { patchPolicyPermissive } from "../src/policydb.ts";
 import { connected } from "../src/selinux.ts";
@@ -131,6 +132,21 @@ test("install on 01.00.0900 uses the same versioned layout and policy file", asy
   assert.match(read("data/tinkerglass/state/policy.rc"), /copy \/vendor\/tinkerglass\/current\/sepolicy \/sys\/fs\/selinux\/load/);
   await g.link.stop();
   await N3.uninstall(g, false, o);
+});
+
+test("the review of an install over a flat one names what it does not keep", async () => {
+  const { g, root, install } = await goggles(true, "29024", "10.00.59.41");
+  assert.equal(await flatInstallWarning(g, "zv300", []), null, "nothing installed");
+  mkdirSync(join(root, "data/tinkerglass/current"), { recursive: true });
+  writeFileSync(join(root, "data/tinkerglass/current/flat.index"),
+    "tinkerglass-flat 1\nversion 0.1.0\nmod core.display 1.2.0 core\nmod demo 1.0.0 mod\nmod analog 0.7.0 mod\n");
+  const said = await flatInstallWarning(g, "zv300", ["core.display", "demo"]);
+  assert.match(said!, /settings are kept, start at power-on is turned off, and these mods are removed until you add them again: analog$/);
+  assert.match((await flatInstallWarning(g, "zv300", ["demo", "analog"]))!, /is turned off$/);
+  assert.equal(await flatInstallWarning(g, "zv902", []), null, "the Goggles 3 never had that layout");
+  assert.equal((await install()).ok, true);
+  assert.equal(await flatInstallWarning(g, "zv300", []), null, "gone with the install");
+  await g.link.stop();
 });
 
 test("uninstall over a flat install alone fails and says so; an install over it cleans up", async () => {

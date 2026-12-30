@@ -419,6 +419,9 @@ int cmd_commit(const char *stage_arg, const char *forced_id) {
     int identical = !strcmp(old, dirname), known = !old[0] || read_receipt(old, NULL, prev);
     if (!identical && (!prev[0] || !strcmp(prev, dirname))) strcpy(prev, old);
 
+    /* A host sees no version here, so it takes boot start as off; left armed, the start below would
+     * plant the trigger for a version that has not become healthy. */
+    if (!old[0] && tgd_flat_install() && tgd_arm(0, err, sizeof err) < 0) { idx_free(&x); return tgd_fail("%s", err); }
     if (stop_flat_session(old) < 0) { idx_free(&x); return tgd_fail("the session of the older install did not stop"); }
     tgc_log('I', "tgd", "commit %s (%d files, %lld KB)", dirname, x.nfiles, total / 1024);
     if (vendor_rw() < 0) { idx_free(&x); vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }

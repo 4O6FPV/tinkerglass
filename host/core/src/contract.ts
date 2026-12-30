@@ -46,6 +46,7 @@ export interface SelinuxPolicyConfig {
 }
 
 interface PlatformFirmware {
+  legacy_flat?: { vendor_prefix: string; data_current: string };
   name?: string;
   /** the badge of the mods page, e.g. "G3" */
   short?: string;
@@ -168,6 +169,10 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     bootStartNote: e ? e.boot_start_note : "untested firmware",
   };
 }
+
+/** Where older flat installs of this platform kept their index; null when it never had that layout. */
+export const legacyFlatDir = (platform: string = targetPlatform()): string | null =>
+  platforms[platform]?.legacy_flat?.data_current ?? null;
 
 /** Device path of a file in a contract dir. */
 export const devPath = (dir: keyof typeof device.paths, name?: string) =>
