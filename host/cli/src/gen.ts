@@ -85,7 +85,7 @@ export function genHeader(platform: string = targetPlatform(), flatLayout = fals
   // directory tree: mode + label per class, and the dirs tgd creates and repairs
   const labels = device.labels as Record<string, string>;
   const paths = device.paths as Record<string, string>;
-  for (const cls of ["vendor", "data"] as const) {
+  for (const cls of ["vendor", "data", "tmp"] as const) {
     const t = device.tree[cls];
     if (!/^0[0-7]{3}$/.test(t.mode) || !labels[t.label]) throw new Error(`contract tree.${cls}: bad mode or label`);
     L.push(`#define TG_TREE_${up(cls)}_MODE ${t.mode}`);

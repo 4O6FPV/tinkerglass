@@ -66,8 +66,9 @@ export async function permissiveState(dev: Device): Promise<PermissiveState> {
 }
 
 async function preparePolicyDir(dev: Device): Promise<void> {
-  // The ADB shell's umask is 000: chmod the staging directory so only root can replace its files.
-  await shOk(dev, `rm -rf ${shq(DIR)}; mkdir -p ${shq(DIR)} && chmod 700 ${shq(DIR)}`);
+  // The ADB shell's umask is 000: set umask 022 so parent dirs created by mkdir are not 0777,
+  // and chmod the staging directory so only root can replace its files.
+  await shOk(dev, `umask 022; rm -rf ${shq(DIR)}; mkdir -p ${shq(DIR)} && chmod 700 ${shq(DIR)}`);
 }
 
 async function stagePolicyFiles(dev: Device, { stock, patched }: UnitPolicy): Promise<void> {

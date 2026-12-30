@@ -84,8 +84,8 @@ host's control server (`host-<sha16>/tinkerglass_link`, one folder per build, pu
 missing; `adb push` creates the folders and the `file_contexts` label, which is the data tree's,
 but this firmware's adbd runs `fs_config` for `/data` paths and writes a pushed file 0644
 whatever mode the sync protocol asks, so `pushFile` chmods it through the shell after the
-transport writes it; the tree check does not look at `tmp`, and the next commit repairs
-`/data/tinkerglass` itself) and `tgd`'s copy of itself for an uninstall (`tgd.<pid>`). It is not
+transport writes it; `tgd` checks and repairs `tmp`'s own mode and label without walking its
+contents, and repairs `/data/tinkerglass` itself) and `tgd`'s copy of itself for an uninstall (`tgd.<pid>`). It is not
 mapped to the tree of 0.3.0 and older (`tgc_legacy_data`). One accessor, `tgc_tmp_dir`, owns it:
 the first call after a boot (a `.boot` marker with the kernel's boot id, under a `flock`) empties
 it, keeping the running program's own file. Rule: a host starts its server before it writes
