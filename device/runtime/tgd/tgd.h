@@ -32,6 +32,8 @@ int tgd_load_current(idx_t *x, char *err, int errlen);
 int tgd_current_dir(char *out, int n);
 /* The installed version's directory as a real path; -1 when nothing is installed. */
 int tgd_version_path(char *out, size_t n);
+/* 1 when an install in the older flat layout (or a part of it) is on these goggles. */
+int tgd_flat_install(void);
 /* 0.4.0 and earlier could run a temporary install in a tmpfs over the vendor root. It lasts until
  * the goggles restart, and a change made in it is lost with it. Can go once nobody updates from
  * those versions. */

@@ -133,6 +133,21 @@ test("install on 01.00.0900 uses the same versioned layout and policy file", asy
   await N3.uninstall(g, false, o);
 });
 
+test("uninstall over a flat install alone fails and says so; an install over it cleans up", async () => {
+  const { g, o, root, install, read } = await goggles(true, "29024", "10.00.59.41");
+  mkdirSync(join(root, "data/tinkerglass/current"), { recursive: true });
+  writeFileSync(join(root, "vendor/tg_boot.rc"), "old flat rc");
+  await assert.rejects(N3.uninstall(g, false, o), /older tinkerglass install .* nothing was removed: install this version over it/);
+  assert.equal(read("vendor/tg_boot.rc"), "old flat rc");
+  const res = await install();
+  assert.equal(res.ok, true, res.error);
+  assert.equal(existsSync(join(root, "vendor/tg_boot.rc")), false);
+  await g.link.stop();
+  assert.equal((await N3.uninstall(g, false, o)).left, 0);
+  // nothing at all left: that is the plain "nothing installed"
+  assert.equal((await N3.uninstall(g, false, o)).left, null);
+});
+
 test("connecting over ADB makes an enforcing N3 1500 permissive before the server runs", async () => {
   const root = rootWith(false);
   const dev = new FakeGoggles(root);

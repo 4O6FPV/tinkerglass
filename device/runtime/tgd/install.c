@@ -343,7 +343,7 @@ static void move_legacy_data(void) {
 }
 
 #ifdef TG_FLAT_PREFIX
-/* What an install of these goggles' older firmware left (the flat layout, host/core/src/flat.ts):
+/* What an install of these goggles' older firmware left (the flat layout, removed from this tree):
  * its files next to the vendor root and its tree under /data. Its settings and state are in the
  * folders every version uses. A file in use stays (deleted, it would keep /vendor writable) until
  * a later call. /vendor must be writable. */
@@ -628,10 +628,10 @@ int cmd_uninstall(int purge) {
     vendor_root(root, sizeof root);
     int r = check_root();
     if (r < 0) return tgd_fail("%s is not a directory", TG_PATH_VENDOR_ROOT);
-    if (r == 0) {
+    if (r == 0 || tgd_flat_install()) {
         if (vendor_rw() < 0) { vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
-        if (remove_rc() < 0) fail = 1;
-        if (rm_vendor_tree(root, &left) < 0) fail = 1;
+        if (r == 0 && remove_rc() < 0) fail = 1;
+        if (r == 0 && rm_vendor_tree(root, &left) < 0) fail = 1;
         remove_flat_install();
         ro_fail = vendor_ro() < 0;
         if (left) tgc_log('I', "tgd", "%d busy version(s) stay on /vendor until idle", left);

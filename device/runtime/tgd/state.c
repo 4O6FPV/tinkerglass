@@ -58,6 +58,27 @@ int tgd_version_path(char *out, size_t n) {
     return 0;
 }
 
+int tgd_flat_install(void) {
+#ifdef TG_FLAT_PREFIX
+    char dir[TGC_PATH_MAX], p[TGC_PATH_MAX];
+    tgc_path(p, sizeof p, TG_FLAT_CURRENT);
+    if (tgc_is_dir(p)) return 1;
+    tgc_path(dir, sizeof dir, TG_PATH_VENDOR_MOUNT);
+    const char *prefix = strrchr(TG_FLAT_PREFIX, '/') + 1;
+    DIR *d = opendir(dir);
+    int found = 0;
+    for (struct dirent *e; d && !found && (e = readdir(d));) {
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        found = !strncmp(e->d_name, prefix, strlen(prefix)) && lstat(p, &st) == 0 && S_ISREG(st.st_mode);
+    }
+    if (d) closedir(d);
+    return found;
+#else
+    return 0;
+#endif
+}
+
 int tgd_lock_vendor(int flags) {
     char vm[TGC_PATH_MAX];
     tgc_path(vm, sizeof vm, TG_PATH_VENDOR_MOUNT);
