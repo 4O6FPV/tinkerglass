@@ -32,14 +32,17 @@
 </script>
 
 <svelte:head>
-  <title>tinkerglass — mods for DJI Goggles 3</title>
-  <meta name="description" content="Install and manage mods on DJI Goggles 3 from the browser: PC Display, custom backgrounds and more." />
+  <title>tinkerglass — mods for DJI Goggles 3 and N3</title>
+  <meta name="description" content="Install and manage mods on DJI Goggles 3 and Goggles N3 from the browser: PC Display, custom backgrounds and more." />
 </svelte:head>
 
 <section class="hero">
   <div class="wrap hero-in">
     <div class="copy">
-      <span class="eyebrow">For DJI Goggles 3 · firmware {firmware.platforms.zv902.latest}</span>
+      <div class="models">
+        <span class="eyebrow">For DJI Goggles 3 and Goggles N3</span>
+        <p class="small muted">Firmware {firmware.platforms.zv902.latest} (Goggles 3) · {firmware.platforms.zv300.latest} (Goggles N3)</p>
+      </div>
       <h1>Mods for your goggles, <span class="grad-text">installed from the browser.</span></h1>
       <p class="lede">
         Plug the goggles in, click Install, and find new entries in their menu. Nothing to download,
@@ -172,6 +175,7 @@
       radial-gradient(40% 60% at 0% 100%, var(--hero-glow-2), transparent 70%), radial-gradient(50% 50% at 10% 0%, var(--hero-glow), transparent 70%); }
   .hero-in { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 40px; align-items: center; padding-block: 64px 56px; }
   .copy { display: grid; gap: 20px; }
+  .models { display: grid; gap: 8px; }
   .lede { font-size: 18.5px; color: var(--muted); line-height: 1.55; }
   .cta { gap: 12px; }
   .art svg { display: block; max-width: 420px; margin-inline: auto; filter: drop-shadow(0 24px 40px var(--hero-glow)); animation: float 6s ease-in-out infinite; }
