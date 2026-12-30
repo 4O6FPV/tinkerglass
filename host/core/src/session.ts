@@ -122,7 +122,7 @@ export const watchTiming = { pollMs: 1000 };
  *  second (`watchTiming`); the first look comes right away (a start returns after tgd detached). */
 export async function waitHealthy(g: LinkGoggles, o: WatchOpts): Promise<TgdStatus | null> {
   const t0 = Date.now(), end = t0 + (o.timeoutMs ?? 90_000);
-  let last: TgdStatus | null = null, toldRunning = false, seen = false;
+  let last: TgdStatus | null = null, toldRunning = false, seen = false, gone = 0;
   for (let first = true; Date.now() < end; first = false) {
     if (!first) await sleep(watchTiming.pollMs);
     try {
@@ -153,8 +153,10 @@ export async function waitHealthy(g: LinkGoggles, o: WatchOpts): Promise<TgdStat
       if (isHealthy(s)) return s;
       // the session ended: failed. A detached tgd takes the session lock a moment after
       // `start` returned, so "not running" counts only once it ran, or after a grace period.
-      if (s?.session.running) seen = true;
-      else if (seen || Date.now() - t0 >= START_GRACE_MS) return s;
+      // One that ran is given a second look: a tgd that hands over to an updated one lets go of
+      // the lock for a moment.
+      if (s?.session.running) { seen = true; gone = 0; }
+      else if (seen ? ++gone > 1 : Date.now() - t0 >= START_GRACE_MS) return s;
     } catch (e) {
       o.log(`waiting: ${e instanceof Error ? e.message : e}`);
     }
