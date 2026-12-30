@@ -526,7 +526,7 @@ programs can be connected at once (the web app and eyepiece-pc). Values: `contra
   binds the mode again (about 2 s without USB).
 
 On the Goggles N3 the USB mode uses the same code as on the Goggles 3 (`boot.rc` also raises
-`ffs.bulk4/maxpacket` there). It is validated on `01.00.1500` and host-tested on `01.00.0900`.
+`ffs.bulk4/maxpacket` there). It is validated on `01.00.0900` and `01.00.1500`.
 
 ### Control link
 

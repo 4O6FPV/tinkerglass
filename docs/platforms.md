@@ -24,8 +24,8 @@ tinkerglass USB mode, and become permissive by loading a patched copy of the uni
 that every install carries (`sepolicy`). Only initial root ADB enable differs: `01.00.0900` uses
 `dji_blackbox`, while `01.00.1000` and later reject it (`status 0xd6`, a path whitelist) and fall
 back to the stock DCS/sys_perf root path (a tar imported through DCS and a stock sys_perf hook that
-runs a small switch script). `01.00.0900` on the shared layout is host-tested pending hardware
-verification of boot start and the USB mode.
+runs a small switch script). The shared layout, boot start and the USB mode are validated on hardware
+on both ([safety.md](safety.md)).
 
 ## Porting a mod
 
