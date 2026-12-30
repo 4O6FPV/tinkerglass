@@ -520,8 +520,8 @@ Goggles N3 (`zv300`) supports `01.00.0900` and `01.00.1500`. Both install like t
 versioned directories under `/vendor/tinkerglass`, SELinux permissive (through a patched copy of
 the unit's own policy), and the tinkerglass USB mode. A schema 3 mod installs there only when
 `platforms` lists `zv300` with a range covering the firmware. Earlier tinkerglass versions used
-another layout on `01.00.0900` (flat `/vendor/tg_*` files, SELinux enforcing, no USB mode): a mod
-that takes its paths from `h->path()` or the TG_* variables works on both.
+another layout on `01.00.0900` (flat `/vendor/tg_*` files, SELinux enforcing, no USB mode): to run there too, a mod takes its paths
+from `h->path()` or the TG_* variables and needs neither the USB mode nor permissive SELinux.
 
 `tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
 

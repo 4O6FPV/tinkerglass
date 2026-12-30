@@ -92,7 +92,7 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off | tg de
 | Mods in `dji_glasses` | no constructors (init in `tg_mod_init`), no blocking on UI threads, children must not inherit `LD_PRELOAD` |
 | `dji_glasses`' children inherit `LD_PRELOAD` | exported hooks must resolve the real function lazily (see `core.display`) |
 | Stopping the UI may re-enumerate USB | host code goes through `retrying()` / `reconnect()` |
-| Changing the goggles' state from a host | never call install.ts or control-link mutators directly from host code: go through host/core/src/backend.ts (host/core/test/backend.test.ts checks it) |
+| Changing the goggles' state from a host | the CLI and the web app go through host/core/src/backend.ts, never to install.ts or a control-link mutator directly (host/core/test/backend.test.ts checks them); only the backend's own code in host/core does |
 | Device-side formats | line-based only (`index`, `menu`, `config/*.conf`); `tgd` parses no JSON |
 | SELinux enforcing after a stock boot (BACK bypass, boot start off) | on the Goggles 3 the host's server (`tinkerglass_link --socket`) makes it permissive when it starts, until the next reboot; on the Goggles N3 the host loads a patched policy before that (`permissive.ts`). Where no known `selinux_state` address matches (a newer firmware), it exits with `enforcing` and `tg` and the app refuse with why (`StaysEnforcing`), once, without retrying |
 | ADB shell umask is 000 | never create directories from host code; `tgd` owns the tree (`contract/device.json` `tree`) |

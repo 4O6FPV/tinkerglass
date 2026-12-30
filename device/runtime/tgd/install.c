@@ -351,13 +351,10 @@ static void remove_flat_install(void) {
     char dir[TGC_PATH_MAX], p[TGC_PATH_MAX];
     int gone = 0, kept = 0;
     tgc_path(dir, sizeof dir, TG_PATH_VENDOR_MOUNT);
-    const char *prefix = strrchr(TG_FLAT_PREFIX, '/') + 1;
     DIR *d = opendir(dir);
     for (struct dirent *e; d && (e = readdir(d));) {
-        struct stat st;
-        if (strncmp(e->d_name, prefix, strlen(prefix))) continue;
+        if (!tgd_flat_file(dir, e->d_name)) continue;
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-        if (lstat(p, &st) < 0 || !S_ISREG(st.st_mode)) continue;
         if (busy(p) || unlink(p) < 0) kept++; else gone++;
     }
     if (d) closedir(d);

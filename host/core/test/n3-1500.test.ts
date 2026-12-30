@@ -148,15 +148,17 @@ test("uninstall over a flat install alone fails and says so; an install over it 
   assert.equal((await N3.uninstall(g, false, o)).left, null);
 });
 
-test("connecting over ADB makes an enforcing N3 1500 permissive before the server runs", async () => {
+for (const [version, build, incremental] of [["01.00.0900", "10.00.59.41", "29024"], ["01.00.1500", "10.00.69.07", "41539"]])
+test(`connecting over ADB makes an enforcing N3 on ${version} permissive before the server runs`, async () => {
   const root = rootWith(false);
   const dev = new FakeGoggles(root);
   dev.props = {
     "ro.product.device": "e3t_zv300", "ro.product.name": "e3t_zv300",
-    "ro.dji.build.version": "10.00.69.07", "ro.build.version.incremental": "41539",
+    "ro.dji.build.version": build, "ro.build.version.incremental": incremental,
   };
   fakes.push(dev);
   await connected(dev);
+  assert.equal(dev.firmware?.version, version);
   const logs: string[] = [];
   const g = await connectAdb(dev, serverOf(await bundle("0.1.0")), Role.CLI, "test", (s) => logs.push(s));
   assert.ok(logs.some((line) => /loading the patched policy/.test(line)), logs.join("\n"));

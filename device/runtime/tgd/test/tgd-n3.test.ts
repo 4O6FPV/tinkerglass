@@ -198,6 +198,15 @@ test("uninstall also removes an older flat install without a versioned one, keep
   assert.match(read(r, "mounts/remount.log"), /rw\n.*ro\n$/);
 });
 
+test("uninstall removes the temporary file of a cut-off flat write, and no other dotfile", () => {
+  const r = root();
+  put(r, "vendor/.tg_1234abcd", "half a file");
+  put(r, "vendor/.tg_notes", "keep");
+  assert.equal(tgd(r, "uninstall").ok, true);
+  assert.equal(existsSync(join(r.dir, "vendor/.tg_1234abcd")), false);
+  assert.equal(read(r, "vendor/.tg_notes"), "keep");
+});
+
 test("a switch to another tgd hands the session over without waiting for a stock UI", async () => {
   const r = root();
   const own = readFileSync(TGD);
