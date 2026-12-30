@@ -181,6 +181,29 @@ test("commit removes what an install of the older firmware left, keeping setting
   assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /removed 3 file\(s\) of an install from older firmware/);
 });
 
+test("a commit over a flat install turns its boot start off before the new version runs", async () => {
+  const r = root();
+  put(r, "vendor/tg_tgd", "old flat tgd", 0o755);
+  put(r, "vendor/tg_boot.rc", "old flat rc");
+  put(r, `${FLAT_CURRENT}/flat.index`, "tinkerglass-flat 1\n");
+  put(r, `${STATE}/armed`, "armed\n");
+  const old = "/system/bin/setprop ctl.loadrc /vendor/tg_boot.rc; /system/bin/setprop dji.tinkerglass.boot 1; : upgrade_test";
+  put(r, BLOCK, old, 0o600);
+  put(r, "cache/upgrade_test/upgrade_info", `upgrade_tag:${device.init.cache_tag_key}\nvalue:0x${old.length.toString(16)}\n`, 0o600);
+  assert.equal(tgd(r, "commit", stage(r, { policy: "patched-policy" })).ok, true);
+  assert.deepEqual([existsSync(join(r.dir, STATE, "armed")), existsSync(join(r.dir, BLOCK))], [false, false]);
+  session(r, "start");
+  await until("the UI", () => read(r, "ui.log") !== "");
+  assert.equal(existsSync(join(r.dir, BLOCK)), false, "no trigger for a version that is not healthy yet");
+
+  // an update of a versioned install keeps it, as before
+  const v = root();
+  assert.equal(tgd(v, "commit", stage(v, { policy: "patched-policy" })).ok, true);
+  assert.equal(tgd(v, "arm").ok, true);
+  assert.equal(tgd(v, "commit", stage(v, { version: "9.9.9", policy: "patched-policy" })).ok, true);
+  assert.deepEqual([existsSync(join(v.dir, STATE, "armed")), existsSync(join(v.dir, BLOCK))], [true, true]);
+});
+
 test("uninstall also removes an older flat install without a versioned one, keeping settings", () => {
   const r = root();
   put(r, "vendor/tg_tgd", "old flat tgd", 0o755);
