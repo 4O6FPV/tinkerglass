@@ -143,7 +143,7 @@ Newest first.
 - SELinux on `01.00.1500` is switched by a patched copy of the unit's own policy, in RAM only: before the
   host's server runs over ADB, and at power-on after every boot gate, from the `sepolicy` file of each
   install. A start skipped by BACK, a firmware change or failed starts stays enforcing, and any
-  restart restores the stock policy. `tg permissive on|off|status` does the same by hand.
+  restart restores the stock policy. `tg dev permissive on|off|status` does the same by hand.
 - `01.00.0900` stays supported as it was: the flat layout below, enforcing, without the USB mode.
 - Goggles N3 `01.00.0900` (`zv300`) core support on the flat backend: executables
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives

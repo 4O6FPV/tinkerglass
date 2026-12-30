@@ -196,6 +196,9 @@ export const BUILD_ID_SH = device.init.build_properties.map((p) => `$(getprop ${
 /** The flat layout some firmware of these goggles uses (a bundle for them carries its variant too), or null. */
 export const flatLayoutOf = (platform: string): FlatInstallConfig | null => platforms[platform]?.install_flat ?? null;
 
+/** Whether this platform switches SELinux by loading a patched policy (contract/firmware.json selinux_policy). */
+export const platformHasPolicy = (id: string): boolean => !!platforms[id]?.selinux_policy;
+
 /** The flat layout whose directory this is (a status' `dir`), null for a versioned install's. */
 export const flatLayoutAt = (dir: string | undefined): FlatInstallConfig | null =>
   Object.values(platforms).find((p) => p.install_flat?.data_current === dir)?.install_flat ?? null;

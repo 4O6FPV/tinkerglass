@@ -5,7 +5,7 @@ import { createWriteStream, existsSync, readFileSync, rmSync, statSync, writeFil
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { readBundle, requireBundleFor, type Bundle } from "../../core/src/bundle.ts";
-import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, firmwareListText, INTERACTIVE_SHELL, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
+import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, firmwareListText, INTERACTIVE_SHELL, platformHasPolicy, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { fromLink, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { connectAdb, serverOf, type Server } from "../../core/src/adblink.ts";
@@ -722,29 +722,64 @@ const PERMISSIVE_STATE_TEXT: Record<PermissiveState, string> = {
   unknown: "unknown: getenforce said neither permissive nor enforcing (root ADB connected?)",
 };
 
-program.command("permissive")
+bundleOptions(dev.command("permissive"))
   .description(
-    "SELinux mode until the next restart, over plain root ADB: on = permissive (the goggles' own policy " +
-    "patched with setenforce for the root shell, loaded by init; a restart restores the stock policy and " +
-    "enforcing), off = back to enforcing with the stock policy, status = what the goggles say",
+    "SELinux mode until the next restart, over plain root ADB: on = permissive (Goggles 3: /dev/mem " +
+    "via core.link; Goggles N3: the goggles' own policy patched with setenforce, loaded by init), " +
+    "off = back to enforcing (Goggles N3: restores the stock policy), status = what the goggles say",
   )
   .addOption(serialOption())
+  .option("--verbose", "show every step")
   .addArgument(new Argument("<mode>").choices(["on", "off", "status"]).argOptional())
-  .action(act<{ serial?: string; verbose?: boolean }>(async (r) => {
+  .action(act<BundleOpts & { serial?: string; verbose?: boolean }>(reading(async (r) => {
     const mode = r.args[0] ?? "status";
     const dev = await connectDevice(r.opts.serial);
+    const fw = deviceFirmware(dev);
     if (mode === "status") {
       const state = await permissiveState(dev);
       r.out(PERMISSIVE_STATE_TEXT[state], { ok: true, state });
-    } else if (mode === "on") {
-      await makePermissive(dev, progress(r));
-      r.out("permissive until the next restart", { ok: true, mode });
-    } else {
-      await restoreEnforcing(dev, progress(r));
-      r.out("enforcing with the stock policy", { ok: true, mode });
+      return 0;
     }
-    return 0;
-  }));
+    if (fw.selinuxState.length > 0) {
+      if (mode === "on") {
+        if ((await permissiveState(dev)) === "permissive") {
+          r.out("already permissive", { ok: true, mode });
+          return 0;
+        }
+        const g = await adbGoggles(r.opts, dev);
+        await g.link.close().catch(() => {});
+        if ((await permissiveState(dev)) !== "permissive") {
+          throw new Error("the goggles did not switch to permissive");
+        }
+        r.out("permissive until the next restart", { ok: true, mode });
+        return 0;
+      }
+      if ((await permissiveState(dev)) === "enforcing") {
+        r.out("already enforcing", { ok: true, mode });
+        return 0;
+      }
+      const back = await dev.sh("setenforce 1");
+      if (back.code !== 0) {
+        throw new Error(`setenforce 1 failed: ${back.out.trim().slice(-200) || `exit ${back.code}`}`);
+      }
+      if ((await permissiveState(dev)) !== "enforcing") {
+        throw new Error("the goggles did not return to enforcing");
+      }
+      r.out("enforcing", { ok: true, mode });
+      return 0;
+    }
+    if (platformHasPolicy(fw.platform)) {
+      if (mode === "on") {
+        await makePermissive(dev, progress(r));
+        r.out("permissive until the next restart", { ok: true, mode });
+      } else {
+        await restoreEnforcing(dev, progress(r));
+        r.out("enforcing with the stock policy", { ok: true, mode });
+      }
+      return 0;
+    }
+    throw new Error(`no SELinux switch is known for ${platformName(fw.platform)}`);
+  })));
 
 deviceOptions(program.command("start").description("start the mods exactly as at boot (stock UI's SELinux domain, permissive), wait until healthy; a running session reloads its UI instead (no stock UI in between, no settle wait)"))
   .option("--full", "stop a running session and start anew")
