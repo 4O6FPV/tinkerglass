@@ -659,9 +659,12 @@ test("the mods count as running at the loader's early report; settle still waits
 test("a start that looks fine early but never gets healthy is still rolled back", async () => {
   const f = await goggles();
   const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
-  writeFileSync(join(f.root, "ui.mode"), "late-crash");
+  writeFileSync(join(f.root, "ui.mode"), "report-then-crash");
   let early = false;
-  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ healthTimeoutMs: 15000, running: () => { early = true; } }));
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({
+    healthTimeoutMs: 15000,
+    running: () => { early = true; writeFileSync(join(f.root, "ui.crash"), ""); },
+  }));
   assert.equal(early, true, "the early report was seen");
   assert.equal(res.ok, false);
   assert.equal(res.rolledBack, true);
