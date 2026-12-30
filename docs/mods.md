@@ -53,6 +53,9 @@ The compatibility contract is:
   actual SDK version recorded in a built module.
 - `requires` and `conflicts`: maps from mod IDs to SemVer ranges defining which other mods must,
   or must not, be selected for the mod to **load**.
+  In a mod's source a range in `requires` may map platform IDs to ranges instead
+  (`"network": { "zv902": "^0.3.0" }`): only the platforms it names, which `platforms` must list too,
+  require that mod. The build resolves it, so bundles and archives carry plain ranges.
 - `platforms`: map from device platform IDs to firmware SemVer ranges on which the mod can load.
 
 Before installation, the planner checks each selected schema 3 mod's `sdk` range against the

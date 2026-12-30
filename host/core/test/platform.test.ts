@@ -156,3 +156,21 @@ test("Goggles 3 (zv902) defaults are unchanged", () => {
   assert.deepEqual([fw.selinuxState, fw.selinuxEnforceOffset], [["0x17b6648", "0x17e6888"], 1]);
   assert.match(stayedEnforcing(fw), /^SELinux stays enforcing: firmware 01\.00\.1600 has no known selinux_state address, .* Restart the goggles and connect again\.$/);
 });
+
+test("a source's requires may name platforms; only those need the mod, and archives carry plain ranges", () => {
+  const source = {
+    schema: 3, sdk: "^1.0.0", id: "caster", name: "Caster", version: "1.0.0", summary: "test",
+    platforms: { zv902: "1.0.1600", zv300: "1.0.900" }, build: { preload: { src: ["main.c"] } },
+    requires: { network: { zv902: "^0.3.0" }, other: "^1.0.0" },
+  };
+  assert.deepEqual(validateManifest(source, "mod.json", "zv902").requires, { network: "^0.3.0", other: "^1.0.0" });
+  assert.deepEqual(validateManifest(source, "mod.json", "zv300").requires, { other: "^1.0.0" });
+  const only = { ...source, requires: { network: { zv902: "^0.3.0" } } };
+  assert.ok(!("requires" in validateManifest(only, "mod.json", "zv300")), "nothing left: no empty map");
+  assert.deepEqual(only.requires, { network: { zv902: "^0.3.0" } }, "the source is not changed");
+  assert.throws(() => validateManifest(source, "release manifest"), /requires: network is per platform/);
+  assert.throws(() => validateManifest({ ...source, requires: { network: { zv30: "^0.3.0" } } }, "mod.json", "zv902"), /names platform zv30/);
+  assert.throws(() => validateManifest({ ...source, requires: { network: { zv902: "nope" } } }, "mod.json", "zv902"), /SemVer range/);
+  const plain = { ...source, requires: { network: "^0.3.0" } };
+  assert.equal(validateManifest(plain), plain);
+});

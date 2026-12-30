@@ -20,12 +20,27 @@ const str = (s: string | number) => JSON.stringify(s);
 interface PlatformContract {
   selinux_state?: string[];
   limits?: Record<string, number>;
+  liveview?: Record<string, unknown>;
+  liveview_clean?: Record<string, unknown>;
   clock?: Record<string, number>;
   install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; data_current: string };
 }
 
-/** The platform contract as C defines. A platform's own limits and clock values
- *  (firmware.json) replace device.json's; one with the flat layout also has its own paths, and
+/** A media data channel's registration on this platform: device.json's, with the platform's own values
+ *  (firmware.json) in place of the ones that differ there. */
+function ownBlock(name: "liveview" | "liveview_clean", platform: string): Record<string, unknown> {
+  const base: Record<string, unknown> = device[name];
+  const own = (firmware.platforms as Record<string, PlatformContract>)[platform]?.[name] ?? {};
+  for (const [k, v] of Object.entries(own)) {
+    if (k.startsWith("$")) continue;
+    if (!Object.hasOwn(base, k) || typeof v !== typeof base[k] || Array.isArray(v) !== Array.isArray(base[k]))
+      throw new Error(`contract firmware ${platform}: ${name}.${k} does not match a value of device.json's ${name}`);
+  }
+  return { ...base, ...own };
+}
+
+/** The platform contract as C defines. A platform's own limits, clock and liveview
+ *  values (firmware.json) replace device.json's; one with the flat layout also has its own paths, and
  *  TG_FLAT, which picks tgd's flat variant. */
 export function genHeader(platform: string = targetPlatform()): string {
   const own = (firmware.platforms as Record<string, PlatformContract>)[platform], flat = own?.install_flat;
@@ -129,13 +144,13 @@ export function genHeader(platform: string = targetPlatform()): string {
     }
   }
   L.push("");
-  for (const [prefix, block] of [["TG_LIVEVIEW", device.liveview], ["TG_LIVEVIEW_CLEAN", device.liveview_clean]] as const) {
+  for (const [prefix, block] of [["TG_LIVEVIEW", ownBlock("liveview", platform)], ["TG_LIVEVIEW_CLEAN", ownBlock("liveview_clean", platform)]] as const) {
     for (const [k, v] of Object.entries(block)) {
       if (k.startsWith("$")) continue;
       if (Array.isArray(v)) {
         L.push(`#define ${prefix}_${up(k)}_COUNT ${v.length}`);
         L.push(`#define ${prefix}_${up(k)} { ${v.map(str).join(", ")} }`);
-      } else L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
+      } else L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v as string)}`);
     }
   }
   L.push("");
