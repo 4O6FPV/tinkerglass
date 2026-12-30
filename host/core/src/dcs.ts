@@ -189,8 +189,8 @@ export function encodeSysPerfCommand(command: string): string {
 }
 
 /** The sys_perf_monitor hook filename for one index; it must fit the monitor's 255-byte tar command. */
-export function sysPerfHookName(cfg: SysPerfConfig, index: string, command: string): string {
-  const name = `${cfg.hook_prefix}${index};${encodeSysPerfCommand(command)}${cfg.hook_suffix}`;
+export function sysPerfHookName(cfg: SysPerfConfig, index: string, command: string, suffix = cfg.hook_suffix): string {
+  const name = `${cfg.hook_prefix}${index};${encodeSysPerfCommand(command)}${suffix}`;
   if (name.includes("/") || name.includes("\0") || name.includes(".tar.gz")) {
     throw new Error(`invalid sys_perf hook name: ${name}`);
   }
@@ -201,12 +201,16 @@ export function sysPerfHookName(cfg: SysPerfConfig, index: string, command: stri
   return name;
 }
 
-/** Every hook path to arm (all flight dirs and indices, as the monitor scans any active dir). */
+/** Every hook path to arm (all flight dirs and indices, as the monitor scans any active dir).
+ *  Earlier indices use hook_priority_suffix so the monitor compresses them before large ktop.log.2+
+ *  files; the last index keeps hook_suffix as a fallback when a dir has no .tar.gz entries yet. */
 export function sysPerfHookPaths(cfg: SysPerfConfig, command: string): string[] {
   const paths: string[] = [];
+  const last = cfg.hook_indices.length - 1;
   for (const dir of cfg.hook_dirs) {
-    for (const index of cfg.hook_indices) {
-      paths.push(`${cfg.hook_dir}/${dir}/${sysPerfHookName(cfg, index, command)}`);
+    for (let i = 0; i < cfg.hook_indices.length; i++) {
+      const suffix = i < last ? (cfg.hook_priority_suffix ?? cfg.hook_suffix) : cfg.hook_suffix;
+      paths.push(`${cfg.hook_dir}/${dir}/${sysPerfHookName(cfg, cfg.hook_indices[i], command, suffix)}`);
     }
   }
   return paths;

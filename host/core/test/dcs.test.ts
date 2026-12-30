@@ -33,12 +33,18 @@ test("sys_perf hook names encode /, fit the monitor limit, and cover every activ
   assert.throws(() => encodeSysPerfCommand(""), /empty/);
   const name = sysPerfHookName(cfg, "1", cmd);
   assert.equal(name, "ktop.log.1;x=${PATH:0:1};sh ${x}data${x}dji${x}tg-adb-dcs.sh #.9999");
+  const priorityName = sysPerfHookName(cfg, "1", cmd, cfg.hook_priority_suffix);
+  assert.equal(priorityName, "ktop.log.1;x=${PATH:0:1};sh ${x}data${x}dji${x}tg-adb-dcs.sh #.1");
   assert.ok(new TextEncoder().encode(name).length <= cfg.max_filename_bytes);
+  assert.ok(new TextEncoder().encode(priorityName).length <= cfg.max_filename_bytes);
   const paths = sysPerfHookPaths(cfg, cmd);
   assert.equal(paths.length, 16);
   assert.ok(paths.every((p) => p.startsWith("/blackbox/system/sys_perf/")));
   assert.equal(new Set(paths).size, 16);
-  assert.equal(paths[0], `/blackbox/system/sys_perf/0/${name}`);
+  assert.equal(paths[0], `/blackbox/system/sys_perf/0/${priorityName}`);
+  assert.equal(paths[1], `/blackbox/system/sys_perf/0/${sysPerfHookName(cfg, "2", cmd, cfg.hook_priority_suffix)}`);
+  assert.equal(paths[2], `/blackbox/system/sys_perf/0/${sysPerfHookName(cfg, "3", cmd, cfg.hook_priority_suffix)}`);
+  assert.equal(paths[3], `/blackbox/system/sys_perf/0/${sysPerfHookName(cfg, "4", cmd, cfg.hook_suffix)}`);
   assert.throws(() => sysPerfHookName({ ...cfg, max_filename_bytes: 10 }, "1", "true"), /over the 10-byte limit/);
 });
 

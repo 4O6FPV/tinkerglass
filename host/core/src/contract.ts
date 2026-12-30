@@ -21,6 +21,8 @@ export interface SysPerfConfig {
   hook_dirs: string[];
   hook_indices: string[];
   hook_prefix: string;
+  /** Sorts ahead of uncompressed ktop.log.2+ entries in the monitor's compression queue. */
+  hook_priority_suffix?: string;
   hook_suffix: string;
   max_filename_bytes: number;
 }

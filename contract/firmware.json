@@ -75,6 +75,7 @@
         "hook_dirs": ["0", "1", "2", "3"],
         "hook_indices": ["1", "2", "3", "4"],
         "hook_prefix": "ktop.log.",
+        "hook_priority_suffix": " #.1",
         "hook_suffix": " #.9999",
         "max_filename_bytes": 85
       },

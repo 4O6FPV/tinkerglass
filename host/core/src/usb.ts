@@ -287,7 +287,7 @@ async function enableOverDcs(
   pipe: Pipe,
   fw: FirmwareInfo,
   log: (s: string) => void,
-  switchMs = 120000,
+  switchMs = 240000,
 ): Promise<void> {
   const dcs = fw.dcs;
   const sysPerf = fw.sysPerf;
@@ -297,7 +297,7 @@ async function enableOverDcs(
   const name = `tgroot-${Date.now().toString(16)}-${suffix}.tar`;
   const tar = dcsAdbTar(dcs, sysPerf, name);
 
-  log("dji_blackbox is whitelisted on this firmware; enabling ADB through the N3 DCS/sys_perf root path (up to a minute)…");
+  log("dji_blackbox is whitelisted on this firmware; enabling ADB through the N3 DCS/sys_perf root path (this can take up to a couple of minutes)…");
   const link = makeUsbDcsLink(d as unknown as Parameters<typeof makeUsbDcsLink>[0], pipe.epOut, pipe.epIn);
   const session = new DcsSession(link);
   const watch = await beginUsbSwitchWatch(usb, d);
