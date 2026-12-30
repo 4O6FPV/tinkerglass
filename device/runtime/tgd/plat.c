@@ -25,10 +25,6 @@
 #endif
 
 int plat_service(const char *name, int start) {
-#ifdef TG_FLAT
-    /* what DJI's own rc starts and stops the stock UI by; ctl.* needs permissive */
-    if (!strcmp(name, TG_INIT_UI_SERVICE)) return plat_prop_set(TG_INIT_TRIGGER_PROPERTY, start ? "1" : "0");
-#endif
     return plat_prop_set(start ? "ctl.start" : "ctl.stop", name);
 }
 
@@ -174,9 +170,6 @@ int plat_prop_set(const char *name, const char *value) {
     char p[TGC_PATH_MAX], dir[TGC_PATH_MAX];
     tgc_path(dir, sizeof dir, "/props");
     tgc_mkdirs(dir, 0755);
-#ifdef TG_FLAT
-    if (!strcmp(name, TG_INIT_TRIGGER_PROPERTY)) return plat_prop_set(strcmp(value, "1") ? "ctl.stop" : "ctl.start", TG_INIT_UI_SERVICE);
-#endif
 #ifdef TG_POLICY_FILE
     /* simulated init: the policy rc's action (TG_TEST_SELINUX_STUCK: it does not take) */
     if (!strcmp(name, TG_POLICY_PROPERTY) && !strcmp(value, "1") && !getenv("TG_TEST_SELINUX_STUCK")) {

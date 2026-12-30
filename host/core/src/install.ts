@@ -7,9 +7,8 @@
 // progress lines), start (the running session switches in place; its tgd hands over to the new one
 // when tgd changed), health, finish (settle, or revert to the previous version).
 //
-// This is the versioned layout (Goggles 3 and N3, but not the N3's older firmware); hosts come here
-// through backend.ts.
-import type { Bundle } from "./bundle.ts";
+// This is the versioned layout (Goggles 3 and N3); hosts come here through backend.ts.
+import { requireBundleFor, type Bundle } from "./bundle.ts";
 import { failedStarts } from "./bootstart.ts";
 import type { FirmwareInfo } from "./contract.ts";
 import { device } from "./contract.ts";
@@ -17,7 +16,7 @@ import { sleep } from "./device.ts";
 import type { LinkGoggles } from "./goggles.ts";
 import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, type UsbState } from "./link.ts";
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
-import { makePlan, type Plan, type Selection } from "./plan.ts";
+import { makePlan, resolveSelection, type Plan, type Selection } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
 import { readUnitPolicy } from "./permissive.ts";
 import { UsbHeld } from "./usb.ts";
@@ -265,6 +264,9 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   const bootStart = sel.bootStart && opts.firmware.bootStart;
   if (sel.bootStart && !opts.firmware.bootStart)
     log(`this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`);
+  // refuse wrong-platform bundles and incompatible mods before touching the goggles
+  requireBundleFor(bundle, opts.firmware.platform);
+  resolveSelection(bundle, sel.mods, opts.firmware.version, opts.firmware.platform);
   // this unit's own policy, patched: what makes it permissive at power-on
   const policy = opts.firmware.policy ? (await readUnitPolicy(c.g.device())).patched : undefined;
   const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version, opts.firmware.platform, policy);

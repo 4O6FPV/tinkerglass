@@ -17,7 +17,7 @@ import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, 
 import { sleep } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
-import { backendOf, type HostOpts, type ServiceChannel } from "#core/backend.ts";
+import { backendOf } from "#core/backend.ts";
 import { canSwitch, enterUsbMode, maybeEnterUsbMode, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { StaysEnforcing } from "#core/selinux.ts";
 import { connectAdb, serverOf } from "#core/adblink.ts";
@@ -35,8 +35,7 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
-import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
-import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
+import { enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
 import { setClock, type ClockReading } from "#core/clock.ts";
 import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
@@ -244,21 +243,10 @@ class App {
   /** How these goggles are installed and started. */
   get backend() { return backendOf(this.fw); }
 
-  /** Opens the goggles' dji_services channel, for the backend that works through it. */
-  private serviceChannel = async (): Promise<ServiceChannel> => {
-    if (!this.fw?.blackbox) throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
-    const usb = this.dev?.usb ?? this.usb;
-    if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
-    const duml = await dumlUsb();
-    const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log, pick: async () => sameGoggles(await duml.getDevices(), usb) });
-    return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
-  };
-
   /** Sessions run as at boot, exactly as from tg (same core code). */
-  private session(): SessionOpts & HostOpts {
+  private session(): SessionOpts {
     return {
       log: this.log,
-      service: this.serviceChannel,
       session: (p) => { if (this.progress) { this.progress.session = p; this.progress.sessionAt = Date.now(); } },
       running: (s) => { this.status = s; },
       // tgd's lines while it works; `writing`: the dangerous write (no power-off now)
@@ -537,7 +525,7 @@ class App {
     mine.p = (async () => {
       let link: ControlLink;
       try {
-        link = await connectAdb(dev, serverOf(await this.loadBundle(), dev.firmware), Role.WEB_APP, CLIENT, this.log);
+        link = await connectAdb(dev, serverOf(await this.loadBundle()), Role.WEB_APP, CLIENT, this.log);
       } catch (e) {
         // goggles that stay enforcing: refused once, with why; nothing retries it (a retry
         // cannot change it), the page lets go of the goggles

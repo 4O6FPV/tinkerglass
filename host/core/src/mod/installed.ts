@@ -1,6 +1,5 @@
 import { sha256Hex, type FileEntry } from "../bundle.ts";
-import { device, flatLayoutAt } from "../contract.ts";
-import { FLAT_INDEX, flatIndexFiles, parseFlatIndex } from "../flat.ts";
+import { device } from "../contract.ts";
 import type { LinkGoggles } from "../goggles.ts";
 import type { GitHubRelease } from "../github-mod.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
@@ -58,8 +57,6 @@ export interface InstalledMods {
   dir: string;
   version: string;
   mods: InstalledMod[];
-  /** flat layout (Goggles N3) only: the mod files that are not below `dir`, by bundle path */
-  flat?: Record<string, string>;
 }
 
 /** Whether a release from `source` (and of mod `id`, when known) is installed, also one this
@@ -71,8 +68,8 @@ export function installedFrom(mods: readonly InstalledMod[] | undefined, source:
 }
 
 /** Where an installed file is on the goggles. */
-export function installedPath(snapshot: Pick<InstalledMods, "dir" | "flat">, path: string): string {
-  return snapshot.flat ? snapshot.flat[path] ?? `${snapshot.dir}/${path}` : `${device.paths.vendor_root}/${snapshot.dir}/${path}`;
+export function installedPath(snapshot: Pick<InstalledMods, "dir">, path: string): string {
+  return `${device.paths.vendor_root}/${snapshot.dir}/${path}`;
 }
 
 function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
@@ -105,23 +102,15 @@ export async function readInstalledModsFrom(
   if (!current) return null;
   if (current.index_error) throw new Error(`installed index: ${current.index_error}`);
   if (!current.installed) return null;
-  const flat = flatLayoutAt(current.dir);
-  if (!current.dir || !(flat || /^v[A-Za-z0-9._+-]{1,63}-[0-9a-f]{8}$/.test(current.dir)) ||
+  if (!current.dir || !/^v[A-Za-z0-9._+-]{1,63}-[0-9a-f]{8}$/.test(current.dir) ||
       !current.version || !Array.isArray(current.mods))
     throw new Error("invalid installed status");
-  const root = flat ? current.dir : `${device.paths.vendor_root}/${current.dir}`;
-  const index = await bounded(`${root}/${flat ? FLAT_INDEX : device.files.index}`, (device.limits.max_files + 256) * 1024);
+  const root = `${device.paths.vendor_root}/${current.dir}`;
+  const index = await bounded(`${root}/${device.files.index}`, (device.limits.max_files + 256) * 1024);
   const files = new Map<string, { hash: string; size: number; mode: string; label: string }>();
-  const flatFiles = flat && flatIndexFiles(index, flat), flatPaths: Record<string, string> = {};
   const indexMods: { id: string; version: string; kind: string }[] = [];
   let version = "", id = "", header = false;
-  if (flatFiles) {
-    const info = parseFlatIndex(index);
-    if (!info) throw new Error("invalid installed index header");
-    ({ version, id } = info);
-    indexMods.push(...info.mods);
-    header = true;
-  } else for (const line of index.split("\n")) {
+  for (const line of index.split("\n")) {
     if (!line) continue;
     const fields = line.split(" ");
     if (!header) {
@@ -142,20 +131,14 @@ export async function readInstalledModsFrom(
     }
   }
   if (!header || version !== current.version || !/^[0-9a-f]{8}$/.test(id) ||
-      (!flat && current.dir !== `v${version}-${id}`) || indexMods.length !== current.mods.length ||
+      current.dir !== `v${version}-${id}` || indexMods.length !== current.mods.length ||
       indexMods.some((mod, i) => mod.id !== current.mods![i].id || mod.version !== current.mods![i].version ||
         mod.kind !== current.mods![i].kind))
     throw new Error("installed index does not match status");
-  // a flat index has no labels, and its id covers the menu before its paths were rewritten
-  const find = (path: string, label: string) => {
-    const entry = flatFiles?.find(path);
-    if (!entry) return files.get(path);
-    if (entry.dest !== `${root}/${path}`) flatPaths[path] = entry.dest;
-    return { ...entry, label };
-  };
-  const indexedPaths = [...(flatFiles?.files ?? files).keys()];
+  const find = (path: string, _label: string) => files.get(path);
+  const indexedPaths = [...files.keys()];
   const list = [...files].map(([path, file]) => `${path} ${file.hash}\n`).join("");
-  if (!flat && (await sha256Hex(new TextEncoder().encode(list))).slice(0, 8) !== id)
+  if ((await sha256Hex(new TextEncoder().encode(list))).slice(0, 8) !== id)
     throw new Error("installed index identity mismatch");
   const mods: InstalledMod[] = [];
   const seen = new Set<string>();
@@ -306,7 +289,7 @@ export async function readInstalledModsFrom(
     }
   }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
-  return { dir: current.dir, version: current.version, mods, ...(flat ? { flat: flatPaths } : {}) };
+  return { dir: current.dir, version: current.version, mods };
 }
 
 /** Read only the indexed panel files, without downloading the release or device binaries. */

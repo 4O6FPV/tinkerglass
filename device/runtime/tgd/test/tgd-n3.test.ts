@@ -1,6 +1,6 @@
-// Host tests for tgd as it is built for the Goggles N3 on 01.00.1500 (the versioned layout): the
+// Host tests for tgd as it is built for the Goggles N3 (the versioned layout): the
 // permissive policy it carries as a file, arm's boot rc and its gate, and the cleanup of an older
-// flat install. The flat layout's own tgd is in tgd-flat.test.ts.
+// flat install.
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";

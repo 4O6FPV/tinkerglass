@@ -33,13 +33,6 @@ int tgd_fail(const char *fmt, ...) {
 int tgd_current_dir(char *out, int n) {
     char cur[TGC_PATH_MAX], target[TGC_PATH_MAX];
     out[0] = 0;
-#ifdef TG_FLAT
-    /* one set of files, in place: the directory itself, or none without an index (an install was cut off) */
-    (void)target;
-    PJ(cur, TG_PATH_CURRENT, TG_FILE_INDEX);
-    if (tgc_exists(cur)) snprintf(out, (size_t)n, "%s", TG_PATH_CURRENT);
-    return 0;
-#endif
     P(cur, TG_PATH_CURRENT);
     ssize_t r = readlink(cur, target, sizeof target);
     if (r < 0) return errno == ENOENT ? 0 : -1;
@@ -67,11 +60,7 @@ int tgd_version_path(char *out, size_t n) {
 
 int tgd_lock_vendor(int flags) {
     char vm[TGC_PATH_MAX];
-#ifdef TG_FLAT
-    tgc_path(vm, sizeof vm, TG_PATH_DATA_ROOT);   /* ours; under enforcing nothing is known of /vendor's lock */
-#else
     tgc_path(vm, sizeof vm, TG_PATH_VENDOR_MOUNT);
-#endif
     int fd = open(vm, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) return -1;
     while (flock(fd, flags) < 0)
