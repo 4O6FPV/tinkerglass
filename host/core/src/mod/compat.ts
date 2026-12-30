@@ -363,7 +363,7 @@ const RULES: CompatRule[] = [
   {
     id: "n3.selinux-bypass",
     title: "SELinux or kernel-memory access",
-    description: "On N3 01.00.0900 SELinux stays enforcing and /dev/mem returns EPERM; mods run in u:r:dji_services:s0 and cannot change the mode.",
+    description: "On a target that stays enforcing, mods run in u:r:dji_services:s0 and can change neither the SELinux mode nor kernel memory. Both supported N3 versions run permissive, so this reports nothing there.",
     severity: "error",
     targets: ["n3"],
     check(ctx) {
@@ -411,7 +411,7 @@ const RULES: CompatRule[] = [
   {
     id: "n3.data-exec",
     title: "Execute or dlopen from a data/run path",
-    description: "On N3 01.00.0900 (enforcing), dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; install programs through build.bins so tgd puts them in /vendor.",
+    description: "On a target that stays enforcing, dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; install programs through build.bins so tgd puts them in /vendor. Both supported N3 versions run permissive, so this reports nothing there.",
     severity: "warning",
     targets: ["n3"],
     check(ctx) {
@@ -433,7 +433,7 @@ const RULES: CompatRule[] = [
   {
     id: "n3.usb-mode",
     title: "Tinkerglass USB mode usage",
-    description: "The tinkerglass USB mode is unavailable on the N3 01.00.0900 (flat /vendor backend), so /dev/usb-ffs endpoints cannot be created or used.",
+    description: "On a target without the tinkerglass USB mode, /dev/usb-ffs endpoints cannot be created or used. Both supported N3 versions have it, so this reports nothing there.",
     severity: "error",
     targets: ["n3"],
     check(ctx) {

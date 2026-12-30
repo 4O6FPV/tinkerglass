@@ -1159,9 +1159,9 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       // the server can hold the pre-switch USB transport and keep reporting the new device
       // offline; restart it once, halfway through the wait, but never drop other devices
       if (i === 10) {
-        const devices = await adbDevices().catch(() => []);
-        const others = devices.filter((device) => device.state === "device" && device.serial !== ser);
-        if (others.length === 0) await adbKillServer().catch(() => undefined);
+        const devices = await adbDevices().catch(() => null);   // unknown: others may be connected
+        const others = devices?.filter((device) => device.state === "device" && device.serial !== ser);
+        if (others?.length === 0) await adbKillServer().catch(() => undefined);
         else keptSharedServer = true;
         await sleep(2000);
         continue;
@@ -1175,7 +1175,7 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       }
     }
     if (!up) {
-      const shared = keptSharedServer ? " (kept the shared adb server running for other devices)" : "";
+      const shared = keptSharedServer ? " (kept the shared adb server running: other devices use it, or may)" : "";
       throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}${shared}`);
     }
 

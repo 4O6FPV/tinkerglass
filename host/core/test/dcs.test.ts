@@ -113,7 +113,7 @@ test("DcsSession uploads 512-byte blocks and imports the tar", async () => {
   const tar = ustarTar([{ path: "data/dji/tg-adb-dcs.sh", data: new TextEncoder().encode("echo hi\n"), mode: 0o755 }]);
   const blocks = tar.length / 512;
   const seen: Uint8Array[] = [];
-  let blockIndex = 0;
+  let blockIndex = -1;
   const link: DcsLink = {
     async exchange(f, _timeoutMs, done) {
       const p = parseDumlFrames(f)[0];
@@ -127,7 +127,8 @@ test("DcsSession uploads 512-byte blocks and imports the tar", async () => {
       if (cmd.startsWith("msg_send host_id=0x1704 cmd_set=0x0 cmd_id=0x2a data=0x")) {
         if (payload[0] === 1) {
           const total = payload[1] | (payload[2] << 8) | (payload[3] << 16) | (payload[4] << 24);
-          blockIndex = (total - 512) / 512;
+          blockIndex++;
+          assert.equal(total, (blockIndex + 1) * 512, "blocks go up one by one");
           resp = new Uint8Array(14);
           resp[0] = 0;
           const off = total - 512;
