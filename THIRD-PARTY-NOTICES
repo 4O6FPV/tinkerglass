@@ -481,8 +481,8 @@ OpenDJI (mods/analog; host N3 DCS/sys_perf transport)
 ===================================================================
 The receive program for the goggles' radio, the way to load it, the sample
 format and the video decoder, changed. The N3 DCS tar import and sys_perf
-hook transport in host/core/src/dcs.ts and host/core/src/sysperf.ts are
-adapted from OpenDJI's tools/root/sys_perf_transport.py and DCS scripts.
+hooks in host/core/src/dcs.ts are adapted from OpenDJI's
+tools/root/sys_perf_transport.py and DCS scripts.
 https://github.com/LAP87/OpenDJI
 
 MIT License

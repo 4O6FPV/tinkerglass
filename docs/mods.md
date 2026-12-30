@@ -552,7 +552,7 @@ Errors fail the check; warnings fail only with `--strict`:
 | `n3.selinux-bypass` | error on N3 `01.00.0900` | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 `01.00.0900` keeps SELinux enforcing; `01.00.1500` is permissive like the Goggles 3) |
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
-| `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
+| `n3.data-exec` | warning on N3 `01.00.0900` | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` while SELinux is enforcing |
 | `n3.usb-mode` | error on N3 `01.00.0900` | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3 `01.00.0900`; `01.00.1500` has it) |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |

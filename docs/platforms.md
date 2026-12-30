@@ -14,7 +14,7 @@ what this build supports. The O4 column describes [proposed support](https://git
 | Video output | Shared UI uses a 2048-byte NV12 stride at 1920 pixels | VOP 0, 256-byte row alignment, 2048-byte NV12 stride at 1920 pixels | No goggles video plane |
 | Sound | Piezo buzzer | Piezo buzzer, no speaker or headphone output observed | Unverified |
 | Head tracking | MCU attitude stream through the hub | MCU attitude stream through the hub, also without a drone | No headset |
-| SELinux during a session | Permissive | Permissive on `01.00.1500`, enforcing on older firmware | Separate domain policy proposed |
+| SELinux during a session | Permissive | Permissive on `01.00.1500`, enforcing on `01.00.0900` | Separate domain policy proposed |
 | Install | Versioned directories under `/vendor/tinkerglass` | `01.00.1500`: versioned directories, as on the Goggles 3; `01.00.0900`: flat vendor files and `/data/tinkerglass/current` | Installation proposed |
 | Start at power-on | Optional | Optional, off after installation | Unavailable |
 | tinkerglass USB mode | Available | Available on `01.00.1500`, unavailable on `01.00.0900` | Unverified |

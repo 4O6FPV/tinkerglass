@@ -249,7 +249,7 @@ test("source rules catch N3 hazards, strip comments and skip tests", () => {
     assert.equal(count("n3.selinux-bypass"), 0, "01.00.1500 runs permissive, as the Goggles 3");
     assert.equal(count("n3.vendor-write"), 2);
     assert.equal(count("n3.boot-trigger"), 1);
-    assert.equal(count("n3.data-exec"), 1);
+    assert.equal(count("n3.data-exec"), 0, "01.00.1500 runs permissive");
     assert.equal(count("n3.usb-mode"), 0, "01.00.1500 has the tinkerglass USB mode");
     assert.equal(count("n3.g3-symbol"), 1);
     assert.ok(byRule(r, "source.hardcoded-path").every((i) => i.severity === "warning"));
@@ -257,12 +257,13 @@ test("source rules catch N3 hazards, strip comments and skip tests", () => {
       assert.ok((i.file ?? "").startsWith("main.c"), `unexpected file ${i.file}`);
       assert.ok((i.line ?? 0) > 0);
     }
-    assert.equal(byRule(r, "n3.data-exec")[0].line, 10);
     assert.equal(byRule(r, "n3.boot-trigger")[0].file, "main.c");
     const old = checkModDir(dir, { target: "n3", firmware: "01.00.0900" });
     const oldCount = (rule: string) => byRule(old, rule).length;
     assert.equal(oldCount("n3.selinux-bypass"), 2);
     assert.equal(oldCount("n3.usb-mode"), 1);
+    assert.equal(oldCount("n3.data-exec"), 1);
+    assert.equal(byRule(old, "n3.data-exec")[0].line, 10);
     assert.equal(oldCount("source.hardcoded-path"), 2);
     assert.ok(byRule(old, "source.hardcoded-path").every((i) => i.severity === "error"));
     assert.equal(byRule(old, "n3.selinux-bypass")[0].line, 5);

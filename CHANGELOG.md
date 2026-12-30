@@ -131,12 +131,15 @@ Newest first.
 
 ### Goggles N3
 
-- Goggles N3 firmware `01.00.0900` and `01.00.1500` is supported. `01.00.1500` rejects `dji_blackbox`
-  commands with status `0xd6` (firmware path whitelist), so `tg adb` falls back to the stock
-  DCS/sys_perf root path to enable root ADB, then uses the same ADB control protocol as the
-  Goggles 3. `01.00.1500` installs and runs like the Goggles 3: versioned directories, rollback, the
-  tinkerglass USB mode, and SELinux permissive through a patched copy of the unit's own policy carried
-  by every install. `01.00.0900` keeps the `dji_blackbox` path and the flat layout.
+- Goggles N3 firmware `01.00.1500` is supported and works like the Goggles 3: versioned directories,
+  rollback, start at power-on, the tinkerglass USB mode, and SELinux permissive while tinkerglass runs.
+  `tg adb` and the app enable root ADB there through DJI's DCS file import, as this firmware rejects
+  the `dji_blackbox` command. Mods can require this firmware alone.
+- SELinux on `01.00.1500` is switched by a patched copy of the unit's own policy, in RAM only: before the
+  host's server runs over ADB, and at power-on after every boot gate, from the `sepolicy` file of each
+  install. A start skipped by BACK, a firmware change or failed starts stays enforcing, and any
+  restart restores the stock policy. `tg permissive on|off|status` does the same by hand.
+- `01.00.0900` stays supported as it was: the flat layout below, enforcing, without the USB mode.
 - Goggles N3 `01.00.0900` (`zv300`) core support on the flat backend: executables
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
   in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
@@ -193,15 +196,6 @@ Newest first.
 
 ### Added
 
-- Goggles N3: firmware 01.00.1500 is supported (root ADB through the DCS/sys_perf path, versioned
-  install, start at power-on, USB mode, all validated live on 01.00.1500). Mods can require the newest
-  firmware alone.
-- Goggles N3 on 01.00.1500: permissive like the Goggles 3, by another mechanism. The host loads a
-  patched copy of the unit's own SELinux policy before its server runs over ADB, and at power-on `tgd`
-  has init load it from the version's `sepolicy` file after every boot gate, because the N3 kernel
-  denies /dev/mem and the stock policy denies setenforce to everyone. A power-on start skipped by BACK,
-  a firmware change or failed starts stays enforcing, and any restart restores the stock policy.
-  01.00.0900 stays enforcing as before. `tg permissive on|off|status` does the same by hand.
 - CLI: the adb server is restarted halfway through `tg adb`'s wait for the post-switch device,
   which the server would otherwise keep reporting offline.
 - Mod proxy: `discordWebhookUrl` (or `TG_PROXY_DISCORD_WEBHOOK_URL`) posts new mods, new versions and mods that became trusted to a Discord channel ([docs/mod-proxy.md](docs/mod-proxy.md)).

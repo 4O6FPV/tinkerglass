@@ -419,10 +419,11 @@ const RULES: CompatRule[] = [
   {
     id: "n3.data-exec",
     title: "Execute or dlopen from a data/run path",
-    description: "On N3 Enforcing, dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; install programs through build.bins so tgd puts them in /vendor.",
+    description: "On N3 01.00.0900 (enforcing), dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; install programs through build.bins so tgd puts them in /vendor.",
     severity: "warning",
     targets: ["n3"],
     check(ctx) {
+      if (!ctx.profile.enforcing) return [];
       const out: CompatIssue[] = [];
       for (const source of ctx.sources) {
         const text = stripComments(source.text);

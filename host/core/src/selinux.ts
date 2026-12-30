@@ -1,8 +1,9 @@
 // SELinux for host connections: goggles that booted stock are made permissive by the host's own
 // server (core.link --socket) before it serves, through the kernel's enforce byte (docs/safety.md,
 // I8); it refuses to serve when that does not take. For the Goggles N3 the host loads a patched
-// policy before that (permissive.ts); on their older firmware the server serves under enforcing. Here: the firmware a connection records, and the refusal hosts
-// show (once, without retrying: a retry cannot change it).
+// policy before that (permissive.ts); on their older firmware the server serves under enforcing.
+// Here: the firmware a connection records, and the refusal hosts show (once, without retrying: a
+// retry cannot change it).
 import { detectPlatform, firmwareFromBuild, firmwareFromIncremental, firmwareInfo, firmwareListText, platformName, targetPlatform, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
 

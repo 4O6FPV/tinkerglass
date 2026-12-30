@@ -171,9 +171,9 @@ cut short never runs a mix. The host reads the old version before it replaces it
 back when the new one does not start. Files of earlier versions and dropped mods go once the new
 version runs. An uninstall removes the `/cache` boot trigger first, then our flat `/vendor` files
 and `/data/tinkerglass/current`; DJI's files are left untouched. On a versioned N3 the normal
-versioned install replaces such an install: after the new version is current, `tgd` stops a
-running flat session and removes the old `/vendor/tg_*` files and `/data/tinkerglass/current`
-(files still in use stay until a later call).
+versioned install replaces such an install: `tgd` stops a running flat session before the commit,
+and removes the old `/vendor/tg_*` files and `/data/tinkerglass/current` once the new version is
+current (files still in use stay until a later call).
 
 ### Other mods
 
@@ -796,10 +796,9 @@ warning until a status read shows `/vendor` read-only again.
 **SELinux in the server.** The host's own server switches SELinux to permissive when it starts
 with `--socket` and the goggles are enforcing (through `/dev/mem`, as `tgd boot` does; safety.md,
 I8). If it stays enforcing it prints `enforcing` and exits 3 before it listens, and the host
-refuses the goggles with the reason (`StaysEnforcing`). On a versioned N3 (01.00.1500) the server
-switches through the patched policy (`selinux_permissive`, `TG_POLICY_FILE`; the host loads one
-before the server runs, over ADB); on the flat N3 (01.00.0900) the server neither switches nor
-refuses ("Two layouts, two backends").
+refuses the goggles with the reason (`StaysEnforcing`). For a versioned N3 (`01.00.1500`) the host
+loads the patched policy before it runs the server, which then finds the goggles permissive; on
+the flat N3 (`01.00.0900`) the server neither switches nor refuses ("Two layouts, two backends").
 
 ### Mods are all-or-nothing per install
 

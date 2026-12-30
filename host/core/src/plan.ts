@@ -211,11 +211,10 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
   for (const e of bundle.meta.runtime.files) variant(e);
   for (const m of mods) for (const e of m.files) variant(e);
   // files the flat layout has and no other entry names (its boot starter), but not those of unselected mods
-  for (const [key, f] of [...flat]) {
+  for (const [key, f] of flat) {
     const path = key.slice(flatVariant("").length);
     const owner = bundle.meta.mods.find((m) => m.files.some((e) => e.path === path));
     if (owner && !mods.includes(owner)) continue;
-    flat.delete(key);
     const data = bundle.files.get(key);
     if (!data) throw new Error(`bundle lacks ${key}`);
     files.push({ path, data, entry: { ...f, path } });

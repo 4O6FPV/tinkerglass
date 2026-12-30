@@ -118,4 +118,3 @@ export function syntheticPolicy(file = FILE, opts: { version?: number; constrain
   b.u32s(1, 1, 1);                // trailing section the patcher never reads
   return b.out();
 }
-
