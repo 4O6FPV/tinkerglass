@@ -14,7 +14,7 @@ import { LinkGoggles } from "../src/goggles.ts";
 import { Code, Role, Topic, type LinkEvent } from "../src/link.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall, type InstallOpts, type Step } from "../src/install.ts";
 import { OtherModInstalledError } from "../src/other-mods.ts";
-import { isRunning, sessionView, watchTiming } from "../src/session.ts";
+import { isRunning, sessionView, waitHealthy, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { makePlan } from "../src/plan.ts";
 import { StaysEnforcing, connected } from "../src/selinux.ts";
@@ -682,6 +682,22 @@ test("settings: a running session reloads its UI, without the stock UI in betwee
   const after = sessionView(r.status);
   assert.ok(after.ui && after.ui !== before, "a new UI");
   assert.equal(stockStarts(), n, "the stock UI did not come back");
+});
+
+test("reloadSession switches versions when current changed after rollback", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  // commit 0.2.0 and switch to it without settling, leaving first as the rollback target
+  const c = await commitOnly(f, "0.2.0");
+  await f.g.link.switchVersion();
+  await waitHealthy(f.g, { log: quiet, dir: c.dir });
+  const rb = await f.g.link.rollback();
+  assert.equal(rb.code, Code.OK, rb.message);
+  assert.equal((await status(f))?.dir, first.plan.dir);
+  assert.equal((await status(f))?.session.info?.dir, c.dir);
+  const r = await reloadSession(f.g, { log: quiet });
+  assert.equal(r.ok, true);
+  assert.equal(r.status?.session.info?.dir, first.plan.dir);
 });
 
 test("the log subscription: new lines as they are written, from the subscription on", async () => {

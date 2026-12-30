@@ -454,16 +454,35 @@ export async function startSession(g: LinkGoggles, o: SessionOpts): Promise<Sess
 }
 
 /** Apply changed settings: a running session reloads its UI (what the goggles' settings app
- * does: no stock UI in between, so no settle wait for it), anything else starts a session.
- * Waits for health like a start. */
+ * does: no stock UI in between, so no settle wait for it), switches in place when `current`
+ * changed (e.g. after `tg rollback`), or starts a session otherwise. Waits for health like a start. */
 export async function reloadSession(g: LinkGoggles, o: SessionOpts, starting = startSession): Promise<SessionResult> {
   const s = await g.status();
   const ui = sessionView(s).ui;
   if (!s?.session.running || !ui) return starting(g, o);
   const { log } = o;
+  const c = new Conn(g, o);
+  const cur = s.dir?.split("/").pop();
+  if (cur && s.session.info?.dir && s.session.info.dir !== cur) {
+    if (!canSwitch(s)) return starting(c.g, o);
+    log(`switching the running session to ${cur}…`);
+    let switched = false;
+    try {
+      await c.g.link.switchVersion();
+      switched = true;
+    } catch (e) {
+      if (c.g.link.lost) switched = await runsDir(c, cur);
+      if (!switched) log(`the running session did not switch (${(e as Error).message}); restarting it`);
+    }
+    if (!switched) return starting(c.g, o);
+    const after = await waitHealthy(c.g, {
+      log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running, notUi: ui, dir: cur,
+      reconnect: o.reconnect && (() => c.relink("health check")),
+    });
+    return { ok: isHealthy(after) && after?.session.info?.dir === cur && sessionView(after).ui !== ui, status: after };
+  }
   log("reloading the mods…");
   await g.link.reload();
-  const c = new Conn(g, o);
   const after = await waitHealthy(g, {
     log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running, notUi: ui,
     reconnect: o.reconnect && (() => c.relink("health check")),
