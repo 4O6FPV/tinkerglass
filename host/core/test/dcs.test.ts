@@ -95,6 +95,7 @@ test("dcsAdbTar carries the switch script and 16 hook files, with cleanup", () =
   assert.match(text, /setprop sys\.usb\.config none/);
   assert.match(text, /rm -f \/blackbox\/system\/sys_perf\/\*\/\*tg-adb-dcs\.sh\*/);
   assert.match(text, /rm -f \/data\/export\/exported\/tgroot-test\.tar/);
+  assert.match(text, /rm -f \/data\/export\/exported\/tgroot-\*\.tar /, "tars of attempts that were cut off");
   assert.match(text, /rm -f \/data\/dji\/tg-adb-dcs\.sh\n/);
   assert.ok(text.indexOf("rm -f /blackbox/system/sys_perf") < text.indexOf("setprop sys.usb.config none"), "hooks are retired before the USB switch");
   let count = 0;

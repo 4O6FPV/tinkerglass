@@ -10,7 +10,7 @@ import {
   makeUsbBlackboxLink, type BlackboxLink,
 } from "./blackbox.ts";
 import { provisionBootAdb } from "./bootadb.ts";
-import { DcsSession, dcsAdbTar, makeUsbDcsLink } from "./dcs.ts";
+import { DCS_TAR_PREFIX, DcsSession, dcsAdbTar, makeUsbDcsLink } from "./dcs.ts";
 import { sleep } from "./device.ts";
 
 export interface EnableResult {
@@ -308,7 +308,7 @@ async function enableOverDcs(
   if (!dcs || !sysPerf) throw new Error(`firmware ${fw.version ?? "unknown"} has no DCS/sys_perf root path`);
 
   const suffix = Math.floor(Math.random() * 0xffff).toString(16).padStart(4, "0");
-  const name = `tgroot-${Date.now().toString(16)}-${suffix}.tar`;
+  const name = `${DCS_TAR_PREFIX}${Date.now().toString(16)}-${suffix}.tar`;
   const tar = dcsAdbTar(dcs, sysPerf, name);
   const expectedMaxS = sysPerf.poll_period_s ?? 60;
   const waitText = expectedMaxS % 60 === 0 ? `${expectedMaxS / 60} min` : `${expectedMaxS} s`;
