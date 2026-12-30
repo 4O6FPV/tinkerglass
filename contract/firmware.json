@@ -49,6 +49,13 @@
       },
       "$comment_limits": "Limits that differ from device.json here. stock_ui_wait_s: the boot trigger can run before init has started the stock UI (measured on 01.00.0900).",
       "limits": { "ui_settle_s": 3, "stock_ui_wait_s": 60 },
+      "$comment_liveview": "A platform's liveview and liveview_clean blocks replace single values of device.json's (the media data channels Screen Cast reads). buffer_size: the media server of an N3 on 01.00.0900 logs 456 when it registers this channel, the other fields as on the Goggles 3. Other N3 firmware: the same by static analysis only (docs/safety.md). A receiver registered with 456 gets the stream on 01.00.0900.",
+      "liveview": { "buffer_size": 456 },
+      "$comment_liveview_clean": "The N3's firmware (01.00.0900) has no liveview_wlvdec_chn, so the channel that gives frames goes first. DJI feeds it only while Camera View Recording is off in its settings (docs/safety.md).",
+      "liveview_clean": {
+        "channel": "zv900_liveview_pigeon_chn", "channel_id": 1,
+        "fallback_channel": "liveview_wlvdec_chn", "fallback_channel_id": 10
+      },
       "$comment_clock": "Values that differ from device.json's clock block. send_lead_ms: the clock ended 0.22 to 0.33 s behind without it (01.00.0900, 8 runs).",
       "clock": { "send_lead_ms": 200 },
       "$comment_selinux": "No physical selinux_state address is known for zv300, so nothing writes the enforce byte as on the Goggles 3. A patched copy of the unit's own policy is loaded instead (permissive.ts; the stock policy denies setenforce to everyone, even init): by the host when it connects over ADB, and at power-on by init, once tgd has passed its boot gates (BACK, firmware change, failed starts) and sets selinux_policy.property. Every installed version carries that copy as selinux_policy.file; boot_rc is the rc that loads it, written with the boot trigger, which has init read it: dji_services may set dji.* properties but not ctl.loadrc under enforcing. It is under /data because init loads a policy only from an rc it parses in its own context (one from /vendor runs in the vendor_init subcontext, where the same copy is refused). A restart restores the stock policy and enforcing. The flat layout runs enforcing and has none of this.",

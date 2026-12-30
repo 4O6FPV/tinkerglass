@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { containerRuntime, noRuntimeReason } from "./devtest.ts";
+import { targetPlatform } from "../../core/src/contract.ts";
 import { validateManifest, type BuildProto } from "../../core/src/mod/manifest.ts";
 
 export interface Schema {
@@ -189,7 +190,7 @@ function generate(root: string, schemas: Schema[]): string[] {
 /** Regenerate the schemas declared by a standalone mod. */
 export function generateModProto(dir: string): string[] {
   dir = resolve(dir);
-  const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
+  const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir, targetPlatform());
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
   const protos = manifest.build?.protos;
   if (!protos?.length) throw new Error(`${dir}: no build.protos declared`);

@@ -139,11 +139,11 @@ function gitRev(root: string): string | undefined {
   }
 }
 
-export function discoverMods(root: string): { dir: string; manifest: Manifest }[] {
+export function discoverMods(root: string, platform = targetPlatform()): { dir: string; manifest: Manifest }[] {
   const dirs = globSync("device/core/*/mod.json", { cwd: root }).sort();
   return dirs.map((p) => {
     const file = join(root, p);
-    const manifest = validateManifest(JSON.parse(readFileSync(file, "utf8")), p);
+    const manifest = validateManifest(JSON.parse(readFileSync(file, "utf8")), p, platform);
     if (!isCore(manifest.id)) throw new Error(`${p}: device/core only permits core modules`);
     return { dir: dirname(file), manifest };
   });
@@ -196,15 +196,16 @@ export function trackedBuildModDirs(root: string): string[] {
 }
 
 export function selectBuildMods(
-  root: string, opts: { only?: string[]; experimental?: boolean; externalMod?: string; coreOnly?: boolean },
+  root: string, opts: { only?: string[]; experimental?: boolean; externalMod?: string; coreOnly?: boolean; platform?: string },
 ): { dir: string; manifest: Manifest }[] {
   if (opts.coreOnly && (opts.only || opts.externalMod))
     throw new Error("--core-only cannot be combined with --only or an explicit mod");
-  const discovered = discoverMods(root);
+  const platform = opts.platform ?? targetPlatform();
+  const discovered = discoverMods(root, platform);
   const readMods = (dirs: string[], kind: string) => {
     const ids = new Set<string>();
     return dirs.map((dir) => {
-      const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
+      const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir, platform);
       if (manifest.schema !== 3) throw new Error(`${dir}: ${kind} mods require manifest schema 3`);
       if (ids.has(manifest.id)) throw new Error(`duplicate ${kind} mod id ${manifest.id}`);
       ids.add(manifest.id);
@@ -596,12 +597,17 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
  *  assets/ outside the checkout. */
 export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string, hostDir?: string, generatedAssets?: string): Promise<{ zips: string[]; warnings: string[] }> {
   const modDir = resolve(dir);
-  const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
+  const source = readFileSync(join(modDir, "mod.json"), "utf8");
+  const manifest = validateManifest(JSON.parse(source), modDir, only ?? targetPlatform());
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
   if (!!manifest.web?.panel !== !!panelDir) throw new Error("provide --panel=<built panel directory> exactly when the manifest declares a panel");
 
   if (Object.values(manifest.host ?? {}).some((f) => f.sha256)) throw new Error("host: sha256 is written when the mod is packed; remove it from mod.json");
-  const targets = platformManifests(hostDir ? await pinHost(manifest, hostDir) : manifest, only);
+  const host = hostDir ? (await pinHost(manifest, hostDir)).host : manifest.host;
+  const targets = platformManifests(manifest, only).flatMap(({ platform }) => {
+    const own = validateManifest(JSON.parse(source), modDir, platform);   // `requires` differs by platform
+    return platformManifests(host ? { ...own, host } : own, platform);
+  });
   const panel = new Map<string, Uint8Array>();
   const panelFiles: PanelFile[] = [];
   if (panelDir) {

@@ -56,7 +56,9 @@ jobs:
           import { readFileSync, appendFileSync } from 'node:fs';
           import { prerelease } from 'semver';
           import { validateManifest } from './host/core/src/mod/manifest.ts';
-          const mod = validateManifest(JSON.parse(readFileSync('../mod/mod.json', 'utf8')));
+          const source = JSON.parse(readFileSync('../mod/mod.json', 'utf8'));
+          // `requires` may differ by platform: any one it lists will do here, tg dev pack checks each
+          const mod = validateManifest(source, 'mod.json', Object.keys(source.platforms ?? {})[0]);
           if (mod.schema !== 3) throw new Error('external mods require manifest schema 3');
           if (process.env.GITHUB_REF_TYPE !== 'tag')
             throw new Error(`releases are built from a tag, but this run is on ${process.env.GITHUB_REF_TYPE} ${process.env.GITHUB_REF_NAME}`);

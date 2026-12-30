@@ -348,6 +348,34 @@ test("built release checks read the archive and scan artifacts for N3 hazards", 
   assert.equal(invalid.issues[0].rule, "release.invalid");
 });
 
+test("a checkout's requires is checked for the target; an archive with a per-platform one is invalid", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-compat-requires-"));
+  try {
+    const manifest = {
+      schema: 3, sdk: "^1.0.0", id: "caster", name: "Caster", version: "1.0.0", summary: "test",
+      platforms: { zv902: "1.0.1600", zv300: "1.0.900" }, build: { preload: { src: ["main.c"] } },
+      requires: { network: { zv902: "^0.3.0" } } as Record<string, unknown>,
+    };
+    const write = (m: object) => writeFileSync(join(dir, "mod.json"), JSON.stringify(m));
+    writeFileSync(join(dir, "main.c"), "int f(void) { return 0; }\n");
+    write(manifest);
+    for (const target of ["n3", "g3"] as const) {
+      const r = checkModDir(dir, { target });
+      assert.equal(r.mod?.id, "caster", target);
+      assert.deepEqual(byRule(r, "manifest.invalid"), [], target);
+    }
+    // a platform the mod does not list is a mistake in the source, whichever target is checked
+    write({ ...manifest, requires: { network: { zv30: "^0.3.0" } } });
+    assert.match(byRule(checkModDir(dir, { target: "n3" }), "manifest.invalid")[0].message, /names platform zv30/);
+    // archives are for one platform: the build has resolved it
+    const files = [{ path: "mods/caster/caster.so", data: preloadElf({ tg_mod_id: "caster" }), mode: "0644", label: "lib" }] as const;
+    const r = await checkRelease(await releaseZip(manifest as unknown as Manifest, [...files]), { target: "g3" });
+    assert.match(byRule(r, "release.invalid")[0].message, /requires: network is per platform/);
+    const plain = await checkRelease(await releaseZip(validateManifest(manifest, "mod.json", "zv902"), [...files]), { target: "g3" });
+    assert.deepEqual(byRule(plain, "release.invalid"), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("invalid mod.json is reported as a compatibility issue", () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-compat-bad-"));
   try {

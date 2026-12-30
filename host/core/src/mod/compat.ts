@@ -739,7 +739,7 @@ export function checkModDir(dir: string, opts: CompatCheckOptions = {}): CompatR
   }
   let manifest: Manifest;
   try {
-    manifest = validateManifest(raw, "mod.json");
+    manifest = validateManifest(raw, "mod.json", profile.platform);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return invalidReport("manifest.invalid", msg, profile, "checkout");

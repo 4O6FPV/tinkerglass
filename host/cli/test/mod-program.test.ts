@@ -187,6 +187,10 @@ test("tg dev host packs host/index.ts, or takes the mod's own archive; packing t
   const built = temp(t);
   writeFileSync(join(built, "demo-test.tar.gz"), archive(t, { "main.mjs": "process.exit(7)" }));
   await buildHost(REPO, mod, built);
+  // a source whose `requires` differs by platform has the same program on each
+  const source = JSON.parse(readFileSync(join(mod, "mod.json"), "utf8"));
+  writeFileSync(join(mod, "mod.json"), JSON.stringify({ ...source, requires: { network: { [Object.keys(source.platforms)[0]]: "^0.3.0" } } }));
+  await buildHost(REPO, mod, built);
   assert.deepEqual(await run(), [7, "", ""]);
   writeFileSync(join(mod, "mod.json"), JSON.stringify(manifest({ any: { file: "demo-test.tar.gz", run: ["./demo"] } })));
   await assert.rejects(buildHost(REPO, mod), /host\/index\.ts becomes a Node program/);

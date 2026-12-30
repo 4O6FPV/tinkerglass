@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const workflow = readFileSync(join(root, ".github/workflows/mod-release.yml"), "utf8");
 
-function step(name: string): string {
-  const section = workflow.split(`      - name: ${name}\n`)[1]?.split("\n      - name: ")[0];
+function step(name: string, text = workflow): string {
+  const section = text.split(`      - name: ${name}\n`)[1]?.split("\n      - name: ")[0];
   const body = section?.concat("\n").match(/        run: \|\n((?:          .*\n)+)/)?.[1];
   if (!body) throw new Error(`workflow step missing: ${name}`);
   return body.replace(/^ {10}/gm, "");
@@ -76,6 +76,26 @@ test("release workflow validates a mod and announces its tag on the proxy route"
     const transport = announce({ STUB_EXIT: "7", STUB_BODY: "partial" });
     assert.equal(transport.status, 7);
     assert.match(transport.stdout, /partial\nmod proxy: HTTP \n/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the mod workflows take a source whose requires differs by platform", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-mod-workflows-"));
+  try {
+    const platform = join(dir, "platform"), mod = join(dir, "mod"), output = join(dir, "output");
+    mkdirSync(platform); mkdirSync(mod);
+    symlinkSync(join(root, "host"), join(platform, "host"));
+    symlinkSync(join(root, "node_modules"), join(platform, "node_modules"));
+    writeFileSync(join(mod, "mod.json"), JSON.stringify({
+      schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test", requires: { network: { zv902: "^0.3.0" } },
+      platforms: { zv300: "1.0.900", zv902: "1.0.1600" }, sdk: "^1.0.0", build: { preload: { src: ["main.c"] } },
+    }));
+    const env = { ...process.env, GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.0.0", GITHUB_OUTPUT: output };
+    for (const [file, name] of [["mod-build.yaml", "Validate manifest"], ["mod-release.yml", "Verify mod and release tag"]]) {
+      writeFileSync(output, "");
+      execFileSync("sh", ["-c", step(name, readFileSync(join(root, ".github/workflows", file), "utf8"))], { cwd: platform, env });
+      assert.match(readFileSync(output, "utf8"), /id=alpha\npanel=false/, file);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

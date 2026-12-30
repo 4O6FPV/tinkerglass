@@ -48,7 +48,9 @@ jobs:
           node --input-type=module <<'NODE'
           import { appendFileSync, existsSync, readFileSync } from 'node:fs';
           import { validateManifest } from './host/core/src/mod/manifest.ts';
-          const mod = validateManifest(JSON.parse(readFileSync('../mod/mod.json', 'utf8')));
+          const source = JSON.parse(readFileSync('../mod/mod.json', 'utf8'));
+          // `requires` may differ by platform: any one it lists will do here, tg dev pack checks each
+          const mod = validateManifest(source, 'mod.json', Object.keys(source.platforms ?? {})[0]);
           if (mod.schema !== 3) throw new Error('external mods require manifest schema 3');
           appendFileSync(process.env.GITHUB_OUTPUT, `id=${mod.id}\npanel=${!!mod.web?.panel}\nhost=${!!mod.host && existsSync('../mod/host/index.ts')}\n`);
           NODE

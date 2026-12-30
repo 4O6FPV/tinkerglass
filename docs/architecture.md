@@ -164,6 +164,10 @@ setting the clock (`tgd clock`): as `su` the server can't send DJI's bus message
 `/tmp` may not be mounted). On `01.00.1500` the usual versioned server runs the session's tgd and
 sends the clock over its link.
 
+The media data channels Screen Cast reads (`liveview`, `liveview_clean` in `contract/device.json`) are the
+Goggles 3's. A platform in `contract/firmware.json` may give its own values for them in blocks of the same
+names. The N3 has one: it registers the encoded channel with another `buffer_size`.
+
 On the flat layout there is one set of files, replaced in place
 ([flatinstall.ts](../host/core/src/flatinstall.ts)). `flat.index` is removed first and written
 last: without it `tgd` leaves the stock menu alone and nothing counts as installed, so an install
