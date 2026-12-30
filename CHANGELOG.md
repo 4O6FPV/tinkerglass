@@ -140,8 +140,9 @@ Newest first.
   Goggles 3: versioned directories under `/vendor/tinkerglass`, rollback, start at power-on, the
   tinkerglass USB mode, and SELinux permissive while tinkerglass runs. The separate flat backend is
   removed; a versioned install still stops and removes leftovers from an older flat install while
-  keeping settings. That first install turns start at power-on off and cannot roll back, and `tg uninstall` with only a flat install
-  there asks to install over it first instead of reporting it removed.
+  keeping settings. That first install turns start at power-on off, does not carry mods over (the
+  review names them) and cannot roll back, and `tg uninstall` with only a flat install there asks to
+  install over it first instead of reporting it removed.
 - SELinux on the N3 is switched by a patched copy of the unit's own policy, in RAM only: before the
   host's server runs over ADB, and at power-on after every boot gate, from the `sepolicy` file of each
   install. A start skipped by BACK, a firmware change or failed starts stays enforcing, and any

@@ -25,7 +25,7 @@ import { LinkGoggles, dataPath } from "#core/goggles.ts";
 import type { UsbHolders } from "#core/desktop.ts";
 import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connectLink, hasLink, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
-import { installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
+import { flatInstallWarning, installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
   localBuildReleases, localPlatformBundle, planMarketplace,
   type MarketplaceModSelection, type MarketplacePlan,
@@ -1129,6 +1129,8 @@ class App {
     const policy = this.fw?.policy ? (await readUnitPolicy(goggles.device())).patched : undefined;
     const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform, policy);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
+    const flat = snapshot ? null : await flatInstallWarning(goggles, this.fw?.platform, prepared.plan.mods.map((m) => m.manifest.id));
+    if (flat) prepared.plan.warnings.push(flat);
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
     return { snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,

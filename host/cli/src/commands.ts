@@ -19,7 +19,7 @@ import { makePermissive, permissiveState, readUnitPolicy, restoreEnforcing, type
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
-import { installedProgram, readInstalledLocalMod, readInstalledMods, type InstalledMod, type InstalledMods, type ModProgram } from "../../core/src/mod/installed.ts";
+import { flatInstallWarning, installedProgram, readInstalledLocalMod, readInstalledMods, type InstalledMod, type InstalledMods, type ModProgram } from "../../core/src/mod/installed.ts";
 import { planLocalMods, planMarketplace, planMarketplaceUpdates, type LocalPlan, type MarketplacePlan } from "../../core/src/mod/plan.ts";
 import { readLocalModRelease } from "../../core/src/mod/compose.ts";
 import { modSource, type ModSource } from "../../core/src/mod/source.ts";
@@ -454,6 +454,10 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
     throw new Error("installed set changed while preparing the review");
   for (const { action, to } of prepared.changes) {
     const warning = action !== "keep" && to?.identity && i.untrusted.get(to.identity.sha256);
+    if (warning) prepared.plan.warnings.push(warning);
+  }
+  if (!snapshot) {
+    const warning = await flatInstallWarning(g, firmware.platform, prepared.plan.mods.map((m) => m.manifest.id));
     if (warning) prepared.plan.warnings.push(warning);
   }
   // an install keeps a boot start that is on, unless --no-boot-start
