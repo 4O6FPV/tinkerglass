@@ -78,6 +78,8 @@ Newest first.
 
 ### SDK 1.10.0
 
+- `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
+  reaches what an app draws itself, reported as `TG_UI_CUSTOM`.
 - `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
   zone, or the clock alone from a source without a zone such as NTP. It runs `core.hub`'s program once
   (`tinkerglass_hub --set-clock`, core.hub 1.1.0), which reads the clock back; no hub has to run.
