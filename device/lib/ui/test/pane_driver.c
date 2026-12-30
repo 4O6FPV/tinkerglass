@@ -26,7 +26,7 @@ static tg_ui_item any_item(void) {
 
 static void themed(tg_ui *a, tg_ui *b, tg_palette *pal, tg_style *st) {
     for (int i = 0; i < TG_PAL_COUNT; i++) pal->color[i] = (rnd(4) ? 0xff000000u : (uint32_t)rnd(256) << 24) | (rnd(4096) << 12 | rnd(4096));
-    *st = (tg_style){ .square = rnd(3) * 50, .flags = rnd(8), .bevel_light = 0xffffffffu, .bevel_dark = 0xff000000u,
+    *st = (tg_style){ .square = rnd(3) * 50, .flags = rnd(16), .bevel_light = 0xffffffffu, .bevel_dark = 0xff000000u,
                       .title_from = rnd(2) ? 0xff000080u : 0, .title_to = 0xff1084d0u, .title_text = 0xffffffffu, .field = 0xffffffffu,
                       .field_edge = 0xff808080u, .check = 0xff000000u, .thumb = 0xffc0c0c0u };
     tg_ui *both[] = { a, b };
