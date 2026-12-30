@@ -1,6 +1,7 @@
 // Flat /vendor plan (enforcing N3 backend) tests.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { serverOf } from "../src/adblink.ts";
 import { backendOf } from "../src/backend.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
@@ -95,6 +96,64 @@ test("permanent size estimates follow the selected backend and include each inde
     }
     assert.ok(sizes[1] > sizes[0]);
   }
+});
+
+test("the flat layout takes the bundle's flat variants; policy is a versioned file only", async () => {
+  const files = new Map<string, Uint8Array>();
+  const entry = async (path: string, data: string, label: FileEntry["label"], mode: FileEntry["mode"] = "0644") => {
+    files.set(path, enc(data));
+    return { path, sha256: await sha256Hex(enc(data)), size: enc(data).length, mode, label } satisfies FileEntry;
+  };
+  const core = (id: string): Manifest => validateManifest({ schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } } });
+  const meta: BundleMeta = {
+    schema: 2, name: "tinkerglass", version: "0.5.0", sdk: device.sdk,
+    runtime: { files: [await entry("bin/tgd", "normal tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
+      await entry("boot.rc", "normal rc", "file")] },
+    flat: { files: [await entry("flat/bin/tgd", "flat tgd", "exec", "0755"), await entry("flat/boot.rc", "flat rc", "file"),
+      await entry("flat/lib/bootstrap.so", "bootstrap", "lib"), await entry("flat/core/bin/tinkerglass_link", "flat link", "exec", "0755"),
+      await entry("flat/mods/other/other.so", "other", "lib")] },
+    mods: [{
+      manifest: core("core.link"),
+      files: [await entry("core/bin/tinkerglass_link", "normal link", "exec", "0755")],
+    }, {
+      manifest: core("demo"),
+      files: [await entry("mods/demo/demo.so", "demo", "lib")],
+    }, {
+      manifest: core("other"),
+      files: [await entry("mods/other/other.so", "other", "lib")],
+    }],
+  };
+  const bundle = await readBundle(writeBundle(meta, files), "local");
+  const data = (plan: Awaited<ReturnType<typeof makePlan>>, path: string) => {
+    const f = plan.files.find((x) => x.path === path);
+    return f ? new TextDecoder().decode(f.data) : undefined;
+  };
+  const flat = await makePlan(bundle, { mods: ["demo"], bootStart: false }, "01.00.0900", "zv300");
+  assert.deepEqual([data(flat, "bin/tgd"), data(flat, "boot.rc"), data(flat, "lib/bootstrap.so"), data(flat, "core/bin/tinkerglass_link")],
+    ["flat tgd", "flat rc", "bootstrap", "flat link"]);
+  assert.equal(data(flat, "mods/demo/demo.so"), "demo");
+  assert.equal(data(flat, "mods/other/other.so"), undefined, "an unselected mod's flat file is not added");
+  const versioned = await makePlan(bundle, { mods: ["demo"], bootStart: false }, "01.00.1500", "zv300");
+  assert.deepEqual([data(versioned, "bin/tgd"), data(versioned, "boot.rc"), data(versioned, "core/bin/tinkerglass_link")],
+    ["normal tgd", "normal rc", "normal link"]);
+  assert.equal(data(versioned, "lib/bootstrap.so"), undefined, "the flat boot starter is not in a versioned install");
+
+  assert.equal(data(await makePlan(bundle, { mods: [], bootStart: false }, "01.00.1500", "zv300", enc("patched")), "sepolicy"), "patched");
+  assert.equal(data(await makePlan(bundle, { mods: [], bootStart: false }, "01.00.0900", "zv300", enc("patched")), "sepolicy"), undefined);
+  assert.equal(data(await makePlan(bundle, { mods: [], bootStart: false }, "01.00.1600", "zv902", enc("patched")), "sepolicy"), undefined);
+
+  const n3 = firmwareInfo("01.00.0900", "zv300"), n3New = firmwareInfo("01.00.1500", "zv300");
+  assert.equal(serverOf(bundle, n3).sha256, meta.flat!.files.find((f) => f.path === "flat/core/bin/tinkerglass_link")!.sha256);
+  assert.equal(serverOf(bundle, n3New).sha256, meta.mods[0].files[0].sha256);
+});
+
+test("a bundle built before the two layouts is refused on N3 01.00.1500 and unknown N3 firmware", async () => {
+  const old = await fixture();
+  for (const firmware of ["01.00.1500", null, "01.00.1300"])
+    await assert.rejects(() => makePlan(old, { mods: [], bootStart: false }, firmware, "zv300"),
+      new RegExp(`tinkerglass 0\\.1\\.0 does not support firmware ${firmware === null ? "of an unknown version" : firmware}`));
+  assert.ok(await makePlan(old, { mods: [], bootStart: false }, "01.00.0900", "zv300"));
+  assert.ok(await makePlan(old, { mods: [], bootStart: false }, "01.00.1600", "zv902"));
 });
 
 test("flat plan refuses a versioned-only firmware", async () => {

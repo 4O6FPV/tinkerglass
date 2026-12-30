@@ -6,19 +6,20 @@ import { chmodSync, closeSync, ftruncateSync, mkdirSync, openSync, writeFileSync
 import { dirname, join } from "node:path";
 import { tgdSources } from "../../../../host/cli/src/build.ts";
 import { gen, genHeader } from "../../../../host/cli/src/gen.ts";
-import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
+import { device } from "../../../../host/core/src/contract.ts";
 
-/** tgd for the Goggles 3, or as it is built for `platform`: its contract header lies next to `out`. */
-export function buildHostTgd(repo: string, out: string, platform?: string): void {
+/** tgd for the Goggles 3, or as it is built for `platform` (`flat`: for its firmware on the flat
+ *  layout): its contract header lies next to `out`. */
+export function buildHostTgd(repo: string, out: string, platform?: string, flat = false): void {
   gen(repo, false);   // the contract header, as tg dev build writes it
   const header = platform ? [`${out}.contract.h`] : [];
-  for (const h of header) writeFileSync(h, genHeader(platform));
+  for (const h of header) writeFileSync(h, genHeader(platform, flat));
   const control = join(repo, "device/core/link/gen"), pb = join(repo, "device/lib/nanopb");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", ...header.flatMap((h) => ["-include", h]), "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
     "-I", control, "-I", pb,
-    "-o", out, ...tgdSources(repo, !!platform && !!firmwareInfo(null, platform).flat),
+    "-o", out, ...tgdSources(repo, flat),
     join(repo, "device/runtime/common/tgc.c"),
   ], { stdio: "inherit" });
 }
@@ -49,11 +50,11 @@ printf 'Resp message, len 1\\n 00 \\n'
 `;
 
 /** The hub (core.hub) for the host: paths under $TG_ROOT, a fake MCU instead of DJI's bus
- *  ($TG_ROOT/mcu, mcu.log; behaviour from $TG_TEST_IMU, see device/core/hub/mcu_fake.c). `platform` as for buildHostTgd. */
-export function buildHostHub(repo: string, out: string, platform?: string): void {
+ *  ($TG_ROOT/mcu, mcu.log; behaviour from $TG_TEST_IMU, see device/core/hub/mcu_fake.c). `platform` and `flat` as for buildHostTgd. */
+export function buildHostHub(repo: string, out: string, platform?: string, flat = false): void {
   gen(repo, false);
   const header = platform ? [`${out}.contract.h`] : [];
-  for (const h of header) writeFileSync(h, genHeader(platform));
+  for (const h of header) writeFileSync(h, genHeader(platform, flat));
   const hub = join(repo, "device/core/hub");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
@@ -70,11 +71,11 @@ const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "even
 const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb", "selinux"];
 
 /** The link (core.link) for the host: paths under $TG_ROOT; its endpoints are files (fifos in the
- *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. `platform` as for buildHostTgd. */
-export function buildHostLink(repo: string, out: string, platform?: string): void {
+ *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. `platform` and `flat` as for buildHostTgd. */
+export function buildHostLink(repo: string, out: string, platform?: string, flat = false): void {
   gen(repo, false);
   const header = platform ? [`${out}.contract.h`] : [];
-  for (const h of header) writeFileSync(h, genHeader(platform));
+  for (const h of header) writeFileSync(h, genHeader(platform, flat));
   const link = join(repo, "device/core/link"), pb = join(repo, "device/lib/nanopb");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
@@ -154,7 +155,8 @@ export function fakeMem(dir: string, words: Record<number, number>) {
 }
 
 /** /vendor, a fake /system/bin/dji_glasses, the build properties and an enforcing kernel whose
- *  selinux_state is at a matrix address (tgd boot's switch succeeds). */
+ *  selinux_state is at a matrix address (tgd boot's switch succeeds); where a policy does the
+ *  switch, tgd reads the mode from the kernel's own file. */
 export function makeFakeRoot(dir: string): void {
   mkdirSync(join(dir, "vendor/etc"), { recursive: true });   // stock; tgd never creates it
   mkdirSync(join(dir, "data"), { recursive: true });  // the data partition
@@ -170,6 +172,8 @@ export function makeFakeRoot(dir: string): void {
   writeFileSync(join(dir, "props/ro.build.display.id"), "test-build");
   writeFileSync(join(dir, "props/init.svc.dji_glasses"), "running");
   fakeMem(dir, { [MEM_B]: 0x01000100 });
+  mkdirSync(join(dir, "sys/fs/selinux"), { recursive: true });
+  writeFileSync(join(dir, "sys/fs/selinux/enforce"), "1");
 }
 
 /** Short timers so sessions become healthy within ~1 s. */

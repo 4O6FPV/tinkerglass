@@ -7,17 +7,27 @@ what this build supports. The O4 column describes [proposed support](https://git
 
 | Feature | Goggles 3 (`zv902`) | Goggles N3 (`zv300`) | O4 Air Unit (`za530`, proposed) |
 |---|---|---|---|
-| Firmware | `01.00.1600` supported | `01.00.0900` supported | `01.00.0400` proposed, absent from this build |
+| Firmware | `01.00.1600` supported | `01.00.0900` and `01.00.1500` supported | `01.00.0400` proposed, absent from this build |
 | Mod interface | Goggles menu and web app | Goggles menu and web app | Headless services, no goggles menu |
 | Wi-Fi and Bluetooth | Both present | Neither available to mods on the tested unit | Unverified |
 | Display | 1920 × 1080 per eye, up to 100 Hz | Single 1920 × 1080 LCD, up to 60 Hz | No local display |
 | Video output | Shared UI uses a 2048-byte NV12 stride at 1920 pixels | VOP 0, 256-byte row alignment, 2048-byte NV12 stride at 1920 pixels | No goggles video plane |
 | Sound | Piezo buzzer | Piezo buzzer, no speaker or headphone output observed | Unverified |
 | Head tracking | MCU attitude stream through the hub | MCU attitude stream through the hub, also without a drone | No headset |
-| SELinux during a session | Permissive | Enforcing | Separate domain policy proposed |
-| Install | Versioned directories under `/vendor/tinkerglass` | Flat vendor files and `/data/tinkerglass/current` | Installation proposed |
+| SELinux during a session | Permissive | Permissive on `01.00.1500`, enforcing on `01.00.0900` | Separate domain policy proposed |
+| Install | Versioned directories under `/vendor/tinkerglass` | `01.00.1500`: versioned directories, as on the Goggles 3; `01.00.0900`: flat vendor files and `/data/tinkerglass/current` | Installation proposed |
 | Start at power-on | Optional | Optional, off after installation | Unavailable |
-| tinkerglass USB mode | Available | Unavailable | Unverified |
+| tinkerglass USB mode | Available | Available on `01.00.1500`, unavailable on `01.00.0900` | Unverified |
+
+On the N3, `01.00.0900` uses `dji_blackbox` to enable ADB and reach `dji_services`. `01.00.1500` rejects
+`dji_blackbox` commands (`status 0xd6`, a path whitelist); there the host enables root ADB
+through the stock DCS/sys_perf root path (a tar imported through DCS and a stock sys_perf hook
+that runs a small switch script), then uses the normal ADB control link. SELinux on
+`01.00.1500` is made permissive by loading a patched copy of the unit's own policy, which every
+install carries; on `01.00.0900` it stays enforcing.
+
+New work targets `01.00.1500`. `01.00.0900` keeps the path it has: it stays enforcing, and new mod
+releases may require `01.00.1500` while the older ones stay installable.
 
 ## Porting a mod
 

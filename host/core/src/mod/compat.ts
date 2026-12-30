@@ -352,7 +352,7 @@ const RULES: CompatRule[] = [
   {
     id: "source.hardcoded-path",
     title: "Hard-coded tinkerglass device path",
-    description: `Mods must resolve paths through tg_host.path(), the TG_* environment variables or tgc_file_path()/tgc_exec_path(). On N3 files live flat as ${N3_FLAT.vendor_prefix}* in /vendor and under ${N3_FLAT.data_current}, so hard-coded G3 paths break.`,
+    description: `Mods must resolve paths through tg_host.path(), the TG_* environment variables or tgc_file_path()/tgc_exec_path(). On N3 01.00.0900 files live flat as ${N3_FLAT.vendor_prefix}* in /vendor and under ${N3_FLAT.data_current}, so hard-coded G3 paths break.`,
     severity: "error",
     check(ctx) {
       return scanSources(ctx, HARDCODED_PATH).map((hit) => {
@@ -371,10 +371,11 @@ const RULES: CompatRule[] = [
   {
     id: "n3.selinux-bypass",
     title: "SELinux or kernel-memory access",
-    description: "N3 keeps SELinux enforcing and returns EPERM for /dev/mem; mods run in u:r:dji_services:s0 and cannot change the mode.",
+    description: "On N3 01.00.0900 SELinux stays enforcing and /dev/mem returns EPERM; mods run in u:r:dji_services:s0 and cannot change the mode.",
     severity: "error",
     targets: ["n3"],
     check(ctx) {
+      if (!ctx.profile.enforcing) return [];
       return scanSources(ctx, SELINUX_TOKEN).map((hit) =>
         issue("n3.selinux-bypass", "error", "N3 keeps SELinux enforcing; mods cannot change SELinux mode or write kernel memory", {
           file: hit.source.path, line: hit.line,
@@ -418,10 +419,11 @@ const RULES: CompatRule[] = [
   {
     id: "n3.data-exec",
     title: "Execute or dlopen from a data/run path",
-    description: `On N3 Enforcing, dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; only flat ${N3_FLAT.vendor_prefix}* files in /vendor are executable and core.menu/tgd resolve those.`,
+    description: "On N3 01.00.0900 (enforcing), dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; install programs through build.bins so tgd puts them in /vendor.",
     severity: "warning",
     targets: ["n3"],
     check(ctx) {
+      if (!ctx.profile.enforcing) return [];
       const out: CompatIssue[] = [];
       for (const source of ctx.sources) {
         const text = stripComments(source.text);
@@ -430,7 +432,7 @@ const RULES: CompatRule[] = [
         const line = Math.max(1, lines.findIndex((l) => EXEC_CALL.test(l)) + 1);
         out.push(issue("n3.data-exec", "warning", "exec or dlopen is used together with a mod data/run path; /data is not executable by dji_services on N3", {
           file: source.path, line,
-          hint: `install helpers through build.bins and start them via a menu entry (flat ${N3_FLAT.vendor_prefix}* file), or resolve shared tinkerglass binaries with tgc_exec_path()`,
+          hint: "install helpers through build.bins and start them via a menu entry, or resolve shared tinkerglass binaries with tgc_exec_path()",
         }));
       }
       return out;
@@ -439,10 +441,11 @@ const RULES: CompatRule[] = [
   {
     id: "n3.usb-mode",
     title: "Tinkerglass USB mode usage",
-    description: "The tinkerglass USB mode is unavailable on the N3 (flat /vendor backend), so /dev/usb-ffs endpoints cannot be created or used.",
+    description: "The tinkerglass USB mode is unavailable on the N3 01.00.0900 (flat /vendor backend), so /dev/usb-ffs endpoints cannot be created or used.",
     severity: "error",
     targets: ["n3"],
     check(ctx) {
+      if (ctx.profile.usbMode) return [];
       const out: CompatIssue[] = scanSources(ctx, USB_MODE_SOURCE).map((hit) =>
         issue("n3.usb-mode", "error", "tinkerglass USB mode is unavailable on N3; /dev/usb-ffs cannot be used", {
           file: hit.source.path, line: hit.line,

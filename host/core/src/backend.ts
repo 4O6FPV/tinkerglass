@@ -1,9 +1,9 @@
 // How tinkerglass is installed, started and removed on the connected goggles. The two layouts differ
 // in that, so each has a backend, picked here once from the firmware contract:
-//   versioned (Goggles 3)  install.ts: requests of the control protocol; tgd swaps
-//                          /vendor/tinkerglass/v<version>-<id>
-//   flat (Goggles N3)      flatbackend.ts: the host writes flat files into /vendor, SELinux stays
-//                          enforcing
+//   versioned (Goggles 3, N3)  install.ts: requests of the control protocol; tgd swaps
+//                              /vendor/tinkerglass/v<version>-<id>
+//   flat (N3 on 01.00.0900)    flatbackend.ts: the host writes flat files into /vendor, SELinux
+//                              stays enforcing
 // Everything else (status, settings, files, logs, stop, reboot) is the same on both and goes to the
 // goggles through LinkGoggles. Hosts (`tg`, the web app) ask a backend, and whether it has a part;
 // only backends look at the layout (host/core/test/backend.test.ts checks that).

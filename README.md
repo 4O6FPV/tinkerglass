@@ -26,13 +26,13 @@
 ---
 
 tinkerglass installs, configures and runs mods on the DJI Goggles 3 over USB, and experimentally on
-the DJI Goggles N3 (firmware `01.00.0900` only). Open the web
+the DJI Goggles N3 (firmware `01.00.0900` or `01.00.1500`). Open the web
 app in Chrome or Edge (desktop or Android), click **Install**, and the mods show up in the
 goggles' own menu. There is nothing to download and no account, the stock system partitions
 are never modified, and one click puts the goggles back the way they were.
 
 > [!WARNING]
-> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600`; use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
+> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600` (Goggles 3) and `01.00.0900` and `01.00.1500` (Goggles N3); use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
 
 <p align="center">
   <img src="docs/images/settings-on-goggles.png" alt="The tinkerglass settings on the goggles, over the stock home screen with the Aurora background" width="720">
@@ -82,7 +82,7 @@ monitoring).
 
 ## Quick start
 
-1. Power on the goggles (firmware `01.00.1600`) and connect them over USB.
+1. Power on the goggles (Goggles 3: firmware `01.00.1600`; Goggles N3: `01.00.0900` or `01.00.1500`) and connect them over USB.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `tg web` locally, see below).
 3. Click **Connect**, select the mods you want (see [Mods](#mods): the preselection does not install everything), then **Install** (in web-app builds that include the marketplace: **Review**, then **Install**). Every install is permanent, but the mods start at power-on only once you turn that on in the overview; until then a restart brings back the stock goggles. The web app uses a configured mod proxy.
 

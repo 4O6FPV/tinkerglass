@@ -22,9 +22,9 @@ const { test, before, after } = linuxC;
 const TMP = tmpDir("flat-tgd-"), TGD = join(TMP, "tgd"), LINK = join(TMP, "link"), HUB = join(TMP, "hub"), roots: string[] = [], fakes: FakeFlatGoggles[] = [];
 before(() => {
   const repo = resolve(fileURLToPath(import.meta.url), "../../../..");
-  buildHostTgd(repo, TGD, "zv300");
-  buildHostLink(repo, LINK, "zv300");
-  buildHostHub(repo, HUB, "zv300");
+  buildHostTgd(repo, TGD, "zv300", true);
+  buildHostLink(repo, LINK, "zv300", true);
+  buildHostHub(repo, HUB, "zv300", true);
 });
 after(async () => {
   await killAll(fakes.flatMap((f) => f.servers));

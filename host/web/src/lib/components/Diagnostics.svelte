@@ -4,6 +4,7 @@
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { diagnostics } from "#web/diagnostics.svelte.ts";
+  import { connectEstimate } from "#web/progress.ts";
   import Icon from "./Icon.svelte";
   import ErrorNote from "./ErrorNote.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
@@ -13,6 +14,14 @@
   const connected = $derived(!!app.dev || (!!app.g && !app.g.link.lost));
   const res = $derived(diagnostics.result);
   const summary = $derived(res?.summary ?? null);
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!diagnostics.connectWait) return;
+    now = Date.now();
+    const tick = setInterval(() => (now = Date.now()), 250);
+    return () => clearInterval(tick);
+  });
+  const waitEst = $derived(diagnostics.connectWait ? connectEstimate(diagnostics.connectWait, now) : null);
 
   function fmtBytes(n: number): string {
     if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
@@ -90,7 +99,11 @@
     {#if diagnostics.running}
       <p class="small muted progress-line" aria-live="polite">
         {#if diagnostics.stage === "usb"}
-          Enabling ADB over USB…
+          {#if waitEst}
+            Enabling ADB over USB — {waitEst.detail} (keep plugged in and don't reload)
+          {:else}
+            Enabling ADB over USB…
+          {/if}
         {:else if diagnostics.stage === "waiting"}
           Waiting for the goggles to reconnect in ADB mode…
         {:else}

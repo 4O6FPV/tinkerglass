@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { serverOf, type Server } from "../../core/src/adblink.ts";
 import { readBundle } from "../../core/src/bundle.ts";
-import { targetPlatform } from "../../core/src/contract.ts";
+import { firmwareInfo, type FirmwareInfo } from "../../core/src/contract.ts";
 import { build, buildVersion, findNdk } from "./build.ts";
 import { headCiBundle } from "./ci.ts";
 
@@ -52,22 +52,23 @@ export async function cachedServer(out: string, key: string, make: () => Promise
   return { ...made, cached: false };
 }
 
-const fromZip = async (zip: string): Promise<TreeServer> => {
+const fromZip = async (zip: string, fw: FirmwareInfo): Promise<TreeServer> => {
   const bundle = await readBundle(new Uint8Array(readFileSync(zip)), "local");
-  return { server: serverOf(bundle), version: bundle.meta.version };
+  return { server: serverOf(bundle, fw), version: bundle.meta.version };
 };
 
-/** For the goggles of `platform`: each model has its own build. */
-export async function treeServer(root: string, log: (s: string) => void = () => {}, platform = targetPlatform()): Promise<TreeServer> {
+/** For goggles with firmware `fw`: each model has its own build, and the flat layout its own server. */
+export async function treeServer(root: string, log: (s: string) => void = () => {}, fw: FirmwareInfo = firmwareInfo(null)): Promise<TreeServer> {
+  const { platform } = fw;
   const out = join(root, "out"), ndk = findNdk();
   if (!ndk) {
     const dirty = execFileSync("git", ["-C", root, "status", "--porcelain", "--", "device", "contract"]).toString().trim();
     const { zip, sha } = headCiBundle(root, out, platform);
     if (dirty) log(`note: no Android NDK, so the goggles run the server of ${sha.slice(0, 8)}'s CI bundle, without your changes under device/ or contract/`);
-    return fromZip(zip);
+    return fromZip(zip, fw);
   }
   // its own output folder: another command's build of this tree writes out/'s bundle meanwhile;
   // core only: a broken local mod must not cost the reads their server
   return cachedServer(out, serverKey(root, ndk), async () =>
-    fromZip(join(root, (await build(root, { platform, out: join(out, `cache/server-build-${platform}`), coreOnly: true })).zip)), `-${platform}`);
+    fromZip(join(root, (await build(root, { platform, out: join(out, `cache/server-build-${platform}`), coreOnly: true })).zip), fw), `-${platform}${fw.flat ? "-flat" : ""}`);
 }

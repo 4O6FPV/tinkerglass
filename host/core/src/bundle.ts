@@ -33,7 +33,13 @@ export interface BundleMeta {
   built?: string;
   runtime: { files: FileEntry[] };
   mods: BundleMod[];
+  /** for goggles with firmware on the flat layout: its files, each as `flat/<path>`. They take the
+   *  place of the file at <path>, or add one. */
+  flat?: { files: FileEntry[] };
 }
+
+/** The path in a bundle of the flat layout's variant of a file. */
+export const flatVariant = (path: string): string => `flat/${path}`;
 
 export type Source = "official" | "preview" | "local";
 
@@ -71,7 +77,7 @@ export async function readBundle(zip: Uint8Array, source: Source): Promise<Bundl
   for (const m of meta.mods) validateManifest(m.manifest, `bundle mod ${m.manifest?.id}`);
 
   const files = new Map<string, Uint8Array>();
-  const all = [...meta.runtime.files, ...meta.mods.flatMap((m) => m.files)];
+  const all = [...meta.runtime.files, ...meta.mods.flatMap((m) => m.files), ...(meta.flat?.files ?? [])];
   const seen = new Set<string>();
   for (const f of all) {
     if (f.mode !== "0644" && f.mode !== "0755") throw new Error(`invalid file mode for ${f.path}`);

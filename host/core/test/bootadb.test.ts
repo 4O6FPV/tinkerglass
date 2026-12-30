@@ -109,6 +109,12 @@ test("no clear answer to the probe: nothing is written", async () => {
   }
 });
 
+test("a firmware whitelist rejection is reported as such and writes nothing", async () => {
+  const ran: string[] = [];
+  await assert.rejects(provisionBootAdb(async (c) => { ran.push(c); }, async () => 0xd6), /dji_blackbox rejected.*0xd6.*whitelist/);
+  assert.deepEqual(ran, []);
+});
+
 test("writes that all failed are reported", async () => {
   const logs: string[] = [];
   await assert.rejects(provisionBootAdb(async () => {}, async () => 0xe8, (s) => logs.push(s)), /could not write .*0xe8/);

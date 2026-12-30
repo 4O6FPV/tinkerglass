@@ -88,7 +88,7 @@ export const sha = (b: Buffer | string) => createHash("sha256").update(b).digest
 export interface StageFile { path: string; data: string | Buffer; mode?: string; label?: string }
 
 /** Write a stage dir and return its device path. */
-export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; rcData?: string; extra?: string[]; files?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string } = {}) {
+export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; rcData?: string; extra?: string[]; files?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string; policy?: string } = {}) {
   const st = join(r.dir, "data/tinkerglass/stage");
   rmSync(st, { recursive: true, force: true });
   const files: StageFile[] = opts.files ?? [
@@ -101,6 +101,7 @@ export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: bool
   ];
   if (opts.hub !== undefined) files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
   if (opts.link !== undefined) files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
+  if (opts.policy !== undefined) files.push({ path: "sepolicy", data: opts.policy, label: "file" });
   for (const f of files) f.data = opts.binaries?.[f.path] ?? f.data;
   const lines = ["tinkerglass-index 1", `version ${opts.version ?? "0.1.0"}`];
   lines.push(`id ${sha(files.map((f) => f.path + sha(f.data)).join()).slice(0, 8)}`, `sdk ${opts.sdk ?? device.sdk}`);

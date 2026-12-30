@@ -1,7 +1,7 @@
 // The human answer of `tg status`: sections of labelled rows, what needs attention last. Colour only where asked for.
 import { backendOf } from "../../core/src/backend.ts";
 import { failedStarts } from "../../core/src/bootstart.ts";
-import type { FirmwareInfo } from "../../core/src/contract.ts";
+import { firmwareListText, type FirmwareInfo } from "../../core/src/contract.ts";
 import { isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 
 export interface StatusStyle {
@@ -39,8 +39,10 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
     for (const m of more) lines.push(`${" ".repeat(INDENT + LABEL)}${dim(m)}`);
   };
   const vendor = (v: boolean | null) => v === null ? tag("warn", "unknown") : v ? tag("ok", "read-only") : tag("bad", "READ-WRITE");
-  const firmware = fw.status === "supported" ? tag("ok", `${fw.version ?? "unknown"}  supported`)
-    : tag("warn", `${fw.version ?? "unknown"}  ${fw.status}${fw.latest ? `; only ${fw.latest} is supported` : ""}`);
+  const supported = fw.supported.length ? `; supported: ${firmwareListText(fw.supported)}` : "";
+  const firmware = fw.status === "supported"
+    ? tag("ok", `${fw.version ?? "unknown"}  supported`)
+    : tag("warn", `${fw.version ?? "unknown"}  ${fw.status}${supported}`);
 
   if (!s?.installed) {
     lines.push(`${bold("tinkerglass")}  ${tag("off", "not installed")}`);

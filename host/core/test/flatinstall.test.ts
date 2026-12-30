@@ -321,6 +321,20 @@ test("uninstall disarms the trigger first, removes all of ours, and keeps DJI's 
   assert.deepEqual([...p.dev.files.keys()].filter((f) => f.startsWith("/data/")), []);
 });
 
+test("uninstall reports a run-folder cleanup failure, removes the rest, and fails", async () => {
+  const g = goggles(), logs: string[] = [];
+  await install(g, "0.1.0", ["analog"], true);
+  const service = async () => ({ run: async (cmd: string) => {
+    if (cmd === "rm -rf '/data/tinkerglass/run'") throw new Error("dji_services command failed (exit 1): Permission denied");
+    await g.svc(cmd);
+  }, close: async () => {} });
+  await assert.rejects(N3.uninstall(g.g, false, { log: (s: string) => logs.push(s), service }),
+    /could not remove \/data\/tinkerglass\/run: .*Permission denied/);
+  assert.ok(logs.some((l) => /warning: could not remove \/data\/tinkerglass\/run: .*Permission denied/.test(l)), logs.join("\n"));
+  assert.ok(!g.dev.files.has(TRIGGER));
+  assert.ok(![...g.dev.files.keys()].some((f) => f.startsWith(`${STATE}/`)));
+});
+
 test("uninstall removes the boot trigger also when our run folder is gone", async () => {
   const g = goggles(), logs: string[] = [];
   await install(g, "0.1.0", ["analog"], true);

@@ -24,7 +24,6 @@ async function withService<T>(o: HostOpts, what: string, fn: (run: ServiceRunner
   try { return await fn(channel.run); } finally { await channel.close(); }
 }
 
-
 /** Throws when nothing is installed: there is no tgd the service channel could run. */
 function needInstall(s: TgdStatus | null): void {
   if (!s) throw new Error("tinkerglass is not installed");
@@ -185,16 +184,20 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
     },
 
     async uninstall(g, purge, o) {
-      const { log } = o, c = new Conn(g, o);
-      return withService(o, "uninstalling", async (run) => {
-        log(`${purge ? "removing tinkerglass, its settings and data" : "removing tinkerglass (settings and data are kept)"}: this writes /vendor, do not switch the goggles off until it ends…`);
+      const { log } = o;
+      const c = new Conn(g, o);
+      // Close the service channel before purging: its stop marker and loop live under data_root.
+      const status = await withService(o, "uninstalling", async (run) => {
+        const purgeText = purge ? "removing tinkerglass, its settings and data" : "removing tinkerglass (settings and data are kept)";
+        log(`${purgeText}: this writes /vendor, do not switch the goggles off until it ends…`);
         await endOldLauncher(dev(c), log);
         await stopRunning(c, log);
-        const r = await uninstallFlat(dev(c), fw, run, { log });
-        if (purge) await shOk(dev(c), `rm -rf ${shq(device.paths.data_root)}`);
-        log(`removed ${r.removed.length} flat file(s); the stock UI is running`);
-        return { left: null, status: await c.status().catch(() => null) };
+        const result = await uninstallFlat(dev(c), fw, run, { log });
+        log(`removed ${result.removed.length} flat file(s); the stock UI is running`);
+        return c.status().catch(() => null);
       });
+      if (purge) await shOk(dev(c), `rm -rf ${shq(device.paths.data_root)}`);
+      return { left: null, status };
     },
   };
 };

@@ -38,11 +38,12 @@ import { reportEnvironment } from "#core/report-environment.ts";
 import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { setClock, type ClockReading } from "#core/clock.ts";
+import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
-import { timeline, type Timeline } from "./progress.ts";
+import { timeline, updateConnectWait, type ConnectWait, type Timeline } from "./progress.ts";
 import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
@@ -88,6 +89,8 @@ class App {
   /** the user disconnected this page (the start screen says what that did and didn't do) */
   disconnected = $state(false);
   stage = $state<ConnectStage>("usb");
+  /** live progress while a slow ADB-enable path runs (e.g. N3 DCS/sys_perf wait) */
+  connectWait = $state<ConnectWait | null>(null);
   /** ADB, while connected without the control link (never with it) */
   dev = $state<WebAdbDevice | null>(null);
   /** the control link on a link interface, while the mods run in the tinkerglass USB mode */
@@ -534,7 +537,7 @@ class App {
     mine.p = (async () => {
       let link: ControlLink;
       try {
-        link = await connectAdb(dev, serverOf(await this.loadBundle()), Role.WEB_APP, CLIENT);
+        link = await connectAdb(dev, serverOf(await this.loadBundle(), dev.firmware), Role.WEB_APP, CLIENT, this.log);
       } catch (e) {
         // goggles that stay enforcing: refused once, with why; nothing retries it (a retry
         // cannot change it), the page lets go of the goggles
@@ -675,6 +678,7 @@ class App {
   private connecting = (ask: boolean) => this.guard("Connecting", async () => {
     this.screen = "connecting";
     this.stage = "usb";
+    this.connectWait = null;
     // a restore that a disconnect overtook gives up only while `disconnected` is still set
     while (this.restoring) await sleep(100);
     this.linkBusy = null;
@@ -691,6 +695,7 @@ class App {
         const usb = await dumlUsb();
         const r = await enableAdb(usb, {
           log: this.log,
+          onProgress: (p) => { this.connectWait = updateConnectWait(this.connectWait, p, Date.now()); },
           // the desktop app grants DJI's devices, and its own connecting has no click, which requestDevice needs
           ...(desktopBridge() ? { pick: async () => (await usb.getDevices())[0] ?? usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] }) } : {}),
           allowScan: this.devMode && stored("tg.scan", false),
@@ -698,6 +703,7 @@ class App {
           confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
           confirmUnknownDevice: (id, d) => this.askUnknownDevice(id, d),
         });
+        this.connectWait = null;
         this.setFw(r.alreadyEnabled ? null : r.firmware);
         // the goggles picked just now may be in the tinkerglass mode
         if (r.alreadyEnabled && await this.tryLink()) return;
@@ -731,6 +737,8 @@ class App {
       if (this.linkBusy && !(e instanceof UsbClaimError || e instanceof UsbHeld))
         throw new Error(`${this.linkBusy} ADB did not answer either: ${e instanceof Error ? e.message : String(e)}`);
       throw e;
+    } finally {
+      this.connectWait = null;
     }
   });
 
@@ -1130,7 +1138,8 @@ class App {
       if (!snapshot) throw new Error("installed snapshot unavailable");
       return this.localRelease(snapshot, mod);
     };
-    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform);
+    const policy = this.fw?.policy ? (await readUnitPolicy(goggles.device())).patched : undefined;
+    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform, policy);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");

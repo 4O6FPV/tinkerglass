@@ -116,6 +116,10 @@ static int data_tree(const idx_t *x, int check_only, char *err, int n) {
             if (r == 0) r = tree_files(p, TG_TREE_DATA_LABEL, check_only, why, sizeof why);
             if (r > 0 && !soft) { snprintf(err, (size_t)n, "%s", why); soft = 1; }
         }
+    tgc_path(p, sizeof p, TG_PATH_TMP);
+    int r = tree_dir(p, TG_TREE_TMP_MODE, TG_TREE_TMP_LABEL, 1, check_only, why, sizeof why);
+    if (r < 0) { snprintf(err, (size_t)n, "%s", why); return -1; }
+    if (r > 0 && !soft) { snprintf(err, (size_t)n, "%s", why); soft = 1; }
     if (!soft) err[0] = 0;
     return soft;
 }

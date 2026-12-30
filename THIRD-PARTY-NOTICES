@@ -477,10 +477,13 @@ GNU General Public License v3.0. The full text is in
 mods/osd_fonts/LICENSE-GPL3.txt and is installed with the mod.
 
 ===================================================================
-OpenDJI (mods/analog)
+OpenDJI (mods/analog; host N3 DCS/sys_perf transport)
 ===================================================================
 The receive program for the goggles' radio, the way to load it, the sample
-format and the video decoder, changed. https://github.com/LAP87/OpenDJI
+format and the video decoder, changed. The N3 DCS tar import and sys_perf
+hooks in host/core/src/dcs.ts are adapted from OpenDJI's
+tools/root/sys_perf_transport.py and DCS scripts.
+https://github.com/LAP87/OpenDJI
 
 MIT License
 

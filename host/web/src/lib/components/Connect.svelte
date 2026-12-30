@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { desktopBridge } from "#web/desktop.ts";
   import { app, type ConnectStage } from "#web/app.svelte.ts";
+  import { connectEstimate, formatRemaining } from "#web/progress.ts";
   import { resolve } from "$app/paths";
   import Icon from "./Icon.svelte";
   import WindowsDriver from "./WindowsDriver.svelte";
@@ -21,6 +22,14 @@
   let inApp = $state(false);
   onMount(() => { inApp = !!desktopBridge(); });
   const connecting = $derived(app.screen === "connecting");
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!app.connectWait) return;
+    now = Date.now();
+    const tick = setInterval(() => (now = Date.now()), 250);
+    return () => clearInterval(tick);
+  });
+  const waitEst = $derived(app.connectWait ? connectEstimate(app.connectWait, now) : null);
 </script>
 
 <div class="connect card">
@@ -57,10 +66,25 @@
     <ol class="stages" aria-live="polite">
       {#each stages as [key, label], i (key)}
         <li class:done={i < at} class:now={i === at}>
-          <span class="mark">{#if i < at}<Icon name="check" size={14} />{/if}</span>{label}
+          <span class="mark">{#if i < at}<Icon name="check" size={14} />{/if}</span>
+          <span class="label">
+            {label}
+            {#if i === at && key === "usb" && waitEst}
+              <span class="detail">
+                <span class="dtext">{waitEst.detail}</span>
+                <span class="mini"><span style="width: {Math.round(waitEst.fraction * 100)}%"></span></span>
+              </span>
+            {/if}
+          </span>
         </li>
       {/each}
     </ol>
+    {#if app.connectWait}
+      <div class="note info small" role="status">
+        <Icon name="info" />
+        <span>This firmware takes up to {formatRemaining(app.connectWait.expectedMaxS) ?? `${app.connectWait.expectedMaxS} s`} to enable USB access. Keep the goggles plugged in and don't reload the page.</span>
+      </div>
+    {/if}
   {:else}
     <ol class="how">
       <li>Switch the goggles on and wait for their menu.</li>
@@ -134,7 +158,11 @@ sudo udevadm control --reload</pre>
   .how { margin: 0; padding-left: 22px; display: grid; gap: 6px; color: var(--muted); }
   .how li::marker { color: var(--accent); font-weight: 700; }
   .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--muted); }
-  .stages li { display: flex; gap: 12px; align-items: center; }
+  .stages li { display: flex; gap: 12px; align-items: flex-start; }
+  .label { display: grid; gap: 4px; min-width: 0; flex: 1; padding-top: 1px; }
+  .detail { display: grid; gap: 6px; font-weight: 450; font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .mini { display: block; height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; max-width: 260px; }
+  .mini span { display: block; height: 100%; background: var(--accent) var(--grad); border-radius: inherit; transition: width 0.3s; }
   .mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; }
   .done { color: var(--ink); }
   .done .mark { background: var(--ok); border-color: var(--ok); color: var(--surface); }

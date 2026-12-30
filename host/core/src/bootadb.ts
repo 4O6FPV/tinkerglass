@@ -1,5 +1,6 @@
 // Provisioning of /data/dji/tg-adb.sh on a fresh Goggles N3 (fw 01.00.0900) over the
-// dji_blackbox service channel, before the one allowed ADB command runs it. The channel
+// dji_blackbox service channel, before the one allowed ADB command runs it. fw 01.00.1000 and
+// later reject this channel with status 0xd6 (path whitelist). The channel
 // executes each command twice (DUML retransmit) and only reports system()'s exit code, so
 // every command is idempotent: lines go through a grep-guard into a temporary file, which is
 // moved into place only when complete. The file has our own name: N3 ROOT and OpenDJI keep a
@@ -9,6 +10,7 @@
 // Script per the OpenDJI/analog-n3 findings (TamairNV/analog-n3, findings/root-and-security):
 // free port 5037, root seclabel, then the USB composition through a `none` phase — a direct
 // switch to the adb composition does not rebind the gadget (verified on real hardware).
+import { BLACKBOX_REJECTED, BlackboxRejected } from "./blackbox.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
 export const BOOT_ADB_FILE = "/data/dji/tg-adb.sh";
@@ -56,6 +58,7 @@ export async function provisionBootAdb(
 ): Promise<{ provisioned: boolean }> {
   const found = await query(`test -f ${BOOT_ADB_FILE}`);
   if (found === 0x00) return { provisioned: false };
+  if (found === BLACKBOX_REJECTED) throw new BlackboxRejected();
   if (found !== 0xe8)
     throw new Error(`could not check for ${BOOT_ADB_FILE} on the goggles (${statusText(found)}); wait a few seconds and try again`);
   log(`no ${BOOT_ADB_FILE} yet: writing it over dji_services…`);

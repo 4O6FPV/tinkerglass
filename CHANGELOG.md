@@ -136,7 +136,16 @@ Newest first.
 
 ### Goggles N3
 
-- Goggles N3 (`zv300`, supported firmware `01.00.0900`) core support on the enforcing flat backend: executables
+- Goggles N3 firmware `01.00.1500` is supported and works like the Goggles 3: versioned directories,
+  rollback, start at power-on, the tinkerglass USB mode, and SELinux permissive while tinkerglass runs.
+  `tg adb` and the app enable root ADB there through DJI's DCS file import, as this firmware rejects
+  the `dji_blackbox` command. Mods can require this firmware alone.
+- SELinux on `01.00.1500` is switched by a patched copy of the unit's own policy, in RAM only: before the
+  host's server runs over ADB, and at power-on after every boot gate, from the `sepolicy` file of each
+  install. A start skipped by BACK, a firmware change or failed starts stays enforcing, and any
+  restart restores the stock policy. `tg dev permissive on|off|status` does the same by hand.
+- `01.00.0900` stays supported as it was: the flat layout below, enforcing, without the USB mode.
+- Goggles N3 `01.00.0900` (`zv300`) core support on the flat backend: executables
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
   in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
   `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
@@ -149,7 +158,8 @@ Newest first.
 - The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
   update keeps them and the plan shows what it removes.
 - Status, settings, files and logs of the Goggles N3 go through the same control protocol as the Goggles 3's:
-  `tg` and the app run their own server there over ADB, with SELinux left enforcing.
+  `tg` and the app run their own server there over ADB (with SELinux left enforcing on `01.00.0900`, and
+  permissive on `01.00.1500`). A versioned install on `01.00.1500` removes what an older flat install left.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
 - Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
@@ -191,6 +201,8 @@ Newest first.
 
 ### Added
 
+- CLI: the adb server is restarted halfway through `tg adb`'s wait for the post-switch device,
+  which the server would otherwise keep reporting offline.
 - Mod proxy: `discordWebhookUrl` (or `TG_PROXY_DISCORD_WEBHOOK_URL`) posts new mods, new versions and mods that became trusted to a Discord channel ([docs/mod-proxy.md](docs/mod-proxy.md)).
 - CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
 - Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.

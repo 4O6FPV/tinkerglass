@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
+import { device, flatLayoutOf } from "../../../../host/core/src/contract.ts";
 import { describeLeftovers, killAll, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
 import { linuxC } from "../../../../host/testing.ts";
 import { buildHostTgd, FAKE_HUB, fakeEnv, makeFakeRoot, MEM_B } from "./hostbuild.ts";
@@ -15,11 +15,11 @@ import { parseStatus } from "./tgd.fixture.ts";
 
 const { test, before, after, afterEach } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const TMP = tmpDir("tgd-flat-"), TGD = join(TMP, "tgd"), FLAT = firmwareInfo(null, "zv300").flat!;
+const TMP = tmpDir("tgd-flat-"), TGD = join(TMP, "tgd"), FLAT = flatLayoutOf("zv300")!;
 const CURRENT = FLAT.data_current, STATE = device.paths.state, RUN = device.paths.run;
 const BLOCK = `${device.paths.cache_dir}/${device.files.cache_block}`;
 
-before(() => buildHostTgd(REPO, TGD, "zv300"));
+before(() => buildHostTgd(REPO, TGD, "zv300", true));
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));

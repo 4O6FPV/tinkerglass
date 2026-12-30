@@ -5,7 +5,7 @@ import { createWriteStream, existsSync, readFileSync, rmSync, statSync, writeFil
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { readBundle, requireBundleFor, type Bundle } from "../../core/src/bundle.ts";
-import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
+import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, firmwareListText, INTERACTIVE_SHELL, platformHasPolicy, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { fromLink, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { connectAdb, serverOf, type Server } from "../../core/src/adblink.ts";
@@ -15,6 +15,7 @@ import { Code, Role, Topic, UsbAction } from "../../core/src/link.ts";
 import { bootStartText, installBootStart } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { backendOf, requirePart, type ServiceChannel } from "../../core/src/backend.ts";
+import { makePermissive, permissiveState, readUnitPolicy, restoreEnforcing, type PermissiveState } from "../../core/src/permissive.ts";
 import { installsEnforcing } from "../../core/src/selinux.ts";
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
@@ -30,7 +31,7 @@ import { collectDiagnostics, formatDiagnosticsFilename, type DiagnosticsSink } f
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { adbAvailable, connectDevice, type AdbDevice } from "./adb.ts";
+import { adbAvailable, adbDevices, adbKillServer, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
 import { Argument, Command, Option } from "commander";
 import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
@@ -97,24 +98,24 @@ async function loadBundle(r: DevRun<BundleOpts & { experimental?: boolean }>, pl
 /** The server of --bundle= (or --pr=), else the bundle an installed package carries, else this tree's
  *  (treeserver.ts), built for these goggles; found once per command. */
 const serverFor = new Map<string, Promise<{ server: Server; version: string }>>();
-function hostServer(opts: BundleOpts, platform: string) {
-  const file = opts.bundle;
-  let s = serverFor.get(platform);
+function hostServer(opts: BundleOpts, fw: FirmwareInfo) {
+  const file = opts.bundle, { platform } = fw, key = `${platform} ${fw.flat ? "flat" : "versioned"}`;
+  let s = serverFor.get(key);
   if (!s) {
     s = file
-      ? readBundle(new Uint8Array(readFileSync(file)), "local").then((b) => { requireBundleFor(b, platform); return { server: serverOf(b), version: b.meta.version }; })
-      : INSTALLED ? embeddedBundle(ROOT, platform).then((b) => ({ server: serverOf(b), version: b.meta.version }))
-      : treeServer(ROOT, (line) => process.stderr.write(`${line}\n`), platform);
-    serverFor.set(platform, s);
+      ? readBundle(new Uint8Array(readFileSync(file)), "local").then((b) => { requireBundleFor(b, platform); return { server: serverOf(b, fw), version: b.meta.version }; })
+      : INSTALLED ? embeddedBundle(ROOT, platform).then((b) => ({ server: serverOf(b, fw), version: b.meta.version }))
+      : treeServer(ROOT, (line) => process.stderr.write(`${line}\n`), fw);
+    serverFor.set(key, s);
   }
   return s;
 }
 
 /** The goggles through the control protocol over ADB: the host's own server, run from the goggles'
- *  temp folder (on the Goggles 3 it makes SELinux permissive first, and refuses where that does not take). */
+ *  temp folder (once SELinux is permissive; it refuses where that does not take). */
 async function adbGoggles(opts: BundleOpts, dev: AdbDevice): Promise<LinkGoggles> {
-  const { server, version } = await hostServer(opts, deviceFirmware(dev).platform);
-  return new LinkGoggles(await connectAdb(dev, server, Role.CLI, `tg ${version}`), "adb");
+  const { server, version } = await hostServer(opts, deviceFirmware(dev));
+  return new LinkGoggles(await connectAdb(dev, server, Role.CLI, `tg ${version}`, (line) => process.stderr.write(`${line}\n`)), "adb");
 }
 
 /** The firmware a status' build identity is of. */
@@ -168,22 +169,57 @@ async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean })
   return { g, reconnect, firmware: fw, dev: () => lastDev };
 }
 
+interface GogglesRun {
+  g: LinkGoggles;
+  dev: Device;
+  firmware: (s: TgdStatus | null) => FirmwareInfo;
+  o: (out: Out) => SessionOpts & { log: (s: string) => void };
+}
+
 /** Run with the goggles linked; the link closes afterwards (also the one a reconnect made). */
 export async function withGoggles<T>(
   r: Run<DeviceOpts & BundleOpts>,
-  run: (l: { g: LinkGoggles; dev: Device; firmware: (s: TgdStatus | null) => FirmwareInfo; o: (out: Out) => SessionOpts & { log: (s: string) => void } }) => Promise<T>,
+  run: (l: GogglesRun) => Promise<T>,
   opts?: { forceAdb?: boolean },
 ): Promise<T> {
   const { g, reconnect, firmware: fw } = await linked(r.opts, opts);
   let live = g;
   const track: Reconnect = async (o) => (live = await reconnect(o));
-  const dev = g.device(track);
+
+  // Follow the identity-checked live link across reconnects: long operations (uploads, screenshots,
+  // the flat layout's service channel) must use the new connection after Conn.relink(), not the old one.
+  const current = () => live.device(track);
+  const dev: Device = {
+    get label() {
+      return current().label;
+    },
+    sh: (cmd) => current().sh(cmd),
+    push: (path, data) => current().push(path, data),
+    pull: (path) => current().pull(path),
+    pullStream: (path, onChunk) => current().pullStream!(path, onChunk),
+    reconnect: async () => {
+      await track();
+    },
+  };
+
   const o = (out: Out) => ({
-    log: progress({ json: r.json, out }), reconnect: track,
-    reconnected: (n: LinkGoggles) => { live = n; },
-    detail: r.opts.verbose ? (line: string, writing: boolean) => progress({ json: r.json, out })(`  ${writing ? "[writing] " : ""}${line}`) : undefined,
+    log: progress({ json: r.json, out }),
+    reconnect: track,
+    reconnected: (n: LinkGoggles) => {
+      live = n;
+    },
+    detail: r.opts.verbose
+      ? (line: string, writing: boolean) =>
+        progress({ json: r.json, out })(`  ${writing ? "[writing] " : ""}${line}`)
+      : undefined,
   });
-  try { return await run({ g, dev, firmware: fw, o }); } finally { await live.link.close().catch(() => {}); if (live !== g) await g.link.close().catch(() => {}); }
+
+  try {
+    return await run({ g, dev, firmware: fw, o });
+  } finally {
+    await live.link.close().catch(() => {});
+    if (live !== g) await g.link.close().catch(() => {});
+  }
 }
 
 /** A command that reads through the control protocol: with --pr=<n>, that pull request's server. */
@@ -524,7 +560,9 @@ function modReaders(opts: ModSourceOpts, g: LinkGoggles, snapshot: InstalledMods
 }
 
 const firmwareNote = (fw: FirmwareInfo, out: Out): void => {
-  if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${fw.latest ? `; only ${fw.latest} is supported` : ` on ${fw.platform}`}`);
+  if (fw.status === "supported") return;
+  const supported = fw.supported.length ? `; supported: ${firmwareListText(fw.supported)}` : ` on ${fw.platform}`;
+  out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${supported}`);
 };
 
 interface InstallOpts extends ReviewOpts, ModVariantOpts { remove: string[]; updates?: boolean }
@@ -547,10 +585,11 @@ async function installCmd(r: Run<InstallOpts>): Promise<number> {
     if (platform.meta.mods.some((mod) => !isCore(mod.manifest.id)))
       throw new Error("this bundle contains mods, tg install takes a platform-only one: use tg dev push --bundle=<zip>");
     const snapshot = await readInstalledMods(g);
+    const policy = fw.policy ? (await readUnitPolicy(g.device())).patched : undefined;
     const { readExact, readLatest, readLocal, untrusted } = modReaders(opts, g, snapshot, { platform: fw.platform, firmware: fw.version, sdk: platform.meta.sdk });
     const prepared = opts.updates
-      ? await planMarketplaceUpdates(platform, snapshot, remove, fw.version, readExact, readLatest, readLocal, fw.platform)
-      : await planMarketplace(platform, snapshot, sources, remove, fw.version, readExact, readLatest, zips, readLocal, fw.platform);
+      ? await planMarketplaceUpdates(platform, snapshot, remove, fw.version, readExact, readLatest, readLocal, fw.platform, policy)
+      : await planMarketplace(platform, snapshot, sources, remove, fw.version, readExact, readLatest, zips, readLocal, fw.platform, policy);
     return reviewAndInstall(r, { g, firmware: fw, o, snapshot, prepared, untrusted, version: platform.meta.version, client: `tg ${platform.meta.version}` });
   });
 }
@@ -576,13 +615,14 @@ async function devPush(r: Run<PushOpts>): Promise<number> {
     firmwareNote(fw, out);
     const bundle = await loadBundle(r, fw.platform, hasLocalMods, localNames);
     const snapshot = await readInstalledMods(g);
+    const policy = fw.policy ? (await readUnitPolicy(g.device())).patched : undefined;
     const { readExact, readLatest, readLocal, untrusted } = modReaders(opts, g, snapshot, { platform: fw.platform, firmware: fw.version, sdk: bundle.meta.sdk });
     const localIds = bundle.meta.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id);
     if (localNames.some((id) => !localIds.includes(id))) throw new Error("mod IDs must name local mods in ./mods-external");
     const prepared = localIds.length
       ? await planLocalMods(bundle, snapshot, localNames.length ? localNames : localIds, fw.version, readExact, readLocal,
-        { sources, readLatest }, fw.platform)
-      : await planMarketplace(bundle, snapshot, sources, [], fw.version, readExact, readLatest, [], readLocal, fw.platform);
+        { sources, readLatest }, fw.platform, policy)
+      : await planMarketplace(bundle, snapshot, sources, [], fw.version, readExact, readLatest, [], readLocal, fw.platform, policy);
     return reviewAndInstall(r, { g, firmware: fw, o, snapshot, prepared, untrusted, dev: true, version: bundle.meta.version, client: `tg dev ${bundle.meta.version}` });
   });
 }
@@ -664,14 +704,82 @@ deviceOptions(program.command("boot").description("start at power-on: on = at ev
   .action(act<DeviceOpts>(async (r) => {
     const mode = r.args[0] as BootMode;
     return withGoggles(r, async ({ g, firmware, o }) => {
-    const s = await g.status().catch(() => null), fw = firmware(s);
-    const res = { ok: true, message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw) }) };
-    if (mode === "on") await usbIfWanted(g, o(r.out));
-    r.out(mode === "on" ? ARMED_NOTE
-      : "boot start off (the trigger is removed)", res);
-    return 0;
+      const s = await g.status().catch(() => null);
+      const fw = firmware(s);
+      const res = {
+        ok: true,
+        message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw) }),
+      };
+      if (mode === "on") await usbIfWanted(g, o(r.out));
+      r.out(mode === "on" ? ARMED_NOTE : "boot start off (the trigger is removed)", res);
+      return 0;
     });
   }));
+
+const PERMISSIVE_STATE_TEXT: Record<PermissiveState, string> = {
+  permissive: "permissive (a restart makes the goggles enforcing again)",
+  enforcing: "enforcing",
+  unknown: "unknown: getenforce said neither permissive nor enforcing (root ADB connected?)",
+};
+
+bundleOptions(dev.command("permissive"))
+  .description(
+    "SELinux mode until the next restart, over plain root ADB: on = permissive (Goggles 3: /dev/mem " +
+    "via core.link; Goggles N3: the goggles' own policy patched with setenforce, loaded by init), " +
+    "off = back to enforcing (Goggles N3: restores the stock policy), status = what the goggles say",
+  )
+  .addOption(serialOption())
+  .option("--verbose", "show every step")
+  .addArgument(new Argument("<mode>").choices(["on", "off", "status"]).argOptional())
+  .action(act<BundleOpts & { serial?: string; verbose?: boolean }>(reading(async (r) => {
+    const mode = r.args[0] ?? "status";
+    const dev = await connectDevice(r.opts.serial);
+    const fw = deviceFirmware(dev);
+    if (mode === "status") {
+      const state = await permissiveState(dev);
+      r.out(PERMISSIVE_STATE_TEXT[state], { ok: true, state });
+      return 0;
+    }
+    if (fw.selinuxState.length > 0) {
+      if (mode === "on") {
+        if ((await permissiveState(dev)) === "permissive") {
+          r.out("already permissive", { ok: true, mode });
+          return 0;
+        }
+        const g = await adbGoggles(r.opts, dev);
+        await g.link.close().catch(() => {});
+        if ((await permissiveState(dev)) !== "permissive") {
+          throw new Error("the goggles did not switch to permissive");
+        }
+        r.out("permissive until the next restart", { ok: true, mode });
+        return 0;
+      }
+      if ((await permissiveState(dev)) === "enforcing") {
+        r.out("already enforcing", { ok: true, mode });
+        return 0;
+      }
+      const back = await dev.sh("setenforce 1");
+      if (back.code !== 0) {
+        throw new Error(`setenforce 1 failed: ${back.out.trim().slice(-200) || `exit ${back.code}`}`);
+      }
+      if ((await permissiveState(dev)) !== "enforcing") {
+        throw new Error("the goggles did not return to enforcing");
+      }
+      r.out("enforcing", { ok: true, mode });
+      return 0;
+    }
+    if (platformHasPolicy(fw.platform)) {
+      if (mode === "on") {
+        await makePermissive(dev, progress(r));
+        r.out("permissive until the next restart", { ok: true, mode });
+      } else {
+        await restoreEnforcing(dev, progress(r));
+        r.out("enforcing with the stock policy", { ok: true, mode });
+      }
+      return 0;
+    }
+    throw new Error(`no SELinux switch is known for ${platformName(fw.platform)}`);
+  })));
 
 deviceOptions(program.command("start").description("start the mods exactly as at boot (stock UI's SELinux domain, permissive), wait until healthy; a running session reloads its UI instead (no stock UI in between, no settle wait)"))
   .option("--full", "stop a running session and start anew")
@@ -915,7 +1023,11 @@ readingOptions(program.command("doctor").description("read-only check of this ma
         const s = t && (t.installed || t.index_error) ? t : t ? null : undefined;
         const fw = fwOf(t);
         add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.platform}, ${fw.status}${fw.latest ? `; latest ${fw.latest}` : ""})`);
-        add("selinux", true, installsEnforcing(fw) ? "enforcing (these goggles install and run the mods that way)" : "permissive");
+        const mode = installsEnforcing(fw) ? await permissiveState(g.device()).catch(() => "unknown") : "permissive";
+        const modeText = mode !== "enforcing"
+          ? mode
+          : "enforcing (this firmware installs and runs the mods that way)";
+        add("selinux", true, modeText);
         if (t) add("/vendor read-only", t.vendor_ro === true, t.vendor_ro === null ? "?" : t.vendor_ro ? "ro" : "rw");
         await g.link.diskUsage().then((mounts) => {
           const df = ["/vendor", "/data"].map((p) => mounts.find((m) => m.path === p)).filter((m) => !!m)
@@ -1045,7 +1157,10 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       allowScan: !!opts.scan,
       confirmFirmware: async (fw) => {
         if (fw.status === "supported") return true;
-        out(`firmware ${fw.version ?? "unknown"} is not supported${fw.latest ? ` (latest supported: ${fw.latest})` : ` on ${fw.platform}`}`);
+        const supported = fw.supported.length
+          ? ` (supported: ${firmwareListText(fw.supported)})`
+          : ` on ${fw.platform}`;
+        out(`firmware ${fw.version ?? "unknown"} is not supported${supported}`);
         return !!opts.yes;
       },
       confirmUnknownDevice: async () => !!opts.acceptUnknownDevice,
@@ -1054,12 +1169,38 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       throw e;
     });
     // wait until the goggles are back in ADB mode
-    let up = false, last: Error | null = null;
+    let up = false;
+    let last: Error | null = null;
+    let keptSharedServer = false;
     for (let i = 0; i < 20 && !up; i++) {
-      try { await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform); up = true; } catch (e) { last = e as Error; await sleep(1000); }
+      // the server can hold the pre-switch USB transport and keep reporting the new device
+      // offline; restart it once, halfway through the wait, but never drop other devices
+      if (i === 10) {
+        const devices = await adbDevices().catch(() => []);
+        const others = devices.filter((device) => device.state === "device" && device.serial !== ser);
+        if (others.length === 0) await adbKillServer().catch(() => undefined);
+        else keptSharedServer = true;
+        await sleep(2000);
+        continue;
+      }
+      try {
+        await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform);
+        up = true;
+      } catch (error) {
+        last = error as Error;
+        await sleep(1000);
+      }
     }
-    if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
-    out(res.alreadyEnabled ? "ADB already enabled" : `ADB enabled; firmware ${res.firmware.version}`, { ok: true, ...res });
+    if (!up) {
+      const shared = keptSharedServer ? " (kept the shared adb server running for other devices)" : "";
+      throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}${shared}`);
+    }
+
+    let message: string;
+    if (res.alreadyEnabled) message = "ADB already enabled";
+    else if (res.cmdId !== undefined) message = `ADB enabled; firmware ${res.firmware.version}`;
+    else message = "ADB enabled through the DCS/sys_perf root path";
+    out(message, { ok: true, ...res });
     return 0;
   }));
 

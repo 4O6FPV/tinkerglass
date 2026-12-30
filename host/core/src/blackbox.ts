@@ -63,9 +63,24 @@ export interface BlackboxRunnerOpts {
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** dji_blackbox reply status bytes: 00 system() returned 0 (command succeeded), e8 shell ran / grep miss,
- *  d7 exporter busy (retry), e0 no handler at this cmd_set/cmd_id. */
+ *  d7 exporter busy (retry), e0 no handler at this cmd_set/cmd_id, d6 rejected by the firmware's
+ *  path-character whitelist (N3 fw 01.00.1000 and later). */
 export function blackboxStatus(payload: Uint8Array | null): number | null {
   return payload && payload.length ? payload[0] : null;
+}
+
+export const BLACKBOX_REJECTED = 0xd6;
+
+/** The error for a command the firmware's dji_blackbox whitelist rejected. */
+export const blackboxRejectedMessage =
+  "dji_blackbox rejected the command (status 0xd6: firmware path whitelist; Goggles N3 01.00.1000 and later use the root-ADB DCS/sys_perf path instead)";
+
+/** Thrown by the blackbox runner/probe when the firmware rejects the client string (0xd6). */
+export class BlackboxRejected extends Error {
+  constructor() {
+    super(blackboxRejectedMessage);
+    this.name = "BlackboxRejected";
+  }
 }
 
 /** The dji_blackbox control frame that clears a wedged exporter state: byte0 0x08 =
@@ -80,7 +95,9 @@ export function blackboxControlFrame(byte0: number, seq: number, cfg: BlackboxCo
 
 /** A command answered (0x00/e8) this many milliseconds ago is still holding the exporter:
  *  hammering the next one in sooner wedges it until a cancel frame. Measured on N3
- *  hardware (fw 01.00.0900): ~1 s spacing never wedged, back-to-back rm chains did. */
+ *  hardware (fw 01.00.0900): ~1 s spacing never wedged, back-to-back rm chains did.
+ *  On fw 01.00.1000 and later the handler rejects before running (status 0xd6), so no command reaches
+ *  the exporter; retrying cannot help there. */
 const CMD_PACE_MS = 1100;
 
 /** One monotonically increasing DUML sequence per session: a repeated seq makes a late
@@ -113,6 +130,7 @@ export function makeBlackboxServiceRunner(cfg: BlackboxConfig, link: BlackboxLin
         await sleep(CMD_PACE_MS);   // let the exporter finish before the next command
         return;
       }
+      if (st === BLACKBOX_REJECTED) throw new BlackboxRejected();
       if (st === 0xe0) throw new Error("dji_blackbox service command: no handler at this cmd_set/cmd_id");
       last = st === null ? "no reply" : `status 0x${st.toString(16)}`;
       if (attempt + 1 >= cancelAfter && attempt < retries) {
@@ -145,7 +163,8 @@ export async function blackboxStatusExchange(
     const payload = blob ? blackboxReplyPayload(blob, s, cfg) : null;
     const st = blackboxStatus(payload);
     if (st !== null && st !== 0xd7) {
-      await sleep(CMD_PACE_MS);   // the exporter needs the same reap time as for the runner
+      // the exporter needs the same reap time as for the runner; a rejected command never ran
+      if (st !== BLACKBOX_REJECTED) await sleep(CMD_PACE_MS);
       return st;
     }
     last = st;
