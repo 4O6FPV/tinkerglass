@@ -735,10 +735,6 @@ int mdns_daemon(int ready_fd, int foreground, int lock_fd) {
     long long now = now_ms();
     if (read_hostname(h, sizeof h) == 0) apply_host(h, now);
     sync_ifaces(now);
-    {
-        char dir[300];
-        if (svc_dir(dir, sizeof dir) == 0) mkdir(dir, 0771);
-    }
     svc_load(now);
     /* without its state file nothing could find or stop this process */
     if (state_publish() < 0) {

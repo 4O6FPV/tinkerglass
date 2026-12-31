@@ -94,6 +94,9 @@ export function genHeader(platform: string = targetPlatform()): string {
     L.push(`#define TG_TREE_${up(list)}_COUNT ${v.length}`);
     L.push(`#define TG_TREE_${up(list)} { ${v.map((k) => `TG_PATH_${up(k)}`).join(", ")} }`);
   }
+  if (!device.tree.shared_dirs.includes(`${device.network.mod}/${device.network.mdns_dir}`)) throw new Error("contract tree.shared_dirs lacks network.mdns_dir");
+  L.push(`#define TG_TREE_SHARED_DIRS_COUNT ${device.tree.shared_dirs.length}`);
+  L.push(`#define TG_TREE_SHARED_DIRS { ${device.tree.shared_dirs.map(str).join(", ")} }`);
   L.push("");
   for (const [k, v] of Object.entries(device.init)) {
     if (Array.isArray(v)) {

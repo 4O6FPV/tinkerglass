@@ -125,7 +125,9 @@
     "data": { "mode": "0771", "label": "data", "$comment": "data_dirs and the per-mod dirs. system_data_file, not vendor_data_file: under enforcing dji_services may only use files in vendor_data_file dirs (no getattr, read, create on the dirs), while dji_domain has full dir and file rights on core_data_file_type (the label of DJI's /data/dji)" },
     "tmp": { "mode": "0755", "label": "data", "$comment": "paths.tmp (host control server and upload stages); mode and label checked without walking its contents" },
     "data_dirs": ["data_root", "config", "data", "state", "log", "run", "run_ui"],
-    "mod_dirs": ["run", "data"]
+    "mod_dirs": ["run", "data"],
+    "$shared_dirs": "Folders in a mod's run dir that other mods write into, <run dir>/<folder>: made where that mod is installed.",
+    "shared_dirs": ["network/mdns.d"]
   },
   "init": {
     "service_boot": "tinkerglass_boot",

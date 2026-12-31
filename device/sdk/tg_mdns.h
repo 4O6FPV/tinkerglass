@@ -51,7 +51,8 @@ static inline int tg_mdns_path(const char *file, char *out, size_t n) {
 
 /* Registers (or replaces) one service. file: "<your mod id>.<name>" (letters, digits, '.', '_', '-'). txt: the
  * entries "key=value", ntxt of them. The responder checks everything again and logs what it refuses; this checks
- * the size and the characters, so that a mistake is found here. 0, or -1 with errno. */
+ * the size and the characters, so that a mistake is found here. 0, or -1 with errno (ENOENT: core.network is not
+ * installed; tgd makes the folder where it is). */
 static inline int tg_mdns_publish(const char *file, const char *type, const char *instance, unsigned port, const char *const *txt, int ntxt) {
     char path[512], text[TG_MDNS_FILE_MAX];
     if (!file || !*file || *file == '.' || strlen(file) > 64 || !type || !instance || !*instance || strchr(instance, '.') || port < 1 || port > 65535) {
@@ -61,15 +62,6 @@ static inline int tg_mdns_publish(const char *file, const char *type, const char
     for (const char *c = file; *c; c++)
         if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '.' || *c == '_' || *c == '-')) { errno = EINVAL; return -1; }
     if (tg_mdns_path(file, path, sizeof path) < 0) { errno = ENAMETOOLONG; return -1; }
-    /* the network mod's run dir and the folder may not be there yet */
-    char dir[512];
-    if (tg_mdns_path(NULL, dir, sizeof dir) == 0) {
-        char up[512];
-        snprintf(up, sizeof up, "%s", dir);
-        char *slash = strrchr(up, '/');
-        if (slash) { *slash = 0; mkdir(up, 0771); }
-        mkdir(dir, 0771);
-    }
     int k = tg_status_self(text, sizeof text);
     k += snprintf(text + k, sizeof text - (size_t)k, "type=%s\ninstance=%s\nport=%u\n", type, instance, port);
     size_t total = 0;
