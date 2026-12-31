@@ -95,6 +95,7 @@ async function withCatalog(scenario: string, body: (page: Page) => Promise<void>
       tsconfig: `${ui}tsconfig.json`,
       resolve: { alias: [
         { find: /^#web\/app\.svelte\.ts$/, replacement: `${ui}app.ts` },
+        { find: /^#web\/mod-proxy\.ts$/, replacement: `${ui}mod-proxy.ts` },
         { find: "$app/paths", replacement: `${ui}paths.ts` },
         { find: "$app/navigation", replacement: `${ui}navigation.ts` },
         { find: "$app/state", replacement: `${ui}state.svelte.ts` },
@@ -106,6 +107,7 @@ async function withCatalog(scenario: string, body: (page: Page) => Promise<void>
     const address = server.httpServer!.address();
     assert.ok(address && typeof address !== "string");
     browser = spawn(chrome!, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-breakpad", "--disable-crash-reporter", "--no-first-run", "--remote-debugging-port=0",
+      "--window-size=1280,900",
       `--user-data-dir=${profile}/chrome`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
     const endpoint = await new Promise<string>((resolve, reject) => {
       let log = "";
@@ -160,7 +162,7 @@ async function inDetails<T>(page: Page, body: () => Promise<T>, selector = CARD)
   await delay(50);
   const result = await body();
   await page.eval(`document.querySelector("dialog[open] button[aria-label='Close']").click()`);
-  await page.until("the dialog closed", `!document.querySelector("dialog") && window.shallow.entries === 0`);
+  await page.until("the dialog closed", `!document.querySelector("dialog[open]") && window.shallow.entries === 0`);
   return result;
 }
 const option = (name: string, value: string) => `document.querySelector('dialog button[name="${name}"][value=${JSON.stringify(value)}]')`;
@@ -444,6 +446,106 @@ test("an update is included until it is skipped, and Reset brings it back", { sk
   });
 });
 
+test("what was chosen is still there when the page is opened again, until the goggles have other mods", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const shows = (page: Page, outcome: string) => page.until(outcome || "no outcome", `${CARD}?.querySelector('input[role="switch"]')
+    && (${CARD}.querySelector(".outcome")?.textContent ?? "") === ${JSON.stringify(outcome)}`);
+  const count = (page: Page, value: number) => page.until(`the count ${value}`, `draft.count === ${value}`);
+  const again = async (page: Page, meanwhile = "") => {
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("aside")`);
+    if (meanwhile) await page.eval(meanwhile);
+    await page.eval("enter()");
+  };
+  const chooseFile = `(() => { const list = new DataTransfer(); list.items.add(new File(["x"], "mod.zip"));
+    const input = document.querySelector('input[type="file"]'); input.files = list.files; input.dispatchEvent(new Event("change", { bubbles: true })); })()`;
+  await withCatalog("update", async (page) => {
+    await shows(page, "Will be updated");
+    await count(page, 1);
+    await page.eval(`${cardButton("Skip")}.click()`);
+    await shows(page, "");
+    await count(page, 0);
+    await again(page);
+    await shows(page, "");
+    await delay(300);
+    await shows(page, "");
+    assert.equal(await page.eval("draft.count"), 0, "the skipped update is not selected again");
+    await page.eval(`${button("Reset")}.click()`);
+    await shows(page, "Will be updated");
+
+    await toggle(page);
+    await shows(page, "Will be removed");
+    await page.eval(chooseFile);
+    await count(page, 2);
+    await page.eval("leave()");
+    assert.equal(await page.eval("draft.count"), 2, "the tab still counts them");
+    await page.eval("enter()");
+    await shows(page, "Will be removed");
+    await page.until("the file by its name", `document.querySelector('input[type="file"]').files[0]?.name === "mod.zip"`);
+    // turning untrusted mods off hides the file field
+    await again(page, "app.allowUntrusted = false");
+    await shows(page, "Will be removed");
+    await count(page, 1);
+
+    // another client installed something meanwhile
+    await again(page, `app.snapshot = { ...app.snapshot, dir: "/data/other" }`);
+    await shows(page, "Will be updated");
+    assert.equal(await page.eval<boolean>(`${button("Reset")}.disabled`), true, "it starts over");
+    // leaving with a ZIP and returning after another install clears the file field too
+    await again(page, "app.allowUntrusted = true");
+    await page.eval(chooseFile);
+    await count(page, 2);
+    await again(page, `app.snapshot = { ...app.snapshot, dir: "/data/third" }`);
+    await page.until("the cleared file field", `document.querySelector('input[type="file"]')?.files.length === 0`);
+    await shows(page, "Will be updated");
+    // a flat install stays in its directory
+    await toggle(page);
+    await shows(page, "Will be removed");
+    await again(page, `app.snapshot = { ...app.snapshot, mods: [...app.snapshot.mods, { id: "other", version: "1.0.0", release: null }] }`);
+    await shows(page, "Will be updated");
+    await toggle(page);
+    await shows(page, "Will be removed");
+    await again(page, "draft.drop()");
+    await shows(page, "Will be updated");
+    // rebuilt: the same version from another file
+    await toggle(page);
+    await shows(page, "Will be removed");
+    await again(page, `{ const [alpha, ...others] = app.snapshot.mods, { release } = alpha;
+      app.snapshot = { ...app.snapshot, mods: [{ ...alpha, release: { ...release, identity: { ...release.identity, sha256: "f".repeat(64) } } }, ...others] }; }`);
+    await shows(page, "Will be updated");
+  });
+  await withCatalog("legacy", async (page) => {
+    await page.until("the migration", "draft.preselected.length === 1");
+    await again(page, "app.allowUntrusted = false");
+    await page.until("the page again", `document.querySelector("aside") && draft.selectedMods.length === 0`);
+    assert.equal(await page.eval("draft.preselected.length"), 0, "Reset does not bring back what is hidden");
+  });
+  // a repository's answer that comes after the goggles were disconnected
+  await withCatalog("needs", async (page) => {
+    const ask = `(() => { const input = document.querySelector('input[inputmode="url"]'); input.value = "https://github.com/owner-c/gamma-mod";
+      input.dispatchEvent(new Event("input", { bubbles: true })); input.form.requestSubmit(); })()`;
+    const answer = async () => {
+      await page.eval("answerRepository([gamma])");
+      await page.until("the end of the request", `!document.querySelector('input[inputmode="url"]').disabled`);
+    };
+    const chosen = () => page.eval<string[]>("draft.selectedMods.map(({ id }) => id)");
+    await page.until("the page", `document.querySelector('input[inputmode="url"]') && draft.count === 0`);
+    await page.eval(`globalThis.gamma = draft.choices.find(({ id }) => id === "gamma"); ${ask}`);
+    await answer();
+    assert.deepEqual(await chosen(), ["gamma"]);
+    await page.eval("draft.drop()");
+    await page.eval(ask);
+    await page.eval("draft.drop()");
+    await answer();
+    assert.deepEqual(await chosen(), []);
+    // leaving Mods before the answer arrives also ignores it
+    await page.eval(ask);
+    await page.eval("leave()");
+    await page.eval("answerRepository([gamma])");
+    await delay(100);
+    assert.deepEqual(await chosen(), []);
+  });
+});
+
 test("an older version that was applied stays, with its update on offer, until the user updates", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   const outcome = (page: Page, text: string) => page.until(text || "no outcome", `${CARD}?.querySelector('input[role="switch"]') &&
     (${CARD}.querySelector(".outcome")?.textContent ?? "") === ${JSON.stringify(text)}`);
@@ -636,5 +738,91 @@ test("an update that another mod does not accept is offered, not included", { sk
     await page.until("the way back", button("Keep Alpha 1.0.0"));
     await page.eval(`${button("Keep Alpha 1.0.0")}.click()`);
     await page.until("the update offered again", `${reason} && !${problem}`);
+  });
+});
+
+test("on a phone a bar opens the changes as a sheet, and only the sheet applies them", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const BAR = `document.querySelector(".apply-bar")`, SHEET = `document.querySelector("dialog.apply-sheet[open]")`;
+  const inSheet = (name: string) => `[...(${SHEET}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`;
+  const summary = (page: Page, text: string) => page.until(`the bar's ${text}`, `${BAR}?.querySelector("p").textContent === ${JSON.stringify(text)}`);
+  const width = (page: Page, px: number) => page.send("Emulation.setDeviceMetricsOverride", { width: px, height: 640, deviceScaleFactor: 1, mobile: false });
+  const review = async (page: Page) => {
+    await page.eval(`${BAR}.querySelector("button").click()`);
+    await page.until("the sheet", `${SHEET} && document.activeElement.id === "pending-heading"`);
+  };
+  const close = async (page: Page) => {
+    await page.eval(`${SHEET}.querySelector("[aria-label=Close]").click()`);
+    await page.until("the sheet closed", `!${SHEET}`);
+  };
+  const ready = async (page: Page) => {
+    await width(page, 390);
+    await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]') && !document.querySelector("aside")`);
+  };
+
+  await withCatalog("installed", async (page) => {
+    await ready(page);
+    assert.equal(await page.eval(`!!${BAR}`), false, "no bar without changes");
+    await chooseRepository(page, B);
+    await summary(page, "Update 1");
+    await page.eval("app.plan = planOfB()");
+    await review(page);
+    assert.equal(await page.eval("app.previews.length"), 0, "the bar's button only opens the sheet");
+    assert.match(await page.eval<string>(`${SHEET}.innerText`), /Change source[\s\S]*Alpha does not come from the tinkerglass organization/);
+    const size = (height: number) => page.send("Emulation.setDeviceMetricsOverride", { width: 390, height, deviceScaleFactor: 1, mobile: false });
+    await size(380);
+    await page.until("who it concerns beside the button", `/Third-party: Alpha/.test(${SHEET}.innerText)`);
+    await size(640);
+    await page.until("only the note again", `!/Third-party: Alpha/.test(${SHEET}.innerText)`);
+    assert.equal(await page.eval("getComputedStyle(document.documentElement).overflow"), "hidden");
+    await close(page);
+    assert.notEqual(await page.eval("getComputedStyle(document.documentElement).overflow"), "hidden");
+
+    // what the check finds opens the sheet again, also when it was closed meanwhile
+    await page.eval(`app.plan.prepared.plan.warnings.push("Alpha is end-of-life"); app.hold = true`);
+    await review(page);
+    await page.eval(`${inSheet("Apply 1 change")}.click()`);
+    await page.until("the check", "app.check");
+    await close(page);
+    await summary(page, "Checking…");
+    // closed and opened again before the browser reports the closing
+    await review(page);
+    await page.eval(`${SHEET}.querySelector("[aria-label=Close]").click(); app.check()`);
+    await page.until("the question", `${inSheet("Apply anyway")} && !${inSheet("Apply anyway")}.disabled`);
+    assert.match(await page.eval<string>(`${SHEET}.innerText`), /Alpha is end-of-life/);
+    await close(page);
+    await summary(page, "Update 1");
+    assert.deepEqual(await page.eval("app.installs"), []);
+
+    // so does an error
+    await page.eval("app.plan = null; app.hold = false");
+    await review(page);
+    await page.eval(`${inSheet("Apply 1 change")}.click()`);
+    await page.until("the error", `/preview recorded/.test(${SHEET}?.innerText)`);
+    await close(page);
+    await summary(page, "Something went wrong");
+
+    await page.eval("app.plan = planOfB()");
+    await review(page);
+    await page.eval(`${inSheet("Apply 1 change")}.click()`);
+    await page.until("the install", "app.installs.length");
+    // the page goes with the sheet open, as when the progress takes its place
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("dialog")`);
+    assert.notEqual(await page.eval("getComputedStyle(document.documentElement).overflow"), "hidden", "nothing stays locked");
+  });
+
+  await withCatalog("needs", async (page) => {
+    await ready(page);
+    await page.eval(`document.querySelector('li[data-card="remote%3Adelta"] input[role="switch"]').click()`);
+    await summary(page, "1 problem · Add 1");
+    await review(page);
+    assert.equal(await page.eval(`${SHEET}.querySelector(".primary").disabled`), true);
+    await page.eval(`${inSheet("Reset")}.click()`);
+    await page.until("neither sheet nor bar", `!${SHEET} && !${BAR}`);
+    // a wider window has the panel beside the mods
+    await page.eval(`document.querySelector('li[data-card="remote%3Adelta"] input[role="switch"]').click()`);
+    await review(page);
+    await width(page, 1000);
+    await page.until("the panel", `document.querySelector("aside li") && !document.querySelector("dialog") && !${BAR}`);
   });
 });

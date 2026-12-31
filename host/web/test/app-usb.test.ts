@@ -19,6 +19,7 @@ const fx = globalThis as unknown as {
 
 test("the web app uses one transport at a time, and only the goggles it is connected to", async (t) => {
   const appUrl = new URL("../src/lib/app.svelte.ts", import.meta.url);
+  const draftUrl = new URL("../src/lib/mod-draft.svelte.ts", import.meta.url);
   const linkUrl = new URL("../../core/src/link.ts", import.meta.url);
   const moduleUrl = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
   const hook = registerHooks({
@@ -46,8 +47,8 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       // chain then refuses; a .js file whose package names no type is CommonJS
       if (url.startsWith("file:") && /\.c?js$/.test(url) && (context.format ?? "commonjs") === "commonjs")
         return { format: "commonjs", source: readFileSync(new URL(url)), shortCircuit: true };
-      if (url !== appUrl.href) return next(url, context);
-      const plain = ts.transpileModule(readFileSync(appUrl, "utf8"), {
+      if (url !== appUrl.href && url !== draftUrl.href) return next(url, context);
+      const plain = ts.transpileModule(readFileSync(new URL(url), "utf8"), {
         compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
       }).outputText;
       return { source: compileModule(plain, { generate: "client" }).js.code, format: "module", shortCircuit: true };
@@ -568,5 +569,45 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     assert.equal(await asked, false);
     assert.equal(app.deviceQuestion, null);
     app.appOpen = false;
+  });
+
+  await t.test("pending mod changes are dropped with the goggles and by an install that runs, not by one that is declined", { timeout: 5000 }, async () => {
+    const { draft } = await import("../src/lib/mod-draft.svelte.ts");
+    // a flat install (Goggles N3) has the same directory whatever is in it
+    const flat = (version: string) => ({ dir: "/data/tinkerglass", version: "1.0.0", mods: [{ id: "alpha", version }] });
+    const choose = () => { draft.startFrom(flat("1.0.0")); draft.remove = ["alpha"]; draft.seen.updates.add("beta"); draft.count = 1; };
+    const dropped = () => draft.remove.length === 0 && draft.seen.updates.size === 0 && draft.count === null && draft.on === undefined;
+    choose();
+    draft.startFrom(flat("1.0.0"));
+    assert.equal(dropped(), false, "the same mods are installed");
+    draft.startFrom(flat("1.1.0"));
+    assert.deepEqual([draft.remove.length, draft.seen.updates.size], [0, 0]);
+    const status = { ...flat("1.1.0"), mods: [{ id: "core.menu", version: "1.0.0" }, ...flat("1.1.0").mods] };
+    assert.deepEqual([draft.fits(status), draft.fits(flat("1.0.0")), draft.fits(null)], [true, false, false], "the status names the core modules too");
+
+    choose();
+    await app.disconnect();
+    assert.equal(dropped(), true, "other goggles may come next");
+
+    const page = app as unknown as Record<"changing" | "previewSnapshot" | "loadBundle", unknown>;
+    Object.assign(page, { changing: (_link: boolean, fn: (g: unknown) => unknown) => fn({ via: "usb" }), previewSnapshot: async () => null,
+      loadBundle: async () => ({ meta: { version: "1.0.0", runtime: { files: [] }, mods: [] } }) });
+    try {
+      choose();
+      const declined = app.install([]);
+      while (!app.fwQuestion) await new Promise((r) => setTimeout(r, 1));
+      app.answerFirmware(false);
+      await declined;
+      assert.equal(dropped(), false, "nothing was installed");
+      const ran = app.install([]);
+      while (!app.fwQuestion) await new Promise((r) => setTimeout(r, 1));
+      app.answerFirmware(true);
+      await ran;
+      assert.ok(app.error, "the fixture cannot be installed on");
+      assert.equal(dropped(), true);
+    } finally {
+      for (const name of ["changing", "previewSnapshot", "loadBundle"]) Reflect.deleteProperty(page, name);
+      await app.disconnect();
+    }
   });
 });

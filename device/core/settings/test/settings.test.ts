@@ -135,6 +135,15 @@ test("schema lines come from mod.json config (strings too: read-only on the gogg
     "live\tbackground\tscreensaver\n");
 });
 
+test("an enum of 24 options lists the last one, and the console saves it", () => {
+  const looks = validateManifest({ ...background, config: {
+    look: { type: "enum", label: "Look", default: "Look 1", options: Array.from({ length: 24 }, (_, i) => `Look ${i + 1}`), live: true },
+  } });
+  const r = root(undefined, bundle(looks));
+  run(r, `${RAIL},OK,OK,UP,OK,BACK,BACK`);   // the list wraps from the first option to the last
+  assert.equal(conf(r), "look=Look 24\n");
+});
+
 test("the Mods list shows each mod's current values, not how many settings it has", () => {
   const rows = of(last(root(), RAIL), K.SUBMENU);
   assert.deepEqual(rows.map((i) => [i.label, i.value]), [["Background", ""]]);
@@ -1198,6 +1207,48 @@ test("a styled palette file changes the console's shapes; an empty style and a c
   assert.ok(count(bevel, 320, 40, 1600, 1040, [0x00, 0xff, 0x00]) > 2000, "panels have the light side of a bevel");
   const plain = frame(PALETTE_EMBER);
   assert.equal(count(plain, 320, 40, 1600, 1040, [0x00, 0xff, 0x00]), 0);
+});
+
+const PANELS = [8, 90, 0, 0, 0, 0, 0, 0xff1f1f20, 0, 0xff00ee8b, 0xffffffff, 0];
+const page = validateManifest({ ...background, config: {
+  tone: { type: "enum", label: "Tone", default: "Soft", options: ["Soft", "Bright", "Off"], live: true },
+  loud: { type: "bool", label: "Loud", default: true, live: true },
+} });
+
+test("a style of two panels: the screen between them, a wide ring, a low header, a pill switch", () => {
+  const frame = (keys: string, style?: number[]) => {
+    const r = root(undefined, bundle(page)), dir = mkdtempSync(join(TMP, "panels-"));
+    writePalette(r, PALETTE_EMBER, style);
+    run(r, keys, join(dir, "f-%02d.ppm"));
+    return lastFrame(dir, "f-");
+  };
+  const at = pixels(frame("", PANELS)), CARD = "20,11,9", ACCENT = "255,138,76";
+  assert.deepEqual([460, 592, 700].map((x) => at(x, 990).join()), [CARD, "0,0,0", CARD], "the rail, the gap, the page");
+  assert.deepEqual([188, 191, 192].map((y) => at(460, y).join() === ACCENT), [true, true, false], "4 px around the focused tab");
+  assert.notEqual(at(1000, 148).join(), CARD, "the title's rule, 78 px down");
+  assert.equal(at(1000, 211).join(), CARD, "not where the toolkit has it");
+  const GREEN = [0x00, 0xee, 0x8b];
+  assert.ok(count(frame(`${RAIL},OK,DOWN`, PANELS), 1400, 200, 1560, 500, GREEN) > 1500, "a switch that is on");
+  assert.equal(count(frame(`${RAIL},OK,DOWN,OK`, PANELS), 1400, 200, 1560, 500, GREEN), 0, "off");
+});
+
+test("two panels show the red dot of the logs beside the count of errors", () => {
+  const r = root(undefined, bundle(page)), dir = mkdtempSync(join(TMP, "dot-"));
+  writePalette(r, PALETTE_EMBER, PANELS);
+  writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), "2026-12-06T05:30:02.000Z E menu[9] broke\n");
+  run(r, "", join(dir, "f-%02d.ppm"));
+  assert.ok(count(lastFrame(dir, "f-"), 340, 180, 592, 1040, [0xe5, 0x48, 0x4d]) > 200);
+});
+
+test("the pointer reaches the tabs and the arrows of a style of two panels", () => {
+  const after = (clicks: string) => {
+    const r = root(undefined, bundle(page));
+    writePalette(r, PALETTE_EMBER, PANELS);
+    run(r, `CLICK@345:430,CLICK@900:200,${clicks}`);   // Mods, left of the toolkit's tabs; its first row
+    return conf(r);
+  };
+  assert.equal(after("CLICK@1530:240"), "tone=Off\n", "the down arrow steps back");
+  assert.equal(after("CLICK@592:900,CLICK@1530:240"), "tone=Off\n", "a click between the panels does not close the console");
 });
 
 test("a theme's title band stays out of a danger question", () => {

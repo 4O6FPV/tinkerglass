@@ -695,7 +695,7 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `$TG_RUN_ROOT/display/overlay`, shown while it holds `display/overlay.lock`).
   A theme can change shapes too: `tg_ui_set_style()` takes a `tg_style` (corner radii, bevelled
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
-  card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
+  card, or `TG_STYLE_PANELS`: the rail and the page as two panels), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
 - Other SDK library for `use`: `nanopb` (protobuf runtime). `use` is for programs
   (`build.bins`); a preload cannot have it.

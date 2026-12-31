@@ -60,6 +60,10 @@ Newest first.
   version you apply stays until you choose Update on its card; the browser remembers it.
 - The install page adds the mods that a chosen mod needs, and says before Apply which mods cannot be together or are missing.
   An update that does not fit the other mods is not included by itself; its card says why.
+- While goggles with tinkerglass are connected, the header has My goggles and Mods in place of App. What you chose under Mods stays
+  while you switch between them, and unsaved mod settings are asked about before you leave them.
+- On a phone, a bar at the bottom of the Mods page counts the pending changes and opens them as a sheet, and My goggles has a
+  dropdown in place of the list of mods.
 
 ### Web app and CLI
 
@@ -87,6 +91,18 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 - A core module's menu entries are on its console page and Home card like a mod's (only the console's own entry is not).
+
+### SDK 1.11.0
+
+- `TG_STYLE_PANELS` in [tg_palette.h](device/sdk/tg_palette.h): a theme can draw the console as two panels,
+  the rail with icons over its labels and the page under a low, centered title, with a wide ring as the focus,
+  pill switches and values with up/down arrows. A program built with an older SDK ignores the flag and draws the
+  theme's colors and corners.
+
+### core.settings 1.10.0
+
+- Draws `TG_STYLE_PANELS`.
+- An `enum` setting can have 24 options (16 before): the Themes mod's list was full.
 
 ### SDK 1.10.0
 

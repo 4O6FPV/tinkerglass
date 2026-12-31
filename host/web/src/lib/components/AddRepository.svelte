@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { addBrowserRepository } from "#web/mod-proxy.ts";
   import { app } from "#web/app.svelte.ts";
+  import { draft } from "#web/mod-draft.svelte.ts";
   import ErrorNote from "./ErrorNote.svelte";
   import type { KnownMod } from "#core/mod/proxy.ts";
 
@@ -15,22 +17,30 @@
   let url = $state("");
   let busy = $state(false);
   let error = $state("");
+  let destroyed = false;
+  onDestroy(() => { destroyed = true; });
 
   async function add(event: SubmitEvent) {
     event.preventDefault();
     error = "";
+    const drops = draft.drops;
     try {
       busy = true;
       onbusychange(true);
       const mods = await addBrowserRepository(url, sources, app.fw?.version ?? "", app.bundle?.meta.sdk, app.allowUntrusted, app.fw?.platform);
+      // disconnected, installed, or left the page meanwhile: the mod was chosen for an earlier view
+      if (destroyed || draft.drops !== drops) return;
       onadd(mods);
       url = "";
     } catch (e) {
+      if (destroyed) return;
       error = e instanceof Error ? e.message : String(e);
       onadd([]);
     } finally {
-      busy = false;
-      onbusychange(false);
+      if (!destroyed) {
+        busy = false;
+        onbusychange(false);
+      }
     }
   }
 </script>

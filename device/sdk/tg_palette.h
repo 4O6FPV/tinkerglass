@@ -46,13 +46,15 @@ typedef struct {
 #define TG_STYLE_BEVEL    1u   /* panels and rows get a raised two-tone edge, not an outline */
 #define TG_STYLE_CHECKBOX 2u   /* a switch draws as a check box */
 #define TG_STYLE_TRACKBAR 4u   /* a slider draws as a groove with a tall thumb and tick marks */
+#define TG_STYLE_PANELS   8u   /* the rail and the page are two panels: icons over the tabs' labels, a low header with a
+                                * centered title, a wide ring as the focus, pill switches, values with up/down arrows */
 
 typedef struct {
     uint32_t flags;                              /* TG_STYLE_* */
     uint32_t square;                             /* corner radii shrink by this percent; 100: square */
     uint32_t bevel_light, bevel_dark;            /* the two tones of a bevel */
     uint32_t title_from, title_to, title_text;   /* band behind headings; title_from alpha 0: none */
-    uint32_t field, field_edge, check, thumb;    /* check box, and a trackbar's thumb */
+    uint32_t field, field_edge, check, thumb;    /* check box, and a trackbar's thumb; two panels: a switch off (field), on (check), its knob (thumb) */
     uint32_t modal;                              /* dialogs and lists; alpha 0: the card's color */
 } tg_style;
 

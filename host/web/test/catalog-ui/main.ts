@@ -14,6 +14,7 @@ import { mount, unmount } from "svelte";
 import { validateManifest } from "../../../core/src/mod/manifest.ts";
 import type { ModReleaseMeta } from "../../../core/src/mod/release.ts";
 import MarketplaceInstall from "../../src/lib/components/MarketplaceInstall.svelte";
+import { draft } from "../../src/lib/mod-draft.svelte.ts";
 import { app, localMods } from "./app.ts";
 
 const A = "https://github.com/owner-a/alpha-mod";
@@ -88,7 +89,8 @@ if (scenario === "same-name") {
   app.bundle = { meta: { version: "1.0.0", sdk: "1.4.0", mods: [] } };
 }
 if (scenario === "legacy") app.snapshot.mods = [{ id: "alpha", version: "0.5.0", release: null }];
-const page = mount(MarketplaceInstall, { target: document.getElementById("app")! });
+const open = () => mount(MarketplaceInstall, { target: document.getElementById("app")! });
+let page = open();
 /** the full check's plan for alpha 1.0.0 of repository B in place of A's, as app.previewMarketplace returns it */
 const planOfB = () => {
   const from = { version: "1.0.0", identity: app.snapshot!.mods[0].release!.identity };
@@ -106,4 +108,4 @@ const planBack = () => {
   const to = { ...change.to, identity: { ...from.identity, tag: "v1.0.0", sha256: digest("a") } };
   return { ...plan, prepared: { ...plan.prepared, changes: [{ ...change, action: "update", from, to }] } };
 };
-Object.assign(globalThis, { app, planOfB, planBack, leave: () => unmount(page), publish: () => { published = true; } });
+Object.assign(globalThis, { app, draft, planOfB, planBack, leave: () => unmount(page), enter: () => { page = open(); }, publish: () => { published = true; } });

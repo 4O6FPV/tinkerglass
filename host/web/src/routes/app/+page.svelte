@@ -31,11 +31,13 @@
   // a press on a control an operation disabled points at its progress, so the wait does not look
   // like a dead button (Chromium sends pointer events to disabled controls, no clicks)
   const blockedPress = (e: PointerEvent) => {
-    if (app.busy && e.target instanceof Element && e.target.closest("button:disabled, input:disabled")) app.nudges++;
+    if (app.busy && e.target instanceof Element && e.target.closest("button:disabled, input:disabled, a[aria-disabled]")) app.nudges++;
   };
 
-  const demo = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo=");
-  if (demo)
+  const isDemo = (url?: { search: string }) => import.meta.env.DEV && !!url?.search.includes("demo=");
+  const demo = typeof location !== "undefined" && isDemo(location);
+  // DEV once more: a build leaves out demo.ts only where the condition itself is false
+  if (import.meta.env.DEV && demo)
     void import("#web/demo.ts").then((m) => m.demo(new URLSearchParams(location.search).get("demo") ?? ""));
 
   // the desktop app connects by itself, when it opens and when goggles are plugged in
@@ -47,12 +49,12 @@
     return () => navigator.usb.removeEventListener("connect", plugged);
   });
 
-  afterNavigate((nav) => {
-    if (!demo && nav.to?.route.id === "/app" && app.status?.installed &&
-        (app.screen === "install" || app.screen === "marketplace")) {
-      app.screen = "overview";
-    }
-  });
+  const toOverview = () => {
+    if (app.status?.installed && (app.screen === "install" || app.screen === "marketplace")) app.screen = "overview";
+  };
+  // before the first render, which would open the Mods page once more; afterNavigate: a link to the page that is open
+  if (!demo) toOverview();
+  afterNavigate((nav) => { if (!isDemo(nav.to?.url) && nav.to?.route.id === "/app") toOverview(); });
 </script>
 
 <svelte:head><title>tinkerglass — app</title></svelte:head>
@@ -126,6 +128,7 @@ tg install    # shows what it installs, then asks; mods by repository URL</pre>
 
 <style>
   .page { padding-block: 28px 40px; }
+  :global(html:has(.places)) .page { padding-block: 20px 32px; }
   .unsupported { max-width: 680px; gap: 14px; }
   .lead { font-size: 1.05rem; margin: 0; }
   .unsupported h2 { margin: 14px 0 0; font-size: 1.1rem; }

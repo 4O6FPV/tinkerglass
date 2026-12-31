@@ -68,8 +68,8 @@ const MENU = [
   "core.settings.app\t80\tSettings\t\t\tcore/bin/settings\t",
 ];
 
-// the most that a manifest allows: 16 options of 60 characters
-const LOOKS = Array.from({ length: 16 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"));
+// the most that a manifest allows: 24 options of 60 characters
+const LOOKS = Array.from({ length: 24 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"));
 
 // what the install writes to manifests/<id>.json: compact JSON, any field passed through
 const MANIFEST_MAX = device.limits.mod_manifest_max;
@@ -503,8 +503,8 @@ describe("core.link", { timeout: 60_000 }, () => {
     await assert.rejects(l.getManifest("demo"), (e: LinkError) => e.code === Code.IO, "longer than the limit");
     writeFileSync(join(r.version, "manifests/demo.json"), "x".repeat(MANIFEST_MAX));
     assert.equal((await l.getManifest("demo")).manifest.length, MANIFEST_MAX, "exactly the limit fits one answer");
-    set = await l.setConfig("quick", { look: LOOKS[15] }, false);
-    assert.equal(settings(set.values).look, LOOKS[15], "the last option is a valid choice, not replaced by the default");
+    set = await l.setConfig("quick", { look: LOOKS[23] }, false);
+    assert.equal(settings(set.values).look, LOOKS[23], "the last option is a valid choice, not replaced by the default");
     await l.close();
   });
 
