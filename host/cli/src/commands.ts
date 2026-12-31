@@ -5,7 +5,7 @@ import { createWriteStream, existsSync, readFileSync, rmSync, statSync, writeFil
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { readBundle, requireBundleFor, type Bundle } from "../../core/src/bundle.ts";
-import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, firmwareListText, INTERACTIVE_SHELL, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
+import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, firmwareListText, INTERACTIVE_SHELL, oldFirmwareNote, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { fromLink, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { connectAdb, serverOf, type Server } from "../../core/src/adblink.ts";
@@ -1135,7 +1135,8 @@ program.command("adb").description("enable root ADB over USB (DUML)")
     const { enableAdb, UnknownDeviceError } = await import("../../core/src/usb.ts");
     const { usb, usbMod } = await dumlUsb();
     // a device of libusb0 is the DUML interface alone, which does not show that ADB is on
-    if (!usbMod && await connectDevice(ser).then(() => true, () => false)) { out("ADB already enabled", { ok: true, alreadyEnabled: true }); return 0; }
+    const enabled = usbMod ? null : await connectDevice(ser).catch(() => null);
+    if (enabled) { out(withFirmwareNote("ADB already enabled", enabled.firmware), { ok: true, alreadyEnabled: true }); return 0; }
     const d = pickGoggles(await usb.getDevices(), ser);
     if (!d) throw new Error(usbMod ? unopenedReason(usbMod) : "no DJI device on USB");
     const res = await enableAdb(usb, {
@@ -1156,7 +1157,7 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       throw e;
     });
     // wait until the goggles are back in ADB mode
-    let up = false;
+    let up: AdbDevice | null = null;
     let last: Error | null = null;
     let keptSharedServer = false;
     for (let i = 0; i < 20 && !up; i++) {
@@ -1171,8 +1172,7 @@ program.command("adb").description("enable root ADB over USB (DUML)")
         continue;
       }
       try {
-        await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform);
-        up = true;
+        up = await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform);
       } catch (error) {
         last = error as Error;
         await sleep(1000);
@@ -1187,9 +1187,11 @@ program.command("adb").description("enable root ADB over USB (DUML)")
     if (res.alreadyEnabled) message = "ADB already enabled";
     else if (res.cmdId !== undefined) message = `ADB enabled; firmware ${res.firmware.version}`;
     else message = "ADB enabled through the DCS/sys_perf root path";
-    out(message, { ok: true, ...res });
+    out(withFirmwareNote(message, up.firmware), { ok: true, ...res });
     return 0;
   }));
+
+const withFirmwareNote = (message: string, fw: FirmwareInfo): string => [message, oldFirmwareNote(fw)].filter(Boolean).join("\n");
 
 interface UsbModule {
   WebUSB: new (o: { allowAllDevices: boolean }) => USB;

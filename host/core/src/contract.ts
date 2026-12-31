@@ -170,6 +170,14 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
   };
 }
 
+/** What to tell the owner of goggles on a supported firmware older than the platform's latest; null on
+ *  any other: an unsupported one has its own warning. */
+export function oldFirmwareNote(fw: FirmwareInfo): string | null {
+  if (fw.status !== "supported" || !fw.version || !fw.latest || fw.version >= fw.latest) return null;
+  return `Firmware ${fw.version} still works with this version of tinkerglass, but new updates will focus on ` +
+    `firmware ${fw.latest}. Update the goggles' firmware to get all of them.`;
+}
+
 /** Where older flat installs of this platform kept their index; null when it never had that layout. */
 export const legacyFlatDir = (platform: string = targetPlatform()): string | null =>
   platforms[platform]?.legacy_flat?.data_current ?? null;

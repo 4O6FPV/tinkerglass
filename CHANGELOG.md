@@ -143,6 +143,8 @@ Newest first.
   keeping settings. That first install turns start at power-on off, does not carry mods over (the
   review names them) and cannot roll back, and `tg uninstall` with only a flat install there asks to
   install over it first instead of reporting it removed.
+- Goggles on a supported firmware that is not the latest one (the N3 on `01.00.0900`) get a note in the
+  app, `tg adb` and `tg status`: new tinkerglass updates will focus on the latest firmware.
 - SELinux on the N3 is switched by a patched copy of the unit's own policy, in RAM only: before the
   host's server runs over ADB, and at power-on after every boot gate, from the `sepolicy` file of each
   install. A start skipped by BACK, a firmware change or failed starts stays enforcing, and any
