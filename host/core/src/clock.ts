@@ -5,7 +5,7 @@
 // The goggles keep local time and a time zone. With a wrong zone, everything they store in UTC (a
 // recording's date) is off by the difference. Times here are wall times: what a clock on the wall
 // shows, as milliseconds as if that were UTC.
-import { backendOf, type HostOpts } from "./backend.ts";
+import { backendOf } from "./backend.ts";
 import { device, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
 import type { LinkGoggles } from "./goggles.ts";
@@ -23,7 +23,7 @@ export interface ClockReading {
   hostWall: number;
 }
 
-export interface SetClockOpts extends HostOpts, Pick<SessionOpts, "reconnect" | "reconnected"> {
+export interface SetClockOpts extends Pick<SessionOpts, "reconnect" | "reconnected"> {
   /** the wall time to set, asked right before it goes; the host's by default */
   time?: () => number;
   /** its time zone, minutes east of UTC; the host's by default */

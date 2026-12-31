@@ -5,7 +5,6 @@
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { isAlpha, isCore, modMaturity, requiredIds, supportsFirmware, supportsPlatform, type Manifest } from "#core/mod/manifest.ts";
-  import { installsEnforcing } from "#core/selinux.ts";
   import { targetPlatform } from "#core/contract.ts";
   import { IS_DEV, PREVIEW_PR, SITE_URL, SOURCE } from "#web/site.ts";
   import Icon from "./Icon.svelte";
@@ -41,7 +40,6 @@
   const hidden = $derived(picked.filter((m) => !mods.some((x) => x.manifest.id === m.manifest.id)).length);
   const reinstall = $derived(!!app.status?.installed);
   const blocked = $derived(!!app.busy);
-  const enforcing = $derived(installsEnforcing(app.fw));
 
   function toggle(id: string, on: boolean) {
     chosen = on ? [...new Set([...chosen, id])] : chosen.filter((x) => x !== id);
@@ -56,13 +54,6 @@
   <MarketplaceInstall />
 {:else}
 <div class="stack">
-  {#if enforcing}
-    <div class="note plain">
-      <Icon name="info" />
-      <strong>Support for these goggles is experimental.</strong>
-      <span>If the new version does not start, the previous one comes back by itself.</span>
-    </div>
-  {/if}
   {#if !reinstall}
     <ExperimentalWarning />
   {/if}

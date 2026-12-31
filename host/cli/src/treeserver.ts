@@ -52,12 +52,12 @@ export async function cachedServer(out: string, key: string, make: () => Promise
   return { ...made, cached: false };
 }
 
-const fromZip = async (zip: string, fw: FirmwareInfo): Promise<TreeServer> => {
+const fromZip = async (zip: string): Promise<TreeServer> => {
   const bundle = await readBundle(new Uint8Array(readFileSync(zip)), "local");
-  return { server: serverOf(bundle, fw), version: bundle.meta.version };
+  return { server: serverOf(bundle), version: bundle.meta.version };
 };
 
-/** For goggles with firmware `fw`: each model has its own build, and the flat layout its own server. */
+/** For goggles with firmware `fw`: each model has its own build. */
 export async function treeServer(root: string, log: (s: string) => void = () => {}, fw: FirmwareInfo = firmwareInfo(null)): Promise<TreeServer> {
   const { platform } = fw;
   const out = join(root, "out"), ndk = findNdk();
@@ -65,10 +65,10 @@ export async function treeServer(root: string, log: (s: string) => void = () => 
     const dirty = execFileSync("git", ["-C", root, "status", "--porcelain", "--", "device", "contract"]).toString().trim();
     const { zip, sha } = headCiBundle(root, out, platform);
     if (dirty) log(`note: no Android NDK, so the goggles run the server of ${sha.slice(0, 8)}'s CI bundle, without your changes under device/ or contract/`);
-    return fromZip(zip, fw);
+    return fromZip(zip);
   }
   // its own output folder: another command's build of this tree writes out/'s bundle meanwhile;
   // core only: a broken local mod must not cost the reads their server
   return cachedServer(out, serverKey(root, ndk), async () =>
-    fromZip(join(root, (await build(root, { platform, out: join(out, `cache/server-build-${platform}`), coreOnly: true })).zip), fw), `-${platform}${fw.flat ? "-flat" : ""}`);
+    fromZip(join(root, (await build(root, { platform, out: join(out, `cache/server-build-${platform}`), coreOnly: true })).zip)), `-${platform}`);
 }

@@ -33,13 +33,6 @@ int tgd_fail(const char *fmt, ...) {
 int tgd_current_dir(char *out, int n) {
     char cur[TGC_PATH_MAX], target[TGC_PATH_MAX];
     out[0] = 0;
-#ifdef TG_FLAT
-    /* one set of files, in place: the directory itself, or none without an index (an install was cut off) */
-    (void)target;
-    PJ(cur, TG_PATH_CURRENT, TG_FILE_INDEX);
-    if (tgc_exists(cur)) snprintf(out, (size_t)n, "%s", TG_PATH_CURRENT);
-    return 0;
-#endif
     P(cur, TG_PATH_CURRENT);
     ssize_t r = readlink(cur, target, sizeof target);
     if (r < 0) return errno == ENOENT ? 0 : -1;
@@ -65,13 +58,43 @@ int tgd_version_path(char *out, size_t n) {
     return 0;
 }
 
+int tgd_flat_file(const char *dir, const char *name) {
+#ifdef TG_FLAT_PREFIX
+    const char *prefix = strrchr(TG_FLAT_PREFIX, '/') + 1;
+    size_t n = strlen(prefix);
+    if (name[0] == '.') {
+        const char *hex = name + 1 + n;
+        if (strncmp(name + 1, prefix, n) || !*hex || hex[strspn(hex, "0123456789abcdef")]) return 0;
+    } else if (strncmp(name, prefix, n)) return 0;
+    char p[TGC_PATH_MAX];
+    struct stat st;
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    return lstat(p, &st) == 0 && S_ISREG(st.st_mode);
+#else
+    (void)dir; (void)name;
+    return 0;
+#endif
+}
+
+int tgd_flat_install(void) {
+#ifdef TG_FLAT_PREFIX
+    char dir[TGC_PATH_MAX], p[TGC_PATH_MAX];
+    tgc_path(p, sizeof p, TG_FLAT_CURRENT);
+    if (tgc_is_dir(p)) return 1;
+    tgc_path(dir, sizeof dir, TG_PATH_VENDOR_MOUNT);
+    DIR *d = opendir(dir);
+    int found = 0;
+    for (struct dirent *e; d && !found && (e = readdir(d));) found = tgd_flat_file(dir, e->d_name);
+    if (d) closedir(d);
+    return found;
+#else
+    return 0;
+#endif
+}
+
 int tgd_lock_vendor(int flags) {
     char vm[TGC_PATH_MAX];
-#ifdef TG_FLAT
-    tgc_path(vm, sizeof vm, TG_PATH_DATA_ROOT);   /* ours; under enforcing nothing is known of /vendor's lock */
-#else
     tgc_path(vm, sizeof vm, TG_PATH_VENDOR_MOUNT);
-#endif
     int fd = open(vm, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) return -1;
     while (flock(fd, flags) < 0)
