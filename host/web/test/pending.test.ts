@@ -5,7 +5,7 @@ import { validateManifest } from "../../core/src/mod/manifest.ts";
 import type { KnownMod } from "../../core/src/mod/proxy.ts";
 import { modSource } from "../../core/src/mod/source.ts";
 import type { MarketplaceChange } from "../../core/src/mod/plan.ts";
-import { pendingChanges, pendingText, pendingWarnings, sameSelection, unshown, type Checked, type PendingInput, type Shown } from "../src/lib/pending.ts";
+import { cardOutcome, pendingChanges, pendingText, pendingWarnings, sameSelection, staysOn, unshown, type Checked, type PendingInput, type Shown } from "../src/lib/pending.ts";
 
 const A = "https://github.com/owner-a/alpha-mod", B = "https://github.com/owner-b/alpha-mod";
 const sha = (letter: string) => letter.repeat(64);
@@ -74,6 +74,38 @@ test("mods from before the marketplace, incompatible ones and local builds", () 
     "an unknown digest is no match for a mod without one");
   assert.deepEqual(texts({ installed: [localBuild("alpha", "1.0.0", "b")], selectedMods: [release("alpha", "1.0.0")] }),
     ["The alpha: Change source: 1.0.0 → 1.0.0 from owner-a/alpha-mod"]);
+});
+
+test("a card's switch and badge say what the panel's line says", () => {
+  const locals = [{ id: "alpha", directory: "alpha", manifest: manifest("alpha", "2.0.0"), sha256: sha("d") }];
+  const card = (input: Partial<PendingInput>) => {
+    const lines = pending({ locals, ...input });
+    const { label, tone, detail, keep } = cardOutcome("alpha", input.installed ?? [], lines) ?? {};
+    return [staysOn("alpha", input.installed ?? [], lines), label, tone, detail, keep];
+  };
+  const installed = [fromRelease("alpha", "1.0.0")];
+  assert.deepEqual(card({}), [false, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(card({ installed }), [true, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(card({ selectedMods: [release("alpha", "1.0.0")] }), [true, "Will be added", "add", undefined, undefined]);
+  assert.deepEqual(card({ installed, remove: ["alpha"] }), [false, "Will be removed", "remove", undefined, undefined]);
+  assert.deepEqual(card({ installed, selectedMods: [release("alpha", "1.1.0")] }),
+    [true, "Will be updated", "change", "1.0.0 → 1.1.0", "Skip"]);
+  assert.deepEqual(card({ installed, selectedMods: [release("alpha", "0.9.0")] }),
+    [true, "Will be downgraded", "older", "1.0.0 → 0.9.0", "Keep 1.0.0"]);
+  assert.deepEqual(card({ installed, selectedMods: [release("alpha", "1.0.0", B)] }),
+    [true, "Will be replaced", "change", "1.0.0 → 1.0.0 from owner-b/alpha-mod", "Keep 1.0.0"]);
+  assert.deepEqual(card({ installed, selectedLocal: ["alpha"] }),
+    [true, "Will be replaced", "change", "1.0.0 → local build 2.0.0", "Keep 1.0.0"]);
+  assert.deepEqual(card({ installed: [localBuild("alpha", "1.0.0", "b")], selectedLocal: ["alpha"] }),
+    [true, "Will be updated", "change", "1.0.0 → local build 2.0.0", "Skip"]);
+  assert.deepEqual(card({ installed: [legacy("alpha", "0.5.0")], selectedMods: [release("alpha", "1.0.0")] }),
+    [true, "Will be replaced", "change", "0.5.0 → 1.0.0", undefined], "a mod without a release is not offered to stay");
+  const incompatible: InstalledMod = { ...legacy("alpha", "0.5.0"), incompatible: { reason: "schema", source: A } };
+  assert.deepEqual(card({ installed: [incompatible] }), [false, "Will be removed", "remove", undefined, undefined]);
+  assert.deepEqual(card({ installed: [incompatible], selectedMods: [release("alpha", "1.0.0")] }),
+    [true, "Will be updated", "change", "0.5.0 → 1.0.0", undefined]);
+  // tinkerglass itself is not a mod with that ID
+  assert.equal(cardOutcome("tinkerglass", [], pending({ platform: { installed: "0.5.0", offered: "0.6.0", downgrade: false } })), undefined);
 });
 
 test("a ZIP is listed by its file name, without a version", () => {

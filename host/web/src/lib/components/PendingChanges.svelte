@@ -8,6 +8,7 @@
   import { modIcon } from "#web/mod-icons.ts";
   import ChangeSize from "./ChangeSize.svelte";
   import ErrorNote from "./ErrorNote.svelte";
+  import ExperimentalWarning from "./ExperimentalWarning.svelte";
   import Icon from "./Icon.svelte";
   import InstallSpace from "./InstallSpace.svelte";
   import ModReview from "./ModReview.svelte";
@@ -148,6 +149,7 @@
       <div class="kept"><span>No change</span>
         {#each kept as { id, name } (id)}<span class="mod"><Icon name={modIcon(id)} size={14} />{name}</span>{/each}</div>
     {/if}
+    {#if !app.status?.installed}<ExperimentalWarning short />{/if}
     {#if lines.length}
       {@render trustNotes()}
       {#if incoming.some((line) => line.declares?.length)}

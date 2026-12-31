@@ -53,14 +53,16 @@ Newest first.
   under More.
 - The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset. One button
   applies them after the full check, and asks first when the check finds something the panel did not show.
+- The install page shows each mod as a card with one switch: on means the mod is on the goggles after Apply, and a coloured
+  badge says what changes. Updates are included unless you skip them; "Update all", "Select all" and "Deselect all" are gone.
 
 ### Web app and CLI
 
 - The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.
-- The dev web app shows when a local checkout is newer than its installed build or was rebuilt, with the same
-  badge, Keep and Install buttons and "Update all" as for releases, and notices a rebuild while the page is open.
+- The dev web app shows when a local checkout is newer than its installed build or was rebuilt, with an
+  Update button, and notices a rebuild while the page is open.
 - A mod's details open in a dialog over the catalogue, so the selection stays; a card describes the version
   its dropdown shows.
 - After a lost connection the web app only picks up the same goggles again; others are a new Connect.

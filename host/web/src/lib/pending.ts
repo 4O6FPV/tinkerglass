@@ -112,6 +112,41 @@ export function pendingText({ action, from, to, source }: PendingLine): string {
   }
 }
 
+const modLine = (id: string, lines: readonly PendingLine[]) => lines.find((line) => line.kind === "mod" && line.id === id);
+
+/** The mod is on the goggles after Apply: what its card's switch says. */
+export const staysOn = (id: string, installed: readonly Pick<InstalledMod, "id">[], lines: readonly PendingLine[]): boolean => {
+  const line = modLine(id, lines);
+  return line ? line.action !== "remove" : installed.some((mod) => mod.id === id);
+};
+
+export interface CardOutcome {
+  label: string;
+  tone: "add" | "remove" | "change" | "older";
+  /** the versions, where one replaces another */
+  detail?: string;
+  /** the button that leaves the installed version alone; not where that version cannot stay */
+  keep?: string;
+}
+
+/** What a mod's card says about its line in the panel; nothing when the mod stays as it is. */
+export function cardOutcome(id: string, installed: readonly InstalledMod[], lines: readonly PendingLine[]): CardOutcome | undefined {
+  const line = modLine(id, lines);
+  if (!line) return undefined;
+  const { action, from, to, source } = line;
+  if (action === "add") return { label: "Will be added", tone: "add" };
+  if (action === "remove") return { label: "Will be removed", tone: "remove" };
+  const next = [source?.kind === "local" ? "local build" : "", to ?? ""].filter(Boolean).join(" ");
+  const own = installed.find((mod) => mod.id === id);
+  const detail = `${from} → ${next}${action === "replace-source" && source?.kind === "release" ? ` from ${new URL(source.url).pathname.slice(1)}` : ""}`;
+  const keep = own && (own.release || own.local) ? { keep: action === "update" ? "Skip" : `Keep ${from}` } : {};
+  switch (action) {
+    case "update": return { label: "Will be updated", tone: "change", detail, ...keep };
+    case "downgrade": return { label: "Will be downgraded", tone: "older", detail, ...keep };
+    default: return { label: "Will be replaced", tone: "change", detail, ...keep };
+  }
+}
+
 /** The same releases, in any order. */
 export function sameSelection(a: readonly KnownMod[], b: readonly KnownMod[]): boolean {
   const keys = (mods: readonly KnownMod[]) => mods.map((mod) => `${mod.source.url}\0${mod.id}\0${modVariantKey(mod)}`).sort().join("\n");
