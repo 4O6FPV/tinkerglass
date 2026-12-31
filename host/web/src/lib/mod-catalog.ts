@@ -1,4 +1,4 @@
-import { authorNames, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
+import { authorNames, isCore, modMaturity, supportsFirmware, supportsPlatform, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
 import type { Bundle } from "#core/bundle.ts";
 import { device, KNOWN_PLATFORMS, platformName } from "#core/contract.ts";
 import { compareModCounts, type KnownMod } from "#core/mod/proxy.ts";
@@ -16,6 +16,13 @@ export type ListedMod =
 
 export const LOCAL_VERSION = "local";
 export const INSTALLED_LOCAL_VERSION = "installed-local";
+
+/** The mods that are part of this tinkerglass on these goggles (a core module `provides` them): the marketplace still
+ *  lists them, but there is nothing to choose. `firmware` "": not known, the platform decides. */
+export function builtInMods(bundle: Pick<Bundle, "meta"> | null, platform: string, firmware: string): string[] {
+  return (bundle?.meta.mods ?? []).flatMap(({ manifest: m }) =>
+    isCore(m.id) && m.schema === 3 && (firmware ? supportsFirmware(m, platform, firmware) : supportsPlatform(m, platform)) ? Object.keys(m.provides ?? {}) : []);
+}
 
 export interface VersionOption { value: string; label: string; disabled?: boolean }
 

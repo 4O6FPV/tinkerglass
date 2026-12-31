@@ -39,7 +39,7 @@
     /** the owner of the repository of an installed mod with this ID that installing this replaces */
     replaces?: string;
     /** an install from before the marketplace or local build: what happens to it */
-    migration?: "migrate" | "remove" | "unlisted" | "incompatible";
+    migration?: "migrate" | "remove" | "unlisted" | "incompatible" | "built-in";
     yanked?: string;
     /** a newer release or local build of this installed mod: its version, and whether it is chosen */
     update?: CardUpdate;
@@ -97,9 +97,10 @@
   {/if}
 
   {#if migration}
-    <p class="migration" class:warn={migration !== "migrate"} role="status">
-      <Icon name={migration === "migrate" ? "refresh" : "alert"} size={14} />
+    <p class="migration" class:warn={migration !== "migrate" && migration !== "built-in"} role="status">
+      <Icon name={migration === "migrate" ? "refresh" : migration === "built-in" ? "check" : "alert"} size={14} />
       {migration === "migrate" ? "Will be migrated to this marketplace release"
+        : migration === "built-in" ? "Part of tinkerglass: nothing to install"
         : migration === "remove" ? "Will be removed"
         : migration === "incompatible" ? "Built for another tinkerglass version and not in the marketplace: it will be removed"
         : "Not in the marketplace: unselect it to remove it"}

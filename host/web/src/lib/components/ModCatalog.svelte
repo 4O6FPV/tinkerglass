@@ -15,6 +15,7 @@
   import { modSource } from "#core/mod/source.ts";
   import {
     availableUpdates,
+    builtInMods,
     catalogChoices,
     catalogReleases,
     compatibleManifest,
@@ -93,6 +94,7 @@
   const offline = $derived(browseAllWhenDisconnected && !firmwareVersion);
   let chosenPlatforms = $state<Record<string, string>>({});
   const sdk = $derived(app.bundle?.meta.sdk ?? device.sdk);
+  const builtIn = $derived(new Set(builtInMods(app.bundle, platform, firmwareVersion)));
   let variants = $state<Record<string, string>>({});
   // the repository a card shows for a mod ID that more than one repository lists
   let repositories = $state<Record<string, string>>({});
@@ -318,6 +320,7 @@
   });
   const previousOf = (mod: KnownMod) => installedBySourceKey.get(modSelectionKey(mod));
   const updatesOf = (mod: KnownMod) => {
+    if (builtIn.has(mod.id)) return [];
     const previous = previousOf(mod);
     return previous ? availableUpdates(previous, versionsFor(mod)) : [];
   };
@@ -429,6 +432,7 @@
         item.kind !== "remote" ||
         item.mod.yanked !== undefined ||
         !legacyIds.has(item.mod.id) ||
+        builtIn.has(item.mod.id) ||
         preselected.has(item.mod.id)
       )
         continue;
@@ -455,8 +459,9 @@
   function migration(
     item: ListedMod,
     isSelected: boolean,
-  ): "migrate" | "remove" | "unlisted" | "incompatible" | undefined {
+  ): "migrate" | "remove" | "unlisted" | "incompatible" | "built-in" | undefined {
     const id = item.mod.id;
+    if (builtIn.has(id)) return "built-in";
     if (removed.includes(id)) return "remove";
     if (item.kind === "installed" && item.mod.incompatible) return "incompatible";
     if (legacyIds.has(id))
@@ -494,6 +499,7 @@
             : onselect || onselectLocal;
       if (
         !handler ||
+        builtIn.has(item.mod.id) ||
         ids.has(item.mod.id) ||
         (item.kind === "remote" &&
           item.mod.yanked !== undefined &&
@@ -769,7 +775,7 @@
       selected={isSelected}
       {disabled}
       migration={migration(item, isSelected)}
-      onselect={() => onselectInstalled?.(item.mod.id, isSelected)}
+      onselect={builtIn.has(item.mod.id) ? undefined : () => onselectInstalled?.(item.mod.id, isSelected)}
     />
   {:else}
     {@const key = modSelectionKey(item.mod)}
@@ -863,7 +869,7 @@
       {disabled}
       onselect={localSelected
         ? () => toggleLocalItem(item.mod.id)
-        : onselect
+        : onselect && !builtIn.has(item.mod.id)
           ? () => onselect?.(item.mod, isSelected)
           : undefined}
     >
