@@ -197,12 +197,14 @@ export async function demo(name: string) {
       break;
     }
     case "overview": connect(); app.status = await status(); app.screen = "overview"; break;
+    case "starting": connect(); app.status = await status({}, true, false); app.status.session.health = null; app.screen = "overview"; break;
+    case "stopped": connect(); app.status = await status({}, false); app.screen = "overview"; break;
     case "lost": connect(); app.status = await status(); app.screen = "overview"; app.lost = true; break;
     case "boot-on": connect(); app.status = await status({ armed: true, boot_trigger: true, last_boot: "2026-11-23T08:12:40.000Z ok" }); app.screen = "overview"; break;
     case "boot-paused": connect(); app.status = await status({ armed: true, attempts: 2, last_boot: "2026-11-23T08:12:40.000Z failed: boot start paused until `tg arm`" }, false); app.screen = "overview"; break;
     case "crash": connect(); app.status = await status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=pcdisplay; breadcrumb init" }, false); app.screen = "overview"; break;
     case "update": connect(); app.status = await status({ version: "0.0.9", armed: true, last_boot: "2026-11-22T19:02:11.000Z bypassed: BACK at power-on" }); app.screen = "overview"; break;
-    case "error": connect(); app.status = await status(); app.screen = "overview"; app.error = "The mods started, but stopped before their final check (most likely pcdisplay). The previous version is back."; break;
+    case "error": connect(); app.status = await status(); app.screen = "overview"; app.error = "tinkerglass started, but stopped before its final check (most likely pcdisplay). The previous version is back."; break;
     case "blocked-install": connect(); app.status = null; app.screen = "install"; app.error = formatOtherModsError(DEMO_BLOCKING); break;
     case "link-busy": connect(); app.status = await status(); app.screen = "overview"; app.linkBusy = "Both link interfaces of the goggles are in use"; break;
     case "busy": app.error = "The goggles' ADB is in use by another program; close it, then Connect again:\n" +

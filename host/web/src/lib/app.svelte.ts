@@ -65,7 +65,7 @@ export const WRITE_UNKNOWN = "The install's write to /vendor was not confirmed, 
 /** set once the user accepted the risk dialog in this browser; a new key asks everyone again */
 const RISKS_KEY = "tg.risks.v1";
 
-export type OpKind = "install" | "update" | "downgrade" | "restart" | "save";
+export type OpKind = "install" | "update" | "downgrade" | "start" | "restart" | "save";
 
 function stored(key: string, dflt: boolean): boolean {
   try { return localStorage.getItem(key) === null ? dflt : localStorage.getItem(key) === "1"; } catch { return dflt; }
@@ -297,11 +297,11 @@ class App {
   private sessionFailed(r: SessionResult): never {
     throw new Error(r.status?.session.running
       ? "The mods did not pass their health check (see Logs)."
-      : `The mods stopped${r.status?.last_crash ? `: ${r.status.last_crash}` : " (see Logs)."}`);
+      : `tinkerglass stopped${r.status?.last_crash ? `: ${r.status.last_crash}` : " (see Logs)."}`);
   }
 
-  /** A session operation (restart, applying settings) with the progress view's timeline. */
-  private async watched(kind: "restart" | "save", title: string, fn: () => Promise<SessionResult>) {
+  /** A session operation (start, restart, applying settings) with the progress view's timeline. */
+  private async watched(kind: "start" | "restart" | "save", title: string, fn: () => Promise<SessionResult>) {
     this.op = { kind, title };
     // a restart of a running session reloads its UI (no stock UI, nothing to settle); a stopped
     // one starts, and tgd logs a settle wait if the stock UI is young (the view picks it up)
@@ -1230,7 +1230,7 @@ class App {
         }
         if (!res.ok)
           this.error = this.finalCheck && res.suspect !== undefined
-            ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
+            ? `tinkerglass started, but stopped before its final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
             : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
       } catch (e) {
         if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; }
@@ -1258,7 +1258,7 @@ class App {
     return { ok: !!s && isHealthy(s) && sessionView(s).ui !== before, status: s };
   }
 
-  restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting the mods",
+  restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting tinkerglass",
     () => this.changing(true, (g) => this.backend.reload(g, this.session()))));
 
   /** Over the USB link the link ends with the mods: the answer comes first, then the page
@@ -1276,7 +1276,7 @@ class App {
     const before = this.status?.session.info?.uiPid ?? 0;
     const r = await this.g!.setConfig(mod, values);
     if (!r.reload || !this.status?.session.running) return;
-    if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
+    if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart tinkerglass (under More)");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
   }).then((ok) => { if (ok) this.flashSaved(mod); });
 
@@ -1372,7 +1372,7 @@ class App {
   });
 
   /** Start the mods (they are stopped: no link). */
-  start = () => this.guard("Starting", () => this.watched("restart", "Starting the mods",
+  start = () => this.guard("Starting", () => this.watched("start", "Starting tinkerglass",
     () => this.changing(false, async (g0) => {
       let g = g0;
       const o = { ...this.session(), reconnected: (n: LinkGoggles) => { g = n; } };

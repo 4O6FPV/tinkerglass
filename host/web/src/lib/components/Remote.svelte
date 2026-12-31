@@ -105,7 +105,7 @@
         <p>{note}</p>
         <div class="row">
           <button onclick={() => refresh()}>Try again</button>
-          {#if !app.status?.session.running}<button class="primary" onclick={app.restart} disabled={!!app.busy}>Start the mods</button>{/if}
+          {#if !app.status?.session.running}<button class="primary" onclick={app.start} disabled={!!app.busy}>Start tinkerglass</button>{/if}
         </div>
       </div>
     {/if}
