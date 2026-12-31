@@ -6,7 +6,7 @@ import { chmodSync, closeSync, ftruncateSync, mkdirSync, openSync, writeFileSync
 import { dirname, join } from "node:path";
 import { tgdSources } from "../../../../host/cli/src/build.ts";
 import { gen, genHeader } from "../../../../host/cli/src/gen.ts";
-import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
+import { device } from "../../../../host/core/src/contract.ts";
 
 /** tgd for the Goggles 3, or as it is built for `platform`: its contract header lies next to `out`. */
 export function buildHostTgd(repo: string, out: string, platform?: string): void {
@@ -18,7 +18,7 @@ export function buildHostTgd(repo: string, out: string, platform?: string): void
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", ...header.flatMap((h) => ["-include", h]), "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
     "-I", control, "-I", pb,
-    "-o", out, ...tgdSources(repo, !!platform && !!firmwareInfo(null, platform).flat),
+    "-o", out, ...tgdSources(repo),
     join(repo, "device/runtime/common/tgc.c"),
   ], { stdio: "inherit" });
 }
@@ -154,7 +154,8 @@ export function fakeMem(dir: string, words: Record<number, number>) {
 }
 
 /** /vendor, a fake /system/bin/dji_glasses, the build properties and an enforcing kernel whose
- *  selinux_state is at a matrix address (tgd boot's switch succeeds). */
+ *  selinux_state is at a matrix address (tgd boot's switch succeeds); where a policy does the
+ *  switch, tgd reads the mode from the kernel's own file. */
 export function makeFakeRoot(dir: string): void {
   mkdirSync(join(dir, "vendor/etc"), { recursive: true });   // stock; tgd never creates it
   mkdirSync(join(dir, "data"), { recursive: true });  // the data partition
@@ -170,6 +171,8 @@ export function makeFakeRoot(dir: string): void {
   writeFileSync(join(dir, "props/ro.build.display.id"), "test-build");
   writeFileSync(join(dir, "props/init.svc.dji_glasses"), "running");
   fakeMem(dir, { [MEM_B]: 0x01000100 });
+  mkdirSync(join(dir, "sys/fs/selinux"), { recursive: true });
+  writeFileSync(join(dir, "sys/fs/selinux/enforce"), "1");
 }
 
 /** Short timers so sessions become healthy within ~1 s. */

@@ -4,6 +4,11 @@
  * reachable only through its ADB-enable handler, so this clears the enforce byte through /dev/mem,
  * which dji_services and the ADB shell may map. RAM only.
  *
+ * Goggles without a known address (TG_POLICY_FILE, the Goggles N3) have init load the permissive
+ * copy of the unit's own policy instead, which every installed version carries: the boot trigger
+ * has init read the rc for that, and the property here starts it. Over ADB the host does it before
+ * it runs the server (host/core/src/permissive.ts), so nothing is left to do there.
+ *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #include <errno.h>
@@ -16,6 +21,27 @@
 
 #include "tgd.h"
 
+#ifdef TG_POLICY_FILE
+/* The load takes 0.3 s, but at power-on init gets to the property only 3.5 s after it is set
+ * (N3, 01.00.1500). */
+#ifdef TG_HOST
+#define POLICY_WAIT_MS (getenv("TG_TEST_POLICY_WAIT_MS") ? atol(getenv("TG_TEST_POLICY_WAIT_MS")) : 10000)
+#else
+#define POLICY_WAIT_MS 10000
+#endif
+
+int selinux_permissive(const char *comp, const char *who) {
+    if (selinux_enforcing() == 0) return 0;
+    int64_t end = tgc_mono_ms() + POLICY_WAIT_MS;
+    if (plat_prop_set(TG_POLICY_PROPERTY, "1") == 0)
+        while (tgc_mono_ms() < end) {
+            if (selinux_enforcing() == 0) { tgc_log('I', comp, "%s: SELinux permissive (patched policy)", who); return 0; }
+            tgc_sleep_ms(20);
+        }
+    tgc_log('W', comp, "%s: the permissive policy did not take", who);
+    return -1;
+}
+#else
 int selinux_permissive(const char *comp, const char *who) {
     static const uint32_t addrs[] = TG_SELINUX_STATE, sigs[] = TG_SELINUX_SIGNATURE;
     int lost = 0;
@@ -56,6 +82,7 @@ int selinux_permissive(const char *comp, const char *who) {
     if (rc < 0) tgc_log('W', comp, "%s: no known selinux_state address matched", who);
     return rc;
 }
+#endif
 
 /* 1 enforcing, 0 permissive, -1 unknown: what the kernel uses now. Right after the write above it
  * can still read 1 for a moment (seen on hardware: the write goes around the CPU's cached copy),
@@ -64,7 +91,7 @@ int selinux_permissive(const char *comp, const char *who) {
  * on anything but 0. Host builds read the fake /dev/mem's enforce byte instead (there is no kernel
  * to ask). */
 int selinux_enforcing(void) {
-#ifdef TG_HOST
+#if defined(TG_HOST) && !defined(TG_POLICY_FILE)
     static const uint32_t addrs[] = TG_SELINUX_STATE, sigs[] = TG_SELINUX_SIGNATURE;
     char p[TGC_PATH_MAX];
     P(p, TG_PATH_DEV_MEM);
@@ -84,8 +111,8 @@ int selinux_enforcing(void) {
     if (getenv("TG_TEST_SELINUX_DENIED") && r == 1) r = -1;
     return r;
 #else
-    char v[8] = "";
-    if (tgc_read("/sys/fs/selinux/enforce", v, sizeof v) <= 0) return -1;
+    char p[TGC_PATH_MAX], v[8] = "";
+    if (tgc_read(P(p, "/sys/fs/selinux/enforce"), v, sizeof v) <= 0) return -1;
     return v[0] == '0' ? 0 : v[0] == '1' ? 1 : -1;
 #endif
 }

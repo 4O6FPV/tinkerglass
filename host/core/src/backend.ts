@@ -1,31 +1,13 @@
-// How tinkerglass is installed, started and removed on the connected goggles. The two layouts differ
-// in that, so each has a backend, picked here once from the firmware contract:
-//   versioned (Goggles 3)  install.ts: requests of the control protocol; tgd swaps
-//                          /vendor/tinkerglass/v<version>-<id>
-//   flat (Goggles N3)      flatbackend.ts: the host writes flat files into /vendor, SELinux stays
-//                          enforcing
-// Everything else (status, settings, files, logs, stop, reboot) is the same on both and goes to the
-// goggles through LinkGoggles. Hosts (`tg`, the web app) ask a backend, and whether it has a part;
-// only backends look at the layout (host/core/test/backend.test.ts checks that).
+// How tinkerglass is installed, started and removed on the connected goggles: requests of the
+// control protocol (install.ts); tgd swaps /vendor/tinkerglass/v<version>-<id>. Kept as a single
+// boundary so hosts (`tg`, the web app) go through backendOf() instead of calling install.ts or
+// control link mutators directly (host/core/test/backend.test.ts checks that).
 import type { Bundle } from "./bundle.ts";
 import { device, platformName, type FirmwareInfo } from "./contract.ts";
-import { flatBackend } from "./flatbackend.ts";
 import type { LinkGoggles } from "./goggles.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall, type BootMode, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
 import type { Plan, Selection } from "./plan.ts";
 import type { TgdStatus } from "./tgd.ts";
-import type { ServiceRunner } from "./vendorpush.ts";
-
-/** The goggles' dji_services command channel, open for one operation. */
-export interface ServiceChannel {
-  run: ServiceRunner;
-  close: () => Promise<void>;
-}
-
-export interface HostOpts {
-  /** opens the service channel; called only by a backend that works through it */
-  service?: () => Promise<ServiceChannel>;
-}
 
 /** What only some goggles have. */
 export interface BackendParts {
@@ -42,15 +24,15 @@ export interface Backend extends BackendParts {
   /** everything of ours on the goggles, as shell words (may hold a glob) */
   readonly ownPaths: readonly string[];
   installBytes(plan: Plan, fw: FirmwareInfo): Promise<{ vendor: number; data: number }>;
-  install(g: LinkGoggles, bundle: Bundle, sel: Selection, opts: InstallOpts & HostOpts): Promise<InstallResult>;
-  uninstall(g: LinkGoggles, purge: boolean, o: SessionOpts & HostOpts): Promise<{ left: number | null; status: TgdStatus | null }>;
-  start(g: LinkGoggles, o: SessionOpts & HostOpts): Promise<SessionResult>;
+  install(g: LinkGoggles, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult>;
+  uninstall(g: LinkGoggles, purge: boolean, o: SessionOpts): Promise<{ left: number | null; status: TgdStatus | null }>;
+  start(g: LinkGoggles, o: SessionOpts): Promise<SessionResult>;
   /** apply changed settings: the running UI again, without more of a restart than needed */
-  reload(g: LinkGoggles, o: SessionOpts & HostOpts): Promise<SessionResult>;
+  reload(g: LinkGoggles, o: SessionOpts): Promise<SessionResult>;
   /** what happened, as a line for people */
-  setBootMode(g: LinkGoggles, mode: BootMode, o: Pick<SessionOpts, "detail"> & HostOpts): Promise<string>;
+  setBootMode(g: LinkGoggles, mode: BootMode, o: Pick<SessionOpts, "detail">): Promise<string>;
   /** `tgd clock` (core.hub's program) in a domain that may send DJI's message; throws with its line */
-  setClock(g: LinkGoggles, time: ClockTime, o: Pick<SessionOpts, "reconnect" | "reconnected"> & HostOpts): Promise<string>;
+  setClock(g: LinkGoggles, time: ClockTime, o: Pick<SessionOpts, "reconnect" | "reconnected">): Promise<string>;
 }
 
 const versionedBackend: Backend = {
@@ -67,9 +49,8 @@ const versionedBackend: Backend = {
   setClock: async (g, time) => { const t = time(); return g.link.setClock(t.utcMs, t.zoneMin); },
 };
 
-/** The backend for this firmware; the versioned one while the firmware is not known. */
-export const backendOf = (fw: FirmwareInfo | null | undefined): Backend =>
-  fw?.installLayout === "vendor_flat" ? flatBackend(fw) : versionedBackend;
+/** The backend for this firmware. */
+export const backendOf = (_fw: FirmwareInfo | null | undefined): Backend => versionedBackend;
 
 /** Throws, naming the goggles, when they do not have what a command is about. */
 export function requirePart(fw: FirmwareInfo | null | undefined, part: keyof BackendParts, what: string): void {

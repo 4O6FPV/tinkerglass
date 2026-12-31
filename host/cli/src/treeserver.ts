@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { serverOf, type Server } from "../../core/src/adblink.ts";
 import { readBundle } from "../../core/src/bundle.ts";
-import { targetPlatform } from "../../core/src/contract.ts";
+import { firmwareInfo, type FirmwareInfo } from "../../core/src/contract.ts";
 import { build, buildVersion, findNdk } from "./build.ts";
 import { headCiBundle } from "./ci.ts";
 
@@ -57,8 +57,9 @@ const fromZip = async (zip: string): Promise<TreeServer> => {
   return { server: serverOf(bundle), version: bundle.meta.version };
 };
 
-/** For the goggles of `platform`: each model has its own build. */
-export async function treeServer(root: string, log: (s: string) => void = () => {}, platform = targetPlatform()): Promise<TreeServer> {
+/** For goggles with firmware `fw`: each model has its own build. */
+export async function treeServer(root: string, log: (s: string) => void = () => {}, fw: FirmwareInfo = firmwareInfo(null)): Promise<TreeServer> {
+  const { platform } = fw;
   const out = join(root, "out"), ndk = findNdk();
   if (!ndk) {
     const dirty = execFileSync("git", ["-C", root, "status", "--porcelain", "--", "device", "contract"]).toString().trim();

@@ -161,11 +161,31 @@ export type Manifest = ManifestFields & (
       requires?: Record<string, string>; conflicts?: Record<string, string> }
 );
 
-/** Throws with a readable message when the manifest is invalid. */
-export function validateManifest(m: unknown, where = "mod.json"): Manifest {
+/** A source mod.json's `requires` for one platform: a map of platform IDs in place of a range names the
+ *  platforms that need the mod. Bundles and archives are for one platform and carry plain ranges only. */
+function requiresFor(m: Manifest, platform: string | undefined, fail: (msg: string) => never): Manifest {
+  if (m.schema !== 3 || !Object.values(m.requires ?? {}).some((need) => typeof need !== "string")) return m;
+  const requires: Record<string, string> = {};
+  for (const [id, need] of Object.entries(m.requires as Record<string, string | Record<string, string>>)) {
+    if (typeof need === "string") { requires[id] = need; continue; }
+    if (platform === undefined) return fail(`requires: ${id} is per platform, which only a mod's source may be; build it for one platform`);
+    for (const [p, range] of Object.entries(need)) {
+      if (!Object.hasOwn(m.platforms, p)) fail(`requires: ${id} names platform ${p}, which platforms does not list`);
+      if (!validRange(range)) fail(`requires: ${id} must have a SemVer range for ${p}`);
+    }
+    if (Object.hasOwn(need, platform)) requires[id] = need[platform];
+  }
+  const x = { ...m, requires };
+  if (!Object.keys(requires).length) delete (x as { requires?: unknown }).requires;
+  return x;
+}
+
+/** Throws with a readable message when the manifest is invalid. `platform`: for a mod's source, the
+ *  platform it is read for (requiresFor); left out for a bundle, an archive or an installed mod. */
+export function validateManifest(m: unknown, where = "mod.json", platform?: string): Manifest {
   const fail = (msg: string): never => { throw new Error(`${where}: ${msg}`); };
   validateModSchema(m, where);
-  const x = m;
+  const x = requiresFor(m, platform, fail);
   // installed as manifests/<id>.json and sent whole in one control-link answer (get_manifest)
   const size = new TextEncoder().encode(JSON.stringify(x)).length;
   if (size > device.limits.mod_manifest_max)

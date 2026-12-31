@@ -17,7 +17,7 @@ import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, 
 import { sleep } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
-import { backendOf, type HostOpts, type ServiceChannel } from "#core/backend.ts";
+import { backendOf } from "#core/backend.ts";
 import { canSwitch, enterUsbMode, maybeEnterUsbMode, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { StaysEnforcing } from "#core/selinux.ts";
 import { connectAdb, serverOf } from "#core/adblink.ts";
@@ -26,7 +26,7 @@ import type { UsbHolders } from "#core/desktop.ts";
 import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connectLink, hasLink, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
 import { setSwitch } from "#core/network-state.ts";
-import { installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
+import { flatInstallWarning, installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
   localBuildReleases, localPlatformBundle, planMarketplace,
   type MarketplaceModSelection, type MarketplacePlan,
@@ -36,14 +36,14 @@ import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
 import { reportEnvironment } from "#core/report-environment.ts";
-import { blackboxLinkOn, enableAdb, openBlackboxLink, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
-import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
+import { enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbHeld, type UnknownDevice } from "#core/usb.ts";
 import { setClock, type ClockReading } from "#core/clock.ts";
+import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
-import { timeline, type Timeline } from "./progress.ts";
+import { timeline, updateConnectWait, type ConnectWait, type Timeline } from "./progress.ts";
 import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
@@ -89,6 +89,8 @@ class App {
   /** the user disconnected this page (the start screen says what that did and didn't do) */
   disconnected = $state(false);
   stage = $state<ConnectStage>("usb");
+  /** live progress while a slow ADB-enable path runs (e.g. N3 DCS/sys_perf wait) */
+  connectWait = $state<ConnectWait | null>(null);
   /** ADB, while connected without the control link (never with it) */
   dev = $state<WebAdbDevice | null>(null);
   /** the control link on a link interface, while the mods run in the tinkerglass USB mode */
@@ -242,21 +244,10 @@ class App {
   /** How these goggles are installed and started. */
   get backend() { return backendOf(this.fw); }
 
-  /** Opens the goggles' dji_services channel, for the backend that works through it. */
-  private serviceChannel = async (): Promise<ServiceChannel> => {
-    if (!this.fw?.blackbox) throw new Error(`${this.fw?.platform ?? "this platform"} has no dji_services channel`);
-    const usb = this.dev?.usb ?? this.usb;
-    if (!usb) throw new Error("the dji_services channel needs the goggles on USB");
-    const duml = await dumlUsb();
-    const h = duml === navigator.usb ? await blackboxLinkOn(usb, this.log) : await openBlackboxLink(duml, { log: this.log, pick: async () => sameGoggles(await duml.getDevices(), usb) });
-    return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
-  };
-
   /** Sessions run as at boot, exactly as from tg (same core code). */
-  private session(): SessionOpts & HostOpts {
+  private session(): SessionOpts {
     return {
       log: this.log,
-      service: this.serviceChannel,
       session: (p) => { if (this.progress) { this.progress.session = p; this.progress.sessionAt = Date.now(); } },
       running: (s) => { this.status = s; },
       // tgd's lines while it works; `writing`: the dangerous write (no power-off now)
@@ -535,7 +526,7 @@ class App {
     mine.p = (async () => {
       let link: ControlLink;
       try {
-        link = await connectAdb(dev, serverOf(await this.loadBundle()), Role.WEB_APP, CLIENT);
+        link = await connectAdb(dev, serverOf(await this.loadBundle()), Role.WEB_APP, CLIENT, this.log);
       } catch (e) {
         // goggles that stay enforcing: refused once, with why; nothing retries it (a retry
         // cannot change it), the page lets go of the goggles
@@ -676,6 +667,7 @@ class App {
   private connecting = (ask: boolean) => this.guard("Connecting", async () => {
     this.screen = "connecting";
     this.stage = "usb";
+    this.connectWait = null;
     // a restore that a disconnect overtook gives up only while `disconnected` is still set
     while (this.restoring) await sleep(100);
     this.linkBusy = null;
@@ -692,6 +684,7 @@ class App {
         const usb = await dumlUsb();
         const r = await enableAdb(usb, {
           log: this.log,
+          onProgress: (p) => { this.connectWait = updateConnectWait(this.connectWait, p, Date.now()); },
           // the desktop app grants DJI's devices, and its own connecting has no click, which requestDevice needs
           ...(desktopBridge() ? { pick: async () => (await usb.getDevices())[0] ?? usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] }) } : {}),
           allowScan: this.devMode && stored("tg.scan", false),
@@ -699,6 +692,7 @@ class App {
           confirmFirmware: async (fw) => fw.status === "supported" || await this.askFirmware(fw, "connect"),
           confirmUnknownDevice: (id, d) => this.askUnknownDevice(id, d),
         });
+        this.connectWait = null;
         this.setFw(r.alreadyEnabled ? null : r.firmware);
         // the goggles picked just now may be in the tinkerglass mode
         if (r.alreadyEnabled && await this.tryLink()) return;
@@ -732,6 +726,8 @@ class App {
       if (this.linkBusy && !(e instanceof UsbClaimError || e instanceof UsbHeld))
         throw new Error(`${this.linkBusy} ADB did not answer either: ${e instanceof Error ? e.message : String(e)}`);
       throw e;
+    } finally {
+      this.connectWait = null;
     }
   });
 
@@ -1131,8 +1127,11 @@ class App {
       if (!snapshot) throw new Error("installed snapshot unavailable");
       return this.localRelease(snapshot, mod);
     };
-    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform);
+    const policy = this.fw?.policy ? (await readUnitPolicy(goggles.device())).patched : undefined;
+    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform, policy);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
+    const flat = snapshot ? null : await flatInstallWarning(goggles, this.fw?.platform, prepared.plan.mods.map((m) => m.manifest.id));
+    if (flat) prepared.plan.warnings.push(flat);
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the review");
     return { snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,

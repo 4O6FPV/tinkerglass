@@ -55,6 +55,9 @@ The compatibility contract is:
   actual SDK version recorded in a built module.
 - `requires` and `conflicts`: maps from mod IDs to SemVer ranges defining which other mods must,
   or must not, be selected for the mod to **load**.
+  In a mod's source a range in `requires` may map platform IDs to ranges instead
+  (`"network": { "zv902": "^0.3.0" }`): only the platforms it names, which `platforms` must list too,
+  require that mod. The build resolves it, so bundles and archives carry plain ranges.
 - `platforms`: map from device platform IDs to firmware SemVer ranges on which the mod can load.
 
 Before installation, the planner checks each selected schema 3 mod's `sdk` range against the
@@ -511,10 +514,12 @@ archives as artifacts that the release job takes:
 
 ## Checking N3 compatibility
 
-Goggles N3 (`zv300`, firmware `01.00.0900`) keeps SELinux enforcing and uses the flat `/vendor`
-layout: preload libraries and executables live as flat `/vendor/tg_*` files, data lives under
-`/data/tinkerglass/current`, `/vendor` cannot gain directories, and the tinkerglass USB mode is unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
-range covering the firmware, and its code must respect those constraints.
+Goggles N3 (`zv300`) supports `01.00.0900` and `01.00.1500`. Both install like the Goggles 3:
+versioned directories under `/vendor/tinkerglass`, SELinux permissive (through a patched copy of
+the unit's own policy), and the tinkerglass USB mode. A schema 3 mod installs there only when
+`platforms` lists `zv300` with a range covering the firmware. Earlier tinkerglass versions used
+another layout on `01.00.0900` (flat `/vendor/tg_*` files, SELinux enforcing, no USB mode): to run there too, a mod takes its paths
+from `h->path()` or the TG_* variables and needs neither the USB mode nor permissive SELinux.
 
 `tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
 
@@ -523,7 +528,8 @@ range covering the firmware, and its code must respect those constraints.
 | `tg dev check [mod ...]` | check the mod checkouts in `mods/` against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
-| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
+| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 |
+| `tg dev check --firmware=01.00.0900 ...` | check against another firmware version of the target than its newest |
 | `tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
 | `tg dev check --list-rules` | print the rule catalogue |
 
@@ -542,12 +548,12 @@ Errors fail the check; warnings fail only with `--strict`:
 | `manifest.sdk` | error | the manifest's `sdk` range does not accept the bundle/app SDK |
 | `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3) |
 | `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
-| `source.hardcoded-path` | error on N3, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
-| `n3.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 keeps SELinux enforcing) |
+| `source.hardcoded-path` | warning | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
+| `n3.selinux-bypass` | error, only on a target that stays enforcing (none now) | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` |
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
-| `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
-| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3) |
+| `n3.data-exec` | warning, only on a target that stays enforcing (none now) | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` while SELinux is enforcing |
+| `n3.usb-mode` | error, only on a target without the tinkerglass USB mode (none now) | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
 | `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
@@ -676,7 +682,9 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   filters them instead, untested). A program that reads the
   controller itself calls `tg_ui_motion(ui, 0)`. `tg_ui_pointer(ui, 1)` reports the pointer as
   `TG_UI_POINT`/`TG_UI_CLICK` with `tg_ui_hit()` naming the `tg_ui_pane` target under it (the
-  console does; the toolkit's dialogs and lists take the pointer in every program). Preview its
+  console does; the toolkit's dialogs and lists take the pointer in every program). What a program
+  draws itself becomes a target with `tg_ui_target_add()` (`TG_UI_CUSTOM`, its id in `index`),
+  added after `tg_ui_pane`, or after `tg_ui_targets_clear()` without a pane. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,CLICK@900:375,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`. `tg_ui_set_palette()` swaps the
   16-role `tg_palette` (`device/sdk/tg_palette.h`), and `tg_ui_load_palette()` syncs it live from

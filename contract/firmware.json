@@ -36,27 +36,52 @@
     "zv300": {
       "name": "DJI Goggles N3",
       "short": "N3",
-      "latest": "01.00.0900",
-      "install": "vendor_flat",
-      "$comment_install": "N3 stays enforcing: no versioned /vendor/tinkerglass tree can be created. install vendor_flat = preload libraries, programs and boot files as flat files in /vendor (via the two-domain push), other files under /data/tinkerglass/current. tgd is built for this layout (device/runtime/tgd/flat.c). Boot start uses the same /cache/upgrade_test saved command as the Goggles 3 to load /vendor/tg_boot.rc; its service preloads /vendor/tg_bootstrap.so into /system/bin/dji_glasses, which becomes `/vendor/tg_tgd boot`. No stock library is patched. See docs/architecture.md, 'Two layouts, two backends'.",
-      "install_flat": {
+      "latest": "01.00.1500",
+      "$comment_latest": "Only these two N3 versions are listed: the newest, and 01.00.0900 for the mods released while it was current. Any other version counts as unknown: hosts ask before going on and there is no start at power-on.",
+      "$comment_legacy_flat": "Paths left by older flat N3 installs (/vendor/tg_* and /data/tinkerglass/current); a versioned commit stops and removes them while keeping settings, and tgd still exports TG_CURRENT_DIR for older N3 mods.",
+      "legacy_flat": {
         "vendor_prefix": "/vendor/tg_",
-        "loader": "/vendor/tg_loader.so",
-        "boot_so": "/vendor/tg_bootstrap.so",
-        "boot_rc": "/vendor/tg_boot.rc",
-        "stage_dir": "/data/dji",
         "data_current": "/data/tinkerglass/current"
       },
       "$comment_limits": "Limits that differ from device.json here. stock_ui_wait_s: the boot trigger can run before init has started the stock UI (measured on 01.00.0900).",
       "limits": { "ui_settle_s": 3, "stock_ui_wait_s": 60 },
+      "$comment_liveview": "A platform's liveview and liveview_clean blocks replace single values of device.json's (the media data channels Screen Cast reads). buffer_size: the media server of an N3 on 01.00.0900 logs 456 when it registers this channel, the other fields as on the Goggles 3. Other N3 firmware: the same by static analysis only (docs/safety.md). A receiver registered with 456 gets the stream on 01.00.0900.",
+      "liveview": { "buffer_size": 456 },
+      "$comment_liveview_clean": "The N3's firmware (01.00.0900) has no liveview_wlvdec_chn, so the channel that gives frames goes first. DJI feeds it only while Camera View Recording is off in its settings (docs/safety.md).",
+      "liveview_clean": {
+        "channel": "zv900_liveview_pigeon_chn", "channel_id": 1,
+        "fallback_channel": "liveview_wlvdec_chn", "fallback_channel_id": 10
+      },
       "$comment_clock": "Values that differ from device.json's clock block. send_lead_ms: the clock ended 0.22 to 0.33 s behind without it (01.00.0900, 8 runs).",
       "clock": { "send_lead_ms": 200 },
-      "$comment_selinux": "No physical selinux_state address is known for zv300 yet, so SELinux stays enforcing and requirePermissive refuses installs and starts.",
+      "$comment_selinux": "No physical selinux_state address is known for zv300, so nothing writes the enforce byte as on the Goggles 3. A patched copy of the unit's own policy is loaded instead (permissive.ts; the stock policy denies setenforce to everyone, even init): by the host when it connects over ADB, and at power-on by init, once tgd has passed its boot gates (BACK, firmware change, failed starts) and sets selinux_policy.property. Every installed version carries that copy as selinux_policy.file; boot_rc is the rc that loads it, written with the boot trigger, which has init read it: dji_services may set dji.* properties but not ctl.loadrc under enforcing. It is under /data because init loads a policy only from an rc it parses in its own context (one from /vendor runs in the vendor_init subcontext, where the same copy is refused). A restart restores the stock policy and enforcing.",
+      "selinux_policy": {
+        "file": "sepolicy",
+        "boot_rc": "/data/tinkerglass/state/policy.rc",
+        "property": "dji.tinkerglass.policy"
+      },
       "selinux_state": [],
-      "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. ADB is enabled through the dji_blackbox command below instead.",
+      "$comment_adb": "DUML 0x07/0x64 does not enable ADB on zv300; null refuses rather than sending Goggles 3 commands. On 01.00.0900 ADB is enabled through the dji_blackbox command below; on 01.00.1000 and later, where dji_blackbox rejects commands (0xd6), the host falls back to the DCS/sys_perf root path ($comment_dcs).",
       "adb_cmd_id": null,
       "scan_cmd_ids": [],
-      "$comment_blackbox": "Goggles N3 (zv300, fw 01.00.0900): no WMS ADB command; dji_blackbox (0x5d) 19/31 runs \"busybox df | grep <string>\" via system() as uid 0 in dji_services. Only sender 0x0a is answered (0x2a times out). Reply payload: 0x00 ok, 0xe8 grep miss (shell ran), 0xd7 busy, 0xe0 no handler.",
+      "$comment_blackbox": "Goggles N3 (zv300, fw 01.00.0900): no WMS ADB command; dji_blackbox (0x5d) 19/31 runs \"busybox df | grep <string>\" via system() as uid 0 in dji_services. Only sender 0x0a is answered (0x2a times out). Reply payload: 0x00 ok, 0xe8 grep miss (shell ran), 0xd7 busy, 0xe0 no handler. From fw 01.00.1000 on a path-character whitelist applies: metacharacters and spaces in the client string are rejected with 0xd6, so the host enables ADB another way there ($comment_dcs).",
+      "$comment_sys_perf": "The stock sys_perf_monitor of N3 fw 01.00.1000 and later runs filenames under /blackbox/system/sys_perf/<dir> through a shell tar command as root in dji_services; the filename must fit its 255-byte tar command (<= 85 bytes for the longest dir). Only the ADB enable uses it ($comment_dcs).",
+      "sys_perf": {
+        "hook_dir": "/blackbox/system/sys_perf",
+        "hook_dirs": ["0", "1", "2", "3"],
+        "hook_indices": ["1", "2", "3", "4"],
+        "hook_prefix": "ktop.log.",
+        "hook_priority_suffix": " #.1",
+        "hook_suffix": " #.9999",
+        "max_filename_bytes": 85,
+        "poll_period_s": 60
+      },
+      "$comment_dcs": "Stock N3 fw 01.00.1000+ root entry when dji_blackbox 19/31 rejects (0xd6): DUML duss_event_shell (0x2a -> 0x8e, 00/89, msg_send host_id=0x1704) uploads a tar to export_dir and DCS 0x50/0x10 subcmd 2/8 imports it with ../ traversal as dji_services. Tinkerglass uses a small tar with adb_script and sys_perf hooks that start adb_script, which switches USB to root ADB and removes the hooks and tar; no /system or /vendor writes.",
+      "dcs": {
+        "export_dir": "/data/export/exported",
+        "exist_dir": "/data/export/exist",
+        "adb_script": "/data/dji/tg-adb-dcs.sh"
+      },
       "blackbox": {
         "sender": 10,
         "target": 93,
@@ -77,7 +102,15 @@
           "build": "10.00.59.41",
           "incremental": "29024",
           "boot_start": true,
-          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test sets ctl.loadrc /vendor/tg_boot.rc and dji.tinkerglass.boot=1; init starts /system/bin/dji_glasses with /vendor/tg_bootstrap.so preloaded in dji_services, which becomes `/vendor/tg_tgd boot`. It starts the mods only while start at power-on is on, which it is not after an install."
+          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test, as on the Goggles 3, with a second rc that loads the permissive policy ($comment_selinux)"
+        },
+        "01.00.1500": {
+          "status": "supported",
+          "$comment_build": "formal 01.00.1500; build 10.00.69.07 and incremental 41539 confirmed on a live N3 (2026-12-28).",
+          "build": "10.00.69.07",
+          "incremental": "41539",
+          "boot_start": true,
+          "boot_start_note": "the stock upgrade_test saved-command hook in /cache/upgrade_test, as on the Goggles 3, with a second rc that loads the permissive policy ($comment_selinux)"
         }
       }
     }

@@ -7,17 +7,25 @@ what this build supports. The O4 column describes [proposed support](https://git
 
 | Feature | Goggles 3 (`zv902`) | Goggles N3 (`zv300`) | O4 Air Unit (`za530`, proposed) |
 |---|---|---|---|
-| Firmware | `01.00.1600` supported | `01.00.0900` supported | `01.00.0400` proposed, absent from this build |
+| Firmware | `01.00.1600` supported | `01.00.0900` and `01.00.1500` supported | `01.00.0400` proposed, absent from this build |
 | Mod interface | Goggles menu and web app | Goggles menu and web app | Headless services, no goggles menu |
 | Wi-Fi and Bluetooth | Both present | Neither available to mods on the tested unit | Unverified |
 | Display | 1920 × 1080 per eye, up to 100 Hz | Single 1920 × 1080 LCD, up to 60 Hz | No local display |
 | Video output | Shared UI uses a 2048-byte NV12 stride at 1920 pixels | VOP 0, 256-byte row alignment, 2048-byte NV12 stride at 1920 pixels | No goggles video plane |
 | Sound | Piezo buzzer | Piezo buzzer, no speaker or headphone output observed | Unverified |
 | Head tracking | MCU attitude stream through the hub | MCU attitude stream through the hub, also without a drone | No headset |
-| SELinux during a session | Permissive | Enforcing | Separate domain policy proposed |
-| Install | Versioned directories under `/vendor/tinkerglass` | Flat vendor files and `/data/tinkerglass/current` | Installation proposed |
+| SELinux during a session | Permissive | Permissive (patched unit policy) | Separate domain policy proposed |
+| Install | Versioned directories under `/vendor/tinkerglass` | Versioned directories under `/vendor/tinkerglass` (as on Goggles 3) | Installation proposed |
 | Start at power-on | Optional | Optional, off after installation | Unavailable |
-| tinkerglass USB mode | Available | Unavailable | Unverified |
+| tinkerglass USB mode | Available | Available | Unverified |
+
+On the N3, both `01.00.0900` and `01.00.1500` use the shared versioned layout, rollback, and
+tinkerglass USB mode, and become permissive by loading a patched copy of the unit's own policy
+that every install carries (`sepolicy`). Only initial root ADB enable differs: `01.00.0900` uses
+`dji_blackbox`, while `01.00.1000` and later reject it (`status 0xd6`, a path whitelist) and fall
+back to the stock DCS/sys_perf root path (a tar imported through DCS and a stock sys_perf hook that
+runs a small switch script). The shared layout, boot start and the USB mode are validated on hardware
+on both ([safety.md](safety.md)).
 
 ## Porting a mod
 
@@ -28,11 +36,10 @@ what this build supports. The O4 column describes [proposed support](https://git
   ARGB8888 row occupies 1536 bytes and is already aligned. A 336-pixel row
   occupies 1344 bytes and needs padding to 1536 bytes.
 - Keep install and session decisions in the [host backend](../host/core/src/backend.ts).
-  Use its capabilities to decide whether to offer USB mode or a rollback.
 
 ## References
 
-The [architecture guide](architecture.md) describes the two goggles layouts.
+The [architecture guide](architecture.md) describes the shared layout and N3 policy load.
 See [hardware validation](safety.md) for the limits of testing, the
 [UI implementation](../device/lib/ui/ui.c) for stride, DJI's
 [Goggles 3](https://www.dji.com/goggles-3/specs) and

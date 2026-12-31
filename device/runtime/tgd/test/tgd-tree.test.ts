@@ -56,6 +56,22 @@ describe("tree", () => {
     assert.equal(read(r, "ui.log"), "", "no session");
   });
 
+  test("tmp dir is checked for mode 0755 and repaired without touching its contents", async () => {
+    const r = makeRoot();
+    assert.equal(tgd(r, "commit", stage(r)).ok, true);
+    assert.equal(mode(r, "data/tinkerglass/tmp"), "755");
+    writeFileSync(join(r.dir, "data/tinkerglass/tmp/keep"), "x");
+    chmodSync(join(r.dir, "data/tinkerglass/tmp/keep"), 0o600);
+    chmodSync(join(r.dir, "data/tinkerglass/tmp"), 0o777);
+    assert.match(String(tgd(r, "status").tree), /tmp has mode 777, not 755/);
+    const res = tgd(r, "start", "--detach");
+    assert.equal(res.ok, true, JSON.stringify(res));
+    await until(() => mode(r, "data/tinkerglass/tmp") === "755");
+    assert.equal(mode(r, "data/tinkerglass/tmp/keep"), "600");
+    assert.equal(tgd(r, "status").tree, null);
+    tgd(r, "stop");
+  });
+
   test("boot does not touch the tree when not armed", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));

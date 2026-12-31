@@ -14,7 +14,7 @@ import { writeModRelease } from "../src/mod/release.ts";
 
 const baseManifest = (extra: Record<string, unknown> = {}): Manifest => validateManifest({
   schema: 3, sdk: "^1.0.0", id: "demo", name: "Demo", version: "1.0.0", summary: "test",
-  platforms: { zv300: "1.0.900" },
+  platforms: { zv300: "1.0.1500" },
   build: { preload: { src: ["main.c"] } },
   ...extra,
 });
@@ -162,10 +162,10 @@ const demoPreload = (data: Uint8Array) => artifact("mods/demo/demo.so", data);
 test("N3 and G3 compatibility profiles come from the contract", () => {
   const n3 = getCompatProfile("n3");
   assert.equal(n3.platform, "zv300");
-  assert.equal(n3.firmware, "01.00.0900");
-  assert.equal(n3.enforcing, true);
-  assert.equal(n3.flatVendor, true);
-  assert.equal(n3.usbMode, false);
+  assert.equal(n3.firmware, "01.00.1500");
+  assert.deepEqual([n3.enforcing, n3.flatVendor, n3.usbMode], [false, false, true]);
+  const n3_0900 = getCompatProfile("n3", "01.00.0900");
+  assert.deepEqual([n3_0900.platform, n3_0900.firmware, n3_0900.enforcing, n3_0900.flatVendor, n3_0900.usbMode, n3_0900.bootStart], ["zv300", "01.00.0900", false, false, true, true]);
   const g3 = getCompatProfile("g3");
   assert.equal(g3.platform, "zv902");
   assert.equal(g3.firmware, "01.00.1600");
@@ -187,7 +187,7 @@ test("manifest rules gate the target platform, firmware range and SDK", () => {
   const wrongRange = checkManifest(baseManifest({ platforms: { zv300: "1.0.1600" } }), { target: "n3" });
   assert.equal(wrongRange.ok, false);
   assert.equal(wrongRange.issues[0].rule, "manifest.platform-range");
-  assert.match(wrongRange.issues[0].message, /does not include firmware 01\.00\.0900/);
+  assert.match(wrongRange.issues[0].message, /does not include firmware 01\.00\.1500/);
 
   const wrongSdk = checkManifest(baseManifest({ sdk: "^2.0.0" }), { target: "n3" });
   assert.equal(wrongSdk.ok, false);
@@ -210,7 +210,7 @@ test("legacy schema 2 manifests warn rather than block", () => {
   assert.equal(r.ok, true);
   assert.deepEqual(ruleIds(r), ["manifest.legacy", "manifest.legacy"]);
   assert.match(r.issues[0].message, /cannot declare platforms\.zv300/);
-  assert.match(r.issues[1].message, /does not include 01\.00\.0900/);
+  assert.match(r.issues[1].message, /does not include 01\.00\.1500/);
 });
 
 test("source rules catch N3 hazards, strip comments and skip tests", () => {
@@ -243,19 +243,25 @@ test("source rules catch N3 hazards, strip comments and skip tests", () => {
     assert.equal(r.mod?.id, "demo");
     const count = (rule: string) => byRule(r, rule).length;
     assert.equal(count("source.hardcoded-path"), 2);
-    assert.equal(count("n3.selinux-bypass"), 2);
+    assert.equal(count("n3.selinux-bypass"), 0, "01.00.1500 runs permissive, as the Goggles 3");
     assert.equal(count("n3.vendor-write"), 2);
     assert.equal(count("n3.boot-trigger"), 1);
-    assert.equal(count("n3.data-exec"), 1);
-    assert.equal(count("n3.usb-mode"), 1);
+    assert.equal(count("n3.data-exec"), 0, "01.00.1500 runs permissive");
+    assert.equal(count("n3.usb-mode"), 0, "01.00.1500 has the tinkerglass USB mode");
     assert.equal(count("n3.g3-symbol"), 1);
+    assert.ok(byRule(r, "source.hardcoded-path").every((i) => i.severity === "warning"));
     for (const i of r.issues) {
       assert.ok((i.file ?? "").startsWith("main.c"), `unexpected file ${i.file}`);
       assert.ok((i.line ?? 0) > 0);
     }
-    assert.equal(byRule(r, "n3.selinux-bypass")[0].line, 5);
-    assert.equal(byRule(r, "n3.data-exec")[0].line, 10);
     assert.equal(byRule(r, "n3.boot-trigger")[0].file, "main.c");
+    const old = checkModDir(dir, { target: "n3", firmware: "01.00.0900" });
+    const oldCount = (rule: string) => byRule(old, rule).length;
+    assert.equal(oldCount("n3.selinux-bypass"), 0, "01.00.0900 runs permissive on the shared layout");
+    assert.equal(oldCount("n3.usb-mode"), 0, "01.00.0900 has the tinkerglass USB mode on the shared layout");
+    assert.equal(oldCount("n3.data-exec"), 0, "01.00.0900 runs permissive on the shared layout");
+    assert.equal(oldCount("source.hardcoded-path"), 2);
+    assert.ok(byRule(old, "source.hardcoded-path").every((i) => i.severity === "warning"));
 
     const g3 = checkModDir(dir, { target: "g3" });
     assert.ok(byRule(g3, "source.hardcoded-path").every((i) => i.severity === "warning"));
@@ -324,15 +330,46 @@ test("built release checks read the archive and scan artifacts for N3 hazards", 
   assert.equal(good.issues[0].severity, "info");
 
   const risky = preloadElf({ usb: "/dev/usb-ffs/tgv/ep1", g3: "ZV902Resources_GetBackgroundExternalBitmap" });
-  const badZip = await releaseZip(manifest, [{ path: "mods/demo/demo.so", data: risky, mode: "0644", label: "lib" }]);
-  const bad = await checkRelease(badZip, { target: "n3" });
-  assert.equal(bad.ok, false);
-  assert.ok(byRule(bad, "n3.usb-mode").some((i) => i.file === "mods/demo/demo.so"));
+  const bothManifest = baseManifest({ platforms: { zv300: "1.0.900 || 1.0.1500" } });
+  const badZip = await releaseZip(bothManifest, [{ path: "mods/demo/demo.so", data: risky, mode: "0644", label: "lib" }]);
+  const bad = await checkRelease(badZip, { target: "n3", firmware: "01.00.0900" });
+  assert.equal(bad.ok, true, JSON.stringify(bad.issues));
+  assert.deepEqual(byRule(bad, "n3.usb-mode"), [], "01.00.0900 supports the USB mode");
   assert.ok(byRule(bad, "n3.g3-symbol").some((i) => i.file === "mods/demo/demo.so"));
+  const current = await checkRelease(badZip, { target: "n3" });
+  assert.deepEqual(byRule(current, "n3.usb-mode"), [], "01.00.1500 supports the USB mode");
 
   const invalid = await checkRelease(new Uint8Array([1, 2, 3]), { target: "n3" });
   assert.equal(invalid.ok, false);
   assert.equal(invalid.issues[0].rule, "release.invalid");
+});
+
+test("a checkout's requires is checked for the target; an archive with a per-platform one is invalid", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-compat-requires-"));
+  try {
+    const manifest = {
+      schema: 3, sdk: "^1.0.0", id: "caster", name: "Caster", version: "1.0.0", summary: "test",
+      platforms: { zv902: "1.0.1600", zv300: "1.0.900" }, build: { preload: { src: ["main.c"] } },
+      requires: { network: { zv902: "^0.3.0" } } as Record<string, unknown>,
+    };
+    const write = (m: object) => writeFileSync(join(dir, "mod.json"), JSON.stringify(m));
+    writeFileSync(join(dir, "main.c"), "int f(void) { return 0; }\n");
+    write(manifest);
+    for (const target of ["n3", "g3"] as const) {
+      const r = checkModDir(dir, { target });
+      assert.equal(r.mod?.id, "caster", target);
+      assert.deepEqual(byRule(r, "manifest.invalid"), [], target);
+    }
+    // a platform the mod does not list is a mistake in the source, whichever target is checked
+    write({ ...manifest, requires: { network: { zv30: "^0.3.0" } } });
+    assert.match(byRule(checkModDir(dir, { target: "n3" }), "manifest.invalid")[0].message, /names platform zv30/);
+    // archives are for one platform: the build has resolved it
+    const files = [{ path: "mods/caster/caster.so", data: preloadElf({ tg_mod_id: "caster" }), mode: "0644", label: "lib" }] as const;
+    const r = await checkRelease(await releaseZip(manifest as unknown as Manifest, [...files]), { target: "g3" });
+    assert.match(byRule(r, "release.invalid")[0].message, /requires: network is per platform/);
+    const plain = await checkRelease(await releaseZip(validateManifest(manifest, "mod.json", "zv902"), [...files]), { target: "g3" });
+    assert.deepEqual(byRule(plain, "release.invalid"), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("invalid mod.json is reported as a compatibility issue", () => {

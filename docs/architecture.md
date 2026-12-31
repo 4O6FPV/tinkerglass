@@ -84,8 +84,8 @@ host's control server (`host-<sha16>/tinkerglass_link`, one folder per build, pu
 missing; `adb push` creates the folders and the `file_contexts` label, which is the data tree's,
 but this firmware's adbd runs `fs_config` for `/data` paths and writes a pushed file 0644
 whatever mode the sync protocol asks, so `pushFile` chmods it through the shell after the
-transport writes it; the tree check does not look at `tmp`, and the next commit repairs
-`/data/tinkerglass` itself) and `tgd`'s copy of itself for an uninstall (`tgd.<pid>`). It is not
+transport writes it; `tgd` checks and repairs `tmp`'s own mode and label without walking its
+contents, and repairs `/data/tinkerglass` itself) and `tgd`'s copy of itself for an uninstall (`tgd.<pid>`). It is not
 mapped to the tree of 0.3.0 and older (`tgc_legacy_data`). One accessor, `tgc_tmp_dir`, owns it:
 the first call after a boot (a `.boot` marker with the kernel's boot id, under a `flock`) empties
 it, keeping the running program's own file. Rule: a host starts its server before it writes
@@ -94,43 +94,50 @@ is not user data). The session never uses it. The host still runs a copy of a le
 `/data/local/tmp/tinkerglass-tgd.<hex>` to uninstall it, and every uninstall removes
 `/data/local/tmp/tinkerglass-*` (such copies, and the `tinkerglass-dev` dir of earlier dev tools).
 
-### Two layouts, two backends
+### Goggles N3: policy load and legacy flat cleanup
 
-The tree above is the Goggles 3's. The Goggles N3 (`zv300`) stays SELinux enforcing, because no address of
-its `selinux_state` is known, and there that tree cannot be created: the root shell (`su`) may remount
-`/vendor` but not write in it, and `dji_services` may write files there but not create directories. So its
-libraries, programs, boot rc and boot starter are flat `/vendor/tg_*` files: `su` remounts and
-puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
-([vendorpush.ts](../host/core/src/vendorpush.ts)). The commands reach `dji_services` through DJI's
-`dji_blackbox` DUML handler ([blackbox.ts](../host/core/src/blackbox.ts); the contract's `blackbox`). The
-rest is in `/data/tinkerglass/current` with `flat.index` as its index.
+The tree above is shared by the Goggles 3 (`zv902`) and the Goggles N3 (`zv300`, both `01.00.0900`
+and `01.00.1500`): versioned directories, rollback, boot start, and the tinkerglass USB mode go
+through [install.ts](../host/core/src/install.ts) and [backend.ts](../host/core/src/backend.ts).
+N3 SELinux cannot be switched the same way as on the Goggles 3: its kernel denies `/dev/mem` and no
+`selinux_state` address is known, so init loads a patched copy of the unit's own policy instead,
+which lets `setenforce` through:
 
-Both are reached through the control protocol (below): status, settings, files, logs, stop, reload
-and the reboot are the same requests on both. Install, uninstall, start and start at
-power-on differ, so the host has a backend for each layout: the versioned one is
-[install.ts](../host/core/src/install.ts), the flat one
-[flatbackend.ts](../host/core/src/flatbackend.ts). [backend.ts](../host/core/src/backend.ts) picks one
-from the firmware contract and says which parts the goggles have (the USB mode, a rollback): `tg` and the web app ask that and never look at the layout, so a change for one model
-stays out of the other's code.
+- before the host's server runs over ADB, by [permissive.ts](../host/core/src/permissive.ts);
+- at power-on, from `/data/tinkerglass/state/policy.rc`, which `tgd` writes when arming boot start
+  ([boot.c](../device/runtime/tgd/boot.c)) and removes with the trigger. The boot trigger has init
+  read that rc (`ctl.loadrc`); after every boot gate `tgd boot` sets `dji.tinkerglass.policy`, and
+  the rc's action copies `/vendor/tinkerglass/current/sepolicy` to `/sys/fs/selinux/load` and
+  writes 0 to `/sys/fs/selinux/enforce`. A boot skipped by BACK, a firmware change or failed
+  starts leaves the stock policy. `tgd arm` refuses a version without `sepolicy`. A policy that
+  does not take within 10 s is a failed start: stock UI, attempt counted, the next boot tries
+  again (as after a failed `/dev/mem` switch on the Goggles 3).
 
-Sessions, boot start, status, log and settings are `tgd`'s on both. For the flat layout
-it is built with `TG_FLAT` (the contract header of a platform with `install_flat`):
-without `install.c` and `selinux.c`, and `index.c` reads `flat.index`. The N3 has no tinkerglass USB mode,
-so hosts use the server they push over ADB (`tinkerglass_link --socket`, a build for this layout). It
-serves with SELinux enforcing, as `su`: it may not execute the programs in `/vendor`, so it runs a copy of
-`tgd` below `/data/tinkerglass/current`, and it can't read whether the `/cache` trigger is planted
-(`boot_trigger` is absent from the status). A start and everything that writes `/cache` goes to
-`/vendor/tg_tgd` through `dji_services` ([flatsession.ts](../host/core/src/flatsession.ts)), and so does
-setting the clock (`tgd clock`): as `su` the server can't send DJI's bus messages (01.00.0900: DJI's
-`dji_mb_ctrl` may not create its lock in `/tmp`, DJI's bus library gets no client, and a private
-`/tmp` may not be mounted).
+`sepolicy` is a file of every N3 install: the host reads the unit's `precompiled_sepolicy`, patches
+it ([policydb.ts](../host/core/src/policydb.ts)) and includes the result in the plan. The rc must be
+under `/data`: init runs one from `/vendor` in the `vendor_init` subcontext, which may not load a
+policy (seen on `01.00.1500`).
 
-There is one set of files on the N3, replaced in place ([flatinstall.ts](../host/core/src/flatinstall.ts)).
-`flat.index` is removed first and written last: without it `tgd` leaves the stock menu alone and
-nothing counts as installed, so an install cut short never runs a mix. The host reads the old version
-before it replaces it and writes it back when the new one does not start. Files of earlier versions and
-dropped mods go once the new version runs. An uninstall removes the `/cache` boot trigger first, then
-our flat `/vendor` files and `/data/tinkerglass/current`; DJI's files are left untouched.
+Only initial ADB enable differs across N3 firmware: on `01.00.0900`, the host enables root ADB
+through DJI's `dji_blackbox` DUML handler ([blackbox.ts](../host/core/src/blackbox.ts),
+[bootadb.ts](../host/core/src/bootadb.ts)). On firmware `01.00.1000` and later that handler's
+path-character whitelist rejects these commands with `0xd6`, so enabling root ADB uses the stock
+root path instead: DCS tar import (DUML `duss_event_shell` + `0x50/0x10`) writes a tiny
+`/data/dji/tg-adb-dcs.sh` and `/blackbox/system/sys_perf` hook filenames; the stock sys_perf
+monitor runs the script as `dji_services` to switch USB to root ADB and removes the hooks and the
+tar ([dcs.ts](../host/core/src/dcs.ts)).
+
+On N3, `tgd` is built with `TG_POLICY_FILE` (the permissive rc,
+[selinux.c](../device/runtime/tgd/selinux.c)) and `TG_FLAT_PREFIX` / `TG_FLAT_CURRENT`
+(`legacy_flat` in `contract/firmware.json`) to upgrade cleanly from earlier flat installs
+(`/vendor/tg_*` and `/data/tinkerglass/current`): `tgd commit` stops a running legacy session before
+the commit and removes the old `/vendor/tg_*` files and `/data/tinkerglass/current` once the new
+version is current while keeping settings (files still in use stay until a later call).
+`tgd` also continues exporting `TG_CURRENT_DIR` for older N3 mods.
+
+The media data channels Screen Cast reads (`liveview`, `liveview_clean` in `contract/device.json`) are the
+Goggles 3's. A platform in `contract/firmware.json` may give its own values for them in blocks of the same
+names. The N3 has one: it registers the encoded channel with another `buffer_size`.
 
 ### Other mods
 
@@ -518,6 +525,9 @@ programs can be connected at once (the web app and eyepiece-pc). Values: `contra
   (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `tg-usbd`
   binds the mode again (about 2 s without USB).
 
+On the Goggles N3 the USB mode uses the same code as on the Goggles 3 (`boot.rc` also raises
+`ffs.bulk4/maxpacket` there). It is validated on `01.00.0900` and `01.00.1500`.
+
 ### Control link
 
 `core.link` (`tinkerglass_link`, started by `tgd` with every session) serves the two link
@@ -750,8 +760,8 @@ warning until a status read shows `/vendor` read-only again.
 **SELinux in the server.** The host's own server switches SELinux to permissive when it starts
 with `--socket` and the goggles are enforcing (through `/dev/mem`, as `tgd boot` does; safety.md,
 I8). If it stays enforcing it prints `enforcing` and exits 3 before it listens, and the host
-refuses the goggles with the reason (`StaysEnforcing`). The Goggles N3's server neither switches nor
-refuses ("Two layouts, two backends").
+refuses the goggles with the reason (`StaysEnforcing`). For the Goggles N3 the host loads the
+patched policy before it runs the server, which then finds the goggles permissive.
 
 ### Mods are all-or-nothing per install
 
@@ -1085,7 +1095,5 @@ the start goes through DJI's saved-command hook: `tgd` plants one fixed command 
 stock UI's domain. Every failure ends in the stock UI. Details, gates and the recovery ladder:
 [safety.md](safety.md). Without boot start, sessions start from the host (the ADB shell).
 
-The N3 uses the same saved-command files with `/vendor/tg_boot.rc`: its `tinkerglass_boot` service
-starts the stock `dji_glasses` binary with `/vendor/tg_bootstrap.so` preloaded in `dji_services`;
-the starter replaces the process with `/vendor/tg_tgd boot`. From there on it is the same code as on
-the Goggles 3, without the switch to permissive and the USB mode.
+On the Goggles N3, boot start uses the same saved-command files and `/vendor/tinkerglass/boot.rc`,
+with one more `ctl.loadrc` in the fixed command line for the permissive policy rc (above).

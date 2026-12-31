@@ -50,6 +50,10 @@ test("makeBlackboxServiceRunner matches seq, retries busy and rejects no-handler
   await makeBlackboxServiceRunner(n3, { async exchange(f) { const p = parseDumlFrames(f)[0]; return frame([n3.target, n3.sender, p.seq & 0xff, p.seq >> 8, 0xc0, n3.cmd_set, n3.cmd_id, 0xe8]); } }, { sleep: async () => {} })("cp a b");
   // e0 throws immediately
   await assert.rejects(() => makeBlackboxServiceRunner(n3, { async exchange(f) { const p = parseDumlFrames(f)[0]; return frame([n3.target, n3.sender, p.seq & 0xff, p.seq >> 8, 0xc0, n3.cmd_set, n3.cmd_id, 0xe0]); } }, { sleep: async () => {} })("cp a b"), /no handler/);
+  // d6 (firmware whitelist, fw 01.00.1300) throws immediately, without retrying
+  let rejected = 0;
+  await assert.rejects(() => makeBlackboxServiceRunner(n3, { async exchange(f) { rejected++; const p = parseDumlFrames(f)[0]; return frame([n3.target, n3.sender, p.seq & 0xff, p.seq >> 8, 0xc0, n3.cmd_set, n3.cmd_id, 0xd6]); } }, { sleep: async () => {}, retries: 5 })("cp a b"), /dji_blackbox rejected.*0xd6.*whitelist/);
+  assert.equal(rejected, 1);
   // busy always: retries then throws
   replyStatus = 0xd7;
   await assert.rejects(() => run("cp a b"), /status 0xd7/);

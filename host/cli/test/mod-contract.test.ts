@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { genHeader, genMod, genModHeader } from "../src/gen.ts";
 import device from "../../../contract/device.json" with { type: "json" };
+import firmware from "../../../contract/firmware.json" with { type: "json" };
 
 test("a mod contract becomes TG_<BLOCK>_<KEY> defines", () => {
   const h = genModHeader("my_mod", {
@@ -81,4 +82,26 @@ test("genMod writes the header into the mod's gen/ and reports drift in check mo
     assert.match(readFileSync(join(dir, "gen/tg_my_mod_contract.h"), "utf8"), /#define TG_MY_MOD_X 1/);
     assert.equal(genMod(dir, "my_mod", true)[0].changed, false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a platform's own liveview values replace device.json's in its header only", () => {
+  const n3 = firmware.platforms.zv300 as { liveview?: Record<string, unknown> };
+  const channel = (header: string) => /#define TG_LIVEVIEW_CHANNEL (.*)/.exec(header)![1];
+  const size = (header: string) => /#define TG_LIVEVIEW_BUFFER_SIZE (.*)/.exec(header)![1];
+  const stock = genHeader("zv902");
+  assert.equal(channel(genHeader("zv300")), channel(stock), "no own value: the shared one");
+  assert.deepEqual([size(stock), size(genHeader("zv300"))], ["816", "456"]);
+  assert.match(genHeader("zv300"), /#define TG_LIVEVIEW_CLEAN_CHANNEL "zv900_liveview_pigeon_chn"\n/);
+  assert.match(genHeader("zv300"), /#define TG_LIVEVIEW_CLEAN_CHANNEL_ID 1\b/);
+  const own = n3.liveview;
+  try {
+    n3.liveview = { $comment: "test", channel: "own_chn" };
+    assert.equal(channel(genHeader("zv300")), '"own_chn"');
+    assert.match(genHeader("zv300"), /#define TG_LIVEVIEW_DEVICE "local_mdc"/);
+    assert.equal(genHeader("zv902"), stock);
+    for (const bad of [{ chanel: "x" }, { channel_id: "1" }, { libs: "x" }]) {
+      n3.liveview = bad;
+      assert.throws(() => genHeader("zv300"), /does not match a value/);
+    }
+  } finally { n3.liveview = own; }
 });

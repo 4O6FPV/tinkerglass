@@ -83,6 +83,8 @@ Newest first.
   (DNS-SD, for example `_airplay._tcp`) through `core.network`'s mDNS responder instead of running one of its own
   (core.network 1.0.0): a file in the Network mod's run folder, kept for as long as the mod's process lives.
   `tg_mdns_ensure` and `tg_mdns_release` turn the responder on and off again.
+- `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
+  reaches what an app draws itself, reported as `TG_UI_CUSTOM`.
 - `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
   zone, or the clock alone from a source without a zone such as NTP. It runs `core.hub`'s program once
   (`tinkerglass_hub --set-clock`, core.hub 1.1.0), which reads the clock back; no hub has to run.
@@ -143,6 +145,11 @@ Newest first.
   data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
   preload exports, embedded SDK), with `--json`, `--strict`, `--list-rules` and a reusable
   `COMPAT_RULES` API ([docs/mods.md](docs/mods.md)).
+- `requires` in a mod's source may name platforms (`"network": { "zv902": "^0.3.0" }`): the others do not
+  need that mod. The build resolves it; bundles and archives keep plain ranges ([docs/mods.md](docs/mods.md)).
+- A platform in `contract/firmware.json` may give its own `liveview` and `liveview_clean` values: the
+  Goggles N3 register the encoded channel with another buffer size (from their log; a receiver using it gets the stream),
+  and have only one of the two channels with the drone's own picture, so that one is tried first.
 - `tg dev push <mod...>` builds only the mods it names and what they require, so its size warning is
   about what it installs.
 - `tg dev snap` saves the display's own output in the 1080p mode, so it shows exactly what the panel
@@ -150,20 +157,26 @@ Newest first.
 
 ### Goggles N3
 
-- Goggles N3 (`zv300`, supported firmware `01.00.0900`) core support on the enforcing flat backend: executables
-  and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
-  in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
-  `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
-  `/vendor/tg_bootstrap.so` preloaded, which becomes `tgd boot`: the same supervisor, boot gates and BACK
-  bypass as on the Goggles 3. DJI's libraries stay untouched. Install, uninstall, status, session start/stop and the CLI and web runner paths use this
-  backend; the Goggles 3 path is unchanged.
-- Root ADB on Goggles N3 through the `dji_blackbox` DUML command. `tg` and the app write the
-  `/data/dji/tg-adb.sh` it runs when there is none (whole or not at all) and report a command that did
-  not run or did not switch USB. A `boot-adb.sh` of another tool is neither run nor changed.
-- The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
-  update keeps them and the plan shows what it removes.
-- Status, settings, files and logs of the Goggles N3 go through the same control protocol as the Goggles 3's:
-  `tg` and the app run their own server there over ADB, with SELinux left enforcing.
+- Goggles N3 firmware `01.00.0900` and `01.00.1500` now share the same versioned layout as the
+  Goggles 3: versioned directories under `/vendor/tinkerglass`, rollback, start at power-on, the
+  tinkerglass USB mode, and SELinux permissive while tinkerglass runs. The separate flat backend is
+  removed; a versioned install still stops and removes leftovers from an older flat install while
+  keeping settings. That first install turns start at power-on off, does not carry mods over (the
+  review names them) and cannot roll back, and `tg uninstall` with only a flat install there asks to
+  install over it first instead of reporting it removed.
+- Goggles on a supported firmware that is not the latest one (the N3 on `01.00.0900`) get a note in the
+  app, `tg adb` and `tg status`: new tinkerglass updates will focus on the latest firmware.
+- SELinux on the N3 is switched by a patched copy of the unit's own policy, in RAM only: before the
+  host's server runs over ADB, and at power-on after every boot gate, from the `sepolicy` file of each
+  install. A start skipped by BACK, a firmware change or failed starts stays enforcing, and any
+  restart restores the stock policy. `tg dev permissive on|off|status` does the same by hand on both
+  Goggles 3 and Goggles N3.
+- Initial root ADB enable uses `dji_blackbox` on `01.00.0900` (`tg` and the app write
+  `/data/dji/tg-adb.sh` when missing, leaving any other tool's `boot-adb.sh` untouched), and DJI's
+  DCS file import plus `sys_perf` hooks on `01.00.1000` and later (prioritizing earlier hook indices
+  ahead of large `ktop.log` files, with a 240 s switch wait).
+- Status, settings, files and logs of the Goggles N3 go through the same control protocol and
+  permissive ADB server as the Goggles 3's.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
 - Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
@@ -205,6 +218,8 @@ Newest first.
 
 ### Added
 
+- CLI: the adb server is restarted halfway through `tg adb`'s wait for the post-switch device,
+  which the server would otherwise keep reporting offline.
 - Mod proxy: `discordWebhookUrl` (or `TG_PROXY_DISCORD_WEBHOOK_URL`) posts new mods, new versions and mods that became trusted to a Discord channel ([docs/mod-proxy.md](docs/mod-proxy.md)).
 - CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
 - Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.
@@ -248,6 +263,8 @@ Newest first.
 
 ### Fixed
 
+- An update that brings a new `tgd` is no longer taken for failed, and rolled back, when the host looks in the
+  moment the old `tgd` hands the session over.
 - Web app: PC Display's "Stream to the goggles" failed in Chrome with `Invalid security origin`,
   since a sandboxed panel may not ask for screen capture. The app now captures and hands the
   panel the frames (`capture.start()` in the panel client); panels stay in the opaque-origin sandbox.

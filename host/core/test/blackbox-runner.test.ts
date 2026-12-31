@@ -55,6 +55,14 @@ test("runner fires cancel and stop after persistent no-reply, then succeeds", as
   assert.ok(controls.some((f) => f[11] === 0x08) && controls.some((f) => f[11] === 0x02));
 });
 
+test("runner reports a whitelist rejection at once instead of retrying", async () => {
+  let calls = 0;
+  const link: BlackboxLink = { exchange: async (frame) => { calls++; return reply(frame, 0xd6); } };
+  const run = makeBlackboxServiceRunner(n3, link, { sleep: async () => {}, retries: 5, busyDelayMs: 1 });
+  await assert.rejects(() => run("true"), /dji_blackbox rejected.*0xd6/);
+  assert.equal(calls, 1);
+});
+
 test("runner retries ordinary busy without a cancel and gives up with the status", async () => {
   const sent: Uint8Array[] = [];
   const link: BlackboxLink = { exchange: async (frame) => { sent.push(frame); return reply(frame, 0xd7); } };

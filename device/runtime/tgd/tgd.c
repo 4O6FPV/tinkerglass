@@ -19,9 +19,6 @@
  *   tgd clock <utc_ms> <zone_min> <at_ms>  set the goggles' clock with core.hub's program (tg_clock.h);
  *                             the time was right at at_ms (CLOCK_BOOTTIME)
  *
- * The flat layout's build (TG_FLAT, Goggles N3) has no commit, finalize, rollback, uninstall
- * and usb: the hosts install there.
- *
  * For people at a bare `adb shell` (recovery: `tgd stop`, `tgd disarm`, `tgd rollback`, `tgd
  * uninstall`) and for the control protocol's server, which runs the same commands: each prints one
  * line on stdout (`status`, `log` and `config` print their text), and the long ones (commit,
@@ -207,6 +204,10 @@ int tgd_arm(int on, char *err, size_t n) {
     char rc[TGC_PATH_MAX];
     P(rc, TG_PATH_BOOT_RC);
     if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
+#ifdef TG_POLICY_FILE
+    PJ(rc, TG_PATH_CURRENT, TG_POLICY_FILE);
+    if (!tgc_exists(rc)) { snprintf(err, n, "this version has no SELinux policy to start with at power-on: reinstall"); return -1; }
+#endif
     if (tgc_never_to_off() < 0) { snprintf(err, n, "cannot remove the old kill switch: %s", strerror(errno)); return -1; }
     char a[TGC_PATH_MAX];
     PJ(a, TG_PATH_STATE, TG_FILE_ATTEMPTS);
@@ -333,14 +334,11 @@ static int cmd_clock(char **argv) {
 
 static void usage(void) {
     fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|\n"
-#ifndef TG_FLAT
           "           commit <stage> [--id <install-id>]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|usb [on|off]|\n"
-#endif
           "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|clock <utc_ms> <zone_min> <at_ms>|version\n",
           stderr);
 }
 
-#ifndef TG_FLAT
 /* Rollback and uninstall may need to remove the very binary running the command.
  * Leave it before changing the install, not by exempting our own PID from pruning. The copy goes to
  * the temp folder. */
@@ -368,7 +366,6 @@ static int leave_vendor_image(char **argv) {
     unlink(copy);
     return -1;
 }
-#endif
 
 int main(int argc, char **argv) {
     /* Same modes whoever starts us: the ADB shell has umask 000, init 077. */
@@ -387,7 +384,6 @@ int main(int argc, char **argv) {
         if (argc >= 4 && !strcmp(argv[2], "-n")) n = atoi(argv[3]);
         return cmd_log(n > 0 ? n : 200);
     }
-#ifndef TG_FLAT
     /* the long ones say what they do while they do it (the server forwards it as progress) */
     static const char *const talk[] = { "commit", "settle", "finalize", "rollback", "revert", "uninstall" };
     for (size_t i = 0; i < sizeof talk / sizeof talk[0]; i++) if (!strcmp(c, talk[i])) tgc_log_echo(1);
@@ -411,7 +407,6 @@ int main(int argc, char **argv) {
         return !strcmp(c, "revert") ? cmd_rollback(argv[2], argv[3], argv[4]) : cmd_rollback(NULL, NULL, NULL);
     }
     if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
-#endif
     if (!strcmp(c, "arm")) return cmd_arm(1);
     if (!strcmp(c, "disarm")) return cmd_arm(0);
     if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);

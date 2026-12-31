@@ -1,12 +1,13 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Rollup } from "vite";
+import { targetPlatform } from "../../core/src/contract.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 
 /** Bundle a standalone panel into one HTML file, with its assets inlined. */
 export async function buildPanelHtml(root: string, dir: string): Promise<string> {
   const modDir = resolve(dir);
-  const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
+  const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir, targetPlatform());
   if (manifest.schema !== 3 || !manifest.web?.panel) throw new Error("standalone mod must declare a panel");
   // loaded here, not at the top: the installed package has no vite
   const { svelte } = await import("@sveltejs/vite-plugin-svelte");
@@ -57,7 +58,7 @@ export async function buildPanelHtml(root: string, dir: string): Promise<string>
 
 export async function buildPanel(root: string, dir: string): Promise<string> {
   const modDir = resolve(dir);
-  const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
+  const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir, targetPlatform());
   const html = await buildPanelHtml(root, modDir);
   const out = join(root, "out", "panels", manifest.id);
   mkdirSync(out, { recursive: true });

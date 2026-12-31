@@ -839,7 +839,6 @@ static int valid_name(const char *n) {
  * an interface. The listening socket closes at the first client: a second one is refused. */
 static int serve_socket(const char *name) {
     char tmp[TGC_PATH_MAX];
-#ifndef TG_FLAT   /* the flat layout works under enforcing: what needs the session's domain its hosts do elsewhere */
     /* Anything but "permissive" needs the switch: under enforcing the goggles deny the read of
      * /sys/fs/selinux/enforce itself, so a stock boot answers "unknown", not "enforcing". */
     if (selinux_enforcing() != 0) {
@@ -854,7 +853,6 @@ static int serve_socket(const char *name) {
             return 3;
         }
     }
-#endif
     if (tgc_tmp_dir(tmp, sizeof tmp) < 0) lg('W', "temp folder %s: %s", TG_PATH_TMP, strerror(errno));
     else remove_other_servers(tmp);
     struct sockaddr_un a;

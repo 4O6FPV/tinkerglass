@@ -1,7 +1,7 @@
 // Install planner: bundle + selection → the staging tree, the device index and
 // the generated menu file. Pure (no device access), shared by web and CLI.
 import { requireBundleFor, sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
-import { device, targetPlatform } from "./contract.ts";
+import { device, firmwareInfo, targetPlatform } from "./contract.ts";
 import { dirName, isAlpha, isCore, modMaturity, modRoot, preloadPath, supportsFirmware, supportsPlatform } from "./mod/manifest.ts";
 import { satisfies, valid } from "semver";
 
@@ -210,8 +210,11 @@ export function settingsText(mods: BundleMod[]): string {
   return lines.join("\n") + "\n";
 }
 
-export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = targetPlatform()): Promise<Plan> {
+/** `policy`: the permissive copy of the unit's own SELinux policy (permissive.ts), where the firmware
+ *  needs one; it becomes a file of the version like any other. */
+export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = targetPlatform(), policy?: Uint8Array): Promise<Plan> {
   requireBundleFor(bundle, platform);
+  const fw = firmwareInfo(firmware, platform);
   const { mods, warnings } = resolveSelection(bundle, sel.mods, firmware, platform);
   /* the boot rc is part of every version; it only runs when init parses it
    * after the trigger set ctl.loadrc, and `tgd arm` is what plants that */
@@ -224,6 +227,8 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
   };
   for (const e of bundle.meta.runtime.files) take(e);
   for (const m of mods) for (const e of m.files) take(e);
+  if (policy && fw.policy)
+    files.push({ path: fw.policy.file, data: policy, entry: { path: fw.policy.file, sha256: await sha256Hex(policy), size: policy.length, mode: "0644", label: "file" } });
 
   const menu = new TextEncoder().encode(menuText(mods));
   const menuEntry: FileEntry = {

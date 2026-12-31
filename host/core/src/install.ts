@@ -7,8 +7,8 @@
 // progress lines), start (the running session switches in place; its tgd hands over to the new one
 // when tgd changed), health, finish (settle, or revert to the previous version).
 //
-// This is the versioned layout (Goggles 3); hosts come here through backend.ts.
-import type { Bundle } from "./bundle.ts";
+// This is the versioned layout (Goggles 3 and N3); hosts come here through backend.ts.
+import { requireBundleFor, type Bundle } from "./bundle.ts";
 import { failedStarts } from "./bootstart.ts";
 import type { FirmwareInfo } from "./contract.ts";
 import { device } from "./contract.ts";
@@ -16,8 +16,9 @@ import { sleep } from "./device.ts";
 import type { LinkGoggles } from "./goggles.ts";
 import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, type UsbState } from "./link.ts";
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
-import { makePlan, type Plan, type Selection } from "./plan.ts";
+import { makePlan, resolveSelection, type Plan, type Selection } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
+import { readUnitPolicy } from "./permissive.ts";
 import { UsbHeld } from "./usb.ts";
 import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
@@ -263,7 +264,12 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   const bootStart = sel.bootStart && opts.firmware.bootStart;
   if (sel.bootStart && !opts.firmware.bootStart)
     log(`this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`);
-  const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version, opts.firmware.platform);
+  // refuse wrong-platform bundles and incompatible mods before touching the goggles
+  requireBundleFor(bundle, opts.firmware.platform);
+  resolveSelection(bundle, sel.mods, opts.firmware.version, opts.firmware.platform);
+  // this unit's own policy, patched: what makes it permissive at power-on
+  const policy = opts.firmware.policy ? (await readUnitPolicy(c.g.device())).patched : undefined;
+  const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version, opts.firmware.platform, policy);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
   for (const w of plan.warnings) log(`warning: ${w}`);
@@ -450,16 +456,35 @@ export async function startSession(g: LinkGoggles, o: SessionOpts): Promise<Sess
 }
 
 /** Apply changed settings: a running session reloads its UI (what the goggles' settings app
- * does: no stock UI in between, so no settle wait for it), anything else starts a session.
- * Waits for health like a start. */
+ * does: no stock UI in between, so no settle wait for it), switches in place when `current`
+ * changed (e.g. after `tg rollback`), or starts a session otherwise. Waits for health like a start. */
 export async function reloadSession(g: LinkGoggles, o: SessionOpts, starting = startSession): Promise<SessionResult> {
   const s = await g.status();
   const ui = sessionView(s).ui;
   if (!s?.session.running || !ui) return starting(g, o);
   const { log } = o;
+  const c = new Conn(g, o);
+  const cur = s.dir?.split("/").pop();
+  if (cur && s.session.info?.dir && s.session.info.dir !== cur) {
+    if (!canSwitch(s)) return starting(c.g, o);
+    log(`switching the running session to ${cur}…`);
+    let switched = false;
+    try {
+      await c.g.link.switchVersion();
+      switched = true;
+    } catch (e) {
+      if (c.g.link.lost) switched = await runsDir(c, cur);
+      if (!switched) log(`the running session did not switch (${(e as Error).message}); restarting it`);
+    }
+    if (!switched) return starting(c.g, o);
+    const after = await waitHealthy(c.g, {
+      log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running, notUi: ui, dir: cur,
+      reconnect: o.reconnect && (() => c.relink("health check")),
+    });
+    return { ok: isHealthy(after) && after?.session.info?.dir === cur && sessionView(after).ui !== ui, status: after };
+  }
   log("reloading the mods…");
   await g.link.reload();
-  const c = new Conn(g, o);
   const after = await waitHealthy(g, {
     log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running, notUi: ui,
     reconnect: o.reconnect && (() => c.relink("health check")),

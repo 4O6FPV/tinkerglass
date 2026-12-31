@@ -46,7 +46,7 @@ test("tg dev check --strict fails on warnings, --list-rules and bad options beha
   try {
     writeFileSync(join(dir, "mod.json"), JSON.stringify({
       schema: 3, sdk: "^1.0.0", id: "warnonly", name: "Warn only", version: "1.0.0", summary: "test",
-      platforms: { zv300: "1.0.900" }, build: { preload: { src: ["main.c"] } },
+      platforms: { zv300: "1.0.1500" }, build: { preload: { src: ["main.c"] } },
     }));
     writeFileSync(join(dir, "main.c"), "const char *g3 = \"ZV902Resources_GetBackgroundExternalBitmap\";\n");
     const relaxed = runCli(["dev", "check", "--json", `--dir=${dir}`]);

@@ -2,10 +2,11 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/src/bundle.ts";
+import { targetPlatform } from "../../core/src/contract.ts";
 import { hostFile, validateManifest, type HostFile, type Manifest } from "../../core/src/mod/manifest.ts";
 import { storeLocalProgram, tar } from "./mod-program.ts";
 
-const manifestOf = (dir: string) => validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
+const manifestOf = (dir: string) => validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir, targetPlatform());
 
 /** Bundle the mod's host/index.ts into the .mjs that `run` starts, and pack it as the archive its manifest names, in out/host/<id>. */
 async function buildJs(root: string, dir: string, id: string, { file, run }: HostFile): Promise<string> {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { tmpDir } from "../../leftovers.ts";
 import { BOOT_ADB_FILE, BOOT_ADB_SCRIPT, BOOT_ADB_TMP, bootAdbCommitCommand, bootAdbLineCommand, bootAdbProvisionCommands, provisionBootAdb } from "../src/bootadb.ts";
-import { serviceCommandBytes } from "../src/vendorpush.ts";
+import { serviceCommandBytes } from "../src/blackbox.ts";
 import { firmware } from "../src/contract.ts";
 
 const N3 = { command_prefix: "foo;", max_client_bytes: 254 } as const;
@@ -107,6 +107,12 @@ test("no clear answer to the probe: nothing is written", async () => {
     await assert.rejects(provisionBootAdb(async (c) => { ran.push(c); }, async () => st), /could not check/);
     assert.deepEqual(ran, []);
   }
+});
+
+test("a firmware whitelist rejection is reported as such and writes nothing", async () => {
+  const ran: string[] = [];
+  await assert.rejects(provisionBootAdb(async (c) => { ran.push(c); }, async () => 0xd6), /dji_blackbox rejected.*0xd6.*whitelist/);
+  assert.deepEqual(ran, []);
 });
 
 test("writes that all failed are reported", async () => {

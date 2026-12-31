@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { device, firmwareFromBuild, firmwareInfo } from "../../core/src/contract.ts";
 import type { SessionProgress } from "../../core/src/session.ts";
 import { firmwareWarning } from "../src/lib/firmware.ts";
-import { SLOW_S, TYPICAL, bytes, estimate, formatRemaining, timeline, uploadRate } from "../src/lib/progress.ts";
+import { SLOW_S, TYPICAL, bytes, connectEstimate, estimate, formatRemaining, timeline, updateConnectWait, uploadRate } from "../src/lib/progress.ts";
 
 const ALL = ["check", "prepare", "upload", "commit", "start", "health"] as const;
 const H = device.limits.health_check_s, SETTLE = device.limits.ui_settle_s;
@@ -93,6 +93,19 @@ test("firmware warning: whenever connected goggles run anything but the tested f
   assert.match(firmwareWarning(firmwareInfo(null), true)!.title, /Unknown firmware/);
   assert.equal(firmwareWarning(firmwareInfo("01.00.1500"), false), null, "not connected: no warning");
   assert.equal(firmwareWarning(null, true), null, "not read yet");
+  const n3Old = firmwareWarning(firmwareInfo("01.00.1300", "zv300"), true)!;
+  assert.match(n3Old.title, /Untested firmware 01\.00\.1300/);
+  assert.match(n3Old.body, /supports firmware 01\.00\.0900 and 01\.00\.1500/);
+  assert.equal(n3Old.kind, "untested");
+  const n3Previous = firmwareWarning(firmwareInfo("01.00.0900", "zv300"), true)!;
+  assert.equal(n3Previous.kind, "old");
+  assert.match(n3Previous.title, /New tinkerglass updates will focus on firmware 01\.00\.1500/);
+  assert.match(n3Previous.body, /01\.00\.0900 still works .* will focus on firmware 01\.00\.1500/);
+  assert.equal(firmwareWarning(firmwareInfo("01.00.0900", "zv300"), false), null, "not connected: no note");
+  assert.equal(firmwareWarning(firmwareInfo("01.00.1500", "zv300"), true), null, "the latest is supported");
+  const n3Unknown = firmwareWarning(firmwareInfo("01.00.9999", "zv300"), true)!;
+  assert.match(n3Unknown.body, /supports firmware 01\.00\.0900/);
+  assert.match(n3Unknown.body, /and 01\.00\.1500/);
 });
 
 test("a restart (no steps from the core) moves on with the session's phase", () => {
@@ -134,4 +147,42 @@ test("a step well past its usual time says so, naming the step; the dangerous wr
   const e = estimate(t, 1000);
   assert.equal(e.writing, true);
   assert.equal(e.detail, "writing v0.4.0 to /vendor");
+});
+
+test("connect wait: tracks upload progress, counts down up to expected max, then reports elapsed time", () => {
+  const up0 = updateConnectWait(null, { phase: "upload", done: 0, total: 20, expectedMaxS: 60 }, 1000);
+  const up1 = updateConnectWait(up0, { phase: "upload", done: 10, total: 20, expectedMaxS: 60 }, 2000);
+  assert.equal(up1.startedAt, 1000, "same phase keeps start time");
+  const upEst = connectEstimate(up1, 2000);
+  assert.equal(upEst.fraction, 0.5);
+  assert.equal(upEst.slow, false);
+  assert.equal(upEst.detail, "Uploading unlock files (10/20) · usually up to 1 min");
+
+  const wait = updateConnectWait(up1, { phase: "wait", expectedMaxS: 60 }, 3000);
+  assert.equal(wait.startedAt, 3000, "new phase resets start time");
+
+  const at0 = connectEstimate(wait, 3000);
+  assert.equal(at0.slow, false);
+  assert.equal(at0.fraction, 0);
+  assert.equal(at0.detail, "Waiting for the goggles to switch to ADB · up to 1 min left");
+
+  const at18 = connectEstimate(wait, 21_000);
+  assert.equal(at18.slow, false);
+  assert.equal(at18.fraction, 0.3);
+  assert.equal(at18.detail, "Waiting for the goggles to switch to ADB · up to 42 s left");
+
+  const at59_5 = connectEstimate(wait, 62_500);
+  assert.equal(at59_5.slow, false);
+  assert.equal(at59_5.fraction, 0.95);
+  assert.equal(at59_5.detail, "Waiting for the goggles to switch to ADB · up to 1 s left");
+
+  const at60 = connectEstimate(wait, 63_000);
+  assert.equal(at60.slow, true);
+  assert.equal(at60.fraction, 0.95);
+  assert.equal(at60.detail, "Taking longer than usual (1 min elapsed) — still waiting");
+
+  const at75_3 = connectEstimate(wait, 78_300);
+  assert.equal(at75_3.slow, true);
+  assert.equal(at75_3.fraction, 0.95);
+  assert.equal(at75_3.detail, "Taking longer than usual (1 min 15 s elapsed) — still waiting");
 });

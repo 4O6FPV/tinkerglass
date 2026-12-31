@@ -140,7 +140,7 @@
               ]
             }
           },
-          "requires": { "$ref": "#/$defs/constraints" },
+          "requires": { "$ref": "#/$defs/requirements" },
           "conflicts": { "$ref": "#/$defs/constraints" },
           "web": { "required": ["panel"] }
         }
@@ -176,6 +176,22 @@
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/modId" },
       "additionalProperties": { "$ref": "#/$defs/semverRange" }
+    },
+    "requirements": {
+      "description": "Mod IDs to SemVer ranges. In a mod's source a range may instead map platform IDs to ranges: only those platforms require the mod. The build resolves it for its platform; bundles and archives carry plain ranges.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/modId" },
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/semverRange" },
+          {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+            "additionalProperties": { "$ref": "#/$defs/semverRange" }
+          }
+        ]
+      }
     },
     "relativePath": {
       "type": "string",

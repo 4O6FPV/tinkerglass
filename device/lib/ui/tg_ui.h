@@ -43,6 +43,7 @@ enum tg_ui_zone {
     TG_UI_TAB,        /* a category in the rail */
     TG_UI_ITEM,       /* a selectable item */
     TG_UI_CARD,       /* the screen's card, a dialog or a list, but none of its targets */
+    TG_UI_CUSTOM,     /* a tg_ui_target_add target; index is its id */
 };
 enum tg_ui_part {
     TG_UI_WHOLE,      /* the tab or item, outside its controls */
@@ -119,6 +120,11 @@ void tg_ui_motion(tg_ui *ui, int on);
 void tg_ui_pointer(tg_ui *ui, int on);
 /* The target of the last TG_UI_POINT or TG_UI_CLICK on the last screen drawn. */
 tg_ui_target tg_ui_hit(const tg_ui *ui);
+/* A pointer target over what the app drew itself, in screen pixels; later targets are on top.
+ * tg_ui_pane, tg_ui_message and the dialogs drop all targets: add yours after them. An app
+ * without those clears the old ones before each redraw. */
+void tg_ui_target_add(tg_ui *ui, int x, int y, int w, int h, int id);
+void tg_ui_targets_clear(tg_ui *ui);
 /* Enable key sounds through the stock UI, including any installed sounds mod. */
 void tg_ui_key_sounds(tg_ui *ui);
 /* Play the opening key sound when the key was handled before opening the UI. */
