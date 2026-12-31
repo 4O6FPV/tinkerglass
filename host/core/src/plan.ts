@@ -20,7 +20,7 @@ export interface Resolved {
 
 /** The core modules an install of `bundle` carries: all of them, except one that names the platforms it is for (schema 3)
  *  and is not for this one, and one whose firmware range excludes the goggles' firmware (left out, with a warning). */
-export function selectedCore(bundle: Bundle, firmware: string | null, platform: string = targetPlatform()): { ids: Set<string>; warnings: string[] } {
+export function selectedCore(bundle: Pick<Bundle, "meta">, firmware: string | null, platform: string = targetPlatform()): { ids: Set<string>; warnings: string[] } {
   const ids = new Set<string>(), warnings: string[] = [];
   for (const { manifest: m } of bundle.meta.mods) {
     if (!isCore(m.id) || !supportsPlatform(m, platform)) continue;

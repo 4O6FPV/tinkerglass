@@ -12,7 +12,7 @@
   import ImageCarousel from "./ImageCarousel.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, builtIn = false, onselect, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
+  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, places = 1, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, builtIn = false, onselect, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
     /** screenshot URLs: a catalogue card, with a picture on top */
     images?: string[];
     platforms?: VersionOption[];
@@ -39,6 +39,8 @@
     origin?: string;
     /** the owner of the repository of an installed mod with this ID that installing this replaces */
     replaces?: string;
+    /** how many repositories offer it, on a card of the installer */
+    places?: number;
     yanked?: string;
     local?: boolean;
     /** the switch: the mod is on the goggles after Apply */
@@ -63,7 +65,7 @@
   const icon = $derived(modIcon(id));
   const name = $derived(manifest?.name ?? id);
   const authors = $derived(manifest ? authorNames(manifest).join(", ") : "");
-  const byline = $derived([version, authors && `by ${authors}`].filter(Boolean).join(" · "));
+  const byline = $derived([version, authors && `by ${authors}`, places > 1 && `in ${places} places`].filter(Boolean).join(" · "));
 </script>
 
 <article class="available {outcome?.tone ?? ""}" class:pictured={!!images} class:chosen={!!onselect}>
@@ -91,7 +93,7 @@
       <label class="switch">
         <input type="checkbox" role="switch" name="on" checked={on} disabled={disabled || locked}
           onchange={(event) => { const box = event.currentTarget; onselect(); void tick().then(() => { box.checked = on; }); }}
-          aria-label={manifest ? name : `${name} (${id})`} aria-describedby={outcome ? `${uid}-outcome` : undefined} />
+          aria-label={manifest ? name : `${name} (${id})`} aria-describedby={[outcome && `${uid}-outcome`, locked && note && `${uid}-note`].filter(Boolean).join(" ") || undefined} />
       </label>
     {/if}
   </div>
@@ -104,7 +106,7 @@
 
   {#if builtIn}<p class="note-line">Part of tinkerglass: nothing to install</p>{/if}
   {#if note}
-    <p class="note-line">{note.text}{#if note.label}
+    <p class="note-line" id="{uid}-note">{note.text}{#if note.label}
       <button type="button" class="link" {disabled} aria-label={`${note.label}: ${name}`} onclick={note.action}>{note.label}</button>{/if}</p>
   {/if}
 

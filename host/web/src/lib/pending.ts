@@ -25,6 +25,8 @@ export interface PendingLine {
   source?: PendingSource;
   /** what the new version declares it does on the goggles */
   declares?: string[];
+  /** the names of the mods it is there for, when the user did not choose it (requirements.ts) */
+  neededBy?: string[];
 }
 
 const declared = (capabilities: readonly string[] = [], panel = false): string[] =>
@@ -42,6 +44,8 @@ export interface PendingInput {
   files: readonly { name: string }[];
   /** tinkerglass itself: its version on the goggles (null: not installed) and the one an install brings */
   platform?: { installed: string | null; offered: string; downgrade: boolean } | null;
+  /** mod ID → the names of the mods it is added or changed for (resolveNeeds) */
+  addedFor?: ReadonlyMap<string, string[]>;
 }
 
 const ORDER: Record<PendingLine["action"], number> = {
@@ -99,11 +103,19 @@ export function pendingChanges(input: PendingInput): PendingLine[] {
   files.forEach((file, index) => lines.push({
     id: `file:${index}`, name: file.name, kind: "file", action: "file", from: null, to: null, source: { kind: "file" },
   }));
+  for (const line of lines) {
+    const neededBy = line.kind === "mod" && line.action !== "remove" ? input.addedFor?.get(line.id) : undefined;
+    if (neededBy) line.neededBy = neededBy;
+  }
   return lines.sort((a, b) => ORDER[a.action] - ORDER[b.action]);
 }
 
 /** What a line says will happen, below the mod's name. */
-export function pendingText({ action, from, to, source }: PendingLine): string {
+export function pendingText(line: PendingLine): string {
+  return changeText(line) + (line.neededBy?.length ? `, needed by ${line.neededBy.join(", ")}` : "");
+}
+
+function changeText({ action, from, to, source }: PendingLine): string {
   const local = source?.kind === "local";
   const next = local ? `local build${to ? ` ${to}` : ""}` : `${to ?? ""}${source?.kind === "file" ? " from a ZIP file" : ""}`;
   switch (action) {
@@ -148,7 +160,7 @@ export function cardOutcome(id: string, installed: readonly InstalledMod[], line
   const next = [source?.kind === "local" ? "local build" : "", to ?? ""].filter(Boolean).join(" ");
   const own = installed.find((mod) => mod.id === id);
   const detail = `${from} → ${next}${action === "replace-source" && source?.kind === "release" ? ` from ${new URL(source.url).pathname.slice(1)}` : ""}`;
-  const keep = own && (own.release || own.local) ? { keep: action === "update" ? "Skip" : `Keep ${from}` } : {};
+  const keep = own && (own.release || own.local) && !line.neededBy ? { keep: action === "update" ? "Skip" : `Keep ${from}` } : {};
   switch (action) {
     case "update": return { label: "Will be updated", tone: "change", detail, ...keep };
     case "downgrade": return { label: "Will be downgraded", tone: "older", detail, ...keep };

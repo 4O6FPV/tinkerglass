@@ -4,7 +4,12 @@
 // same with nothing listed in the marketplace. ?scenario=installed: alpha is installed from repository A at
 // a release the marketplace lists; ?scenario=unlisted: from A at a release it no longer lists. Repositories A and
 // B both list alpha 1.0.0. ?scenario=legacy: alpha 0.5.0 is installed from before the marketplace.
+// ?scenario=newest: as update, with 1.1.0 installed.
+// ?scenario=needs: as installed, and the marketplace lists beta, which needs gamma, and delta, which
+// cannot be with alpha.
+// ?scenario=breaks: as update, with beta installed, which needs alpha ~1.0.0.
 // ?scenario=update: as installed, and A also lists 1.1.0; ?scenario=late-update: only once the test calls publish().
+// ?scenario=same-name: nothing is installed, and a mod has the platform's name.
 import { mount, unmount } from "svelte";
 import { validateManifest } from "../../../core/src/mod/manifest.ts";
 import type { ModReleaseMeta } from "../../../core/src/mod/release.ts";
@@ -14,9 +19,14 @@ import { app, localMods } from "./app.ts";
 const A = "https://github.com/owner-a/alpha-mod";
 const B = "https://github.com/owner-b/alpha-mod";
 const digest = (letter: string) => letter.repeat(64);
-const manifest = (version: string) => validateManifest({
+const manifest = (version: string, extra: object = {}) => validateManifest({
   schema: 3, id: "alpha", name: "Alpha", summary: `Alpha as of ${version}`, version, sdk: "^1.0.0",
-  platforms: { zv902: "^1.0.0" }, build: { preload: { src: ["main.c"] } },
+  platforms: { zv902: "^1.0.0" }, build: { preload: { src: ["main.c"] } }, ...extra,
+});
+const single = (id: string, name: string, sha: string, extra: object = {}) => ({
+  url: `https://github.com/owner-c/${id}-mod`, stars: 1, releases: [{ tag: "v1.0.0", releaseId: 1, mods: { [id]: [{
+    assetId: 1, sha256: digest(sha), size: 1, downloads: 1, attestations: [], manifest: manifest("1.0.0", { id, name, ...extra }),
+  }] } }],
 });
 const release = (version: string, sha: string) => ({ tag: `v${version}`, releaseId: 1, mods: { alpha: [{
   assetId: 1, sha256: sha, size: 1, downloads: 1, attestations: [], manifest: manifest(version),
@@ -28,7 +38,10 @@ const repo = (url: string, sha: string, newer = false) => ({
 const json = (value: unknown) => Response.json(value);
 globalThis.fetch = async (input) => {
   const url = new URL(String(input));
-  const repos = scenario === "local-only" ? [] : [repo(A, digest("a"), published), repo(B, digest("b"))];
+  const repos: { url: string }[] = scenario === "local-only" ? [] : [repo(A, digest("a"), published), repo(B, digest("b"))];
+  if (scenario === "needs") repos.push(single("beta", "Beta", "1", { requires: { gamma: "^1.0.0" } }),
+    single("gamma", "Gamma", "2"), single("delta", "Delta", "3", { conflicts: { alpha: "*" } }));
+  if (scenario === "same-name") repos.push(single("tinkerglass", "Tinkerglass", "4"));
   if (url.pathname === "/repos") return json({ repos });
   // a mod's page asks for its own repository only
   const own = repos.find((item) => url.pathname === `/repos/${item.url.replace("https://", "")}`);
@@ -37,7 +50,7 @@ globalThis.fetch = async (input) => {
 };
 
 const scenario = new URLSearchParams(location.search).get("scenario");
-let published = scenario === "update";
+let published = scenario === "update" || scenario === "newest" || scenario === "breaks";
 const listed = scenario !== "unlisted";
 const localInstalled = scenario === "local-update" || scenario === "local-only";
 if (scenario === "local" || localInstalled) {
@@ -59,6 +72,21 @@ if (localInstalled) {
   app.snapshot.mods = [{ id: "alpha", version: "1.5.0", release: null,
     local: { sha256: digest("d"), meta: { manifest: manifest("1.5.0") } as ModReleaseMeta } }];
 }
+if (scenario === "newest") {
+  const [own] = app.snapshot.mods, release = own.release!;
+  app.snapshot.mods = [{ ...own, version: "1.1.0", release: { ...release, manifest: manifest("1.1.0"),
+    identity: { ...release.identity, tag: "v1.1.0", sha256: digest("e") } } }];
+}
+if (scenario === "breaks") {
+  const release = app.snapshot.mods[0].release!;
+  app.snapshot.mods.push({ id: "beta", version: "1.0.0", release: { ...release,
+    manifest: manifest("1.0.0", { id: "beta", name: "Beta", requires: { alpha: "~1.0.0" } }),
+    identity: { ...release.identity, source: "https://github.com/owner-c/beta-mod", sha256: digest("1") } } });
+}
+if (scenario === "same-name") {
+  app.snapshot = null;
+  app.bundle = { meta: { version: "1.0.0", sdk: "1.4.0", mods: [] } };
+}
 if (scenario === "legacy") app.snapshot.mods = [{ id: "alpha", version: "0.5.0", release: null }];
 const page = mount(MarketplaceInstall, { target: document.getElementById("app")! });
 /** the full check's plan for alpha 1.0.0 of repository B in place of A's, as app.previewMarketplace returns it */
@@ -71,4 +99,11 @@ const planOfB = () => {
         to: { version: "1.0.0", identity: { ...from.identity, source: B, sha256: digest("b") }, capabilities: [] as string[], panel: false } }] },
   };
 };
-Object.assign(globalThis, { app, planOfB, leave: () => unmount(page), publish: () => { published = true; } });
+/** the same for going back from alpha 1.1.0 to 1.0.0 of repository A */
+const planBack = () => {
+  const plan = planOfB(), [change] = plan.prepared.changes;
+  const from = { version: "1.1.0", identity: app.snapshot!.mods[0].release!.identity };
+  const to = { ...change.to, identity: { ...from.identity, tag: "v1.0.0", sha256: digest("a") } };
+  return { ...plan, prepared: { ...plan.prepared, changes: [{ ...change, action: "update", from, to }] } };
+};
+Object.assign(globalThis, { app, planOfB, planBack, leave: () => unmount(page), publish: () => { published = true; } });

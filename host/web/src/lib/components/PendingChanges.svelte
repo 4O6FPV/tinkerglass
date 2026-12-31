@@ -4,6 +4,7 @@
   import { tick } from "svelte";
   import { app, type MarketplacePreview } from "#web/app.svelte.ts";
   import { reviewWarnings, type ModWarnings, type NamedMod } from "#web/mod-review.ts";
+  import type { Fix, Problem } from "#web/requirements.ts";
   import { pendingText, type Finding, type PendingLine } from "#web/pending.ts";
   import { modIcon } from "#web/mod-icons.ts";
   import ChangeSize from "./ChangeSize.svelte";
@@ -15,12 +16,16 @@
   import UsbClaimNote from "./UsbClaimNote.svelte";
   import UsbHeld from "./UsbHeld.svelte";
 
-  let { lines, kept, download, warnings, preview, found, checking, localIds, canReset, locked, unready, error, ondismiss, onapply, onreset, oncancel, onconfirm, onback }: {
+  let { lines, kept, download, problems, blocked, onfix, warnings, preview, found, checking, localIds, canReset, locked, unready, error, ondismiss, onapply, onreset, oncancel, onconfirm, onback }: {
     lines: PendingLine[];
     /** the installed mods that stay as they are */
     kept: NamedMod[];
     /** what Apply downloads, in bytes; null: not known */
     download: number | null;
+    /** mods that are missing, or cannot be together; `blocked`: the check would refuse them */
+    problems: Problem[];
+    blocked: boolean;
+    onfix: (fix: Fix) => void;
     /** known before the check */
     warnings: ModWarnings;
     /** the checked plan, when it has to be asked about */
@@ -68,7 +73,7 @@
   function lookForNotes() {
     notesHidden = !!notes && !!foot && notes.offsetHeight > 0 && notes.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 1;
   }
-  $effect(() => { void [lines, about, preview, kept]; void tick().then(lookForNotes); });
+  $effect(() => { void [lines, about, preview, kept, problems]; void tick().then(lookForNotes); });
 </script>
 
 <svelte:window onresize={lookForNotes} />
@@ -96,7 +101,7 @@
 {/snippet}
 
 <aside class="card panel" aria-labelledby="pending-heading" onscroll={lookForNotes}>
-  <h2 id="pending-heading" tabindex="-1" bind:this={heading}>{preview ? "Check before applying" : lines.length || unready || !app.status?.installed ? "When you apply" : "No changes yet"}</h2>
+  <h2 id="pending-heading" tabindex="-1" bind:this={heading}>{preview ? "Check before applying" : lines.length || unready || problems.length || !app.status?.installed ? "When you apply" : "No changes yet"}</h2>
   {#if preview}
     <p class="muted">Nothing is installed yet.{found.length ? " The check found something the list did not show." : ""}</p>
     {#if unlisted.length}
@@ -149,6 +154,16 @@
       <div class="kept"><span>No change</span>
         {#each kept as { id, name } (id)}<span class="mod"><Icon name={modIcon(id)} size={14} />{name}</span>{/each}</div>
     {/if}
+    <div class="problems" role="alert">
+      {#each problems as { key, title, text, fixes } (key)}
+        <div class="problem" class:warn={!blocked}>
+          <span><strong>{title}</strong> {text}</span>
+          {#if fixes.length}<div class="fixes">
+            {#each fixes as fix (fix.label)}<button type="button" onclick={() => run(() => onfix(fix))} disabled={locked}>{fix.label}</button>{/each}
+          </div>{/if}
+        </div>
+      {/each}
+    </div>
     {#if !app.status?.installed}<ExperimentalWarning short />{/if}
     {#if lines.length}
       {@render trustNotes()}
@@ -204,9 +219,10 @@
       </div>
     {:else}
       <!-- a first install has something to do even where the list cannot say what (tinkerglass' build is not loaded) -->
-      <button class="primary" onclick={() => run(onapply)} disabled={locked || unready || (!lines.length && !!app.status?.installed)}>{applyLabel}</button>
-      <p class="small muted center" role="status">{checking ? "Downloading and checking the mods before anything is installed." : ""}</p>
-      {#if lines.length && !checking}{@render restarts()}{/if}
+      <button class="primary" onclick={() => run(onapply)} disabled={locked || unready || blocked || (!lines.length && !!app.status?.installed)}>{applyLabel}</button>
+      <p class="small muted center" role="status">{checking ? "Downloading and checking the mods before anything is installed."
+        : blocked ? "Solve the problems above first." : ""}</p>
+      {#if lines.length && !checking && !blocked}{@render restarts()}{/if}
       <div class="row">
         <button class="ghost wide" onclick={() => run(onreset)} disabled={locked || !canReset}>Reset</button>
         {#if oncancel}<button class="ghost" onclick={oncancel} disabled={locked}>Cancel</button>{/if}
@@ -249,7 +265,12 @@
   .item ul { padding-left: 18px; gap: 2px; list-style: disc; }
   .item li { display: list-item; }
   .item code { font-size: 12.5px; }
-  [role="status"]:empty { display: none; }
+  .problems { display: grid; gap: 14px; }
+  .problem { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: var(--bad-soft); font-size: 14.5px; line-height: 1.45; }
+  .problem.warn { background: var(--warn-soft); }
+  .fixes { display: grid; gap: 8px; }
+  .fixes button { line-height: 1.3; }
+  [role="status"]:empty, .problems:empty { display: none; }
   .caution { display: grid; color: var(--warn); font-weight: 600; }
   .foot { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
   .foot .primary { min-height: 50px; font-size: 16px; }
