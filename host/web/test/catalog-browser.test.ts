@@ -296,6 +296,19 @@ test("choosing another repository while a local checkout is selected shows its r
   });
 });
 
+test("a local checkout replaces an installed build this version cannot keep", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 60000 }, async () => {
+  await withCatalog("local-only", async (page) => {
+    await page.until("the page", "draft.count !== null");
+    await page.eval(`leave(); app.snapshot = { ...app.snapshot, dir: "/data/other", mods: [{ id: "alpha", version: "0.1.0", release: null, incompatible: { reason: "older" } }] }; enter()`);
+    const on = `document.querySelector('li[data-card="local%3Aalpha"] input[role="switch"]')`;
+    await page.until("the card, off", `${on} && !${on}.checked`);
+    await page.eval(`${on}.click()`);
+    await page.until("the checkout", `draft.selectedLocal[0] === "alpha" && ${on}.checked`);
+    await page.eval(`${on}.click()`);
+    await page.until("off again", `!draft.selectedLocal.length && !${on}.checked`);
+  });
+});
+
 test("a mod's details open in a dialog over the installer, which keeps its choices", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   await withCatalog("installed", async (page) => {
     await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]')`);
@@ -817,8 +830,8 @@ test("on a phone a bar opens the changes as a sheet, and only the sheet applies 
 test("a mod that stopped tinkerglass is switched off with those that need it, and no update brings it back", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   const panel = (page: Page, selector = "aside") => page.eval<string>(`document.querySelector("${selector}").innerText`);
   const lines = (page: Page) => page.eval<string[]>(`[...document.querySelectorAll("aside li")].map((li) => li.innerText.replace(/\\s+/g, " ").trim())`);
-  const again = async (page: Page, meanwhile: string) => {
-    await page.eval("leave()");
+  const again = async (page: Page, meanwhile: string, before = "") => {
+    await page.eval(`${before}leave()`);
     await page.until("the page left", `!document.querySelector("aside")`);
     await page.eval(meanwhile);
     await page.eval("enter()");
@@ -857,6 +870,25 @@ test("a mod that stopped tinkerglass is switched off with those that need it, an
     await page.eval(`${button("Apply without Alpha")}.click()`);
     await page.until("the note", `/Gamma stays at the installed version/.test(document.querySelector("aside").innerText)`);
     assert.deepEqual(await page.eval("[app.error, app.failed, [...draft.remove].sort(), draft.selectedMods.length]"), [null, null, ["alpha", "beta"], 0]);
+
+    // the user leaves while the ZIP files are read: it is done once the page is open again
+    await page.eval(`${button("Reset")}.click()`);
+    await page.until("the updates again", `!/most likely/.test(document.querySelector("aside").innerText)`);
+    await page.eval(`app.failed = { mods: [], suspect: { id: "alpha", name: "Alpha" } }; app.error = "it crashed"`);
+    await page.until("the offer", button("Apply without Alpha"));
+    await again(page, `0`, `${button("Apply without Alpha")}.click(); `);
+    await page.until("the removals", `[...draft.remove].sort().join() === "alpha,beta"`);
+    assert.equal(await page.eval("draft.without"), null);
+
+    // another file chosen while the first is read
+    await again(page, `draft.without = { id: "alpha", name: "Alpha" }; globalThis.reads = [];
+      const zip = (name, reading) => Object.assign(new File(["x"], name), { arrayBuffer: async () => { reads.push(name); await reading; return new ArrayBuffer(1); } });
+      draft.files = [zip("first.zip", new Promise((resolve) => { globalThis.readOn = resolve; }))]; globalThis.second = zip("second.zip")`);
+    await page.until("the first file", "reads.length === 1");
+    await page.eval("draft.files = [second]; readOn()");
+    await page.until("the end", "draft.without === null");
+    assert.deepEqual(await page.eval("[reads, draft.files.map(({ name }) => name)]"), [["first.zip", "second.zip"], ["second.zip"]]);
+    await page.eval("draft.files = []");
 
     // other mods are on the goggles by now: the changes go, the request does not
     await again(page, `draft.without = { id: "alpha", name: "Alpha" }; app.snapshot = { ...app.snapshot, dir: "/data/other" }`);

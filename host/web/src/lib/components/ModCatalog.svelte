@@ -290,9 +290,9 @@
       else if (localChosen(id)) onselectLocal?.(id);
       else if (item.kind === "remote") onselect?.(item.mod, true);
     } else if (before) onselect?.(before, false);
-    else if (own && build !== "release") onkeep?.(id);
+    else if (own && build === "installed") onkeep?.(id);
     else if (item.kind === "remote" && build === "release") onselect?.(item.mod, false);
-    else onselectLocal?.(id);
+    else chooseBuild(item, LOCAL_VERSION);
   }
   function chooseVersion(mod: KnownMod) {
     variants = { ...variants, [modSelectionKey(mod)]: modVariantKey(mod) };
