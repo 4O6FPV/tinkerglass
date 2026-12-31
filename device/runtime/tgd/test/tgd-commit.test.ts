@@ -441,7 +441,7 @@ describe("commit", () => {
     return { r, built };
   }
 
-  test("a tg-usbd whose copy in memory dies before main runs from its file at the next start", async () => {
+  test("a tg-usbd whose copy in memory dies before main runs from its file at the next start", async t => {
     const { r, built } = usbRoot(tmpdir());
     mkdirSync(join(r.dir, "data/tinkerglass/log"), { recursive: true });
     const dies = join(BIN_DIR, "dies.so");   // as a linker that cannot start it
@@ -449,7 +449,7 @@ describe("commit", () => {
       __attribute__((constructor)) static void die(int argc, char **argv) { if (argc == 2 && !strcmp(argv[1], "--from-memory")) _exit(9); }\n` }).status, 0);
     const env = { ...r.env, LD_PRELOAD: dies }, log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
     const first = spawnSync(built, [], { env, timeout: 5000 });
-    if (log().includes("(Permission denied)")) return;   // a sandbox that runs no program from memory: the file served
+    if (log().includes("(Permission denied)")) return t.skip("this sandbox runs no program from memory");
     assert.equal(first.status, 9);
     const usbd = spawn(built, [], { env, stdio: "ignore" });
     try {
