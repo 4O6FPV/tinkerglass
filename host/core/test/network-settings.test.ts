@@ -2,7 +2,7 @@
 // refuses (device/core/network/src/net_config.c) and nothing it takes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bandChannels, CHANNELS_5G, checkedEdit, DEFAULTS, FALLBACK_COUNTRY, formConfig, fromConfig, invalid, problems, pskState, toConfig } from "../src/network-settings.ts";
+import { bandChannels, CHANNELS_5G, checkedEdit, DEFAULTS, FALLBACK_COUNTRY, formConfig, fromConfig, installedNetworkId, invalid, problems, pskState, toConfig } from "../src/network-settings.ts";
 
 test("the name is 1 to 32 bytes of UTF-8, not characters", () => {
   assert.equal(invalid("ssid", "a".repeat(32)), null);
@@ -120,4 +120,11 @@ test("the web form reads a legacy channel_5g=off as 5 GHz off, not as a channel"
   assert.deepEqual(formConfig({ mode: "join", channel_5g: "off" }), { mode: "join", hotspot_5g: "0" });
   assert.deepEqual(formConfig({ channel_5g: "off", hotspot_5g: "1" }), { hotspot_5g: "1" });
   assert.deepEqual(formConfig({ channel_5g: "44" }), { channel_5g: "44" });
+});
+
+test("the settings are asked for by the id the goggles have the module under", () => {
+  const mods = (...ids: string[]) => ids.map((id) => ({ id }));
+  assert.equal(installedNetworkId(mods("core.menu", "core.network")), "core.network");
+  assert.equal(installedNetworkId(mods("core.menu", "network")), "network");
+  for (const none of [undefined, mods("core.menu")]) assert.equal(installedNetworkId(none), "core.network");
 });

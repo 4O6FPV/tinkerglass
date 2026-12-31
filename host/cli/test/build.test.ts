@@ -119,6 +119,7 @@ test("builds of one tree at once (tg status in two terminals), also for other go
     for (const r of runs) {
       const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
       assert.ok(bundle.files.has(device.files.link), "the control server is in it");
+      assert.deepEqual(bundle.files.get("mods/network/bin/network"), bundle.files.get(device.network.bin), "where mods from before the move start it");
     }
     assert.deepEqual(headers(), committed, "the tree's generated headers stay those of the Goggles 3");
     assert.deepEqual(readdirSync(out).filter((f) => f.startsWith("build-")), [], "no staging folder left");

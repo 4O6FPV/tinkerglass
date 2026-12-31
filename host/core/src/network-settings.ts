@@ -2,10 +2,14 @@
 // (device/core/network/src/net_config.c). Shared by the web app and `tg network`.
 import contract from "../../../device/core/network/contract.json" with { type: "json" };
 import manifest from "../../../device/core/network/mod.json" with { type: "json" };
+import { device } from "./contract.ts";
 import type { Manifest } from "./mod/manifest.ts";
 
 /** The module id of the network mod: its config file and its manifest on the goggles are named by it. */
 export const NETWORK_ID = manifest.id;
+/** The id the installed version has it under: `network` until 1.0.0, when it was a mod of its own. */
+export const installedNetworkId = (mods: readonly { id: string }[] | undefined): string =>
+  !mods?.some((m) => m.id === NETWORK_ID) && mods?.some((m) => m.id === device.network.mod) ? device.network.mod : NETWORK_ID;
 /** Its settings as the web app draws them. */
 export const NETWORK_MANIFEST = manifest as unknown as Manifest;
 

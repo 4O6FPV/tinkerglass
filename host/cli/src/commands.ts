@@ -39,7 +39,7 @@ import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts"
 import { ciBundle } from "./ci.ts";
 import { treeServer } from "./treeserver.ts";
 import { installedNetwork, missingNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
-import { NETWORK_ID, toConfig } from "../../core/src/network-settings.ts";
+import { installedNetworkId, NETWORK_ID, toConfig } from "../../core/src/network-settings.ts";
 import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
 import { ensureProgram, lastProgram, programEnd, releasedProgram, startProgram } from "./mod-program.ts";
 import { windowsUsb0 } from "./libusb0.ts";
@@ -823,7 +823,7 @@ deviceOptions(program.command("clock").description("the goggles' clock next to t
  *  installed schema; a change that is not live reloads the session, or starts one. */
 async function config(c: Run<DeviceOpts & BundleOpts>, mod: string, values: Record<string, string>) {
   return withGoggles(c, async ({ g, firmware, o }) => {
-    const r = await changeConfig(g, mod, values);
+    const r = await changeConfig(g, mod === NETWORK_ID ? installedNetworkId((await g.status())?.mods) : mod, values);
     if (r.reload) {
       const fw = firmware(await g.status()), s = await backendOf(fw).reload(g, o(c.out));
       if (!s.ok) throw new Error("the mods did not come back after the reload (tg logs)");
