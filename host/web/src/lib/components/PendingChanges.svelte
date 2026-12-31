@@ -16,7 +16,7 @@
   import UsbClaimNote from "./UsbClaimNote.svelte";
   import UsbHeld from "./UsbHeld.svelte";
 
-  let { lines, kept, download, problems, blocked, onfix, warnings, preview, found, checking, localIds, canReset, locked, unready, error, ondismiss, onapply, onreset, oncancel, onconfirm, onback }: {
+  let { lines, kept, download, problems, blocked, onfix, warnings, preview, found, checking, localIds, canReset, locked, unready, error, ondismiss, onapply, onreset, onconfirm, onback }: {
     lines: PendingLine[];
     /** the installed mods that stay as they are */
     kept: NamedMod[];
@@ -41,8 +41,6 @@
     ondismiss: () => void;
     onapply: () => void;
     onreset: () => void;
-    /** leaves the page; not on a first install, which has nowhere to go back to */
-    oncancel?: () => void;
     onconfirm: () => void;
     onback: () => void;
   } = $props();
@@ -225,7 +223,6 @@
       {#if lines.length && !checking && !blocked}{@render restarts()}{/if}
       <div class="row">
         <button class="ghost wide" onclick={() => run(onreset)} disabled={locked || !canReset}>Reset</button>
-        {#if oncancel}<button class="ghost" onclick={oncancel} disabled={locked}>Cancel</button>{/if}
       </div>
     {/if}
   </div>

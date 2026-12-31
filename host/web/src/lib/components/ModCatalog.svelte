@@ -51,6 +51,7 @@
   } from "#web/mod-catalog.ts";
   import { cardOutcome, staysOn, type PendingLine } from "#web/pending.ts";
   import type { Holds } from "#web/version-holds.ts";
+  import { nothingSeen, type Seen } from "#web/mod-draft.svelte.ts";
   import AvailableMod from "./AvailableMod.svelte";
   import ChoiceList from "./ChoiceList.svelte";
   import { TRUST_POLICY, type TrustRole } from "#core/mod/trust.ts";
@@ -70,6 +71,7 @@
     onupdate,
     holds = {},
     onkeep,
+    onopen,
     selectedVariants = {},
     disabled = false,
     selected = [],
@@ -85,6 +87,7 @@
     lines = [],
     lockedBy = new Map(),
     updateReasons = new Map(),
+    seen = nothingSeen(),
   }: {
     /** the marketplace's list was read */
     onlist?: (mods: KnownMod[]) => void;
@@ -100,6 +103,8 @@
     /** the mods whose update is offered, but not selected by itself */
     holds?: Holds;
     onkeep?: (id: string) => void;
+    /** shows the page of an installed mod */
+    onopen?: (id: string) => void;
     selectedVariants?: Record<string, string>;
     disabled?: boolean;
     selected?: string[];
@@ -118,6 +123,8 @@
     lockedBy?: ReadonlyMap<string, string[]>;
     /** mod ID → why its update does not fit the selection */
     updateReasons?: ReadonlyMap<string, string>;
+    /** what the catalogue selected by itself on an earlier visit of the page */
+    seen?: Seen;
   } = $props();
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
@@ -453,7 +460,6 @@
       wantedPlatforms.length > 0,
   );
   // a legacy or incompatible mod starts out migrating to its marketplace release
-  const preselected = new Set<string>();
   $effect(() => {
     if (!onpreselect || loading || error) return;
     for (const item of available) {
@@ -462,33 +468,31 @@
         item.mod.yanked !== undefined ||
         !legacyIds.has(item.mod.id) ||
         builtIn.has(item.mod.id) ||
-        preselected.has(item.mod.id)
+        seen.migrated.has(item.mod.id)
       )
         continue;
-      preselected.add(item.mod.id);
+      seen.migrated.add(item.mod.id);
       untrack(() => onpreselect(item.mod));
     }
   });
-  $effect(() => onchoices?.(choices));
+  $effect(() => { if (loaded) onchoices?.(choices); });
   // updates are included unless they do not fit the other mods, or the user skips them
-  const updated = new Set<string>();
   $effect(() => {
     if (!onpreselectUpdates || loading || error) return;
-    const updates = defaultUpdates(installed.filter(({ id }) => !builtIn.has(id)), choices, updated, holds);
+    const updates = defaultUpdates(installed.filter(({ id }) => !builtIn.has(id)), choices, seen.updates, holds);
     if (updates.length) untrack(() => onpreselectUpdates(updates));
   });
   // recommended: repository URLs; their mods start out selected (once, so unselecting one sticks)
-  const recommendedDone = new Set<string>();
   $effect(() => {
     if (!onpreselect || loading || error || !recommended.length) return;
     for (const item of releaseItems) {
       if (
         item.kind !== "remote" ||
         !recommended.includes(item.mod.source.url) ||
-        recommendedDone.has(modSelectionKey(item.mod))
+        seen.recommended.has(modSelectionKey(item.mod))
       )
         continue;
-      recommendedDone.add(modSelectionKey(item.mod));
+      seen.recommended.add(modSelectionKey(item.mod));
       if (item.mod.yanked === undefined && !untrack(() => staysOn(item.mod.id, installed, lines)))
         untrack(() => onpreselect(item.mod));
     }
@@ -613,7 +617,13 @@
     }
   }
   onMount(() => {
-    void load();
+    void load().then(async () => {
+      // "See in Mods" on My goggles
+      const id = onselect && /^#mod-(.+)$/.exec(location.hash)?.[1];
+      await tick();
+      const item = id && available.find(({ mod }) => mod.id === id);
+      if (item) openDetails(item);
+    });
   });
   $effect(() => {
     if (revision) void load();
@@ -796,6 +806,7 @@
     {disabled}
     locked={switchLocked(item, isOn)}
     onselect={onselect && (() => toggleItem(item))}
+    onopen={own && !own.incompatible && onopen ? () => onopen(id) : undefined}
   >
     {#if listing && isOn && release && selectedVariants[key] && selectedVariants[key] !== modVariantKey(listing)}
       <ErrorNote
@@ -867,6 +878,9 @@
       {/if}
       </div>
       <div class="do">
+        {#if onopen && installedMod(item.mod.id) && !installedMod(item.mod.id)?.incompatible}
+          <button type="button" onclick={() => onopen(item.mod.id)}>Open <Icon name="arrow" size={16} /></button>
+        {/if}
         <label class="switch">On your goggles
           <input type="checkbox" role="switch" checked={on} disabled={disabled || switchLocked(item, on)}
             onchange={(event) => { const box = event.currentTarget; toggleItem(item); void tick().then(() => { box.checked = staysOn(item.mod.id, installed, lines); }); }} /></label>
