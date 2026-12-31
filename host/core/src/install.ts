@@ -336,9 +336,9 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     }
   }
   if (!switched) {
-    if (switching) { await c.stop(log); opts.stopped?.(); }
-    log("starting…");
     try {
+      if (switching) { await c.stop(log); opts.stopped?.(); }
+      log("starting…");
       log(await (await c.live()).link.start(opts.detail));
     } catch (e) {
       // the health check tells whether it runs all the same; if not, there is a version to go back to
