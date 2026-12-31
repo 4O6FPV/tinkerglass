@@ -342,6 +342,8 @@ static void do_status(response *r) {
     s->has_tgd_status = true;
     /* this program is the host's, not the installed version's: tgd's build is the installed one */
     if (g_adb) snprintf(s->tgd_status.tgd, sizeof s->tgd_status.tgd, "%s", s->tgd_status.version);
+    net_status_fill(&s->network);
+    s->has_network = true;
     pthread_mutex_lock(&g_launch_mu);
     static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
     static pid_t pids[MAX_ENTRIES];      /* only under g_launch_mu */
@@ -837,7 +839,6 @@ static int valid_name(const char *n) {
  * an interface. The listening socket closes at the first client: a second one is refused. */
 static int serve_socket(const char *name) {
     char tmp[TGC_PATH_MAX];
-#ifndef TG_FLAT   /* the flat layout works under enforcing: what needs the session's domain its hosts do elsewhere */
     /* Anything but "permissive" needs the switch: under enforcing the goggles deny the read of
      * /sys/fs/selinux/enforce itself, so a stock boot answers "unknown", not "enforcing". */
     if (selinux_enforcing() != 0) {
@@ -852,7 +853,6 @@ static int serve_socket(const char *name) {
             return 3;
         }
     }
-#endif
     if (tgc_tmp_dir(tmp, sizeof tmp) < 0) lg('W', "temp folder %s: %s", TG_PATH_TMP, strerror(errno));
     else remove_other_servers(tmp);
     struct sockaddr_un a;

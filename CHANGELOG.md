@@ -37,7 +37,8 @@ Newest first.
   trusted installed release with an untrusted one, and its review names untrusted updates, also
   with the flag. Only a mod whose metadata this version cannot read is removed, unless the install
   replaces it; the review says so.
-- The web app's steps are Review (what changes) and Install; "plan" and "Preview" are gone.
+- The web app no longer says "plan" and "Preview".
+- `tg-usbd` runs from memory: an update without a restart leaves the old version off `/vendor`.
 - Start at power-on stands out on the overview until the goggles first started with it on.
 - `tg install` is the one install command: it takes what `tg mod plan` and `tg mod apply` took,
   shows the review and asks `[y/N]`. `--yes` installs without the question, `--dry-run` shows the
@@ -49,15 +50,28 @@ Newest first.
 - Start at power-on is on or off: `tg boot never` (the kill switch, `tgd safe on|off`) is removed, as
   `tg stop` and `tg boot off` do the same. "Turn off permanently" in the goggles' menu now stops the mods
   and turns start at power-on off. Goggles set to never count as off after the update.
-- `tg-usbd` runs from memory: an update without a restart leaves the old version off `/vendor`.
+- The web app's overview has one button, Stop tinkerglass or Start tinkerglass; Restart tinkerglass is
+  under More.
+- The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset. One button
+  applies them after the full check, and asks first when the check finds something the panel did not show.
+- The install page shows each mod as a card with one switch: on means the mod is on the goggles after Apply, and a coloured
+  badge says what changes. Updates are included unless you skip them; "Update all", "Select all" and "Deselect all" are gone.
+- The install page's choice of version and repository moved from the cards to a mod's details, under "Other versions". An older
+  version you apply stays until you choose Update on its card; the browser remembers it.
+- The install page adds the mods that a chosen mod needs, and says before Apply which mods cannot be together or are missing.
+  An update that does not fit the other mods is not included by itself; its card says why.
+- While goggles with tinkerglass are connected, the header has My goggles and Mods in place of App. What you chose under Mods stays
+  while you switch between them, and unsaved mod settings are asked about before you leave them.
+- On a phone, a bar at the bottom of the Mods page counts the pending changes and opens them as a sheet, and My goggles has a
+  dropdown in place of the list of mods.
 
 ### Web app and CLI
 
 - The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.
-- The dev web app shows when a local checkout is newer than its installed build or was rebuilt, with the same
-  badge, Keep and Install buttons and "Update all" as for releases, and notices a rebuild while the page is open.
+- The dev web app shows when a local checkout is newer than its installed build or was rebuilt, with an
+  Update button, and notices a rebuild while the page is open.
 - A mod's details open in a dialog over the catalogue, so the selection stays; a card describes the version
   its dropdown shows.
 - After a lost connection the web app only picks up the same goggles again; others are a new Connect.
@@ -76,9 +90,26 @@ Newest first.
 
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
+- A core module's menu entries are on its console page and Home card like a mod's (only the console's own entry is not).
+
+### SDK 1.11.0
+
+- `TG_STYLE_PANELS` in [tg_palette.h](device/sdk/tg_palette.h): a theme can draw the console as two panels,
+  the rail with icons over its labels and the page under a low, centered title, with a wide ring as the focus,
+  pill switches and values with up/down arrows. A program built with an older SDK ignores the flag and draws the
+  theme's colors and corners.
+
+### core.settings 1.10.0
+
+- Draws `TG_STYLE_PANELS`.
+- An `enum` setting can have 24 options (16 before): the Themes mod's list was full.
 
 ### SDK 1.10.0
 
+- `tg_mdns_publish` and friends in [tg_mdns.h](device/sdk/tg_mdns.h): any mod can announce a service on the network
+  (DNS-SD, for example `_airplay._tcp`) through `core.network`'s mDNS responder instead of running one of its own
+  (core.network 1.0.0): a file in the Network mod's run folder, kept for as long as the mod's process lives.
+  `tg_mdns_ensure` and `tg_mdns_release` hold the responder for as long as the mod needs it.
 - `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
   reaches what an app draws itself, reported as `TG_UI_CUSTOM`.
 - `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
@@ -103,6 +134,23 @@ Newest first.
   against its `platforms` and `sdk` without a host.
 - An install built with an older SDK of the same major still commits and rolls back; a newer SDK
   or another major is refused. A bundle's index names the bundle's SDK, not the host's.
+
+### core.network 1.0.0
+
+- The mDNS responder announces the services of other mods too (DNS-SD: PTR, SRV, TXT, and the type enumeration), up to eight, from
+  files in its run folder that [tg_mdns.h](device/sdk/tg_mdns.h) writes; a service goes when its writer ends.
+  `network_mdns toggle up`, `toggle hold` and `toggle down` start and stop it from a launch request.
+
+- The Network mod (the goggles' own hotspot, a Wi-Fi network to join, and the mDNS name `<name>.local`) is now a
+  core module, [device/core/network](device/core/network), for the Goggles 3 (firmware 1.0.1600) only: on other platforms or
+  firmware an install leaves it out. Its program is `core/bin/network` (`TG_NETWORK_BIN`), its module id `core.network`
+  (`TG_NETWORK_ID`; `TG_NETWORK_MOD` stays the name of its run folder and its program). Its settings stay in `config/network.conf`
+  (`TG_NETWORK_CONFIG`), where the Network mod had them: nothing to move, and a rollback reads them too. Requests for the
+  settings of `network` are answered as `core.network`. A new mod lists `core.network` in `requires`; one that requires `network`
+  (0.3.0 up to 1.0.0) goes on working: the programs are at that mod's paths too (`mods/network/bin/`). An install takes the Network mod's place with it; the review says "Now built in". Until that install, the app shows a Network mod from before the marketplace (0.3.0 or older) with plain setting rows: the panel built into the site is gone. The control protocol's `Status.network` tells what it is doing (the link, the IP addresses, the mDNS name, the devices on the hotspot); the web app's More tab shows it, has its two switches and its settings, and `tg network` and `tg config network` still work.
+- `network toggle up|down` and `network_mdns toggle up|down` set a switch instead of flipping it; a launch request for the entry with that argument (`device.network.entry`, `mdns_entry`) is how the web app presses them.
+- core.link reports core.network's state in the control protocol's `Status.network` (the link, the mDNS name, the IPv4 addresses that are up, the hotspot's devices, why the last press failed), read from the module's run folder; a status event follows a change of it.
+- A core module may name its `platforms` (schema 3, with a `core.` id); the install leaves it out where they do not match.
 
 ### core.settings 1.9.0
 
@@ -137,30 +185,26 @@ Newest first.
 
 ### Goggles N3
 
-- Goggles N3 firmware `01.00.1500` is supported and works like the Goggles 3: versioned directories,
-  rollback, start at power-on, the tinkerglass USB mode, and SELinux permissive while tinkerglass runs.
-  `tg adb` and the app enable root ADB there through DJI's DCS file import, as this firmware rejects
-  the `dji_blackbox` command. Mods can require this firmware alone.
-- SELinux on `01.00.1500` is switched by a patched copy of the unit's own policy, in RAM only: before the
+- Goggles N3 firmware `01.00.0900` and `01.00.1500` now share the same versioned layout as the
+  Goggles 3: versioned directories under `/vendor/tinkerglass`, rollback, start at power-on, the
+  tinkerglass USB mode, and SELinux permissive while tinkerglass runs. The separate flat backend is
+  removed; a versioned install still stops and removes leftovers from an older flat install while
+  keeping settings. That first install turns start at power-on off, does not carry mods over (the
+  review names them) and cannot roll back, and `tg uninstall` with only a flat install there asks to
+  install over it first instead of reporting it removed.
+- Goggles on a supported firmware that is not the latest one (the N3 on `01.00.0900`) get a note in the
+  app, `tg adb` and `tg status`: new tinkerglass updates will focus on the latest firmware.
+- SELinux on the N3 is switched by a patched copy of the unit's own policy, in RAM only: before the
   host's server runs over ADB, and at power-on after every boot gate, from the `sepolicy` file of each
   install. A start skipped by BACK, a firmware change or failed starts stays enforcing, and any
-  restart restores the stock policy. `tg dev permissive on|off|status` does the same by hand.
-- `01.00.0900` stays supported as it was: the flat layout below, enforcing, without the USB mode.
-- Goggles N3 `01.00.0900` (`zv300`) core support on the flat backend: executables
-  and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
-  in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
-  `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
-  `/vendor/tg_bootstrap.so` preloaded, which becomes `tgd boot`: the same supervisor, boot gates and BACK
-  bypass as on the Goggles 3. DJI's libraries stay untouched. Install, uninstall, status, session start/stop and the CLI and web runner paths use this
-  backend; the Goggles 3 path is unchanged.
-- Root ADB on Goggles N3 through the `dji_blackbox` DUML command. `tg` and the app write the
-  `/data/dji/tg-adb.sh` it runs when there is none (whole or not at all) and report a command that did
-  not run or did not switch USB. A `boot-adb.sh` of another tool is neither run nor changed.
-- The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
-  update keeps them and the plan shows what it removes.
-- Status, settings, files and logs of the Goggles N3 go through the same control protocol as the Goggles 3's:
-  `tg` and the app run their own server there over ADB (with SELinux left enforcing on `01.00.0900`, and
-  permissive on `01.00.1500`). A versioned install on `01.00.1500` removes what an older flat install left.
+  restart restores the stock policy. `tg dev permissive on|off|status` does the same by hand on both
+  Goggles 3 and Goggles N3.
+- Initial root ADB enable uses `dji_blackbox` on `01.00.0900` (`tg` and the app write
+  `/data/dji/tg-adb.sh` when missing, leaving any other tool's `boot-adb.sh` untouched), and DJI's
+  DCS file import plus `sys_perf` hooks on `01.00.1000` and later (prioritizing earlier hook indices
+  ahead of large `ktop.log` files, with a 240 s switch wait).
+- Status, settings, files and logs of the Goggles N3 go through the same control protocol and
+  permissive ADB server as the Goggles 3's.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
 - Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
@@ -247,6 +291,8 @@ Newest first.
 
 ### Fixed
 
+- An update that brings a new `tgd` is no longer taken for failed, and rolled back, when the host looks in the
+  moment the old `tgd` hands the session over.
 - Web app: PC Display's "Stream to the goggles" failed in Chrome with `Invalid security origin`,
   since a sandboxed panel may not ask for screen capture. The app now captures and hands the
   panel the frames (`capture.start()` in the panel client); panels stay in the opaque-origin sandbox.

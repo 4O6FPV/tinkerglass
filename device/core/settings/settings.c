@@ -20,7 +20,7 @@
 
 #define MAX_MODS 32
 #define MAX_FIELDS TG_LIMIT_SETTINGS_FIELDS   /* the manifest check keeps a mod within it */
-#define MAX_OPTS 16
+#define MAX_OPTS 24
 #define MAX_WHEN 4   /* contract/mod.schema.json, config `when` */
 #define TXT 64
 #define LOG_LINES 64
@@ -466,7 +466,7 @@ static void load_apps(void) {
     for (char *line = strtok_r(buf, "\n", &save); line && g_napps < MAX_APPS; line = strtok_r(NULL, "\n", &save)) {
         char *t[9];
         int n = split(line, '\t', t, 9);
-        if (n < 7 || !strncmp(t[0], "core.", 5)) continue;
+        if (n < 7 || !strncmp(t[0], "core.settings.", 14)) continue;
         const char *kind = n >= 8 ? t[7] : "app";
         if (!strcmp(kind, "hidden")) continue;
         app_t *a = &g_apps[g_napps];

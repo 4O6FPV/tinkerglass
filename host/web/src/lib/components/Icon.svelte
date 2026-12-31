@@ -26,6 +26,12 @@
     settings: "M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4",
     log: "M5 4h14v16H5zM8.5 9h7M8.5 12.5h7M8.5 16h4",
     terminal: "M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h3",
+    grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    arrow: "M5 12h14M13 6l6 6-6 6",
+    plus: "M12 5v14M5 12h14",
+    minus: "M5 12h14",
+    up: "M12 19V5M6 11l6-6 6 6",
+    down: "M12 5v14M6 13l6 6 6-6",
     more: "M5 12h.01M12 12h.01M19 12h.01",
     monitor: "M3.5 5h17v11h-17zM9 20h6M12 16v4",
     image: "M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 16.5M15.5 9.2v.1",
@@ -64,7 +70,7 @@
 </script>
 
 <script lang="ts">
-  let { name, size = 20, label }: { name: IconName; size?: number; label?: string } = $props();
+  let { name, size = 20, stroke = 2, label }: { name: IconName; size?: number; stroke?: number; label?: string } = $props();
 </script>
 
 {#if name in BRANDS}
@@ -72,7 +78,7 @@
     <path d={BRANDS[name as keyof typeof BRANDS]} />
   </svg>
 {:else}
-  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" stroke-width="2"
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" stroke-width={stroke}
     stroke-linecap="round" stroke-linejoin="round" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : "true"}>
     <path d={PATHS[name as keyof typeof PATHS]} />
   </svg>

@@ -18,7 +18,7 @@
     children?: Snippet;
   } = $props();
   let note = $state<HTMLElement>();
-  $effect(() => { if (scroll && text) note?.scrollIntoView({ block: "center", behavior: "smooth" }); });
+  $effect(() => { if (scroll && text) note?.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
 </script>
 
 <div class="note bad" role="alert" bind:this={note}>
@@ -39,3 +39,8 @@
     </div>
   {/if}
 </div>
+
+<style>
+  /* clear of the banners that stay on screen */
+  .note { scroll-margin-top: calc(var(--banners, 0px) + 16px); }
+</style>

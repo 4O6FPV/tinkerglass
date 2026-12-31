@@ -2,7 +2,7 @@
 // Run: pnpm test (or tsx --test device/runtime/tgd/test/tgd-tree.test.ts)
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FAKE_HUB, FAKE_LINK } from "./hostbuild.ts";
 import { makeRoot, withEnv, type Root, stage, tgd, healthyNow, read, ctl, vendorRo, sleep, until, session, exited, remounts, describe, test } from "./tgd.fixture.ts";
 
@@ -28,6 +28,19 @@ describe("tree", () => {
     for (const d of ["vendor/tinkerglass", `vendor/tinkerglass/${cur}`, `vendor/tinkerglass/${cur}/mods/demo`])
       assert.equal(mode(r, d), "755", d);
     assert.equal(tgd(r, "status").tree, null);
+  });
+
+  test("the folder where mods leave their mDNS services is made with core.network, and only with it", async () => {
+    const r = makeRoot(), dir = join(r.dir, "data/tinkerglass/run/network/mdns.d");
+    assert.equal(tgd(r, "commit", stage(r)).ok, true);
+    assert.ok(!existsSync(dirname(dir)));
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0", extra: ["mod core.network 1.0.0 core", "dir network"] })).ok, true);
+    assert.equal(mode(r, "data/tinkerglass/run/network/mdns.d"), "771");
+    rmSync(dir, { recursive: true });
+    assert.match(String(tgd(r, "status").tree), /mdns\.d missing/);
+    assert.equal(tgd(r, "start", "--detach").ok, true);
+    await until(() => existsSync(dir));
+    tgd(r, "stop");
   });
 
   test("a session start repairs a deleted dir; status reports problems without fixing them", async () => {

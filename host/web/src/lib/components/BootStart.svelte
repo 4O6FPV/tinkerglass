@@ -1,7 +1,7 @@
 <script lang="ts">
   // "Start automatically at power-on": the one switch that makes the mods persistent, with
   // when it turns itself off, the last boot and the failed-start counter. The text is
-  // host/core's (the CLI prints the same). It sits inside the status card ("Mods are running").
+  // host/core's (the CLI prints the same). It sits inside the status card ("tinkerglass is running").
   import { app } from "#web/app.svelte.ts";
   import { bootStartNote, bootStartPause, failedStarts, lastBoot } from "#core/bootstart.ts";
   import Icon from "./Icon.svelte";
@@ -18,86 +18,52 @@
   const next = $derived(bs === "off" && !!s?.installed && !s.last_boot);
 </script>
 
-<div class="boot" class:on={bs === "on"} class:next>
-  <div class="row between top">
-    <div class="title">
-      <span class="ico"><Icon name="power" size={22} /></span>
-      <div class="stack tight">
-        <h3>Start at power-on</h3>
-        <span class="small muted">
-          {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start the mods from this app after each power-on.
-          {:else if bs === "on"}On: {note.what.replace(/^The mods/, "the mods")}
-          {:else if bs === "paused"}Turned itself off. It stays off until you turn it on again.
-          {:else if next}Check that the mods run as expected, then turn this on.
-          {:else}Off: after a power-off the goggles start as usual, without mods, until you start them here.{/if}
-        </span>
-      </div>
+<div class="boot" class:on={bs === "on"} class:next class:paused={bs === "paused"}>
+  <div class="top">
+    <span class="ico"><Icon name="power" /></span>
+    <div class="text">
+      <h3 id="boot-start-title">Start at power-on</h3>
+      <p>
+        {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start tinkerglass from this app after each power-on.
+        {:else if bs === "on"}On.{lb ? ` Last start: ${lb.text === "Started fine" ? "fine" : lb.text.charAt(0).toLowerCase() + lb.text.slice(1)}${lb.at ? `, ${fmt(lb.at)}` : ""}.` : ""}{failed > 0 ? ` ${failed} of the ${s?.attempts_max} failed starts that turn it off.` : ""}
+        {:else if bs === "paused"}It turned itself off: {pause}. Check that your mods run well, then turn it on again.
+        {:else if next}Check that your mods run well, then turn this on. Until then, a power-off brings back the normal goggles.
+        {:else}Off. After a power-off, the goggles start without mods.{/if}
+        {#if bs !== "unavailable"}<button class="link" onclick={() => (more = !more)} aria-expanded={more}>{more ? "Hide the details" : "When does it turn itself off?"}</button>{/if}
+      </p>
     </div>
-    {#if bs !== "unavailable"}
-      <label class="switch">
-        <span class="sr">Start automatically at power-on</span>
-        <input type="checkbox" role="switch" id="boot-start" checked={bs === "on"} disabled={!!app.busy && !(app.finalCheck && bs === "on")}
+    {#if bs === "paused"}<button class="primary" onclick={() => app.bootStart(true)} disabled={!!app.busy}>Turn on again</button>
+    {:else if bs !== "unavailable"}
+      <span class="switch">
+        <input type="checkbox" role="switch" id="boot-start" aria-labelledby="boot-start-title" checked={bs === "on"} disabled={!!app.busy && !(app.finalCheck && bs === "on")}
           onchange={(e) => app.bootStart(e.currentTarget.checked)} />
-      </label>
+      </span>
     {/if}
   </div>
-
-  {#if bs === "paused"}
-    <div class="note warn">
-      <Icon name="alert" />
-      <strong>It turned itself off: {pause}.</strong>
-      <span>Turn it on again when you have checked that the mods run fine.</span>
-      <div><button class="primary" onclick={() => app.bootStart(true)} disabled={!!app.busy}>Turn on again</button></div>
+  {#if more && bs !== "unavailable"}
+    <div class="rules">
+      {#each [note.oneBoot, note.untilOn] as { title, items } (title)}
+        <div><h4>{title}</h4><ul>{#each items as it (it)}<li>{it}</li>{/each}</ul></div>
+      {/each}
     </div>
-  {/if}
-
-  {#if bs !== "unavailable"}
-    {#if lb || (s?.armed && failed > 0)}
-      <div class="facts">
-        {#if lb}
-          <div><span class="k">Last boot</span><span class="v"><span class="pill {lb.tone}">{lb.text}</span>{#if lb.at}<span class="small muted">{fmt(lb.at)}</span>{/if}</span></div>
-        {/if}
-        {#if s?.armed && failed > 0}
-          <div><span class="k">Failed starts</span><span class="v"><strong>{failed}</strong><span class="small muted">of {s.attempts_max} before it pauses</span></span></div>
-        {/if}
-      </div>
-    {/if}
-
-    <button class="link small" onclick={() => (more = !more)} aria-expanded={more}>
-      {more ? "Hide the details" : "When does it turn itself off?"}
-    </button>
-    {#if more}
-      <div class="rules">
-        <div>
-          <h4>{note.oneBoot.title}</h4>
-          <ul>{#each note.oneBoot.items as it (it)}<li>{it}</li>{/each}</ul>
-        </div>
-        <div>
-          <h4>{note.untilOn.title}</h4>
-          <ul>{#each note.untilOn.items as it (it)}<li>{it}</li>{/each}</ul>
-        </div>
-      </div>
-    {/if}
   {/if}
 </div>
 
 <style>
-  .boot { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
-  .boot.next { padding: 16px; border: 1.5px solid var(--accent); border-radius: var(--r-sm);
-    background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
-  .next .ico { background: var(--accent-soft); color: var(--accent); }
-  .top { align-items: flex-start; flex-wrap: nowrap; }
-  .title { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
-  .tight { gap: 4px; }
-  .ico { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--surface-2); color: var(--muted); flex: none; }
-  .on .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .facts { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 12px 14px; background: var(--surface-2); border-radius: var(--r-sm); }
-  .facts > div { display: grid; gap: 4px; }
-  .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 650; }
-  .v { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px 24px; font-size: 14px; }
-  h4 { margin: 0 0 4px; font-size: 13.5px; font-weight: 680; }
-  ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--muted); }
-  div > .link { justify-self: start; }
+  .boot { --text: var(--muted); display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .boot:is(.next, .paused) { --text: var(--ink); padding: 14px 16px; border: 1px solid transparent; border-radius: 12px; background: var(--warn-soft); }
+  .boot.next { border-color: var(--accent); background: var(--accent-soft); }
+  .top { display: flex; align-items: center; gap: 12px; }
+  .ico { align-self: flex-start; display: inline-flex; padding-top: 1px; color: var(--muted); }
+  :is(.on, .next) .ico { color: var(--accent); }
+  .paused .ico { color: var(--warn); }
+  .text { flex: 1; min-width: 0; }
+  h3 { font-size: 15px; font-weight: 680; line-height: 1.5; letter-spacing: normal; }
+  p { color: var(--text); font-size: 14px; line-height: 1.45; }
+  .link { display: inline; margin: -10px 0; padding: 10px 0; font-size: 13.5px; text-align: left; }
+  .top > .primary, .switch { margin-left: 8px; }
+  .rules { display: flex; flex-wrap: wrap; gap: 14px 32px; padding-left: 32px; font-size: 14px; }
+  .rules > div { flex: 1 1 260px; }
+  h4 { margin: 0; font-size: 14px; font-weight: 680; }
+  ul { margin: 2px 0 0; padding-left: 18px; color: var(--text); }
 </style>

@@ -1,0 +1,217 @@
+{
+  "schema": 3,
+  "sdk": "^1.10.0",
+  "id": "core.network",
+  "name": "Network",
+  "version": "1.0.0",
+  "summary": "The goggles on a network: their own Wi-Fi hotspot, or a Wi-Fi network they join. Answers to a name (mDNS) on every network.",
+  "description": "Brings a network link up and takes it down again, for other mods: Screen Cast streams over it. Today the link is Wi-Fi: a hotspot (the goggles host their own network, 192.168.4.1) on 2.4 or 5 GHz, or a network they join, optionally kept to one band. It loads the Unisoc driver when it is not loaded, runs hostapd and dnsmasq (hotspot) or wpa_supplicant and DHCP (join), and refuses, touching nothing, while DJI's own Wi-Fi is on. The switch (More → Network) starts and stops it (nothing else turns it on or off), and the page says why when a link does not come up; once up it stays up until you stop it, the session ends, its daemon dies, or a joined network moves out of the band. Programs ask it through core/bin/network (up, down, status, signal) and read its state file; the format is in its README. The hotspot has a default password: change it. A second switch, mDNS, makes the goggles answer to <hostname>.local (default tinkerglass-<id>.local) with the IPv4 address of each network interface that is up, the Wi-Fi link and USB (RNDIS) alike, whether or not the Network switch is on. The default name is tinkerglass-<the last four digits of the Wi-Fi MAC>, so several goggles on one network differ; they also list themselves as _tinkerglass._tcp (DNS-SD), so a PC can browse for them. Other mods register their own services (a file in this mod's run folder, tg_mdns.h) and the responder announces those too, as long as the mod that wrote the file runs.",
+  "authors": [
+    "dmitrii-galantsev"
+  ],
+  "license": "AGPL-3.0-or-later",
+  "platforms": {
+    "zv902": "1.0.1600"
+  },
+  "conflicts": {
+    "network": "*"
+  },
+  "provides": {
+    "network": ">=0.3.0 <1.0.0"
+  },
+  "maturity": "beta",
+  "capabilities": [
+    "the Wi-Fi radio (loads the sprdwl driver, runs hostapd or wpa_supplicant, dnsmasq and DHCP, and refuses while DJI's own Wi-Fi is on)",
+    "a process of its own that stays while the link is up, and a state file in this mod's run folder",
+    "mDNS: a process of its own that stays while the mDNS switch is on, listens on UDP port 5353 and joins the multicast group 224.0.0.251 on every interface that is up (IPv4 only); reads the Wi-Fi MAC from DJI's /data/misc/wifi/softmac.bin for the default name, or keeps a random id in its data folder without it; reads the service files other mods leave in its run folder (mdns.d) and announces up to eight of them, and removes the file of a writer that is gone"
+  ],
+  "build": {
+    "bins": {
+      "network": {
+        "src": [
+          "src/*.c"
+        ]
+      },
+      "network_mdns": {
+        "src": [
+          "src/mdns/*.c"
+        ]
+      }
+    }
+  },
+  "menu": [
+    {
+      "label": "Network",
+      "subtitle": "Hotspot or joined network, as Mode picks",
+      "run": "network",
+      "args": [
+        "toggle"
+      ],
+      "priority": 260,
+      "kind": "toggle",
+      "state": "network/network.state"
+    },
+    {
+      "label": "mDNS",
+      "subtitle": "Answer to <name>.local on every network",
+      "run": "network_mdns",
+      "args": [
+        "toggle"
+      ],
+      "priority": 270,
+      "kind": "toggle",
+      "state": "network/mdns.state"
+    }
+  ],
+  "config": {
+    "mode": {
+      "type": "enum",
+      "label": "Mode",
+      "default": "hotspot",
+      "options": [
+        "hotspot",
+        "join"
+      ],
+      "live": true,
+      "help": "Which link the Network switch brings up (the switch alone turns it on and off). Hotspot: the goggles host a Wi-Fi network (192.168.4.1) that other devices join; set its password here. Join: the goggles join the Wi-Fi network below, once its name (and password) are set here. Applies at once: a link that is up goes down and comes up in the new mode."
+    },
+    "ssid": {
+      "type": "string",
+      "label": "Network name",
+      "default": "",
+      "live": true,
+      "when": {
+        "mode": "join"
+      },
+      "help": "The Wi-Fi network to join. 1 to 32 bytes, no quotes or backslashes."
+    },
+    "psk": {
+      "type": "string",
+      "label": "Network password",
+      "default": "",
+      "live": true,
+      "secret": true,
+      "when": {
+        "mode": "join"
+      },
+      "help": "Password of the network to join. Empty: open network."
+    },
+    "ap_ssid": {
+      "type": "string",
+      "label": "Hotspot name",
+      "default": "tinkerglass",
+      "live": true,
+      "when": {
+        "mode": "hotspot"
+      },
+      "help": "1 to 32 bytes, no quotes or backslashes."
+    },
+    "ap_psk": {
+      "type": "string",
+      "label": "Hotspot password",
+      "default": "tinkerglass",
+      "live": true,
+      "when": {
+        "mode": "hotspot"
+      },
+      "help": "8 to 63 ASCII characters; empty is open. Default is public: change it."
+    },
+    "hotspot_5g": {
+      "type": "bool",
+      "label": "5 GHz hotspot",
+      "default": false,
+      "live": true,
+      "when": {
+        "mode": "hotspot"
+      },
+      "help": "On: channels 36 to 48; 5 GHz can disturb DJI drones and the analog picture. Off: use the 2.4 GHz hotspot channel. Check your local rules before outdoor use."
+    },
+    "channel": {
+      "type": "int",
+      "label": "2.4 GHz channel",
+      "default": 6,
+      "min": 1,
+      "max": 13,
+      "step": 1,
+      "live": true,
+      "when": {
+        "mode": "hotspot",
+        "hotspot_5g": false
+      }
+    },
+    "channel_5g": {
+      "type": "enum",
+      "label": "5 GHz channel",
+      "default": "36",
+      "options": [
+        "36",
+        "40",
+        "44",
+        "48"
+      ],
+      "live": true,
+      "when": {
+        "mode": "hotspot",
+        "hotspot_5g": true
+      }
+    },
+    "band": {
+      "type": "enum",
+      "label": "Join band",
+      "default": "24",
+      "options": [
+        "both",
+        "5low",
+        "5",
+        "24"
+      ],
+      "live": true,
+      "when": {
+        "mode": "join"
+      },
+      "help": "Where to scan and join. both: 2.4 and 5 GHz. 5low: channels 36 to 48. 5: 5 GHz below 5.725 GHz. 24: 2.4 GHz only. 5 GHz can disturb DJI drones and the analog picture."
+    },
+    "country": {
+      "type": "string",
+      "label": "Hotspot country",
+      "default": "US",
+      "live": true,
+      "when": {
+        "mode": "hotspot"
+      },
+      "help": "Set the country where you use the 5 GHz hotspot. Empty uses US, not a worldwide regulatory domain."
+    },
+    "hostname": {
+      "type": "string",
+      "label": "mDNS name",
+      "default": "auto",
+      "live": true,
+      "help": "The name the mDNS switch announces: <name>.local. auto: tinkerglass- and the last four digits of the Wi-Fi MAC, so every goggles differs. Otherwise 1 to 63 letters, digits or hyphens, not starting or ending with a hyphen. Empty: announce nothing. Applies at once while mDNS is on."
+    }
+  },
+  "home": {
+    "order": 10,
+    "glyph": "signal",
+    "idle": "Off",
+    "hint": "Mode picks the hotspot or a network to join",
+    "card": true,
+    "footer": "Network",
+    "pills": [
+      "signal",
+      "person"
+    ],
+    "logs": [
+      {
+        "label": "Network",
+        "file": "network.log"
+      },
+      {
+        "label": "mDNS",
+        "file": "mdns.log"
+      }
+    ]
+  },
+  "page": {
+    "status": true
+  }
+}

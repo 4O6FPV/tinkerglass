@@ -56,7 +56,7 @@ export class LinkGoggles implements Goggles {
   async status(): Promise<TgdStatus | null> {
     const s = await this.link.status();
     if (!s.tgdStatus) throw new Error("tgd did not report its status");
-    const j = fromLink(s.tgdStatus);
+    const j = fromLink(s.tgdStatus, s.network);
     return j.installed || j.index_error ? j : null;
   }
 

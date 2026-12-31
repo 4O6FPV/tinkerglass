@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { BUNDLE_SCHEMA, bundleFileName, flatVariant, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { flatLayoutOf, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
+import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
+import { KNOWN_PLATFORMS, targetPlatform } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
@@ -183,16 +183,20 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
   });
 }
 
-export function localBuildModDirs(root: string): string[] {
-  const dir = join(root, "mods-external");
-  if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
-}
+const OLD_LOCAL_MODS = "mods-external";
+let toldOldLocalMods = false;
 
-export function trackedBuildModDirs(root: string): string[] {
-  const dir = join(root, "mods");
-  if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
+/** The folders with local checkouts: mods/, and mods-external/, where they were until 0.5.0. */
+export const localModRoots = (root: string): string[] =>
+  ["mods", OLD_LOCAL_MODS].map((name) => join(root, name)).filter((dir) => existsSync(dir));
+
+export function localBuildModDirs(root: string): string[] {
+  const dirs = modDirsAt(localModRoots(root), true);
+  if (!toldOldLocalMods && dirs.some((dir) => !relative(join(root, OLD_LOCAL_MODS), dir).startsWith(".."))) {
+    toldOldLocalMods = true;
+    process.stderr.write(`./${OLD_LOCAL_MODS} is deprecated: move its checkouts to ./mods (both are read)\n`);
+  }
+  return dirs;
 }
 
 export function selectBuildMods(
@@ -202,22 +206,16 @@ export function selectBuildMods(
     throw new Error("--core-only cannot be combined with --only or an explicit mod");
   const platform = opts.platform ?? targetPlatform();
   const discovered = discoverMods(root, platform);
-  const readMods = (dirs: string[], kind: string) => {
-    const ids = new Set<string>();
-    return dirs.map((dir) => {
-      const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir, platform);
-      if (manifest.schema !== 3) throw new Error(`${dir}: ${kind} mods require manifest schema 3`);
-      if (ids.has(manifest.id)) throw new Error(`duplicate ${kind} mod id ${manifest.id}`);
-      ids.add(manifest.id);
-      return { dir, manifest };
-    });
-  };
   if (opts.coreOnly) return discovered;
-  const tracked = opts.externalMod ? [] : readMods(trackedBuildModDirs(root), "tracked");
-  const local = readMods(opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root), "local");
-  const overrides = new Set(local.map(({ manifest }) => manifest.id));
-  const mods = [...tracked.filter(({ manifest }) => !overrides.has(manifest.id)), ...local];
-  return modsForBuild([...discovered, ...mods], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
+  const ids = new Set<string>();
+  const local = (opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root)).map((dir) => {
+    const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir, platform);
+    if (manifest.schema !== 3) throw new Error(`${dir}: local mods require manifest schema 3`);
+    if (ids.has(manifest.id)) throw new Error(`duplicate local mod id ${manifest.id}`);
+    ids.add(manifest.id);
+    return { dir, manifest };
+  });
+  return modsForBuild([...discovered, ...local], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
 }
 
 /** The version a build gets: package.json's plus a suffix, so no build shares a version with a
@@ -252,24 +250,9 @@ export function checkPreloadExports(path: string, dynSyms: string): void {
   }
 }
 
-/** tgd's sources: the flat layout's build (TG_FLAT in the contract header) has no installer of its
- *  own and no switch to permissive. */
-export const tgdSources = (root: string, flat: boolean): string[] =>
-  ["boot", "cores", "index", "plat", "session", "state", "tgd", "tree", "usb", ...(flat ? [] : ["install", "selinux"])].map((f) => join(root, `device/runtime/tgd/${f}.c`));
-
-/** boot.flat.rc repeats the flat boot file paths and the trigger property; fail the build on drift. */
-export function checkFlatBootRc(rc: string, cfg: FlatInstallConfig): void {
-  const want = [
-    `on property:${device.init.boot_trigger_property}=1\n`,
-    "start tinkerglass_boot\n",
-    "service tinkerglass_boot /system/bin/dji_glasses\n",
-    "setenv PATH /system/bin:/system/xbin:/vendor/bin\n",
-    `setenv LD_PRELOAD ${cfg.boot_so}\n`,
-    "setenv TG_TG_BOOT 1\n",
-  ];
-  const missing = want.filter((w) => !rc.includes(w));
-  if (missing.length) throw new Error(`device/runtime/boot/boot.flat.rc does not match contract: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
-}
+/** tgd's sources. */
+export const tgdSources = (root: string): string[] =>
+  ["boot", "cores", "install", "index", "plat", "selinux", "session", "state", "tgd", "tree", "usb"].map((f) => join(root, `device/runtime/tgd/${f}.c`));
 
 type BuildOpts = {
   /** the goggles to build for (default: the target platform) */
@@ -303,8 +286,7 @@ export async function build(root: string, opts: BuildOpts = {}): Promise<BuildRe
  *  they are the tree's own (written when stale, CI checks them). For other goggles they are written
  *  under out/cache/gen/<platform> (a fixed place: the object cache keys on the flags) and included
  *  first with -include: their include guards then make the tree's copies empty, also where a source
- *  names one by a path of its own (`"../gen/…"`) or a header finds the one next to it.
- *  `flat`: the same for the programs built a second time for the platform's flat layout, if it has one. */
+ *  names one by a path of its own (`"../gen/…"`) or a header finds the one next to it. */
 function contractHeaders(root: string, out: string, mods: { dir: string; manifest: Manifest }[], log: (s: string) => void) {
   const platform = targetPlatform(), mine = platform === device.platform;
   const modFlags = new Map<string, string[]>();
@@ -312,18 +294,11 @@ function contractHeaders(root: string, out: string, mods: { dir: string; manifes
     for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
     for (const mod of mods) for (const g of genMod(mod.dir, mod.manifest.id, false)) if (g.changed) log(`updated ${g.path}`);
     for (const mod of mods) if (existsSync(join(mod.dir, MOD_CONTRACT))) modFlags.set(mod.dir, ["-I", join(mod.dir, "gen")]);
-    return { common: [], flat: null, mod: (dir: string) => modFlags.get(dir) ?? [] };
+    return { common: [], mod: (dir: string) => modFlags.get(dir) ?? [] };
   }
   const at = join(out, "cache/gen", platform), header = join(at, basename(HEADER_PATH));
   mkdirSync(at, { recursive: true });
   writeWhole(header, genHeader(platform));
-  let flat: string[] | null = null;
-  if (flatLayoutOf(platform)) {
-    const dir = join(at, "flat"), file = join(dir, basename(HEADER_PATH));
-    mkdirSync(dir, { recursive: true });
-    writeWhole(file, genHeader(platform, true));
-    flat = ["-include", file, "-I", dir];
-  }
   for (const mod of mods) {
     const src = join(mod.dir, MOD_CONTRACT);
     if (!existsSync(src)) continue;
@@ -332,7 +307,7 @@ function contractHeaders(root: string, out: string, mods: { dir: string; manifes
     writeWhole(file, genModHeader(mod.manifest.id, JSON.parse(readFileSync(src, "utf8")), platform));
     modFlags.set(mod.dir, ["-include", file, "-I", dir, "-I", join(mod.dir, "gen")]);
   }
-  return { common: ["-include", header, "-I", at], flat, mod: (dir: string) => modFlags.get(dir) ?? [] };
+  return { common: ["-include", header, "-I", at], mod: (dir: string) => modFlags.get(dir) ?? [] };
 }
 
 async function buildTarget(root: string, opts: BuildOpts): Promise<BuildResult> {
@@ -428,7 +403,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   // tgd fills the control protocol's TgdStatus struct (state.c, shared with core.link): headers only
   const pb = join(root, "device/lib/nanopb");
   const tgdUnit = { cflags: ["-I", pb, "-I", join(root, "device/core/link/gen")], libs: ["dl"] };
-  compile("exe", device.files.tgd, [...tgdSources(root, false), join(common, "tgc.c")], tgdUnit);
+  compile("exe", device.files.tgd, [...tgdSources(root), join(common, "tgc.c")], tgdUnit);
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
   const bootRc = (rel: string, src: string, check: (text: string) => void) => {
@@ -446,13 +421,6 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
   }
   const runtimeFiles = [...files.keys()];
-  // what differs on the flat layout (docs/architecture.md, "Two layouts, two backends"); core.link's
-  // program, which has tgd's code in it, joins below
-  if (contract.flat) {
-    compile("exe", flatVariant(device.files.tgd), [...tgdSources(root, true), join(common, "tgc.c")], tgdUnit, contract.flat);
-    compile("lib", flatVariant("lib/bootstrap.so"), [join(root, "device/runtime/boot/bootstrap.c")], {}, contract.flat);
-    bootRc(flatVariant(device.files.boot_rc), "device/runtime/boot/boot.flat.rc", (text) => checkFlatBootRc(text, flatLayoutOf(targetPlatform())!));
-  }
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
@@ -486,7 +454,13 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     for (const [name, unit] of Object.entries(m.build?.bins ?? {})) {
       const rel = `${rootRel}/bin/${name}`, how = withLibs(unit, expand(dir, unit.src), dir);
       compile("exe", rel, ...how);
-      if (contract.flat && rel === device.files.link) compile("exe", flatVariant(rel), ...how, contract.flat);
+      // mods released before the move have the provided mod's paths compiled in. A second file, not a link: the
+      // tgd of every version so far takes a version with a symlink in it for busy and never deletes it
+      for (const id of m.schema === 3 ? Object.keys(m.provides ?? {}) : []) {
+        const checkout = mods.find((other) => other.manifest.id === id);
+        if (checkout) throw new Error(`${id} is part of tinkerglass now (${m.id}): remove its checkout ${relative(root, checkout.dir)}`);
+        files.set(`${modRoot(id)}/bin/${name}`, { local: join(stage, rel), mode: "0755", label: "exec" });
+      }
     }
     for (const [name, img] of Object.entries(m.build?.images ?? {})) {
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
@@ -508,7 +482,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       copyFileSync(a, join(stage, rel));
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
     }
-    modFiles.set(m.id, [...files.keys()].filter((k) => !before.has(k) && !k.startsWith(flatVariant(""))));
+    modFiles.set(m.id, [...files.keys()].filter((k) => !before.has(k)));
     if (isCore(m.id) && dirName(m.id) !== basename(dir)) warnings.push(`${m.id} lives in ${basename(dir)}`);
   }
 
@@ -538,7 +512,6 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     built: new Date().toISOString(),
     runtime: { files: await Promise.all(runtimeFiles.map(entry)) },
     mods: [],
-    ...(contract.flat ? { flat: { files: await Promise.all([...files.keys()].filter((k) => k.startsWith(flatVariant(""))).map(entry)) } } : {}),
   };
   for (const { manifest } of mods) {
     const bm: BundleMod = { manifest, files: await Promise.all((modFiles.get(manifest.id) ?? []).map(entry)) };

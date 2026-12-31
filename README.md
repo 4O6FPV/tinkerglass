@@ -32,7 +32,7 @@ goggles' own menu. There is nothing to download and no account, the stock system
 are never modified, and one click puts the goggles back the way they were.
 
 > [!WARNING]
-> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600` (Goggles 3) and `01.00.0900` and `01.00.1500` (Goggles N3); use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
+> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600` (Goggles 3), `01.00.0900` and `01.00.1500` (Goggles N3). Use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
 
 <p align="center">
   <img src="docs/images/settings-on-goggles.png" alt="The tinkerglass settings on the goggles, over the stock home screen with the Aurora background" width="720">
@@ -51,7 +51,7 @@ are never modified, and one click puts the goggles back the way they were.
 Mods are small add-ons that extend the goggles with new features, such as screen streaming, custom sounds or analog video, and appear in the goggles' own menu.
 
 - **[`tinkerglass-mod` topic](https://github.com/topics/tinkerglass-mod):** mods on GitHub. Tag your repository with it to be found.
-- **[`mods/`](mods/):** mods whose sources live in this repository. See [Writing a mod](docs/mods.md).
+- **Mod repositories:** each mod lives in its own repository (e.g. `tinkerglass-org/tinkerglass-mod-<id>`). See [Writing a mod](docs/mods.md).
 
 In every build, select the mods you want before installing: only the selected mods are
 installed, and the preselection may not include everything you need (analog video, for
@@ -61,17 +61,16 @@ The marketplace instructions below apply only to web-app builds that include the
 The production web app may not include it yet.
 
 Install trusted mods from the catalog in the web app: connect the goggles, select a mod, then
-**Review** and **Install**.
+**Apply** (**Install** the first time).
 
 In the web app, to install a mod from a repository URL, turn on Developer mode and then
 **Show and install untrusted mods** (this page session only); that setting is also needed for
 untrusted mods and ZIP files that are not installed yet (installed mods stay and update without it). On freshly connected goggles the app opens the install screen,
-which has no Developer settings, and **Cancel** is missing until something is installed.
-Install a first selection, which always includes the core; then open **More** in the
-Overview, turn on **Developer mode**, tick **Show and install untrusted mods**, and return
-with **Mods** → **Add or remove mods**.
+which has no Developer settings. Install a first selection, which always includes the core; then
+open **More** in **My goggles**, turn on **Developer mode**, tick **Show and install untrusted mods**,
+and go to **Mods**.
 
-A checkout in `mods-external/` shows up in the catalogue of a local `tg web`, or install it
+A checkout in `mods/` shows up in the catalogue of a local `tg web`, or install it
 with `tg dev push`. Start at power-on stays as it is; `--no-boot-start` turns it off first. See [Local mod checkouts](docs/dev.md#local-mod-checkouts).
 
 A mod is trusted when a verified attestation shows it was built in the `tinkerglass-org`
@@ -84,7 +83,7 @@ monitoring).
 
 1. Power on the goggles (Goggles 3: firmware `01.00.1600`; Goggles N3: `01.00.0900` or `01.00.1500`) and connect them over USB.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `tg web` locally, see below).
-3. Click **Connect**, select the mods you want (see [Mods](#mods): the preselection does not install everything), then **Install** (in web-app builds that include the marketplace: **Review**, then **Install**). Every install is permanent, but the mods start at power-on only once you turn that on in the overview; until then a restart brings back the stock goggles. The web app uses a configured mod proxy.
+3. Click **Connect**, select the mods you want (see [Mods](#mods): the preselection does not install everything), then **Install**. Every install is permanent, but the mods start at power-on only once you turn that on in the overview; until then a restart brings back the stock goggles. The web app uses a configured mod proxy.
 
 The `tg` CLI is on [npmjs.com](https://www.npmjs.com/package/tinkerglass). Each version carries its own device bundle and web app,
 so it needs only [Node.js](https://nodejs.org) 24 or newer (it comes with npm) and `adb` to talk to the goggles:

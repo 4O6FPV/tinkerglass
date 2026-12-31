@@ -23,6 +23,8 @@ export interface KnownMod {
   /** what the archive's attestations claim, not a verification result; unknown with an older proxy */
   attestations?: AttestationSummary[];
   yanked?: string;
+  /** of the archive, in bytes */
+  size?: number;
 }
 
 /** The manifest as this host reads it; null when this host's schema rejects it (another release format). */
@@ -175,7 +177,7 @@ export async function listKnownMods(proxy: string, allReleases = false, only?: M
               (manifest.license !== undefined && typeof manifest.license !== "string"))
             throw new Error("invalid mod proxy release listing");
           return [{
-            id, source, tag, sha256: variant.sha256, manifest, version: manifest.version,
+            id, source, tag, sha256: variant.sha256, manifest, version: manifest.version, size: variant.size as number,
             name: manifest.name, summary: manifest.summary, stars,
             ...(variant.attestations !== undefined ? { attestations: variant.attestations as AttestationSummary[] } : {}),
             ...(variant.yanked !== undefined ? { yanked: variant.yanked } : {}),

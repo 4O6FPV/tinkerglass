@@ -1,11 +1,8 @@
 <script lang="ts">
   // Install (or change the mods): the mods to choose from, already ticked as recommended,
   // one primary action, Install.
-  import { goto } from "$app/navigation";
-  import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { isAlpha, isCore, modMaturity, requiredIds, supportsFirmware, supportsPlatform, type Manifest } from "#core/mod/manifest.ts";
-  import { installsEnforcing } from "#core/selinux.ts";
   import { targetPlatform } from "#core/contract.ts";
   import { IS_DEV, PREVIEW_PR, SITE_URL, SOURCE } from "#web/site.ts";
   import Icon from "./Icon.svelte";
@@ -41,7 +38,6 @@
   const hidden = $derived(picked.filter((m) => !mods.some((x) => x.manifest.id === m.manifest.id)).length);
   const reinstall = $derived(!!app.status?.installed);
   const blocked = $derived(!!app.busy);
-  const enforcing = $derived(installsEnforcing(app.fw));
 
   function toggle(id: string, on: boolean) {
     chosen = on ? [...new Set([...chosen, id])] : chosen.filter((x) => x !== id);
@@ -56,13 +52,6 @@
   <MarketplaceInstall />
 {:else}
 <div class="stack">
-  {#if enforcing}
-    <div class="note plain">
-      <Icon name="info" />
-      <strong>Support for these goggles is experimental.</strong>
-      <span>If the new version does not start, the previous one comes back by itself.</span>
-    </div>
-  {/if}
   {#if !reinstall}
     <ExperimentalWarning />
   {/if}
@@ -124,7 +113,6 @@
       <button class="primary big" onclick={go} disabled={blocked}>
         <Icon name="download" /> {reinstall ? `Install ${selected} mod${selected === 1 ? "" : "s"}` : "Install"}
       </button>
-      {#if reinstall}<button class="ghost" onclick={() => { app.screen = "overview"; void goto(resolve("/app")); }} disabled={!!app.busy}>Cancel</button>{/if}
     </div>
     <p class="small muted">{selected - hidden} of {mods.length} selected. The display and menu services come with every install.</p>
   </div>
