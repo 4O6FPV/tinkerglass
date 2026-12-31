@@ -497,7 +497,10 @@ test("an update whose stop of the old session reports a failure is rolled back",
   assert.match(String(res.error), /did not become healthy.*; start: the link did not come back/);
   assert.equal(res.rolledBack, true, res.rollbackError);
   assert.equal(readlinkSync(join(f.root, "vendor/tinkerglass/current")), first.plan.dir);
-  assert.equal((await status(f))?.session.info?.dir, first.plan.dir, "the previous version runs again");
+  // the start answers before the session has written what it runs
+  let dir: string | undefined;
+  for (const end = Date.now() + 10_000; !dir && Date.now() < end; await new Promise((r) => setTimeout(r, 100))) dir = (await status(f))?.session.info?.dir;
+  assert.equal(dir, first.plan.dir, "the previous version runs again");
 });
 
 test("a rollback that throws is still a result: rollbackError, suspect kept", async () => {
