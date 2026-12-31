@@ -54,20 +54,20 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
   if (byId.size !== bundle.meta.mods.length) throw new Error("duplicate mod id in bundle");
   const { ids: chosen, warnings: left } = selectedCore(bundle, firmware, platform);
   const warnings = [...left];
+  const provided = new Map<string, { by: string; range: string }>();
+  for (const id of chosen) {
+    const m = byId.get(id)!.manifest;
+    if (m.schema === 3) for (const [stood, range] of Object.entries(m.provides ?? {})) provided.set(stood, { by: id, range });
+  }
   const add = (id: string, why: string) => {
     if (chosen.has(id)) return;
     const m = byId.get(id);
     if (!m) throw new Error(`${why}: no mod "${id}" in this bundle`);
     chosen.add(id);
     if (m.manifest.schema === 2)
-      for (const r of m.manifest.requires ?? []) add(r, `${id} requires ${r}`);
+      for (const r of m.manifest.requires ?? []) if (!provided.has(r)) add(r, `${id} requires ${r}`);
   };
   for (const id of wanted) add(id, "selection");
-  const provided = new Map<string, { by: string; range: string }>();
-  for (const id of chosen) {
-    const m = byId.get(id)!.manifest;
-    if (m.schema === 3) for (const [stood, range] of Object.entries(m.provides ?? {})) provided.set(stood, { by: id, range });
-  }
   for (const id of chosen) {
     const m = byId.get(id)!.manifest;
     if (m.schema === 2) {

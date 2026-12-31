@@ -75,6 +75,11 @@ test("a mod that requires what a core module provides is satisfied without that 
   await assert.rejects(async () => resolveSelection(await withNeed("^2.0.0", provides), ["caster"], "01.00.1600", "zv902"),
     /caster requires network \^2\.0\.0; core\.radio stands in for network/);
   await assert.rejects(async () => resolveSelection(await withNeed("^0.3.0"), ["caster"], "01.00.1600", "zv902"), /select it first/);
+  const old = await withNeed("*", provides);
+  const { version, name, summary, build } = old.meta.mods[2].manifest;
+  old.meta.mods[2] = { manifest: validateManifest({ schema: 2, id: "caster", version, name, summary, build, requires: ["network"] }), files: [] };
+  old.meta.mods.pop();
+  assert.deepEqual(ids(resolveSelection(old, ["caster"], "01.00.1600", "zv902")), ["caster", "core.menu", "core.radio"], "a schema 2 mod names it without a version");
   // the real mod beside its stand-in would run a second copy of the same programs
   await assert.rejects(async () => resolveSelection(await withNeed("^0.5.0", provides), ["caster", "network"], "01.00.1600", "zv902"), /core\.radio conflicts with network/);
 });
