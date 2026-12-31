@@ -87,6 +87,18 @@ Newest first.
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 - A core module's menu entries are on its console page and Home card like a mod's (only the console's own entry is not).
 
+### SDK 1.11.0
+
+- `TG_STYLE_PANELS` in [tg_palette.h](device/sdk/tg_palette.h): a theme can draw the console as two panels,
+  the rail with icons over its labels and the page under a low, centered title, with a wide ring as the focus,
+  pill switches and values with up/down arrows. A program built with an older SDK ignores the flag and draws the
+  theme's colors and corners.
+
+### core.settings 1.10.0
+
+- Draws `TG_STYLE_PANELS`.
+- An `enum` setting can have 24 options (16 before): the Themes mod's list was full.
+
 ### SDK 1.10.0
 
 - `tg_mdns_publish` and friends in [tg_mdns.h](device/sdk/tg_mdns.h): any mod can announce a service on the network
