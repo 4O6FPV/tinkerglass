@@ -132,7 +132,8 @@ code { overflow-wrap: anywhere; }
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 /* the desktop app (host/desktop): a header of its own (+layout.svelte), no footer, and the page fills the window */
-html[data-desktop] .wrap { max-width: none; padding: 16px; }
+html[data-desktop] .wrap { max-width: none; }
+html[data-desktop] main .wrap { padding: 16px; }
 html[data-desktop] footer { display: none; }
 /* only the page under the header scrolls, so the header reaches the window's edge */
 html[data-desktop] { scrollbar-gutter: auto; }

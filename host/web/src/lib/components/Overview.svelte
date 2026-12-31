@@ -12,6 +12,8 @@
   import Logs from "./Logs.svelte";
   import SystemStats from "./SystemStats.svelte";
   import Clock from "./Clock.svelte";
+  import NetworkSettings from "./NetworkSettings.svelte";
+  import { NETWORK_ID } from "#core/network-settings.ts";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
   import ErrorNote from "./ErrorNote.svelte";
@@ -268,6 +270,7 @@
             <button onclick={app.restart} disabled={!!app.busy || phase === "stopped" || phase === "lost"}><Icon name="refresh" size={16} /> Restart tinkerglass</button>
           </div>
           <Clock />
+          {#if s?.mods?.some((m) => m.id === NETWORK_ID)}<NetworkSettings />{/if}
           <SystemStats {info} />
           <div class="setting">
             <div class="text"><h3>Diagnostics</h3>

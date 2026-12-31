@@ -183,16 +183,20 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
   });
 }
 
-export function localBuildModDirs(root: string): string[] {
-  const dir = join(root, "mods-external");
-  if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
-}
+const OLD_LOCAL_MODS = "mods-external";
+let toldOldLocalMods = false;
 
-export function trackedBuildModDirs(root: string): string[] {
-  const dir = join(root, "mods");
-  if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
+/** The folders with local checkouts: mods/, and mods-external/, where they were until 0.5.0. */
+export const localModRoots = (root: string): string[] =>
+  ["mods", OLD_LOCAL_MODS].map((name) => join(root, name)).filter((dir) => existsSync(dir));
+
+export function localBuildModDirs(root: string): string[] {
+  const dirs = modDirsAt(localModRoots(root), true);
+  if (!toldOldLocalMods && dirs.some((dir) => !relative(join(root, OLD_LOCAL_MODS), dir).startsWith(".."))) {
+    toldOldLocalMods = true;
+    process.stderr.write(`./${OLD_LOCAL_MODS} is deprecated: move its checkouts to ./mods (both are read)\n`);
+  }
+  return dirs;
 }
 
 export function selectBuildMods(
@@ -202,22 +206,16 @@ export function selectBuildMods(
     throw new Error("--core-only cannot be combined with --only or an explicit mod");
   const platform = opts.platform ?? targetPlatform();
   const discovered = discoverMods(root, platform);
-  const readMods = (dirs: string[], kind: string) => {
-    const ids = new Set<string>();
-    return dirs.map((dir) => {
-      const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir, platform);
-      if (manifest.schema !== 3) throw new Error(`${dir}: ${kind} mods require manifest schema 3`);
-      if (ids.has(manifest.id)) throw new Error(`duplicate ${kind} mod id ${manifest.id}`);
-      ids.add(manifest.id);
-      return { dir, manifest };
-    });
-  };
   if (opts.coreOnly) return discovered;
-  const tracked = opts.externalMod ? [] : readMods(trackedBuildModDirs(root), "tracked");
-  const local = readMods(opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root), "local");
-  const overrides = new Set(local.map(({ manifest }) => manifest.id));
-  const mods = [...tracked.filter(({ manifest }) => !overrides.has(manifest.id)), ...local];
-  return modsForBuild([...discovered, ...mods], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
+  const ids = new Set<string>();
+  const local = (opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root)).map((dir) => {
+    const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir, platform);
+    if (manifest.schema !== 3) throw new Error(`${dir}: local mods require manifest schema 3`);
+    if (ids.has(manifest.id)) throw new Error(`duplicate local mod id ${manifest.id}`);
+    ids.add(manifest.id);
+    return { dir, manifest };
+  });
+  return modsForBuild([...discovered, ...local], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
 }
 
 /** The version a build gets: package.json's plus a suffix, so no build shares a version with a
@@ -456,6 +454,13 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     for (const [name, unit] of Object.entries(m.build?.bins ?? {})) {
       const rel = `${rootRel}/bin/${name}`, how = withLibs(unit, expand(dir, unit.src), dir);
       compile("exe", rel, ...how);
+      // mods released before the move have the provided mod's paths compiled in. A second file, not a link: the
+      // tgd of every version so far takes a version with a symlink in it for busy and never deletes it
+      for (const id of m.schema === 3 ? Object.keys(m.provides ?? {}) : []) {
+        const checkout = mods.find((other) => other.manifest.id === id);
+        if (checkout) throw new Error(`${id} is part of tinkerglass now (${m.id}): remove its checkout ${relative(root, checkout.dir)}`);
+        files.set(`${modRoot(id)}/bin/${name}`, { local: join(stage, rel), mode: "0755", label: "exec" });
+      }
     }
     for (const [name, img] of Object.entries(m.build?.images ?? {})) {
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);

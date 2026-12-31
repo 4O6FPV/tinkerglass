@@ -69,3 +69,15 @@ tinkerglass.control.v1.ShellData.data max_size:8192
 tinkerglass.control.v1.StreamOpen.service max_size:64
 tinkerglass.control.v1.StreamClosed.reason max_size:96
 tinkerglass.control.v1.Discard.stage max_size:200
+tinkerglass.control.v1.WifiStatus.ssid max_size:33
+tinkerglass.control.v1.WifiStatus.interface max_size:16
+tinkerglass.control.v1.WifiStatus.address max_size:16
+tinkerglass.control.v1.WifiStatus.band max_size:8
+tinkerglass.control.v1.MdnsStatus.hostname max_size:72
+tinkerglass.control.v1.NetworkAddress.interface max_size:16
+tinkerglass.control.v1.NetworkAddress.address max_size:16
+tinkerglass.control.v1.NetworkStatus.addresses max_count:8
+tinkerglass.control.v1.NetworkDevice.address max_size:16
+tinkerglass.control.v1.NetworkDevice.name max_size:32
+tinkerglass.control.v1.NetworkStatus.devices max_count:8
+tinkerglass.control.v1.NetworkFailure.detail max_size:200

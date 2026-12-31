@@ -1,4 +1,5 @@
-import { authorNames, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
+import { authorNames, isCore, modMaturity, supportsFirmware, supportsPlatform, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
+import { selectedCore } from "#core/plan.ts";
 import type { Bundle } from "#core/bundle.ts";
 import { device, KNOWN_PLATFORMS, platformName } from "#core/contract.ts";
 import { compareModCounts, type KnownMod } from "#core/mod/proxy.ts";
@@ -16,6 +17,19 @@ export type ListedMod =
 
 export const LOCAL_VERSION = "local";
 export const INSTALLED_LOCAL_VERSION = "installed-local";
+
+/** The core modules that an install brings on these goggles. `firmware` "": not known, the platform decides. */
+export function coreModules(bundle: Pick<Bundle, "meta">, platform: string, firmware: string): Manifest[] {
+  const { ids } = selectedCore(bundle, firmware || null, platform);
+  return bundle.meta.mods.flatMap(({ manifest }) => ids.has(manifest.id) ? [manifest] : []);
+}
+
+/** The mods that are part of tinkerglass, each with the name of the core module that `provides` it: the marketplace
+ *  still lists them, but there is nothing to choose. */
+export function builtInMods(core: readonly Manifest[] | null): Map<string, string> {
+  return new Map((core ?? []).flatMap((m) =>
+    m.schema === 3 ? Object.keys(m.provides ?? {}).map((id): [string, string] => [id, m.name]) : []));
+}
 
 export interface VersionOption { value: string; label: string; disabled?: boolean; note?: string }
 

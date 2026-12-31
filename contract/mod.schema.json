@@ -117,7 +117,7 @@
           "experimental": false,
           "firmware": false,
           "tinkerglass": false,
-          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
+          "id": { "$ref": "#/$defs/modId" },
           "version": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
@@ -142,6 +142,10 @@
           },
           "requires": { "$ref": "#/$defs/requirements" },
           "conflicts": { "$ref": "#/$defs/constraints" },
+          "provides": {
+            "description": "Core modules only: mod IDs this module stands in for, each with the range of that mod's versions whose programs, files and settings it still offers. A mod that requires such an ID is satisfied when the two ranges overlap; the build puts this module's programs at that mod's paths (mods/<id>/bin/) too.",
+            "$ref": "#/$defs/constraints"
+          },
           "web": { "required": ["panel"] }
         }
       }

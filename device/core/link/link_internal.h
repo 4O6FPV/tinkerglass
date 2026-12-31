@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* core.link's shared declarations: the connection (iface) and what its parts (link.c, conn.c,
- * streams.c, shell.c, changes.c, events.c) call across files. Not an interface for anything else. */
+ * streams.c, shell.c, changes.c, events.c, netstatus.c) call across files. Not an interface for anything else. */
 #ifndef TG_LINK_INTERNAL_H
 #define TG_LINK_INTERNAL_H
 
@@ -183,6 +183,10 @@ void do_switch(response *r);
 void do_usb(const ctx *c, const tinkerglass_control_v1_Usb *q, response *r);
 void do_journal(const tinkerglass_control_v1_Journal *q);
 void run_after(iface *f);
+
+/* netstatus.c: core.network's state for Status.network, and a stamp that changes with it (events.c) */
+void net_status_fill(tinkerglass_control_v1_NetworkStatus *n);
+long long net_status_stamp(void);
 
 /* events.c */
 void send_event(iface *f, const tinkerglass_control_v1_Event *ev);

@@ -158,7 +158,7 @@ export type Manifest = ManifestFields & (
   | { schema: 2; authors?: string[]; experimental?: boolean; firmware?: string[]; requires?: string[]; conflicts?: string[] }
   | { schema: 3; authors?: (ModAuthor | string)[]; maturity?: ModMaturity;
       sdk: string; platforms: ModPlatforms;
-      requires?: Record<string, string>; conflicts?: Record<string, string> }
+      requires?: Record<string, string>; conflicts?: Record<string, string>; provides?: Record<string, string> }
 );
 
 /** A source mod.json's `requires` for one platform: a map of platform IDs in place of a range names the
@@ -216,10 +216,11 @@ export function validateManifest(m: unknown, where = "mod.json", platform?: stri
     }
     if (!/^\d/.test(x.version) || !valid(x.version)) fail("version must be a SemVer version");
     if (!validRange(x.sdk)) fail("sdk must be a SemVer range");
-    for (const [field, constraints] of [["requires", x.requires], ["conflicts", x.conflicts]] as const) {
+    for (const [field, constraints] of [["requires", x.requires], ["conflicts", x.conflicts], ["provides", x.provides]] as const) {
       for (const [id, range] of Object.entries(constraints ?? {}))
         if (!validRange(range)) fail(`${field}: ${id} must have a SemVer range`);
     }
+    if (x.provides && !isCore(x.id)) fail("provides: only a core module may stand in for another mod");
   }
   for (const [key, { run }] of Object.entries(x.host ?? {}))
     if (!/^(\.\/.+|[^/\\]+)$/.test(run[0])) fail(`host.${key}: \`run\` starts with a file of the archive, as in ./${run[0].replace(/^[./\\]+/, "")}, or with the name of a command`);
