@@ -56,7 +56,7 @@ const MODS = CHECKOUTS.length ? CHECKOUTS : [
   sample("pcdisplay", "PC Display", "Shows a computer's screen in the goggles."),
 ];
 // the Network mod as it was before it became core.network
-const NETWORK = CORE.filter(({ id }) => id === "core.network").map((m) => ({ ...m, id: device.network.mod, version: "0.3.0" }) as Manifest);
+const NETWORK = CORE.filter(({ id }) => id === "core.network").map((m) => ({ ...m, id: device.network.mod, version: "0.3.0", provides: undefined, conflicts: undefined }) as Manifest);
 
 // the installed version's index and mod metadata, as readInstalledMods checks them
 const files = new Map<string, Uint8Array>();

@@ -457,7 +457,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       // mods released before the move have the provided mod's paths compiled in. A second file, not a link: the
       // tgd of every version so far takes a version with a symlink in it for busy and never deletes it
       for (const id of m.schema === 3 ? Object.keys(m.provides ?? {}) : []) {
-        if (mods.some((other) => other.manifest.id === id)) throw new Error(`${id} is part of tinkerglass now (${m.id}): move its checkout out of ./mods`);
+        const checkout = mods.find((other) => other.manifest.id === id);
+        if (checkout) throw new Error(`${id} is part of tinkerglass now (${m.id}): remove its checkout ${relative(root, checkout.dir)}`);
         files.set(`${modRoot(id)}/bin/${name}`, { local: join(stage, rel), mode: "0755", label: "exec" });
       }
     }

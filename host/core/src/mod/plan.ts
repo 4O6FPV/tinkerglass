@@ -271,7 +271,7 @@ export async function planLocalMods(
   validatePlatform(platform);
   const dropNotes = dropReplaced(requested, platform, installed, firmware, devicePlatform);
   for (const [id, core] of replacedByCore(platform, local.map((mod) => mod.manifest), firmware, devicePlatform))
-    throw new Error(`${id} is part of tinkerglass now (${core}): move its checkout out of ./mods`);
+    throw new Error(`${id} is part of tinkerglass now (${core}): remove its checkout`);
   const replaced = replacedByCore(platform, installed?.mods ?? [], firmware, devicePlatform);
   const kept = (installed?.mods ?? []).filter((mod) => !selected.has(mod.id) && !requested.has(mod.id) && !replaced.has(mod.id));
   const dropped = kept.filter((mod) => mod.incompatible);
