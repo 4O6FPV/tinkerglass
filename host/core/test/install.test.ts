@@ -423,18 +423,32 @@ test("an update whose tgd changed: the supervisor hands over to the new tgd, sam
   assert.equal(stockStarts(), n, "the stock UI did not come back");
 });
 
-test("a switch the running tgd takes but refuses: the session restarts into the new version", async () => {
+test("a switch the running tgd takes but refuses: the session restarts into the new version, without waiting for a health check first", async () => {
   const f = await goggles();
   const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
   f.g.link.switchVersion = async () => {};   // the request is answered, the old session stays
   const lines: string[] = [];
-  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ healthTimeoutMs: 8000, log: (s) => lines.push(s) }));
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ switchTimeoutMs: 300, log: (s) => lines.push(s) }));
   assert.equal(res.ok, true, res.error);
-  assert.ok(lines.some((l) => /did not switch to the new version; restarting it/.test(l)), lines.join("\n"));
+  assert.ok(lines.includes("the running session kept its version; restarting it"), lines.join("\n"));
+  assert.equal(lines.filter((l) => l.startsWith("waiting for the health check")).length, 1, lines.join("\n"));
   const s = await status(f);
   assert.equal(s?.version, "0.2.0");
   assert.equal(s?.session.info?.dir, res.plan.dir);
   assert.notEqual(s?.session.info?.tgdPid, first.status?.session.info?.tgdPid, "a new supervisor");
+});
+
+test("reloadSession restarts a session that takes the switch but keeps its version", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  const c = await commitOnly(f, "0.2.0");
+  f.g.link.switchVersion = async () => {};
+  const lines: string[] = [];
+  const r = await reloadSession(f.g, { switchTimeoutMs: 300, log: (s) => lines.push(s) });
+  assert.equal(r.ok, true, lines.join("\n"));
+  assert.ok(lines.includes("the running session kept its version; restarting it"), lines.join("\n"));
+  assert.equal(r.status?.session.info?.dir, c.dir);
+  assert.notEqual(r.status?.session.info?.tgdPid, first.status?.session.info?.tgdPid, "a new supervisor");
 });
 
 test("an update that never gets healthy is rolled back", async () => {
