@@ -1096,7 +1096,7 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    that needs ADB (install, stop, start, power-on start, the report, developer mode) closes the
    link and connects ADB; afterwards the app releases ADB and opens the link again when the mods
    run in the tinkerglass mode. Never both at once.
-2. **Install.** The mods as cards; Review shows what changes, Install installs it (on `/vendor`,
+2. **Install.** The mods as cards, the pending changes in a panel beside them; Review shows there what changes, Install installs it (on `/vendor`,
    starts the mods now). Boot start
    is never switched on here: off on a first install, an armed one stays armed on an update.
    Until it was first on, the overview highlights its switch as the step after the install.

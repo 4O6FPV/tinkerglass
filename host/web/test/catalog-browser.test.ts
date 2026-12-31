@@ -303,3 +303,34 @@ test("a card, its links and the search describe the version its dropdown shows",
     await shows(page, LOCAL, "2.0.0", "local", "/mod/local/alpha", null);
   });
 });
+
+test("the panel lists the pending changes, and Reset goes back to what the page selected by itself", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const panel = (page: Page) => page.eval<string[]>(`[...document.querySelectorAll("aside li")].map((li) => li.innerText.replace(/\\s+/g, " "))`);
+  const button = (name: string) => `[...document.querySelectorAll("aside button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`;
+  await withCatalog("installed", async (page) => {
+    await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
+    assert.deepEqual(await panel(page), []);
+    assert.match(await page.eval<string>(`document.querySelector("aside").innerText`), /No changes yet/);
+    assert.equal(await page.eval<boolean>(`${button("Reset")}.disabled`), true);
+    await toggle(page);
+    await page.until("the removal", `document.querySelector("aside li.remove")`);
+    assert.deepEqual(await panel(page), ["Alpha Remove 1.0.0"]);
+    await chooseRepository(page, B);
+    await toggle(page);
+    await page.until("the replacement", `/Change source/.test(document.querySelector("aside li")?.innerText)`);
+    assert.deepEqual(await panel(page), ["Alpha Change source: 1.0.0 → 1.0.0 from owner-b/alpha-mod"]);
+    await page.eval(`${button("Reset")}.click()`);
+    await page.until("no changes", `!document.querySelector("aside li")`);
+    assert.equal(await page.eval<string>("document.activeElement.id"), "pending-heading", "the focus stays in the panel");
+    assert.equal((await card(page)).checked, true, "alpha stays installed");
+  });
+  await withCatalog("legacy", async (page) => {
+    const migrates = `/Replace 0.5.0 with 1.0.0 from the list/.test(document.querySelector("aside li")?.innerText)`;
+    await page.until("the preselected release", migrates);
+    assert.equal(await page.eval<boolean>(`${button("Reset")}.disabled`), true, "the page's own selection is nothing to reset");
+    await toggle(page);
+    await page.until("the removal", `document.querySelector("aside li.remove")`);
+    await page.eval(`${button("Reset")}.click()`);
+    await page.until("the preselected release again", migrates);
+  });
+});

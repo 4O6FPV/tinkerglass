@@ -14,7 +14,7 @@ export function reviewWarnings(prepared: {
 }
 
 /** A mod's `update` that goes to an older version is a downgrade. */
-export function changeAction<T extends LocalPlan["changes"][number] | MarketplaceChange>(change: T): T["action"] | "downgrade" {
+export function changeAction<T extends { action: string; from: { version: string } | null; to: { version: string } | null }>(change: T): T["action"] | "downgrade" {
   const from = change.from?.version, to = change.to?.version;
   return change.action === "update" && valid(from) && valid(to) && lt(to!, from!) ? "downgrade" : change.action;
 }

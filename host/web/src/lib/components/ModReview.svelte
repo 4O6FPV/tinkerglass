@@ -79,10 +79,7 @@
 {/snippet}
 
 <div class="review">
-  <div class="review-header">
-    <div><span class="eyebrow">Review</span><h3>What changes</h3></div>
-    <span class="small muted mono">{prepared.plan.dir}</span>
-  </div>
+  <span class="dir small muted mono">{prepared.plan.dir}</span>
   {#if warnings.experimental.length}
     <div class="note warn" role="alert">
       <Icon name="alert" />
@@ -121,9 +118,7 @@
 
 <style>
   .review { display: grid; gap: 14px; min-width: 0; }
-  .review-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px; }
-  .review-header > div { display: grid; gap: 6px; }
-  .review-header .mono { overflow-wrap: anywhere; }
+  .dir { overflow-wrap: anywhere; }
   .changes { display: grid; gap: 10px; list-style: none; padding: 0; margin: 0; }
   .change { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--line);
     border-radius: var(--r-sm); background: var(--surface-2); overflow-wrap: anywhere; }

@@ -3,7 +3,7 @@
 // ?scenario=local-update: a local build 1.5.0 of alpha is installed and the checkout is 2.0.0; ?scenario=local-only: the
 // same with nothing listed in the marketplace. ?scenario=installed: alpha is installed from repository A at
 // a release the marketplace lists; ?scenario=unlisted: from A at a release it no longer lists. Repositories A and
-// B both list alpha 1.0.0.
+// B both list alpha 1.0.0. ?scenario=legacy: alpha 0.5.0 is installed from before the marketplace.
 import { mount } from "svelte";
 import { validateManifest } from "../../../core/src/mod/manifest.ts";
 import type { ModReleaseMeta } from "../../../core/src/mod/release.ts";
@@ -39,8 +39,8 @@ const listed = scenario !== "unlisted";
 const localInstalled = scenario === "local-update" || scenario === "local-only";
 if (scenario === "local" || localInstalled) {
   localMods.push({ id: "alpha", directory: "alpha" });
-  app.bundle = { meta: { sdk: "1.4.0", mods: [] } };
-  app.localBundle = { meta: { sdk: "1.4.0", mods: [{ manifest: manifest("2.0.0") }] }, files: new Map() };
+  app.bundle = { meta: { version: "1.0.0", sdk: "1.4.0", mods: [] } };
+  app.localBundle = { meta: { version: "1.0.0", sdk: "1.4.0", mods: [{ manifest: manifest("2.0.0") }] }, files: new Map() };
 }
 app.snapshot = {
   dir: "/data/tinkerglass", version: "1.0.0",
@@ -56,5 +56,6 @@ if (localInstalled) {
   app.snapshot.mods = [{ id: "alpha", version: "1.5.0", release: null,
     local: { sha256: digest("d"), meta: { manifest: manifest("1.5.0") } as ModReleaseMeta } }];
 }
+if (scenario === "legacy") app.snapshot.mods = [{ id: "alpha", version: "0.5.0", release: null }];
 (globalThis as unknown as { app: typeof app }).app = app;
 mount(MarketplaceInstall, { target: document.getElementById("app")! });
