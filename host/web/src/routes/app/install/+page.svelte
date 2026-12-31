@@ -45,5 +45,5 @@
 {#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
-  .page { padding-block: 28px 40px; }
+  .page { padding-block: 20px 32px; }
 </style>

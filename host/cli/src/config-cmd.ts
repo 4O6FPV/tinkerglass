@@ -5,7 +5,7 @@ import { device, devPath } from "../../core/src/contract.ts";
 import type { Goggles } from "../../core/src/goggles.ts";
 import { Code, LinkError } from "../../core/src/link.ts";
 import { checkSettingValue, type SettingRule } from "../../core/src/mod/manifest.ts";
-import { BANDS, CHANNELS_5G, invalid, MODES, type Field } from "../../../mods/network/web/settings.ts";
+import { BANDS, CHANNELS_5G, invalid, MODES, type Field } from "../../core/src/network-settings.ts";
 
 /** What tg config asks of the goggles. */
 export type ConfigGoggles = Pick<Goggles, "readFile" | "getConfig" | "setConfig">;
@@ -66,7 +66,7 @@ export class ConfigRefused extends Error {
  *  allows where that is a short list (a country is any ISO code). */
 const NETWORK_CHECKED: Partial<Record<Field, readonly string[] | null>> = {
   mode: MODES, band: [...BANDS, "auto"], channel_5g: [...CHANNELS_5G, "off"],
-  hotspot_5g: ["0", "1", "false", "true", "off", "on"], country: null,
+  hotspot_5g: ["0", "1", "false", "true", "off", "on"], country: null, hostname: null,
 };
 
 /** Those of `values` the network mod's own check refuses, in the shape of a schema refusal. */

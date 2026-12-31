@@ -2,7 +2,7 @@ import { prerelease, valid } from "semver";
 import { strFromU8, strToU8, Unzip, UnzipInflate, UnzipPassThrough, zipSync } from "fflate";
 import { sha256Hex, type FileEntry } from "../bundle.ts";
 import { device, KNOWN_PLATFORMS } from "../contract.ts";
-import { validateManifest, type Manifest } from "./manifest.ts";
+import { isCore, validateManifest, type Manifest } from "./manifest.ts";
 import { validateReleaseSchema } from "../schema.ts";
 
 export const MOD_RELEASE_ASSET = "tinkerglass-mod.zip";
@@ -271,6 +271,7 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
   try { manifest = validateManifest(value.manifest, "release manifest"); }
   catch (error) { throw incompatible(error); }
   if (manifest.schema !== 3) throw new IncompatibleModError("standalone mod requires a schema 3 manifest");
+  if (isCore(manifest.id)) throw new Error(`release manifest: ${manifest.id} is a core module's id, reserved for the platform`);
   if (tag !== undefined && tag !== manifest.version && tag !== `v${manifest.version}`)
     throw new Error(`release tag ${tag} does not match mod version ${manifest.version}`);
   if (!!manifest.web?.panel !== (value.panel !== undefined))

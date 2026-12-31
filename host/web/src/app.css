@@ -223,6 +223,10 @@ pre.log { background: var(--surface-2); border: 1px solid var(--line); border-ra
 details > summary { cursor: pointer; font-weight: 620; }
 input[type="range"] { accent-color: var(--accent); }
 input[type="file"] { font: inherit; font-size: 14px; color: var(--muted); max-width: 100%; }
+/* the browsers' own arrow sits at the edge and cannot be moved */
+select { appearance: none; -webkit-appearance: none; padding-right: 36px; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236f898c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 16px; }
 input[type="file"]::file-selector-button { font: 600 14px/1 var(--f-ui); padding: 10px 14px; margin-right: 10px; border-radius: 10px;
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); cursor: pointer; }
 input[type="file"]::file-selector-button:hover { border-color: var(--accent); color: var(--accent); }
@@ -236,6 +240,33 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent); co
 .switch input:checked { background: var(--accent) var(--grad); box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 40%, transparent); }
 .switch input:checked::after { transform: translateX(18px); }
 .switch input:disabled { opacity: 0.5; cursor: default; }
+
+/* the app with goggles connected (AppTabs, the Mods page): wider than the site's text pages, and flat */
+html:has(.places, .install-page) .wrap { max-width: 1280px; }
+html:has(.places, .install-page) main { line-height: 1.5; }
+/* :where: a component's own rules win */
+:where(html:has(.places) main, .install-page) {
+  & button { min-height: 44px; padding: 0 16px; }
+  & .btn { min-height: 44px; padding: 0 16px; }
+  /* flat notices, in the colour of their tone */
+  & .note { padding: 16px 18px; border: 0; box-shadow: none; background: var(--surface-2); }
+  & .note::before { content: none; }
+  & .note.warn { background: var(--warn-soft); }
+  & .note.bad { background: var(--bad-soft); }
+  & .note.info { background: var(--accent-soft); }
+  /* a row with a control beside its text */
+  & .setting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 28px; padding: 16px 0; border-top: 1px solid var(--line); }
+  & .setting > :is(button, .btn) { padding: 0 14px; }
+  & .setting > .text { flex: 1 1 240px; min-width: 0; }
+  & .setting > .text :is(h3, label) { font-size: 15px; font-weight: 650; line-height: 1.5; letter-spacing: normal; }
+  & .setting > .text p { max-width: 60ch; margin-top: 2px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+  & .setting > :is(select, input:not([type="checkbox"]), .range) { flex: 0 1 240px; min-width: 0; }
+  & .primary, & .primary:hover:not(:disabled) { box-shadow: none; transform: none; }
+  & .switch input:checked { box-shadow: none; }
+  & :is(input[type="search"], input[type="text"], input[type="password"], select) { min-height: 44px; padding-block: 0; }
+  & button.link { min-height: 0; padding: 10px 6px; margin: -10px -6px; border-radius: 6px; font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
+  & button.link:hover:not(:disabled) { color: var(--ink); }
+}
 
 /* phones and touch screens: every control is at least 44 px tall (the size of a fingertip),
    inputs use 16 px text (smaller makes mobile browsers zoom in on focus) */

@@ -70,7 +70,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     async subscribe() {}
     async close() { if (this.transport && !this.closed) open--; this.closed = true; }
     async status() { return { tgdStatus: tgdStatus() }; }
-    async getConfig() { return { mods: [{ mod: "network", values: [{ key: "ap_psk", value: this.password }] }] }; }
+    async getConfig() { return { mods: [{ mod: "core.network", values: [{ key: "ap_psk", value: this.password }] }] }; }
   }
   class Usb {
     vendorId = 1;
@@ -111,7 +111,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
   const { app } = await import("../src/lib/app.svelte.ts");
   app.bundle = {} as Bundle;
   Object.assign(app, { bundlePlatform: "zv902" });
-  const password = async () => (await app.g?.getConfig("network"))?.ap_psk;
+  const password = async () => (await app.g?.getConfig("core.network"))?.ap_psk;
   const grant = (...devices: unknown[]) =>
     Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return devices; }, addEventListener() {} } });
   const loseLink = () => {

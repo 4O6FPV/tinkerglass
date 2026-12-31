@@ -434,6 +434,12 @@ void do_uninstall(const ctx *c, const tinkerglass_control_v1_Uninstall *q, respo
     if (installed_tgd(bin, sizeof bin) < 0) {
         bin[0] = 0;
         version_dirs(bin, sizeof bin);
+        if (!bin[0] && tgd_flat_install()) {
+            /* its tgd has no uninstall, and there is none of ours to run: a commit removes it */
+            set_msg(r, tinkerglass_control_v1_Code_CODE_FAILED,
+                    "an older tinkerglass install in another layout is on these goggles, nothing was removed: install this version over it, then uninstall");
+            return;
+        }
         if (!bin[0]) {
             remove_local_tmp();
             set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED, "nothing installed");

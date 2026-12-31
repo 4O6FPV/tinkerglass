@@ -1,7 +1,7 @@
 <script lang="ts">
   // "Start automatically at power-on": the one switch that makes the mods persistent, with
   // when it turns itself off, the last boot and the failed-start counter. The text is
-  // host/core's (the CLI prints the same). It sits inside the status card ("Mods are running").
+  // host/core's (the CLI prints the same). It sits inside the status card ("tinkerglass is running").
   import { app } from "#web/app.svelte.ts";
   import { bootStartNote, bootStartPause, failedStarts, lastBoot } from "#core/bootstart.ts";
   import Icon from "./Icon.svelte";
@@ -25,11 +25,11 @@
       <div class="stack tight">
         <h3>Start at power-on</h3>
         <span class="small muted">
-          {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start the mods from this app after each power-on.
+          {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start tinkerglass from this app after each power-on.
           {:else if bs === "on"}On: {note.what.replace(/^The mods/, "the mods")}
           {:else if bs === "paused"}Turned itself off. It stays off until you turn it on again.
           {:else if next}Check that the mods run as expected, then turn this on.
-          {:else}Off: after a power-off the goggles start as usual, without mods, until you start them here.{/if}
+          {:else}Off: after a power-off the goggles start as usual, without mods, until you start tinkerglass here.{/if}
         </span>
       </div>
     </div>

@@ -12,6 +12,8 @@
   import Logs from "./Logs.svelte";
   import SystemStats from "./SystemStats.svelte";
   import Clock from "./Clock.svelte";
+  import NetworkSettings from "./NetworkSettings.svelte";
+  import { NETWORK_ID } from "#core/network-settings.ts";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
   import ErrorNote from "./ErrorNote.svelte";
@@ -89,7 +91,7 @@
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
-  const titles = { running: "Mods are running", starting: "Mods are starting", stopped: "Mods are stopped", lost: "Lost the goggles" };
+  const titles = { running: "tinkerglass is running", starting: "tinkerglass is starting", stopped: "tinkerglass is stopped", lost: "Lost the goggles" };
 </script>
 
 <div class="stack">
@@ -103,9 +105,9 @@
             {#if phase === "lost"}The page lost its connection to the goggles (the cable, the USB port,
             or another program took them over). This page picks them up again by itself once
             they are back. If the goggles were switched off and on, click Reconnect.
-            {:else if phase === "running"}Find them in the goggles' menu{app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
-            {:else if phase === "starting"}The goggles' menu is restarting with the mods.
-            {:else}The goggles show their normal menu. Start the mods to use them.{/if}
+            {:else if phase === "running"}Find your mods in the goggles' menu{app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
+            {:else if phase === "starting"}The goggles' menu is restarting. Their screen goes dark for a moment.
+            {:else}The goggles show their normal menu. Start tinkerglass to use your mods.{/if}
           </p>
         </div>
       </div>
@@ -113,10 +115,9 @@
         {#if phase === "lost"}
           <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
         {:else if phase === "stopped"}
-          <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
+          <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start tinkerglass</button>
         {:else}
-          <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={18} /> Restart</button>
-          <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop</button>
+          <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop tinkerglass</button>
         {/if}
       </div>
     </div>
@@ -156,10 +157,10 @@
     <BootStart />
   </div>
 
-  {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
+  {#if app.progress && app.op && ["start", "restart", "save"].includes(app.op.kind)}<Working compact />{/if}
 
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
-    <ErrorNote title="The mods stopped after a crash." text={s.last_crash} report ondismiss={dismissCrash}>
+    <ErrorNote title="tinkerglass stopped after a crash." text={s.last_crash} report ondismiss={dismissCrash}>
       {#if app.suspect && !app.suspect.startsWith("core") && app.suspect !== "loader"}
         <div class="row">
           <span>Most likely cause: <strong>{app.suspect}</strong>.</span>
@@ -273,6 +274,15 @@
       <div class="card">
         <div class="row between">
           <div class="stack tight">
+            <h3>Restart tinkerglass</h3>
+            <p class="muted small">Use it if a mod misbehaves. The goggles' screen goes dark for a moment.</p>
+          </div>
+          <button onclick={app.restart} disabled={!!app.busy || phase === "stopped" || phase === "lost"}><Icon name="refresh" size={18} /> Restart tinkerglass</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row between">
+          <div class="stack tight">
             <h3>Developer mode</h3>
             <p class="muted small">A root terminal, the goggles' screen with remote buttons, raw status, experimental mods.</p>
           </div>
@@ -281,6 +291,7 @@
       </div>
       {#if app.devMode}<Developer />{/if}
       <Clock />
+      {#if s?.mods?.some((m) => m.id === NETWORK_ID)}<NetworkSettings />{/if}
       <SystemStats {info} />
       <div class="card danger-zone">
         <h3>Uninstall</h3>

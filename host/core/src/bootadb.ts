@@ -10,8 +10,7 @@
 // Script per the OpenDJI/analog-n3 findings (TamairNV/analog-n3, findings/root-and-security):
 // free port 5037, root seclabel, then the USB composition through a `none` phase — a direct
 // switch to the adb composition does not rebind the gadget (verified on real hardware).
-import { BLACKBOX_REJECTED, BlackboxRejected } from "./blackbox.ts";
-import type { ServiceRunner } from "./vendorpush.ts";
+import { BLACKBOX_REJECTED, BlackboxRejected, type ServiceRunner } from "./blackbox.ts";
 
 export const BOOT_ADB_FILE = "/data/dji/tg-adb.sh";
 export const BOOT_ADB_TMP = `${BOOT_ADB_FILE}.tmp`;

@@ -21,12 +21,14 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
-| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see [analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog)) |
 | A web panel | `web.panel` | sandboxed browser iframe from its installed release or local checkout |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
-`core.` are first-party and always installed (display, menu, settings, hub); their run and data
-folders drop the prefix (`core.hub` → `run/hub/`), and their menu entries stay in the More menu.
+`core.` are first-party and always installed (display, menu, settings, hub, network); their run and data
+folders drop the prefix (`core.hub` → `run/hub/`), and their menu entries stay in the More menu. A core
+module with a schema 3 manifest names its `platforms`: it is left out of the install on the others (and
+where the firmware is outside its range), so a mod that needs one lists it in `requires` and names the platforms too.
 
 ## Version compatibility
 
@@ -60,7 +62,8 @@ The compatibility contract is:
 
 Before installation, the planner checks each selected schema 3 mod's `sdk` range against the
 bundle's SDK version. It checks that every required mod is selected with a matching version, and
-rejects a selected conflicting mod only when its version matches the conflict range. Requirements
+rejects a selected conflicting mod only when its version matches the conflict range; an installed mod that a core module of the install conflicts with gives way to it instead (the review says "Now built in"), as the Network mod did when it became `core.network`. A core module's `provides` names mods it stands in for and the
+versions of them it still answers as: a mod that requires `network` needs no new release while `core.network` provides it. Requirements
 are not selected automatically. The planner also checks `platforms` against the target platform
 and known firmware; installation rejects an unknown firmware version. An offline preview warns
 when firmware compatibility cannot be checked.
@@ -260,10 +263,6 @@ may import shared styles from `#tg/panel.css`.
 A panel or a program built from `host/index.ts` may use npm packages: list them in a `package.json` with its `pnpm-lock.yaml` in the root of the
 mod's repository. The workflows install them (without their install scripts) before building; locally run `pnpm install` there.
 
-The in-tree Network panel is a legacy site-bundled panel, not a standalone release panel. It uses
-`web/LegacyPanel.svelte` and its manifest does not declare `web.panel`; an app without that bundled
-panel shows generic settings instead.
-
 Build and pack a standalone panel with:
 
 ```sh
@@ -303,7 +302,7 @@ installed panels. Panel-specific styles can override the app's defaults with mor
 Panels have no separate open/close controls. Device access
 closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
 need a reinstall; panels are never downloaded from the marketplace.
-For local checkout development, put the checkout under `./mods-external`, install it with
+For local checkout development, put the checkout under `./mods`, install it with
 `tg dev push` or from the app that `tg web` serves. Web edits rebuild the panel and reload its sandboxed iframe without
 reinstalling the mod. Reloading resets panel state and closes its device session. The client
 is scoped to the installed manifest. For a local checkout only the rebuilt `index.html` is
@@ -516,23 +515,22 @@ archives as artifacts that the release job takes:
 
 ## Checking N3 compatibility
 
-Goggles N3 (`zv300`) supports `01.00.0900` and `01.00.1500`. `01.00.1500` installs like the
-Goggles 3: versioned directories under `/vendor/tinkerglass`, SELinux permissive (through a
-patched copy of the unit's own policy), and the tinkerglass USB mode. `01.00.0900` keeps the
-older flat `/vendor` layout: preload libraries and executables live as flat `/vendor/tg_*` files,
-data lives under `/data/tinkerglass/current`, `/vendor` cannot gain directories, SELinux stays
-enforcing and the tinkerglass USB mode is unavailable. A schema 3 mod installs there only when
-`platforms` lists `zv300` with a range covering the firmware, and its code must respect those
-constraints (paths through `h->path()` or the TG_* variables, so it works on both layouts).
+Goggles N3 (`zv300`) supports `01.00.0900` and `01.00.1500`. Both install like the Goggles 3:
+versioned directories under `/vendor/tinkerglass`, SELinux permissive (through a patched copy of
+the unit's own policy), and the tinkerglass USB mode. A schema 3 mod installs there only when
+`platforms` lists `zv300` with a range covering the firmware. Earlier tinkerglass versions used
+another layout on `01.00.0900` (flat `/vendor/tg_*` files, SELinux enforcing, no USB mode): to run there too, a mod takes its paths
+from `h->path()` or the TG_* variables and needs neither the USB mode nor permissive SELinux.
 
 `tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
 
 | Command | Does |
 |---|---|
-| `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
+| `tg dev check [mod ...]` | check the mod checkouts in `mods/` against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
-| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version, e.g. `--firmware=01.00.0900` for the older N3 constraints) |
+| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 |
+| `tg dev check --firmware=01.00.0900 ...` | check against another firmware version of the target than its newest |
 | `tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
 | `tg dev check --list-rules` | print the rule catalogue |
 
@@ -551,12 +549,12 @@ Errors fail the check; warnings fail only with `--strict`:
 | `manifest.sdk` | error | the manifest's `sdk` range does not accept the bundle/app SDK |
 | `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3) |
 | `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
-| `source.hardcoded-path` | error on N3 `01.00.0900` (flat), warning elsewhere | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
-| `n3.selinux-bypass` | error on N3 `01.00.0900` | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 `01.00.0900` keeps SELinux enforcing; `01.00.1500` is permissive like the Goggles 3) |
+| `source.hardcoded-path` | warning | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
+| `n3.selinux-bypass` | error, only on a target that stays enforcing (none now) | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` |
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
-| `n3.data-exec` | warning on N3 `01.00.0900` | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` while SELinux is enforcing |
-| `n3.usb-mode` | error on N3 `01.00.0900` | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3 `01.00.0900`; `01.00.1500` has it) |
+| `n3.data-exec` | warning, only on a target that stays enforcing (none now) | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` while SELinux is enforcing |
+| `n3.usb-mode` | error, only on a target without the tinkerglass USB mode (none now) | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
 | `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
@@ -657,7 +655,7 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   options exactly; an `int` a whole number inside `min`..`max` on its `step`; a `string` up to 95 bytes
   (the goggles turn line breaks into spaces), and a longer one fails the whole change before anything
   is written. An unknown key or one bad value
-  refuses the whole change (`--json`: `refused` lists each with what is allowed; for `network`
+  refuses the whole change (`--json`: `refused` lists each with what is allowed; for `network` (`core.network`)
   also what the mod's own check refuses first). These are
   `cfg_get`'s rules, except that a value it would replace by the default or bring into range is
   refused instead, and that `cfg_get` does not enforce `step`. When the installed settings file
@@ -811,8 +809,8 @@ flash. core.settings and core.display only read it:
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
 lines with "error", "fail", "cannot" or "refus" count as errors, "warn", "weak", "stale" or "retry"
-as warnings. [mods/template](../mods/template) declares a row and writes its status from the stock
-UI; mods/pcdisplay writes one while its bridge serves a PC. The host tests in
+as warnings. [template](https://github.com/tinkerglass-org/tinkerglass-mod-template) declares a row and writes its status from the stock
+UI; [pcdisplay](https://github.com/tinkerglass-org/tinkerglass-mod-pcdisplay) writes one while its bridge serves a PC. The host tests in
 `device/core/settings/test` run the console with fake mods that are on Home only by declaring it.
 
 ## Code inside dji_glasses
@@ -923,6 +921,31 @@ thread. `TG_CLOCK_BUSY`: another program was setting it or had the needed addres
 as head tracking has on the Goggles N3, and nothing was sent. The time jumps: not while recording or
 flying. On the Goggles 3 a time set while DJI's 2.4 GHz service is stopped, as it is with Analog on, is
 lost at the next power-off unless the service runs again before (docs/safety.md).
+
+## Announcing a service on the network
+
+A mod that listens on the network does not run an mDNS responder (two cannot share port 5353): it registers its
+service with `core.network`'s, with [`device/sdk/tg_mdns.h`](../device/sdk/tg_mdns.h) (header only; the mod
+declares `"requires": { "core.network": "^1.0.0" }` and `"sdk": "^1.10.0"`). The responder announces it under the goggles' own name
+(DNS-SD, RFC 6763) for as long as the mod's process lives.
+
+```c
+#include "tg_mdns.h"
+
+const char *txt[] = { "version=2", "path=/api" };
+tg_mdns_ensure(5000);                       /* holds the responder for this process, turns it on if it is off; -1: failed */
+tg_mdns_publish("mymod.http", "_http._tcp", "My service", 8080, txt, 2);   /* file name: <mod id>.<name> */
+/* ... on exit: */
+tg_mdns_withdraw("mymod.http");
+tg_mdns_release();                          /* it goes off with the last mod that holds it, unless the user turned it on */
+```
+
+The type is `_name._tcp` or `_udp` (name of 1 to 15 characters of a-z, 0-9, `-`), the instance 1 to 63 printable
+bytes without a dot, at most 8 services are announced in all and 1300 bytes of TXT each (limits in
+`device/core/network/contract.json`); the responder refuses and logs what does not fit (`run/network/mdns.log`) and
+removes the file of a writer that is gone. `tg_mdns_publish_dns_txt` takes a TXT record already encoded as DNS
+carries it. The format of the files, what the responder answers and its limits (no probing) are in
+`device/core/network/README.md`. `tg_mdns_ensure` and `tg_mdns_release` wait or leave requests: not on a UI thread.
 
 ## Test
 

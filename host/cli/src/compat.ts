@@ -79,7 +79,7 @@ dev.command("check").description("check mods for N3 (or G3) compatibility: manif
       entries.push({ label: relative(process.cwd(), file) || file, report: await checkRelease(zip, { target, firmware }) });
     } else {
       requireCheckout("tg dev check without --dir or --release");
-      // default repo check covers the optional mods under mods/; core modules are first-party and
+      // default repo check covers the mod checkouts under mods/; core modules are first-party and
       // N3-verified as part of the runtime. Use --dir for any other checkout (including core).
       const mods = discoverModDirs(ROOT)
         .map((dir) => ({ dir, label: relativeModPath(ROOT, dir), id: modId(dir) }))
