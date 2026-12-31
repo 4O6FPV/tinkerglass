@@ -18,6 +18,13 @@
   let failed = $state<string[]>([]);
   const shown = $derived(images.filter((url) => !failed.includes(url)));
   const current = $derived(shown.length ? index % shown.length : 0);
+  /** Leaves a picture out; the one on show stays. */
+  function fail(url: string) {
+    if (failed.includes(url)) return;
+    const now = shown[current];
+    failed = [...failed, url];
+    if (url !== now) index = shown.indexOf(now);
+  }
   const step = (by: number) => { index = (current + by + shown.length) % shown.length; };
 </script>
 
@@ -25,7 +32,7 @@
   {#if icon}<span class="icon"><Icon name={icon} size={56} /></span>{/if}
   {#if shown.length}
     <img src={shown[current]} {alt} loading="lazy"
-      onerror={() => { failed = [...failed, shown[current]]; }} />
+      onerror={() => fail(shown[current])} />
   {/if}
 {/snippet}
 
@@ -40,7 +47,7 @@
 {#if thumbs && shown.length > 1}
   <div class="row">
     {#each shown as url, i (url)}
-      <button type="button" aria-label="Picture {i + 1} of {shown.length}" aria-pressed={i === current} onclick={() => { index = i; }}><img src={url} alt="" loading="lazy" /></button>
+      <button type="button" aria-label="Picture {i + 1} of {shown.length}" aria-pressed={i === current} onclick={() => { index = i; }}><img src={url} alt="" loading="lazy" onerror={() => fail(url)} /></button>
     {/each}
   </div>
 {/if}
