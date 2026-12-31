@@ -282,7 +282,7 @@ most likely responsible:
   names that mod;
 - a best-effort crash handler in the loader records the faulting address and the library that
   contains it (`run/crash`), then chains to the previous handler;
-- `tgd` copies both into `state/last_crash` (removed again when a later start is healthy) and the log; the web app shows "Mods stopped after a
+- `tgd` copies both into `state/last_crash` (removed again when a later start is healthy) and the log; the web app shows "tinkerglass stopped after a
   crash. Suspected: <mod>" with "Reinstall without it" (a normal reinstall).
 
 Per-mod quarantine would add state, retries and partial sessions for a case the user resolves in

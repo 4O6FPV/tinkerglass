@@ -297,7 +297,7 @@ class App {
   private sessionFailed(r: SessionResult): never {
     throw new Error(r.status?.session.running
       ? "The mods did not pass their health check (see Logs)."
-      : `The mods stopped${r.status?.last_crash ? `: ${r.status.last_crash}` : " (see Logs)."}`);
+      : `tinkerglass stopped${r.status?.last_crash ? `: ${r.status.last_crash}` : " (see Logs)."}`);
   }
 
   /** A session operation (start, restart, applying settings) with the progress view's timeline. */
@@ -1230,7 +1230,7 @@ class App {
         }
         if (!res.ok)
           this.error = this.finalCheck && res.suspect !== undefined
-            ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
+            ? `tinkerglass started, but stopped before its final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
             : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
       } catch (e) {
         if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; }
