@@ -65,9 +65,11 @@
   // the page itself sets the screen: before that, leaving can still be cancelled
   const openMods = (id?: string) => void goto(resolve("/app/install") + (id ? `#mod-${id}` : ""));
   beforeNavigate((nav) => {
-    if (nav.willUnload || nav.to?.route.id === "/app") return;
+    if (!nav.willUnload && nav.to?.route.id === "/app") return;
     const unsaved = installedMods.filter((m) => dirtyMods[m.id]).map((m) => m.manifest?.name ?? m.id);
-    if (unsaved.length && !confirm(`Leave without saving? Your changes to the settings of ${unsaved.join(", ")} will be lost.`)) nav.cancel();
+    if (!unsaved.length) return;
+    // closing or reloading: the browser asks, in its own words
+    if (nav.willUnload || !confirm(`Leave without saving? Your changes to the settings of ${unsaved.join(", ")} will be lost.`)) nav.cancel();
   });
   const without = (_id: string) => { openMods(); };
   const suspectName = $derived(app.suspect && !app.suspect.startsWith("core") && app.suspect !== "loader"
