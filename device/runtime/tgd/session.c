@@ -512,14 +512,17 @@ static int tgd_changes(const char *version_dir) {
     return tgc_sha256_file("/proc/self/exe", a, NULL) == 0 && tgc_sha256_file(next, b, NULL) == 0 && strcmp(a, b);
 }
 
-/* Asks the new version's tgd, while this session still has its UI, whether it would start that version. Only a
- * clear no keeps this one running: it refuses (1), or it does not run here at all. A tgd from before `check`
+/* Asks the new version's tgd, while this session still has its UI, whether it would start that version.
+ * This one keeps running if it refuses (1), does not run here, or cannot be asked. A tgd from before `check`
  * answers with its usage (2) and gets the session, as it did. */
 static int new_tgd_refuses(const char *version_dir, char *why, size_t n) {
     char next[PATH_MAX];
     snprintf(next, sizeof next, "%s/%s", version_dir, TG_FILE_TGD);
     pid_t pid = fork();
-    if (pid < 0) return 0;
+    if (pid < 0) {
+        snprintf(why, n, "its tgd cannot be asked: %s", strerror(errno));
+        return 1;
+    }
     if (pid == 0) {
         signal(SIGTERM, SIG_DFL);
         int nul = open("/dev/null", O_RDWR);

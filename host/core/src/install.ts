@@ -319,7 +319,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
 
   opts.step?.("start");
   const oldUi = sessionView(before).ui ?? undefined;
-  let switched = false;
+  let switched = false, startError = "";
   if (switching) {
     log("switching the running session to the new version…");
     try {
@@ -338,7 +338,13 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   if (!switched) {
     if (switching) { await c.stop(log); opts.stopped?.(); }
     log("starting…");
-    log(await (await c.live()).link.start(opts.detail));
+    try {
+      log(await (await c.live()).link.start(opts.detail));
+    } catch (e) {
+      // the health check tells whether it runs all the same; if not, there is a version to go back to
+      if (!previous) throw e;
+      log(`start: ${startError = (e as Error).message}`);
+    }
   }
 
   opts.step?.("health");
@@ -382,7 +388,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   }
 
   const who = suspect(after);
-  const error = `the new version did not become healthy${who ? ` (suspect: ${who})` : ""}`;
+  const error = `the new version did not become healthy${who ? ` (suspect: ${who})` : ""}${startError && `; start: ${startError}`}`;
   log(error);
   let rolledBack = false, rollbackError: string | undefined;
   if (previous) {

@@ -466,6 +466,21 @@ test("an update that never gets healthy is rolled back", async () => {
   assert.match(readFileSync(join(f.root, "data/tinkerglass/state/last_crash"), "utf8"), /not healthy/);
 });
 
+test("an update whose start fails after the old session was stopped is rolled back", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  f.g.link.switchVersion = async () => {};
+  const start = f.g.link.start.bind(f.g.link);
+  let starts = 0;
+  f.g.link.start = (...a) => starts++ ? start(...a) : Promise.reject(new Error("tgd: cannot start"));
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ switchTimeoutMs: 300 }));
+  assert.equal(res.ok, false);
+  assert.match(String(res.error), /did not become healthy.*; start: tgd: cannot start/);
+  assert.equal(res.rolledBack, true, res.rollbackError);
+  assert.equal(readlinkSync(join(f.root, "vendor/tinkerglass/current")), first.plan.dir);
+  assert.equal(starts, 2, "the previous version was started again");
+});
+
 test("a rollback that throws is still a result: rollbackError, suspect kept", async () => {
   const f = await goggles();
   await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
