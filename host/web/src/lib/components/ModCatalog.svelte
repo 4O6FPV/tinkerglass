@@ -250,13 +250,19 @@
     }
     return { target: { kind: "installed", id }, href: resolve("/mod/installed/[id]", { id }) };
   }
+  /** the release chosen for an installed mod when it was switched off: switching it on again brings that back */
+  const offWith = new Map<string, KnownMod>();
   function toggleItem(item: ListedMod) {
     const id = item.mod.id, own = installedMod(id), { build } = shownBuild(item);
+    const before = offWith.get(id);
+    offWith.delete(id);
     if (staysOn(id, installed, lines)) {
+      if (own && item.kind === "remote" && build === "release" && requested(id)) offWith.set(id, item.mod);
       if (own) onselectInstalled?.(id, true);
       else if (localChosen(id)) onselectLocal?.(id);
       else if (item.kind === "remote") onselect?.(item.mod, true);
-    } else if (own && build !== "release") onkeep?.(id);
+    } else if (before) onselect?.(before, false);
+    else if (own && build !== "release") onkeep?.(id);
     else if (item.kind === "remote" && build === "release") onselect?.(item.mod, false);
     else onselectLocal?.(id);
   }

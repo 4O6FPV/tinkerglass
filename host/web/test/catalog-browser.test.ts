@@ -218,6 +218,10 @@ test("an installed release the marketplace no longer lists has one card, which i
     assert.equal(await page.eval<number>(`document.querySelectorAll("li[data-card]").length`), 1);
     let shown = await card(page);
     assert.deepEqual([shown.repository, shown.checked, shown.outcome], [A, true, "Will be updated"]);
+    await toggle(page);
+    await page.until("the removal", `/Will be removed/.test(${CARD}.innerText)`);
+    await toggle(page);
+    await page.until("the update again", `/Will be updated/.test(${CARD}.innerText)`);
     await page.eval(`${cardButton("Skip")}.click()`);
     await page.until("the installed release", `${CARD}.querySelector('select[name="version"]').value === "installed-local"`);
     shown = await card(page);
