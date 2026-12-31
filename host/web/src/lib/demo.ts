@@ -12,6 +12,7 @@ import type { TgdStatus } from "#core/tgd.ts";
 import { strToU8, zipSync } from "fflate";
 import { app } from "./app.svelte.ts";
 import { LinkGoggles } from "#core/goggles.ts";
+import { draft } from "./mod-draft.svelte.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
 import { diagnostics } from "./diagnostics.svelte.ts";
@@ -263,9 +264,19 @@ export async function demo(name: string) {
     case "lost": connect(); app.status = await status(); app.screen = "overview"; app.lost = true; break;
     case "boot-on": connect(); app.status = await status({ armed: true, boot_trigger: true, last_boot: "2026-11-23T08:12:40.000Z ok" }); app.screen = "overview"; break;
     case "boot-paused": connect(); app.status = await status({ armed: true, attempts: 2, last_boot: "2026-11-23T08:12:40.000Z failed: boot start paused until `tg arm`" }, false); app.screen = "overview"; break;
-    case "crash": connect(); app.status = await status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=pcdisplay; breadcrumb init" }, false); app.screen = "overview"; break;
+    case "crash": connect(); app.status = await status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=sounds; breadcrumb init" }, false); app.screen = "overview"; break;
     case "update": connect(); app.status = await status({ version: "0.0.9", armed: true, last_boot: "2026-11-22T19:02:11.000Z bypassed: BACK at power-on" }); app.screen = "overview"; break;
     case "error": connect(); app.status = await status(); app.screen = "overview"; app.error = "The mods started, but stopped before their final check (most likely pcdisplay). The previous version is back."; break;
+    case "apply-failed": {
+      // rolled back, with the changes kept; "Apply without" switches Sounds off, and Example mod, which needs it
+      connect();
+      const example = { ...NETWORK[0], id: "example", name: "Example mod", requires: { sounds: "*" } } as Manifest;
+      app.status = await status({}, true, true, [...MODS, example]); app.screen = "overview";
+      draft.startFrom(app.status); draft.remove = ["background"]; draft.count = 1;
+      app.failed = { mods: [{ id: "sounds", name: "Sounds" }, { id: "example", name: "Example mod" }], suspect: { id: "sounds", name: "Sounds" } };
+      app.error = "The mods started, but stopped before their final check (most likely sounds). The previous version is back.";
+      break;
+    }
     case "blocked-install": connect(); app.status = null; app.screen = "install"; app.error = formatOtherModsError(DEMO_BLOCKING); break;
     case "link-busy": connect(); app.status = await status(); app.screen = "overview"; app.linkBusy = "Both link interfaces of the goggles are in use"; break;
     case "busy": app.error = "The goggles' ADB is in use by another program; close it, then Connect again:\n" +

@@ -773,3 +773,65 @@ test("on a phone a bar opens the changes as a sheet, and only the sheet applies 
     await page.until("the panel", `document.querySelector("aside li") && !document.querySelector("dialog") && !${BAR}`);
   });
 });
+
+test("a mod that stopped tinkerglass is switched off with those that need it, and no update brings it back", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const panel = (page: Page, selector = "aside") => page.eval<string>(`document.querySelector("${selector}").innerText`);
+  const lines = (page: Page) => page.eval<string[]>(`[...document.querySelectorAll("aside li")].map((li) => li.innerText.replace(/\\s+/g, " ").trim())`);
+  const again = async (page: Page, meanwhile: string) => {
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("aside")`);
+    await page.eval(meanwhile);
+    await page.eval("enter()");
+  };
+  await withCatalog("without", async (page) => {
+    // Alpha's and Gamma's updates are included, as without a crash
+    await page.until("the updates", "draft.count === 2");
+    const updates = await lines(page);
+
+    // stopped later: the page opens with nothing chosen, and reads the list afterwards
+    await again(page, `draft.drop(); draft.without = { id: "alpha", name: "Alpha" }`);
+    await page.until("the removals", "draft.count === 2");
+    await delay(300);
+    assert.match(await panel(page), /Alpha most likely stopped tinkerglass last time[\s\S]*switched off in these changes, and so is Beta, which needs it/);
+    assert.deepEqual((await lines(page)).map((line) => line.split(" ")[0]), ["Alpha", "Beta"], "Gamma's update needs Alpha");
+    assert.deepEqual(await page.eval("[app.installs, app.previews]"), [[], []], "nothing is installed by itself");
+    assert.deepEqual((await preview(page)).remove.sort(), ["alpha", "beta"]);
+    await page.eval(`${button("Dismiss")}.click()`);
+    // it stays so when the page is opened again
+    await again(page, "");
+    await page.until("the removals", "draft.count === 2");
+    await delay(300);
+    assert.deepEqual(await page.eval("[...draft.remove].sort()"), ["alpha", "beta"]);
+    await toggle(page);
+    await page.until("on again", `/It is switched on again/.test(document.querySelector("aside").innerText)`);
+    await page.eval(`${button("Reset")}.click()`);
+    await page.until("the updates again", `!/most likely/.test(document.querySelector("aside").innerText) && draft.count === 2`);
+    assert.deepEqual(await lines(page), updates);
+
+    // an install that failed: what was chosen is still there, and the offer is in the panel as well
+    await page.eval(`app.failed = { mods: [], suspect: { id: "alpha", name: "Alpha" } }; app.error = "it crashed"; leave()`);
+    await page.until("the page left", `!document.querySelector("aside")`);
+    await page.eval("enter()");
+    await page.until("the offer", `${button("Apply without Alpha")} && !${button("Apply without Alpha")}.disabled`);
+    assert.deepEqual(await lines(page), updates, "kept");
+    await page.eval(`${button("Apply without Alpha")}.click()`);
+    await page.until("the note", `/Gamma stays at the installed version/.test(document.querySelector("aside").innerText)`);
+    assert.deepEqual(await page.eval("[app.error, app.failed, [...draft.remove].sort(), draft.selectedMods.length]"), [null, null, ["alpha", "beta"], 0]);
+
+    // other mods are on the goggles by now: the changes go, the request does not
+    await again(page, `draft.without = { id: "alpha", name: "Alpha" }; app.snapshot = { ...app.snapshot, dir: "/data/other" }`);
+    await page.until("the removals", "draft.count === 2");
+
+    // on a phone the sheet opens to say so, once
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("aside")`);
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 640, deviceScaleFactor: 1, mobile: false });
+    await page.eval(`draft.drop(); draft.without = { id: "alpha", name: "Alpha" }; enter()`);
+    await page.until("the sheet", `/most likely stopped/.test(document.querySelector("dialog.apply-sheet[open]")?.innerText)`);
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("dialog")`);
+    await page.eval("enter()");
+    await page.until("the bar", `/2 changes/.test(document.querySelector(".apply-bar")?.innerText)`);
+    assert.equal(await page.eval(`!!document.querySelector("dialog.apply-sheet[open]")`), false);
+  });
+});

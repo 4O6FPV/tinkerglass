@@ -10,6 +10,8 @@
   import type { Fix, Problem } from "#web/requirements.ts";
   import { pendingText, type Finding, type PendingLine } from "#web/pending.ts";
   import { modIcon } from "#web/mod-icons.ts";
+  import { avoidedText, type Avoided } from "#web/without.ts";
+  import ApplyWithout from "./ApplyWithout.svelte";
   import ChangeSize from "./ChangeSize.svelte";
   import ErrorNote from "./ErrorNote.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
@@ -19,7 +21,7 @@
   import UsbClaimNote from "./UsbClaimNote.svelte";
   import UsbHeld from "./UsbHeld.svelte";
 
-  let { lines, kept, download, problems, blocked, onfix, warnings, preview, found, checking, localIds, canReset, locked, unready, error, ondismiss, onapply, onreset, onconfirm, onback }: {
+  let { lines, kept, download, problems, blocked, onfix, warnings, preview, found, checking, localIds, canReset, locked, unready, error, avoided, arrived, onwithout, ondismiss, onapply, onreset, onconfirm, onback }: {
     lines: PendingLine[];
     /** the installed mods that stay as they are */
     kept: NamedMod[];
@@ -41,6 +43,11 @@
     /** the installed mods are not read (yet) */
     unready: boolean;
     error: string;
+    /** the mod switched off after it stopped tinkerglass; `on`: the user switched it on again */
+    avoided: (Avoided & { on: boolean }) | null;
+    /** it was switched off just now: the sheet opens to say so */
+    arrived: boolean;
+    onwithout: (mod: NamedMod) => void;
     ondismiss: () => void;
     onapply: () => void;
     onreset: () => void;
@@ -81,7 +88,7 @@
   let sheet = $state<HTMLDialogElement>();
   let open = $state(false);
   const failed = $derived(!!error || !!app.error || app.claimError !== null);
-  const bar = $derived(checking || !!preview || failed || lines.length > 0 || problems.length > 0 || (!app.status?.installed && !unready));
+  const bar = $derived(checking || !!preview || failed || !!avoided || lines.length > 0 || problems.length > 0 || (!app.status?.installed && !unready));
   /** "Add 2, update 1" */
   const tally = $derived((["add", "change", "older", "remove"] as const).flatMap((tone) => {
     const n = lines.filter((line) => toneOf(line) === tone).length;
@@ -89,7 +96,7 @@
   }).join(", ").replace(/^./, (c) => c.toUpperCase()));
   const summary = $derived(checking ? "Checking…" : preview ? "Check before applying" : failed ? "Something went wrong"
     : [problems.length ? count(problems.length, "problem") : "", tally].filter(Boolean).join(" · ")
-      || "Ready to install");
+      || (app.status?.installed ? "No changes" : "Ready to install"));
   async function openSheet() {
     if (!sheet || sheet.open) return;
     // before its content: a note scrolls itself into view when it appears
@@ -105,7 +112,7 @@
     if (preview && !locked) onback();
   }
   // each on its own: one that is still there does not keep the next from opening the sheet
-  for (const stops of [() => preview, () => error, () => app.error, () => app.claimError !== null])
+  for (const stops of [() => preview, () => error, () => app.error, () => app.claimError !== null, () => arrived])
     $effect(() => { if (sheet && stops()) void untrack(openSheet); });
   // nothing left to show, or the firmware question, which is not in the top layer and would be behind the sheet
   $effect(() => { if (!bar || app.fwQuestion) sheet?.close(); });
@@ -171,6 +178,15 @@
     />
     <InstallSpace plan={preview.prepared.plan} />
   {:else}
+    <div aria-live="polite" class="avoided">
+      {#if avoided}
+        <div class="note warn">
+          <Icon name="alert" />
+          <strong>{avoided.name} most likely stopped tinkerglass last time</strong>
+          <span>{avoidedText(avoided, avoided.on)}</span>
+        </div>
+      {/if}
+    </div>
     <div aria-live="polite">
       {#if lines.length}
         <ul>
@@ -235,7 +251,10 @@
         app.error = null;
       }}
       scroll
-    ><UsbHeld /></ErrorNote>{/if}
+    ><UsbHeld />
+      {#if app.failed?.suspect}<div class="row"><ApplyWithout mod={app.failed.suspect} disabled={locked || unready}
+        onclick={(mod) => run(() => onwithout(mod))} /></div>{/if}
+    </ErrorNote>{/if}
   <div class="foot" bind:this={foot}>
     {#if !preview && lines.length}<ChangeSize bytes={download} />{/if}
     <!-- the full notes may be scrolled away: who is concerned then shows beside the button -->
@@ -324,7 +343,7 @@
   .problem.warn { background: var(--warn-soft); }
   .fixes { display: grid; gap: 8px; }
   .fixes button { line-height: 1.3; }
-  [role="status"]:empty, .problems:empty { display: none; }
+  [role="status"]:empty, .problems:empty, .avoided:empty { display: none; }
   .caution { display: grid; color: var(--warn); font-weight: 600; }
   .foot { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
   .foot .primary { min-height: 50px; font-size: 16px; }

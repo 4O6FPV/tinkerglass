@@ -43,6 +43,7 @@ globalThis.fetch = async (input) => {
   if (scenario === "needs") repos.push(single("beta", "Beta", "1", { requires: { gamma: "^1.0.0" } }),
     single("gamma", "Gamma", "2"), single("delta", "Delta", "3", { conflicts: { alpha: "*" } }));
   if (scenario === "same-name") repos.push(single("tinkerglass", "Tinkerglass", "4"));
+  if (scenario === "without") repos.push(...withoutRepos());
   if (url.pathname === "/repos") return json({ repos });
   // a mod's page asks for its own repository only
   const own = repos.find((item) => url.pathname === `/repos/${item.url.replace("https://", "")}`);
@@ -51,7 +52,15 @@ globalThis.fetch = async (input) => {
 };
 
 const scenario = new URLSearchParams(location.search).get("scenario");
-let published = scenario === "update" || scenario === "newest" || scenario === "breaks";
+let published = scenario === "update" || scenario === "newest" || scenario === "breaks" || scenario === "without";
+// ?scenario=without: as update, with beta installed, which needs alpha, and gamma, whose update needs alpha
+const withoutRepos = () => {
+  const gamma = single("gamma", "Gamma", "2"), [old] = gamma.releases;
+  const [mod] = old.mods.gamma;
+  gamma.releases.unshift({ ...old, tag: "v1.1.0", mods: { gamma: [{ ...mod, sha256: digest("f"),
+    manifest: manifest("1.1.0", { id: "gamma", name: "Gamma", requires: { alpha: "*" } }) }] } });
+  return [single("beta", "Beta", "1", { requires: { alpha: "*" } }), gamma];
+};
 const listed = scenario !== "unlisted";
 const localInstalled = scenario === "local-update" || scenario === "local-only";
 if (scenario === "local" || localInstalled) {
@@ -87,6 +96,12 @@ if (scenario === "breaks") {
 if (scenario === "same-name") {
   app.snapshot = null;
   app.bundle = { meta: { version: "1.0.0", sdk: "1.4.0", mods: [] } };
+}
+if (scenario === "without") {
+  const release = app.snapshot.mods[0].release!;
+  for (const [id, name, sha, extra] of [["beta", "Beta", "1", { requires: { alpha: "*" } }], ["gamma", "Gamma", "2", {}]] as const)
+    app.snapshot.mods.push({ id, version: "1.0.0", release: { ...release, manifest: manifest("1.0.0", { id, name, ...extra }),
+      identity: { ...release.identity, source: `https://github.com/owner-c/${id}-mod`, sha256: digest(sha) } } });
 }
 if (scenario === "legacy") app.snapshot.mods = [{ id: "alpha", version: "0.5.0", release: null }];
 const open = () => mount(MarketplaceInstall, { target: document.getElementById("app")! });

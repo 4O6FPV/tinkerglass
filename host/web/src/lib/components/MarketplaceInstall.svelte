@@ -23,6 +23,8 @@
   import { fittingUpdates, resolveNeeds, updateReason, type Fix, type NeedsInput } from "#web/requirements.ts";
   import { isCore } from "#core/mod/manifest.ts";
   import { currentHolds, holdsAfter, readHolds, withoutHold, writeHolds, type StoredHolds } from "#web/version-holds.ts";
+  import { readZips, withoutModOrZips, type ZipMod } from "#web/without.ts";
+  import type { NamedMod } from "#web/mod-review.ts";
   import AddRepository from "./AddRepository.svelte";
   import ModCatalog from "./ModCatalog.svelte";
   import ErrorNote from "./ErrorNote.svelte";
@@ -40,6 +42,7 @@
   let listed = $state.raw<KnownMod[]>([]);
   let storedHolds = $state.raw<StoredHolds>({});
   let left = false;
+  let arrived = $state(false);
   /** the catalogue has said what is on offer: before that the number of changes is not known */
   let offersRead = $state(false);
   let snapshot = $state<InstalledMods | null>(null);
@@ -97,8 +100,10 @@
     return mods.some(({ size }) => size === undefined) ? null : mods.reduce((sum, { size }) => sum + (size ?? 0), 0);
   });
   const warnings = $derived(pendingWarnings(input, listed));
+  const avoided = $derived(draft.avoided && { ...draft.avoided, on: needs.selectedMods.some(({ id }) => id === draft.avoided!.id) ||
+    draft.selectedLocal.includes(draft.avoided.id) || installed.some(({ id }) => id === draft.avoided!.id && !needs.remove.includes(id)) });
   const canReset = $derived(
-    draft.remove.length > 0 || draft.selectedLocal.length > 0 || draft.files.length > 0 || !sameSelection(draft.selectedMods, draft.preselected),
+    draft.avoided !== null || draft.remove.length > 0 || draft.selectedLocal.length > 0 || draft.files.length > 0 || !sameSelection(draft.selectedMods, draft.preselected),
   );
   $effect(() => { if (offersRead && !snapshotLoading && !snapshotError) draft.count = pending.length; });
   async function loadInstalled() {
@@ -114,15 +119,38 @@
         draft.selectedMods = draft.selectedMods.filter((mod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag)) ||
           installedFrom(read?.mods, mod.source.url, mod.id));
       }
+      const { without } = draft, zips = without ? await readZips(draft.files) : [];
+      if (left) return;
       snapshot = read;
       storedHolds = readHolds();
       // a plan is only valid for the installed mods it was prepared for
       preview = null;
+      // before the list is there: it must not select the mod, or an update that needs it, first
+      if (without) leaveOut(without, zips);
     } catch (e) {
       snapshotError = e instanceof Error ? e.message : String(e);
     } finally {
       snapshotLoading = false;
     }
+  }
+  function leaveOut(mod: NamedMod, zips: ZipMod[]) {
+    const { off, kept, files, ...selection } = withoutModOrZips(mod.id, needsInput, zips);
+    Object.assign(draft, selection);
+    if (files.length < draft.files.length) {
+      if (fileInput) fileInput.value = "";
+      draft.files = files;
+    }
+    draft.avoided = { ...mod, off, kept };
+    draft.without = null;
+    preview = null;
+    arrived = true;
+  }
+  async function leaveOutNow(mod: NamedMod) {
+    app.error = app.failed = null;
+    let files: File[], zips: ZipMod[];
+    // the user may choose other files while these are read
+    do { files = draft.files; zips = await readZips(files); } while (!left && files !== draft.files);
+    if (!left) leaveOut(mod, zips);
   }
   function setHolds(next: StoredHolds) {
     storedHolds = next;
@@ -138,9 +166,10 @@
   });
   // the browser's file field starts out empty: it names the files that are still chosen
   $effect(() => {
-    if (!fileInput || fileInput.files?.length || !draft.files.length) return;
+    const chosen = draft.files;
+    if (!fileInput || fileInput.files?.length || !chosen.length) return;
     const list = new DataTransfer();
-    for (const file of draft.files) list.items.add(file);
+    for (const file of chosen) list.items.add(file);
     fileInput.files = list.files;
   });
   onDestroy(() => {
@@ -161,11 +190,14 @@
     draft.selectedLocal = draft.selectedLocal.filter((id) => id !== mod.id);
     preview = null;
   }
-  const isChosen = (id: string) => draft.remove.includes(id) || draft.selectedLocal.includes(id) || draft.selectedMods.some((item) => item.id === id);
+  const isChosen = (id: string) => (draft.avoided && [draft.avoided, ...draft.avoided.off].some((mod) => mod.id === id)) || draft.remove.includes(id) || draft.selectedLocal.includes(id) || draft.selectedMods.some((item) => item.id === id);
   /** What Reset goes back to must be free of problems, and so must the selection as the user left it meanwhile. */
   function preselectUpdates(updates: KnownMod[]) {
     const fitting = fittingUpdates(updates, { ...needsInput, selectedMods: draft.preselected, selectedLocal: [], remove: [], files: [] });
-    const now = fittingUpdates(fitting.filter((mod) => !isChosen(mod.id)), needsInput);
+    // an update that needs the mod that was switched off would bring it back
+    const brings = (mod: KnownMod) => !!avoided && !avoided.on && resolveNeeds({ ...needsInput,
+      selectedMods: [...draft.selectedMods, mod] }).neededBy(avoided.id).includes(mod.id);
+    const now = fittingUpdates(fitting.filter((mod) => !isChosen(mod.id) && !brings(mod)), needsInput);
     for (const mod of fitting) {
       if (now.includes(mod)) preselect(mod);
       else draft.preselected = [...draft.preselected.filter((item) => item.id !== mod.id), mod];
@@ -181,6 +213,7 @@
     draft.selectedLocal = [];
     draft.remove = [];
     draft.files = [];
+    draft.avoided = null;
     if (fileInput) fileInput.value = "";
     error = "";
     preview = null;
@@ -416,6 +449,9 @@
     locked={busy || adding || !!app.busy}
     unready={snapshotLoading || !!snapshotError}
     {error}
+    {avoided}
+    {arrived}
+    onwithout={leaveOutNow}
     ondismiss={() => {
       error = "";
     }}

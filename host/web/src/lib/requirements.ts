@@ -5,6 +5,7 @@ import { isCore, type Manifest } from "#core/mod/manifest.ts";
 import type { InstalledMod } from "#core/mod/installed.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
 import { prerelease, rcompare, satisfies, valid } from "semver";
+import type { NamedMod } from "./mod-review.ts";
 import { modVariantKey, needsReplacement, type LocalCheckout } from "./mod-catalog.ts";
 
 export interface NeedsInput {
@@ -48,6 +49,8 @@ export interface Needs {
   lockedBy: ReadonlyMap<string, string[]>;
   /** the same, of the mods that only change because others need them */
   addedFor: ReadonlyMap<string, string[]>;
+  /** the other mods that need this one, directly or through others */
+  neededBy: (id: string) => string[];
   problems: Problem[];
   issues: Issue[];
   /** the check would refuse this selection; a ZIP file may still bring what is missing */
@@ -235,8 +238,40 @@ export function resolveNeeds(input: NeedsInput): Needs {
   return {
     selectedMods: added.length ? [...selectedMods, ...added] : selectedMods,
     remove: picks.size ? remove.filter((id) => !picks.has(id)) : remove,
-    lockedBy, addedFor, problems: [...problems.values()], issues, blocked: problems.size > 0 && !files.length,
+    lockedBy, addedFor, neededBy: (id) => [...dependents(id, wants)].filter((other) => other !== id),
+    problems: [...problems.values()], issues, blocked: problems.size > 0 && !files.length,
   };
+}
+
+/** A selection without this mod and the mods that need it. Where only the selected version of an installed mod needs it,
+ *  the installed one stays (`kept`). */
+export function withoutMod(id: string, input: NeedsInput): Pick<NeedsInput, "selectedMods" | "selectedLocal" | "remove"> & { off: NamedMod[]; kept: NamedMod[] } {
+  const named = (ids: readonly string[]) => ids.map((id) => {
+    const own = input.installed.find((mod) => mod.id === id);
+    return { id, name: input.selectedMods.find((mod) => mod.id === id)?.name ?? input.locals.find((mod) => mod.id === id)?.manifest?.name ??
+      (own ? ofInstalled(own).name : id) };
+  });
+  const deselect = (from: NeedsInput, ids: readonly string[]): NeedsInput => ({ ...from,
+    selectedMods: from.selectedMods.filter((mod) => !ids.includes(mod.id)), selectedLocal: from.selectedLocal.filter((other) => !ids.includes(other)) });
+  const switchOff = (from: NeedsInput, ids: readonly string[]): NeedsInput => ({ ...deselect(from, ids),
+    remove: [...new Set([...from.remove, ...ids.filter((other) => input.installed.some((mod) => mod.id === other))])] });
+  const chosen = (from: NeedsInput, other: string) => from.selectedLocal.includes(other) || from.selectedMods.some((mod) => mod.id === other);
+
+  let now = switchOff(input, [id]);
+  const kept = resolveNeeds(now).neededBy(id).filter((other) => chosen(now, other) &&
+    now.installed.some((mod) => mod.id === other && !needsReplacement(mod)) && !now.remove.includes(other));
+  now = deselect(now, kept);
+  const off: string[] = [];
+  for (;;) {
+    const needs = resolveNeeds(now);
+    // what is only there because others need it goes with them
+    const found = needs.neededBy(id).filter((other) => !needs.addedFor.has(other));
+    if (!found.length) break;
+    off.push(...found);
+    now = switchOff(now, found);
+  }
+  return { selectedMods: now.selectedMods, selectedLocal: now.selectedLocal, remove: now.remove,
+    off: named(off), kept: named(kept.filter((other) => !off.includes(other))) };
 }
 
 /** The issues that these updates bring to a selection. */

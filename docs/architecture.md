@@ -323,7 +323,8 @@ most likely responsible:
 - a best-effort crash handler in the loader records the faulting address and the library that
   contains it (`run/crash`), then chains to the previous handler;
 - `tgd` copies both into `state/last_crash` (removed again when a later start is healthy) and the log; the web app shows "Mods stopped after a
-  crash. Suspected: <mod>" with "Reinstall without it" (a normal reinstall).
+  crash. Most likely cause: <mod>" with "Apply without <mod>", as it does for an install that <mod>
+  made fail: the mod and those that need it are switched off among the pending changes, for the user to apply.
 
 Per-mod quarantine would add state, retries and partial sessions for a case the user resolves in
 one click anyway.

@@ -7,7 +7,7 @@ import { resolveSelection } from "../../core/src/plan.ts";
 import type { KnownMod } from "../../core/src/mod/proxy.ts";
 import { modSource } from "../../core/src/mod/source.ts";
 import { cardOutcome, pendingChanges, pendingText, staysOn } from "../src/lib/pending.ts";
-import { fittingUpdates, resolveNeeds, updateReason, type NeedsInput } from "../src/lib/requirements.ts";
+import { fittingUpdates, resolveNeeds, updateReason, withoutMod, type NeedsInput } from "../src/lib/requirements.ts";
 
 // one-letter IDs, for short: no real manifest has them
 const manifest = (id: string, version: string, extra: object = {}): Manifest => ({
@@ -231,4 +231,41 @@ test("an included update brings new mods, but changes no other installed one", (
   assert.deepEqual(included([release("a", "1.0.0")], [a], { choices: [a, b] }), [["a"], []]);
   // b is held at 1.0.0, so its update is not among them
   assert.deepEqual(included([release("a", "1.0.0"), release("b", "1.0.0")], [a], { choices: [a, b] }), [[], ["a: it needs B ^2.0.0"]]);
+});
+
+/** the selection without this mod, which goes through the check and does not bring it back */
+function without(id: string, input: Partial<NeedsInput>) {
+  const all: NeedsInput = { installed: [], selectedMods: [], selectedLocal: [], locals: [], remove: [], files: [], choices: [], core, ...input };
+  const { off, kept, ...selection } = withoutMod(id, all), result = resolve({ ...all, ...selection });
+  assert.ok(![...result.selectedMods].some((mod) => mod.id === id), `${id} comes back`);
+  assert.ok(result.remove.includes(id) || !all.installed.some((mod) => mod.id === id), `${id} stays`);
+  assert.equal(result.blocked, false);
+  return { selected: selection.selectedMods.map((mod) => `${mod.id} ${mod.version}`), remove: selection.remove, off: off.map(({ name }) => name), kept: kept.map(({ name }) => name) };
+}
+
+test("without a mod: it is not selected or, installed, removed, and the rest stays as chosen", () => {
+  const a = release("a", "1.0.0"), b = release("b", "1.0.0");
+  assert.deepEqual(without("a", { selectedMods: [a, b], remove: ["c"], installed: [on(release("c", "1.0.0"))] }), { selected: ["b 1.0.0"], remove: ["c"], off: [], kept: [] });
+  assert.deepEqual(without("a", { installed: [on(a)], selectedMods: [b] }), { selected: ["b 1.0.0"], remove: ["a"], off: [], kept: [] });
+  // its update goes with it
+  assert.deepEqual(without("a", { installed: [on(a)], selectedMods: [release("a", "1.1.0")] }), { selected: [], remove: ["a"], off: [], kept: [] });
+  assert.deepEqual(without("a", { installed: [on(a)], remove: ["a"] }).remove, ["a"], "once");
+});
+
+test("without a mod, those that need it are off too, also through one that was only added for them", () => {
+  const a = release("a", "1.0.0"), b = release("b", "1.0.0", needs("a")), c = release("c", "1.0.0", needs("b")), d = release("d", "1.0.0");
+  assert.deepEqual(without("a", { installed: [a, b, c, d].map(on) }), { selected: [], remove: ["a", "b", "c"], off: ["B", "C"], kept: [] });
+  assert.deepEqual(without("a", { selectedMods: [c, d], choices: [a, b, c, d] }), { selected: ["d 1.0.0"], remove: [], off: ["C"], kept: [] });
+  const e = release("e", "1.0.0", needs("a"));
+  assert.deepEqual(without("a", { selectedMods: [release("a", "1.0.0", needs("e")), e] }).off, ["E"], "mods that need each other");
+});
+
+test("without a mod that only a selected version needs, the installed version of the other stays", () => {
+  const a = release("a", "1.0.0"), old = release("b", "1.0.0"), next = release("b", "2.0.0", needs("a"));
+  assert.deepEqual(without("a", { installed: [on(a), on(old)], selectedMods: [next] }), { selected: [], remove: ["a"], off: [], kept: ["B"] });
+  // c needs that version of b
+  const c = release("c", "1.0.0", needs("b@^2.0.0"));
+  assert.deepEqual(without("a", { installed: [on(a), on(old)], selectedMods: [c], choices: [next] }), { selected: [], remove: ["a"], off: ["C"], kept: [] });
+  const both = release("b", "1.0.0", needs("a"));
+  assert.deepEqual(without("a", { installed: [on(a), on(both)], selectedMods: [next] }), { selected: [], remove: ["a", "b"], off: ["B"], kept: [] });
 });

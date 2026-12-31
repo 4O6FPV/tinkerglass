@@ -1,6 +1,8 @@
 // The changes chosen on the Mods page and not applied yet: they stay while the user looks at "My goggles".
 import { isCore } from "#core/mod/manifest.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
+import type { NamedMod } from "./mod-review.ts";
+import type { Avoided } from "./without.ts";
 
 /** What the catalogue has selected by itself already: it does so once, and the user's choice stays. */
 export interface Seen { migrated: Set<string>; updates: Set<string>; recommended: Set<string> }
@@ -26,13 +28,19 @@ export class ModDraft {
   count = $state<number | null>(null);
   /** the installed set the changes were chosen for (installedKey); null: nothing installed, undefined: not read yet */
   on = $state<string | null | undefined>(undefined);
+  /** the mod to switch off once the page has read what is installed ("Apply without") */
+  without = $state.raw<NamedMod | null>(null);
+  /** the mod that was switched off that way: nothing selects it by itself again */
+  avoided = $state.raw<Avoided | null>(null);
 
   /** The changes were chosen for what is installed now. */
   fits(installed: Installed | null | undefined): boolean { return this.on !== undefined && this.on === installedKey(installed); }
 
   /** The page read what is installed: changes chosen for another set of mods do not fit it. */
   startFrom(installed: Installed | null) {
+    const { without } = this;
     if (this.on !== undefined && !this.fits(installed)) this.drop();
+    this.without = without;
     this.on = installedKey(installed);
   }
 
@@ -46,6 +54,8 @@ export class ModDraft {
     this.choices = [];
     this.count = null;
     this.on = undefined;
+    this.without = null;
+    this.avoided = null;
   }
 }
 

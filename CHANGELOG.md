@@ -63,6 +63,8 @@ Newest first.
   while you switch between them, and unsaved mod settings are asked about before you leave them.
 - On a phone, a bar at the bottom of the Mods page counts the pending changes and opens them as a sheet, and My goggles has a
   dropdown in place of the list of mods.
+- An install that fails keeps the chosen changes, so they can be applied again. When a mod most likely caused it, or the mods
+  stopped after a crash, "Apply without" that mod switches it off on the Mods page, with the mods that need it.
 
 ### Web app and CLI
 

@@ -15,6 +15,8 @@ export const app = {
   legacy: null,
   claimError: null,
   error: null as string | null,
+  failed: null as { mods: { id: string; name: string }[]; suspect: { id: string; name: string } | null } | null,
+  canLeaveOut: () => true,
   screen: "marketplace",
   snapshot: null as InstalledMods | null,
   previews: [] as { selections: string[]; remove: string[]; local: string[] }[],
