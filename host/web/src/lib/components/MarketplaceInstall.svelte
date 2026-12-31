@@ -69,7 +69,8 @@
           },
         }),
   );
-  const kept = $derived(installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
+  // which mod a ZIP file replaces shows only in the review
+  const kept = $derived(files.length ? [] : installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
     .map((own) => ({ id: own.id, name: own.release?.manifest.name ?? own.local?.meta.manifest.name ?? own.id })));
   const canReset = $derived(
     remove.length > 0 || selectedLocal.length > 0 || files.length > 0 || !sameSelection(selectedMods, preselected),
