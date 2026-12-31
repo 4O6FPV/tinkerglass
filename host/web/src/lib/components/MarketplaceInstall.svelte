@@ -145,9 +145,12 @@
   });
   // the browser's file field starts out empty: it names the files that are still chosen
   $effect(() => {
-    if (!fileInput || fileInput.files?.length || !draft.files.length) return;
+    const files = draft.files;
+    if (!fileInput) return;
+    if (!files.length) { fileInput.value = ""; return; }
+    if (fileInput.files?.length) return;
     const list = new DataTransfer();
-    for (const file of draft.files) list.items.add(file);
+    for (const file of files) list.items.add(file);
     fileInput.files = list.files;
   });
   onDestroy(() => {

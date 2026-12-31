@@ -61,6 +61,8 @@ Newest first.
   An update that does not fit the other mods is not included by itself; its card says why.
 - While goggles with tinkerglass are connected, the header has My goggles and Mods in place of App. What you chose under Mods stays
   while you switch between them, and unsaved mod settings are asked about before you leave them.
+- On a phone, a bar at the bottom of the Mods page counts the pending changes and opens them as a sheet, and My goggles has a
+  dropdown in place of the list of mods.
 
 ### Web app and CLI
 

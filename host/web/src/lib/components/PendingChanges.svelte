@@ -1,7 +1,10 @@
 <script lang="ts">
   // "When you apply": what the selection changes. Apply runs the full check first; what it finds beyond this list
   // is shown here and asked about before anything is installed.
-  import { tick } from "svelte";
+  // Beside the mods where there is room; else a sheet over them, which a bar at the bottom opens. Only the button in
+  // the panel applies, never the bar: the list and its warnings must have been on screen.
+  import { tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { app, type MarketplacePreview } from "#web/app.svelte.ts";
   import { reviewWarnings, type ModWarnings, type NamedMod } from "#web/mod-review.ts";
   import type { Fix, Problem } from "#web/requirements.ts";
@@ -71,7 +74,42 @@
   function lookForNotes() {
     notesHidden = !!notes && !!foot && notes.offsetHeight > 0 && notes.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 1;
   }
-  $effect(() => { void [lines, about, preview, kept, problems]; void tick().then(lookForNotes); });
+  $effect(() => { void [lines, about, preview, kept, problems, open]; void tick().then(lookForNotes); });
+
+  // the same width as in the styles here and in MarketplaceInstall
+  const beside = new MediaQuery("min-width: 900px", true);
+  let sheet = $state<HTMLDialogElement>();
+  let open = $state(false);
+  const failed = $derived(!!error || !!app.error || app.claimError !== null);
+  const bar = $derived(checking || !!preview || failed || lines.length > 0 || problems.length > 0 || (!app.status?.installed && !unready));
+  /** "Add 2, update 1" */
+  const tally = $derived((["add", "change", "older", "remove"] as const).flatMap((tone) => {
+    const n = lines.filter((line) => toneOf(line) === tone).length;
+    return n ? [`${{ add: "add", change: "update", older: "downgrade", remove: "remove" }[tone]} ${n}`] : [];
+  }).join(", ").replace(/^./, (c) => c.toUpperCase()));
+  const summary = $derived(checking ? "Checking…" : preview ? "Check before applying" : failed ? "Something went wrong"
+    : [problems.length ? count(problems.length, "problem") : "", tally].filter(Boolean).join(" · ")
+      || "Ready to install");
+  async function openSheet() {
+    if (!sheet || sheet.open) return;
+    // before its content: a note scrolls itself into view when it appears
+    sheet.showModal();
+    open = true;
+    await tick();
+    heading?.focus({ preventScroll: true });
+  }
+  function closed() {
+    // the event comes later than the closing: the sheet may have been opened again
+    if (sheet?.open) return;
+    open = false;
+    if (preview && !locked) onback();
+  }
+  // each on its own: one that is still there does not keep the next from opening the sheet
+  for (const stops of [() => preview, () => error, () => app.error, () => app.claimError !== null])
+    $effect(() => { if (sheet && stops()) void untrack(openSheet); });
+  // nothing left to show, or the firmware question, which is not in the top layer and would be behind the sheet
+  $effect(() => { if (!bar || app.fwQuestion) sheet?.close(); });
+  $effect(() => { if (beside.current) open = false; });
 </script>
 
 <svelte:window onresize={lookForNotes} />
@@ -98,7 +136,7 @@
     {app.status?.installed ? "Restarts once. Settings are kept." : "The goggles' menu restarts once."}</p>
 {/snippet}
 
-<aside class="card panel" aria-labelledby="pending-heading" onscroll={lookForNotes}>
+{#snippet panel()}
   <h2 id="pending-heading" tabindex="-1" bind:this={heading}>{preview ? "Check before applying" : lines.length || unready || problems.length || !app.status?.installed ? "When you apply" : "No changes yet"}</h2>
   {#if preview}
     <p class="muted">Nothing is installed yet.{found.length ? " The check found something the list did not show." : ""}</p>
@@ -226,7 +264,26 @@
       </div>
     {/if}
   </div>
-</aside>
+{/snippet}
+
+{#if beside.current}
+  <aside class="card panel" aria-labelledby="pending-heading" onscroll={lookForNotes}>{@render panel()}</aside>
+{:else}
+  {#if bar}
+    <div class="apply-bar" class:bad={blocked || failed} class:warn={!!preview || problems.length > 0}>
+      <p role="status">{summary}</p>
+      <button type="button" class="primary" aria-haspopup="dialog" onclick={openSheet}>{lines.length && !preview && !failed && !problems.length ? `See ${count(lines.length, "change")}` : "Review"}</button>
+    </div>
+  {/if}
+  <!-- a click on the backdrop lands on the dialog element itself, not on its content -->
+  <dialog class="apply-sheet" bind:this={sheet} aria-labelledby="pending-heading" onclose={closed}
+    onclick={(e) => { if (e.target === sheet) sheet?.close(); }}>
+    {#if open}
+      <button type="button" class="close" aria-label="Close" onclick={() => sheet?.close()}><Icon name="close" size={18} /></button>
+      <div class="panel" onscroll={lookForNotes}>{@render panel()}</div>
+    {/if}
+  </dialog>
+{/if}
 
 <style>
   .panel { overflow-wrap: anywhere; }
@@ -274,6 +331,30 @@
   .center { display: flex; justify-content: center; align-items: center; gap: 6px; text-align: center; }
   .row { justify-content: center; }
   .wide { flex: 1; }
+  .apply-bar { position: fixed; inset: auto 0 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    background: var(--surface); border-top: 1px solid var(--line-strong); box-shadow: var(--shadow-lg); }
+  .apply-bar p { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .apply-bar.warn p { color: var(--warn); font-weight: 650; }
+  .apply-bar.bad p { color: var(--bad); font-weight: 650; }
+  /* the whole bar opens the sheet */
+  .apply-bar button { min-height: 44px; }
+  .apply-bar button::after { content: ""; position: absolute; inset: 0; }
+  /* the end of the page, the focused control and the update notice stay above the bar */
+  :global(:root:has(.apply-bar)) { --apply-bar: calc(65px + env(safe-area-inset-bottom, 0px)); scroll-padding-bottom: var(--apply-bar); }
+  :global(body:has(.apply-bar)) { padding-bottom: var(--apply-bar); }
+  :global(html:has(.apply-sheet[open])), :global(html[data-desktop]:has(.apply-sheet[open]) main) { overflow: hidden; }
+  .apply-sheet { inset: auto 0 0; width: 100%; max-width: none; max-height: calc(100dvh - 40px); margin: 0; padding: 0; overflow: hidden;
+    border: none; border-radius: 16px 16px 0 0; background: var(--surface); color: inherit; box-shadow: var(--shadow-lg); }
+  .apply-sheet[open] { display: flex; flex-direction: column; }
+  .apply-sheet::backdrop { background: color-mix(in srgb, var(--bg) 60%, rgb(0 0 0 / 0.35)); backdrop-filter: blur(3px); }
+  /* max-content: a note clips its overflow, and a row that may shrink would cut its text */
+  .apply-sheet .panel { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: 14px; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    padding: 18px 18px 0; scroll-padding-bottom: 260px; }
+  .apply-sheet h2 { padding-right: 44px; }
+  h2[tabindex="-1"]:focus { outline: none; }
+  .apply-sheet .foot { position: sticky; bottom: 0; margin: 0 -18px; padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px)); gap: 10px; background: var(--surface); }
+  .close { position: absolute; top: 8px; right: 8px; z-index: 1; width: 44px; height: 44px; padding: 0; border-color: transparent; border-radius: 999px; }
   @media (min-width: 900px) {
     .panel { position: sticky; top: calc(var(--banners, 0px) + 16px); padding: 18px; max-height: calc(100vh - var(--banners, 0px) - 32px); overflow-y: auto; scroll-padding-bottom: 260px; }
     /* a long list scrolls behind the buttons */
