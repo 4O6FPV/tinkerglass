@@ -282,7 +282,7 @@ most likely responsible:
   names that mod;
 - a best-effort crash handler in the loader records the faulting address and the library that
   contains it (`run/crash`), then chains to the previous handler;
-- `tgd` copies both into `state/last_crash` (removed again when a later start is healthy) and the log; the web app shows "Mods stopped after a
+- `tgd` copies both into `state/last_crash` (removed again when a later start is healthy) and the log; the web app shows "tinkerglass stopped after a
   crash. Suspected: <mod>" with "Reinstall without it" (a normal reinstall).
 
 Per-mod quarantine would add state, retries and partial sessions for a case the user resolves in
@@ -330,7 +330,7 @@ session), and the client reconnects on the same interface, with no re-enumeratio
 `run/session` names the supervisor's build (`version=`): a supervisor without it predates the
 switch request, so a host stops and starts it instead. A boot session
 that is not yet healthy counts as a good boot when it switches. Restarting a running
-session (`tg start`, the app's Restart) uses the reload request the same way.
+session (`tg start`, the app's Restart tinkerglass) uses the reload request the same way.
 
 ### Starting apps: launch requests
 
@@ -1055,8 +1055,10 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    that needs ADB (install, stop, start, power-on start, the report, developer mode) closes the
    link and connects ADB; afterwards the app releases ADB and opens the link again when the mods
    run in the tinkerglass mode. Never both at once.
-2. **Install.** The mods as cards; Review shows what changes, Install installs it (on `/vendor`,
-   starts the mods now). Boot start
+2. **Install.** The mods as cards, the pending changes in a panel beside them; Apply runs the full check and
+   installs (on `/vendor`, starts the mods now). It stops and asks when the plan holds anything the panel had not shown
+   before the click, and always for a ZIP, a tinkerglass downgrade, a warning of the plan, or a local build with start at
+   power-on on (`unshown` in [pending.ts](../host/web/src/lib/pending.ts)). Boot start
    is never switched on here: off on a first install, an armed one stays armed on an update.
    Until it was first on, the overview highlights its switch as the step after the install.
    On an untested firmware without the connect-time question, Install asks once.
@@ -1071,8 +1073,8 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    touches no `/vendor` file); everything that would change `/vendor` or restart the mods is
    locked until the check, finalize and arming are done — and looks locked; pressing a locked
    control flashes that box (and the progress card of a restart).
-4. **Overview.** Status and chips (connection, firmware, version, power-on start), Restart/Stop,
-   then **Start automatically at power-on**: the switch arms or disarms boot start
+4. **Overview.** Status and chips (connection, firmware, version, power-on start), Stop or Start
+   (Restart is under More), then **Start automatically at power-on**: the switch arms or disarms boot start
    (`setBootStart`: the `/cache` trigger and state, no restart), with the rules when it steps
    aside by itself ([bootstart.ts](../host/core/src/bootstart.ts), the same text `tg boot on`
    prints), the last boot and the failed-start counter. Tabs: Mods (settings, uploads), Logs

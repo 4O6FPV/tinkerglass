@@ -17,11 +17,12 @@ export type ListedMod =
 export const LOCAL_VERSION = "local";
 export const INSTALLED_LOCAL_VERSION = "installed-local";
 
-/** The mods that are part of this tinkerglass on these goggles (a core module `provides` them): the marketplace still
- *  lists them, but there is nothing to choose. `firmware` "": not known, the platform decides. */
-export function builtInMods(bundle: Pick<Bundle, "meta"> | null, platform: string, firmware: string): string[] {
-  return (bundle?.meta.mods ?? []).flatMap(({ manifest: m }) =>
-    isCore(m.id) && m.schema === 3 && (firmware ? supportsFirmware(m, platform, firmware) : supportsPlatform(m, platform)) ? Object.keys(m.provides ?? {}) : []);
+/** The mods that are part of this tinkerglass on these goggles, each with the name of the core module that `provides`
+ *  it: the marketplace still lists them, but there is nothing to choose. `firmware` "": not known, the platform decides. */
+export function builtInMods(bundle: Pick<Bundle, "meta"> | null, platform: string, firmware: string): Map<string, string> {
+  return new Map((bundle?.meta.mods ?? []).flatMap(({ manifest: m }) =>
+    isCore(m.id) && m.schema === 3 && (firmware ? supportsFirmware(m, platform, firmware) : supportsPlatform(m, platform))
+      ? Object.keys(m.provides ?? {}).map((id): [string, string] => [id, m.name]) : []));
 }
 
 export interface VersionOption { value: string; label: string; disabled?: boolean }
@@ -71,7 +72,7 @@ export function localChange(
 }
 
 /** A newer version or a rebuild of the installed one. An older build is no update: like a remote downgrade, it is
- *  only offered in the dropdown, not by Update all or the update filter. */
+ *  only offered, not found by the update filter. */
 export function hasLocalUpdate(
   installed: Pick<InstalledMod, "version" | "local"> | undefined,
   local: Pick<LocalCheckout, "manifest" | "sha256"> | undefined,
@@ -80,21 +81,9 @@ export function hasLocalUpdate(
   return change === "update" || change === "rebuild";
 }
 
-/** What a card shows next to its version: a newer release, or a local build that differs from the installed one. */
-export interface CardUpdate { version: string; chosen: boolean; local?: LocalChange }
-
-export function updateBadge({ version, chosen, local }: CardUpdate): string {
-  if (local === "rebuild") return chosen ? `updating to rebuilt ${version}` : "new local build";
-  if (local === "older") return chosen ? `switching to older ${version}` : "older local build";
-  return chosen ? `updating to ${version}` : `${version} available`;
-}
-
-/** The note and install button of a card's Keep/Install choice for a local build. */
-export function localChangeText(change: LocalChange, next: string, installed: string): { note: string; install: string } {
-  if (change === "rebuild") return { note: `New local build available (installed: ${installed})`, install: `Install rebuilt ${next}` };
-  if (change === "older") return { note: `Older local build: ${next} (installed: ${installed})`, install: `Install ${next}` };
-  return { note: `Update available: ${next} (installed: ${installed})`, install: `Install ${next}` };
-}
+/** What a card says about a local checkout that differs from the installed local build. */
+export const localChangeText = (change: LocalChange, next: string): string =>
+  change === "rebuild" ? "New local build available" : change === "older" ? `Older local build: ${next}` : `Local build ${next} is available`;
 
 /** The goggles models a release's archive is for, in the contract's order; none for a manifest that names none. */
 export const releasePlatforms = (manifest: Manifest | undefined): string[] =>
@@ -130,12 +119,13 @@ export function releaseForPlatform<T extends { tag: string; version: string; man
 }
 
 /** Dropdown entries: the releases of one mod (newest first), then its local checkout / installed local build. With
- *  `platform`, only the releases for it, their labels without goggles names (another dropdown names them). */
+ *  `platform`, only the releases for it, their labels without goggles names (another dropdown names them).
+ *  `unlisted`: the installed build when it is none of the releases, a local one or one the marketplace does not list. */
 export function versionOptions(
   releases: (Pick<KnownMod, "tag" | "version" | "sha256"> & { yanked?: string; manifest?: Manifest })[],
   isInstalled: (release: Pick<KnownMod, "tag" | "sha256">) => boolean,
   local?: { manifest?: Manifest; sha256?: string },
-  installedLocal?: Pick<InstalledMod, "version" | "local">,
+  unlisted?: Pick<InstalledMod, "version" | "local">,
   platform?: string,
 ): VersionOption[] {
   if (platform) releases = releases.filter((mod) => releasePlatforms(mod.manifest).includes(platform));
@@ -148,18 +138,18 @@ export function versionOptions(
     const variant = same.length < 2 ? "" : ` · ${named ? goggles(mod) : mod.sha256}`;
     return { value: modVariantKey(mod), label: `v${mod.version}${notes.length ? ` (${notes.join(", ")})` : ""}${variant}` };
   });
-  if (local && installedLocal?.local && isSameLocalBuild(installedLocal, local)) {
-    options.push({ value: LOCAL_VERSION, label: `v${local.manifest?.version ?? installedLocal.version} (local, installed)` });
+  if (local && unlisted?.local && isSameLocalBuild(unlisted, local)) {
+    options.push({ value: LOCAL_VERSION, label: `v${local.manifest?.version ?? unlisted.version} (local, installed)` });
   } else {
     if (local) {
-      const rebuilt = !!installedLocal?.local && local.manifest?.version === installedLocal.version;
+      const rebuilt = !!unlisted?.local && local.manifest?.version === unlisted.version;
       options.push({
         value: LOCAL_VERSION,
         label: local.manifest ? `v${local.manifest.version} (${rebuilt ? "local, rebuilt" : "local"})` : "Local checkout",
       });
     }
-    if (installedLocal?.local) {
-      options.push({ value: INSTALLED_LOCAL_VERSION, label: `v${installedLocal.version} (installed, local)` });
+    if (unlisted) {
+      options.push({ value: INSTALLED_LOCAL_VERSION, label: `v${unlisted.version} (${unlisted.local ? "installed, local" : "installed"})` });
     }
   }
   return options;
@@ -181,6 +171,18 @@ export function availableUpdates(mod: InstalledMod, choices: KnownMod[]): KnownM
   if (!updates.length) return [];
   updates.sort((a, b) => rcompare(a.version, b.version) || a.tag.localeCompare(b.tag) || a.sha256.localeCompare(b.sha256));
   return updates.filter((choice) => choice.version === updates[0].version);
+}
+
+/** The updates that installed mods start out selected for: the newest release of a mod's own repository, where only
+ *  one archive has that version. `seen` (mod IDs) keeps each mod from being selected twice, so that skipping an update
+ *  sticks when the list is read again. */
+export function defaultUpdates(installed: readonly InstalledMod[], choices: KnownMod[], seen: Set<string>): KnownMod[] {
+  return installed.flatMap((own) => {
+    const updates = seen.has(own.id) ? [] : availableUpdates(own, choices);
+    if (updates.length !== 1) return [];
+    seen.add(own.id);
+    return updates;
+  });
 }
 
 /** Installed without a release (legacy, or incompatible with this tinkerglass): replaced by a marketplace release, or removed. */
@@ -394,3 +396,8 @@ export const DEFAULT_MODS = [
   "https://github.com/tinkerglass-org/tinkerglass-mod-background",
   "https://github.com/tinkerglass-org/tinkerglass-mod-sounds",
 ];
+
+/** The release whose pictures stand for this one: older releases often have none, and a card that goes back to one
+ *  (Skip) keeps its picture. `versions`: newest first. */
+export const picturedRelease = <T extends KnownMod>(mod: T, versions: readonly T[]): T =>
+  mod.manifest.images?.length ? mod : versions.find(({ manifest }) => manifest.images?.length) ?? mod;

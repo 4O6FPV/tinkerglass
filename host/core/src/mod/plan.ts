@@ -106,7 +106,8 @@ async function resolveRequestedMods(
   return requested;
 }
 
-function releaseAction(mod: InstalledMod, identity: ModReleaseIdentity): "keep" | "update" | "replace-source" | "migrate" {
+/** What installing this release does to the installed mod of the same ID. */
+export function releaseAction(mod: InstalledMod, identity: Pick<ModReleaseIdentity, "source" | "tag" | "sha256">): "keep" | "update" | "replace-source" | "migrate" {
   const previous = mod.release?.identity;
   if (mod.incompatible) return !mod.incompatible.source ? "migrate"
     : mod.incompatible.source === identity.source ? "update" : "replace-source";
@@ -126,6 +127,12 @@ function dropReplaced<T extends { mod: ModRelease }>(requested: Map<string, T>, 
 }
 
 const withReplaced = (remove: string[], replaced: Map<string, string>) => [...remove, ...[...replaced.keys()].filter((id) => !remove.includes(id))];
+
+/** What installing this local build does to the installed mod of the same ID; an unknown digest counts as another build. */
+export function localAction(mod: InstalledMod, sha256: string | undefined): "keep" | "update" | "replace-source" | "migrate" {
+  return mod.local && mod.local.sha256 === sha256 ? "keep"
+    : mod.release || mod.incompatible?.source ? "replace-source" : mod.local ? "update" : "migrate";
+}
 
 function installedIdentity(mod: InstalledMod): NonNullable<MarketplaceChange["from"]> {
   return { version: mod.version, identity: mod.release?.identity ?? null,
@@ -442,7 +449,7 @@ async function planMarketplaceResolved(
     const local = locals.find((item) => item.mod.meta.manifest.id === mod.id);
     if (local) {
       const manifest = local.mod.meta.manifest;
-      changes.push({ id: mod.id, action: mod.local?.sha256 === local.sha256 ? "keep" : mod.release || mod.incompatible?.source ? "replace-source" : mod.local ? "update" : "migrate",
+      changes.push({ id: mod.id, action: localAction(mod, local.sha256),
         from, to: { version: manifest.version, identity: null, localSha256: local.sha256,
           capabilities: manifest.capabilities ?? [], panel: !!local.mod.meta.panel } });
       continue;

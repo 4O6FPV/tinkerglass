@@ -1,7 +1,10 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`tg web`, `?demo=<name>` on /app/); builds strip it.
 import { formatWall, hostWall } from "#core/clock.ts";
+import { BUNDLE_SCHEMA, sha256Hex, type Bundle, type FileEntry } from "#core/bundle.ts";
 import { device, firmwareInfo } from "#core/contract.ts";
+import type { InstalledMod } from "#core/mod/installed.ts";
+import { isCore, type Manifest } from "#core/mod/manifest.ts";
 import type { NetworkState } from "#core/network-state.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import { formatOtherModsError, type ModFinding } from "#core/other-mods.ts";
@@ -40,16 +43,34 @@ const fakeDev = {
   reconnect: async () => {},
 } as unknown as WebAdbDevice;
 
-// the goggles' server: memory, storage, no files, no settings
+// what the goggles have installed: the checkouts in ./mods, without the panels (their built files are not here), so each
+// mod shows its plain settings; where there are none, two made-up ones
+const manifests = (files: Record<string, unknown>) => (Object.values(files) as Manifest[]).map(({ web: _, ...m }) => m as Manifest);
+const CORE = manifests(import.meta.glob("../../../../device/core/*/mod.json", { eager: true, import: "default" }));
+const sample = (id: string, name: string, summary: string, more: Partial<Manifest> = {}): Manifest =>
+  ({ schema: 3, id, name, version: "1.0.0", summary, platforms: { zv902: "1.0.1600" }, authors: [{ name: "Demo" }], ...more }) as Manifest;
+const CHECKOUTS = manifests(import.meta.glob("../../../../mods/*/mod.json", { eager: true, import: "default" }));
+const MODS = CHECKOUTS.length ? CHECKOUTS : [
+  sample("sounds", "Sounds", "Choose how the button clicks sound.", {
+    config: { volume: { type: "int", label: "Volume", default: 60, min: 0, max: 100 } } } as Partial<Manifest>),
+  sample("pcdisplay", "PC Display", "Shows a computer's screen in the goggles."),
+];
+// the Network mod as it was before it became core.network
+const NETWORK = CORE.filter(({ id }) => id === "core.network").map((m) => ({ ...m, id: device.network.mod, version: "0.3.0" }) as Manifest);
+
+// the installed version's index and mod metadata, as readInstalledMods checks them
+const files = new Map<string, Uint8Array>();
+const configs: Record<string, Record<string, string>> = {};
+
+// the goggles' server: memory, storage, the installed metadata
 const [MEMINFO, DF] = SYSINFO.split("@@df\n");
 const fakeLink = {
-  readWhole: async (path: string) => (path === "/proc/meminfo" ? new TextEncoder().encode(MEMINFO) : null),
+  readWhole: async (path: string) => (path === "/proc/meminfo" ? strToU8(MEMINFO) : files.get(path) ?? null),
   readFile: async () => ({ exists: false, offset: 0, data: new Uint8Array() }),
   diskUsage: async () => DF.trim().split("\n").slice(1).map((l) => {
     const [device, total, used, avail, , path] = l.split(/\s+/);
     return { device, path, totalKb: Number(total), usedKb: Number(used), availKb: Number(avail) };
   }),
-  getConfig: async () => ({ mods: [] }),
   shellExec: async (command: string) => ({
     out: command.startsWith("date ") ? clockLine() : command.startsWith("du ") ? "18544\t/vendor/tinkerglass\n300\t/data/tinkerglass\n" : "",
     code: 0,
@@ -57,15 +78,45 @@ const fakeLink = {
   close: async () => {},
 } as unknown as ControlLink;
 
-function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): TgdStatus {
-  const mods = (app.bundle?.meta.mods ?? []).filter((m) => m.manifest.default || m.manifest.id.startsWith("core."))
-    .map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
+/** The dev server may have no bundle: then one of the core modules, enough to compare versions with. */
+const coreBundle = (): Bundle => ({
+  meta: { schema: BUNDLE_SCHEMA, name: "tinkerglass", version: "0.1.0", sdk: device.sdk, runtime: { files: [] },
+    mods: CORE.map((manifest) => ({ manifest, files: [] })) },
+  files: new Map(), source: "local",
+});
+
+/** Goggles with `mods` installed; the files behind the status say the same. */
+async function status(p: Partial<TgdStatus> = {}, running = true, healthy = true, mods = MODS): Promise<TgdStatus> {
+  const version = p.version ?? app.bundle?.meta.version ?? "0.1.0";
+  const core = (app.bundle?.meta.mods ?? []).map((m) => m.manifest).filter((m) => isCore(m.id));
+  const installed = [...core, ...mods].map((m) => ({ id: m.id, version: m.version, kind: isCore(m.id) ? "core" as const : "mod" as const }));
+  const entries: FileEntry[] = [];
+  const contents: Uint8Array[] = [];
+  for (const manifest of mods) {
+    if (NETWORK.includes(manifest)) continue;   // no release metadata: installed before the marketplace
+    const data = strToU8(JSON.stringify({
+      schema: 1, source: `https://github.com/tinkerglass-org/tinkerglass-mod-${manifest.id.replaceAll("_", "-")}`,
+      tag: `v${manifest.version}`, releaseId: 1, assetId: 1, sha256: await sha256Hex(strToU8(manifest.id)),
+      mod: { schema: 1, sdk: device.sdk, manifest, files: [] },
+    }));
+    entries.push({ path: `mods/${manifest.id}/${device.files.mod_release}`, mode: "0644", label: "file", sha256: await sha256Hex(data), size: data.length });
+    contents.push(data);
+  }
+  const id = (await sha256Hex(strToU8(entries.map((e) => `${e.path} ${e.sha256}\n`).join("")))).slice(0, 8);
+  const dir = `v${version}-${id}`, root = `${device.paths.vendor_root}/${dir}`;
+  files.clear();
+  entries.forEach((e, i) => files.set(`${root}/${e.path}`, contents[i]));
+  files.set(`${root}/${device.files.index}`, strToU8([
+    `tinkerglass-index ${device.index_format}`, `version ${version}`, `id ${id}`,
+    ...entries.map((e) => `file ${e.path} ${e.mode} ${e.label} ${e.sha256} ${e.size}`),
+    ...installed.map((m) => `mod ${m.id} ${m.version} ${m.kind}`),
+  ].join("\n")));
   return {
-    ok: true, tgd: "0.1.0", installed: true, version: app.bundle?.meta.version ?? "0.1.0", dir: "v0.1.0", mods, other_versions: [],
+    ok: true, tgd: "0.1.0", installed: true, version, dir, mods: installed, other_versions: [],
     boot_start_installed: true, boot_trigger: false, armed: false, attempts: 0, attempts_max: 2,
     build: { current: "10.00.67.17", installed: "10.00.67.17" }, last_boot: null, last_crash: null,
     session: running ? {
-      running: true, info: { mode: SessionMode.START, tgdPid: 100, uiPid: 200, startedMs: Date.now() - 40000, healthy, dir: "v0.1.0", tgdVersion: "0.1.0" },
+      running: true, info: { mode: SessionMode.START, tgdPid: 100, uiPid: 200, startedMs: Date.now() - 40000, healthy, dir, tgdVersion: "0.1.0" },
       health: { pid: 200, loaded: 4, expected: 4, frames: 310, seconds: 30 },
     }
       : { running: false, info: null, health: null },
@@ -75,12 +126,18 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
 }
 
 export async function demo(name: string) {
-  await app.loadBundle().catch(() => {});
+  await app.loadBundle().catch(() => { app.bundle = coreBundle(); });
   const fw = name.includes("untested") ? firmwareInfo("01.00.1500")
     : name.includes("oldfw") ? firmwareInfo("01.00.0900", "zv300") : firmwareInfo("01.00.1600");
   const connect = () => {
     app.dev = fakeDev;
-    app.g = new LinkGoggles(fakeLink, "adb");
+    const g = app.g = new LinkGoggles(fakeLink, "adb");
+    g.status = async () => app.status;
+    g.getConfig = async (mod) => ({ ...configs[mod] });
+    g.setConfig = async (mod, values) => {
+      configs[mod] = { ...configs[mod], ...values };
+      return { config: { ...configs[mod] }, reload: false, reloading: false };
+    };
     app.fw = fw;
     connection.fw = fw;
     connection.connected = true;
@@ -94,6 +151,51 @@ export async function demo(name: string) {
     case "nonechosen": app.noneChosen = true; break;
     case "needclick": app.needClick = true; break;
     case "install": connect(); app.status = null; app.screen = "install"; break;
+    case "installed-mods": connect(); app.status = await status(); app.screen = "marketplace"; break;
+    case "mods-mixed": {
+      // the network mod from before the marketplace, one mod built for another tinkerglass version with a release to
+      // replace it and one without, and a local build
+      connect(); app.status = await status({}, true, true, [...MODS, ...NETWORK]);
+      const snapshot = (await app.installedSnapshot())!;
+      const incompatible = { reason: "manifest schema 1" };
+      const [replaced, local] = snapshot.mods.filter((mod) => mod.release);
+      const mods: InstalledMod[] = snapshot.mods.map((mod) =>
+        mod === replaced ? { id: mod.id, version: mod.version, release: null, incompatible: { ...incompatible, source: mod.release!.identity.source } }
+        : mod === local ? { id: mod.id, version: mod.version, release: null,
+          local: { sha256: "0".repeat(64), meta: { schema: 1, sdk: device.sdk, manifest: mod.release!.manifest, files: [] } } } : mod);
+      mods.push({ id: "example", version: "0.1.0", release: null, incompatible });
+      app.installedSnapshot = async () => ({ ...snapshot, mods });
+      app.screen = "marketplace";
+      break;
+    }
+    case "apply-asks": {
+      // Apply stops: whatever is selected, the check finds an unlisted third-party mod, a warning and too little space
+      connect(); app.status = await status(); app.screen = "marketplace";
+      const added: Manifest = sample("example", "Example mod", "A mod of somebody else.");
+      app.previewMarketplace = async () => {
+        const snapshot = (await app.installedSnapshot())!;
+        const mods = [...CORE, ...MODS, added].map((manifest) => ({ manifest, files: [] }));
+        const data = { length: 200e6 } as Uint8Array;
+        return {
+          snapshot, bootStart: false, downgrade: null, localBuild: false, trustedIds: snapshot.mods.map((mod) => mod.id),
+          prepared: {
+            bundle: app.bundle!,
+            plan: { version: snapshot.version, id: "demo", dir: `v${snapshot.version}-demo`, index: "", bootStart: false, mods,
+              files: [{ path: "demo", data, entry: { path: "demo", sha256: "", size: data.length, mode: "0644", label: "file" } }],
+              warnings: ["Example mod is end-of-life and no longer maintained"] },
+            changes: [
+              ...snapshot.mods.map((mod) => {
+                const same = { version: mod.version, identity: mod.release?.identity ?? null };
+                return { id: mod.id, action: "keep" as const, from: same, to: { ...same, capabilities: [], panel: false } };
+              }),
+              { id: added.id, action: "add", from: null, to: { version: added.version, identity: null, localSha256: "0".repeat(64),
+                capabilities: added.capabilities ?? [], panel: false } },
+            ],
+          },
+        };
+      };
+      break;
+    }
     case "riskdialog": app.riskQuestion = { answer: () => {} }; break;
     case "devicedialog": {
       // a class instance, as a real USBDevice is: $state would proxy a plain object, and the
@@ -141,31 +243,32 @@ export async function demo(name: string) {
     }
     case "final": {
       connect(); app.screen = "overview"; app.busy = "Installing"; app.finalCheck = true; app.op = { kind: "install", title: "Installing tinkerglass" };
-      app.status = status({}, true, false);
+      app.status = await status({}, true, false);
       const t = timeline(["check", "prepare", "upload", "commit", "start", "health"], now - 24000);
       t.step = "health"; t.stepAt = now - 12000; t.upload = { done: 420_000, total: 420_000, firstAt: now - 20000, firstDone: 0 };
       t.session = { phase: "running", status: null, uiAgeMs: 12000, settleLeftMs: null }; t.sessionAt = now;
       app.progress = t;
       break;
     }
-    case "overview": connect(); app.status = status(); app.screen = "overview"; break;
-    case "lost": connect(); app.status = status(); app.screen = "overview"; app.lost = true; break;
-    case "boot-on": connect(); app.status = status({ armed: true, boot_trigger: true, last_boot: "2026-11-23T08:12:40.000Z ok" }); app.screen = "overview"; break;
-    case "boot-paused": connect(); app.status = status({ armed: true, attempts: 2, last_boot: "2026-11-23T08:12:40.000Z failed: boot start paused until `tg arm`" }, false); app.screen = "overview"; break;
-    case "crash": connect(); app.status = status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=pcdisplay; breadcrumb init" }, false); app.screen = "overview"; break;
-    case "update": connect(); app.status = status({ version: "0.0.9", armed: true, last_boot: "2026-11-22T19:02:11.000Z bypassed: BACK at power-on" }); app.screen = "overview"; break;
-    case "error": connect(); app.status = status(); app.screen = "overview"; app.error = "The mods started, but stopped before their final check (most likely pcdisplay). The previous version is back."; break;
+    case "overview": connect(); app.status = await status(); app.screen = "overview"; break;
+    case "starting": connect(); app.status = await status({}, true, false); app.status.session.health = null; app.screen = "overview"; break;
+    case "stopped": connect(); app.status = await status({}, false); app.screen = "overview"; break;
+    case "lost": connect(); app.status = await status(); app.screen = "overview"; app.lost = true; break;
+    case "boot-on": connect(); app.status = await status({ armed: true, boot_trigger: true, last_boot: "2026-11-23T08:12:40.000Z ok" }); app.screen = "overview"; break;
+    case "boot-paused": connect(); app.status = await status({ armed: true, attempts: 2, last_boot: "2026-11-23T08:12:40.000Z failed: boot start paused until `tg arm`" }, false); app.screen = "overview"; break;
+    case "crash": connect(); app.status = await status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=pcdisplay; breadcrumb init" }, false); app.screen = "overview"; break;
+    case "update": connect(); app.status = await status({ version: "0.0.9", armed: true, last_boot: "2026-11-22T19:02:11.000Z bypassed: BACK at power-on" }); app.screen = "overview"; break;
+    case "error": connect(); app.status = await status(); app.screen = "overview"; app.error = "tinkerglass started, but stopped before its final check (most likely pcdisplay). The previous version is back."; break;
     case "blocked-install": connect(); app.status = null; app.screen = "install"; app.error = formatOtherModsError(DEMO_BLOCKING); break;
-    case "link-busy": connect(); app.status = status(); app.screen = "overview"; app.linkBusy = "Both link interfaces of the goggles are in use"; break;
+    case "link-busy": connect(); app.status = await status(); app.screen = "overview"; app.linkBusy = "Both link interfaces of the goggles are in use"; break;
     case "busy": app.error = "The goggles' ADB is in use by another program; close it, then Connect again:\n" +
       "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n- Another tab or window with tinkerglass"; app.held = { adb: true, programs: ["adb"] }; break;
     case "disconnected": app.disconnected = true; break;
     case "mod-update": {
       // the same tinkerglass version, an older mod on the goggles
       connect();
-      const s = status();
-      s.mods = s.mods?.map((m, i) => (m.kind === "mod" && i === s.mods!.findIndex((x) => x.kind === "mod") ? { ...m, version: "0.0.1" } : m));
-      app.status = s; app.screen = "overview"; break;
+      app.status = await status({}, true, true, MODS.map((m, i) => (i ? m : { ...m, version: "0.0.1" })));
+      app.screen = "overview"; break;
     }
     case "network":
     case "network-join":
@@ -184,8 +287,8 @@ export async function demo(name: string) {
         devices: link && !join ? [{ address: "192.168.4.50", name: "phone" }] : [],
         failure: null,
       });
-      app.status = status({ network: network(base !== "network-off", base !== "network-off") }); app.screen = "overview";
-      app.g!.getConfig = async (): Promise<Record<string, string>> => (join ? { mode: "join", ssid: "home", psk: "correct horse" } : { mode: "hotspot" });
+      app.status = await status({ network: network(base !== "network-off", base !== "network-off") }); app.screen = "overview";
+      configs["core.network"] = join ? { mode: "join", ssid: "home", psk: "correct horse" } : { mode: "hotspot" };
       app.setNetworkSwitch = async (entry, on) => {
         await new Promise((r) => setTimeout(r, 800));
         const n = app.status!.network!;
@@ -195,8 +298,8 @@ export async function demo(name: string) {
       };
       break;
     }
-    case "downgrade": connect(); app.status = status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;
-    case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
+    case "downgrade": connect(); app.status = await status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;
+    case "more": connect(); app.status = await status(); app.screen = "overview"; app.setDevMode(true); break;
   }
 }
 

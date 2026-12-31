@@ -40,7 +40,7 @@ grants. `Hello.role` is informational only (the log); nothing depends on it.
 | 2 | the start never becomes healthy (35 s) | nothing | stock menu; the log names the suspected module |
 | 3 | 2 boots in a row that never became healthy: not healthy, a crash loop, a hang, or anything that ends the boot within the 35 s before the health check (a power cut, a switch-off, a kernel panic); a stop, reboot, power-off or update from a host never counts | nothing | boot start pauses until re-armed |
 | 4 | tap BACK repeatedly from power-on until about 25 s in (the stock menu shows from ~10 s, `tgd boot` looks for BACK at ~17–20 s, on the N3 at ~10–17 s; under enforcing it sees key events, not a held key, since the policy blocks `EVIOCGKEY` and the keys have no autorepeat) | the goggles | stock menu for this boot |
-| 5 | the app: Stop, start at power-on off, Uninstall; `tg stop` and `tg boot off` (without a PC: the goggles' menu, System, "Turn off permanently", does both) | PC/phone + USB | stock menu |
+| 5 | the app: Stop tinkerglass, start at power-on off, Uninstall; `tg stop` and `tg boot off` (without a PC: the goggles' menu, System, "Turn off permanently", does both) | PC/phone + USB | stock menu |
 
 **Health** = 35 s after start, the `dji_glasses` that `tgd` started is still running and the loader
 reports that every expected module initialised. Frames pushed by the UI are logged but not

@@ -1,17 +1,16 @@
 <script lang="ts">
+  // What a prepared plan changes; its warnings are the panel's (PendingChanges).
   import type { LocalPlan, MarketplaceChange, MarketplacePlan } from "#core/mod/plan.ts";
-  import { changeAction, platformAction, reviewWarnings } from "#web/mod-review.ts";
-  import Icon from "./Icon.svelte";
+  import { changeAction, platformAction } from "#web/mod-review.ts";
 
-  let { prepared, localIds = [], trustedIds = [], currentVersion = null, downgrade = false }: {
-    prepared: LocalPlan | MarketplacePlan; localIds?: string[]; trustedIds?: string[];
+  let { prepared, localIds = [], currentVersion = null, downgrade = false }: {
+    prepared: LocalPlan | MarketplacePlan; localIds?: string[];
     /** tinkerglass' version on the goggles, null when it is not installed */
     currentVersion?: string | null;
     downgrade?: boolean;
   } = $props();
   const platform = $derived(platformAction(currentVersion, prepared.plan.version, downgrade));
   const platformLabels = { install: "Install", keep: "Keep", update: "Update", downgrade: "Downgrade" };
-  const warnings = $derived(reviewWarnings(prepared, trustedIds));
   const names = $derived(new Map(prepared.plan.mods.map(({ manifest }) => [manifest.id, manifest.name])));
   const labels: Record<LocalPlan["changes"][number]["action"] | MarketplaceChange["action"] | "downgrade", string> = {
     keep: "Keep", add: "Add", update: "Update", "replace-source": "Change source", migrate: "Migrate",
@@ -80,24 +79,7 @@
 {/snippet}
 
 <div class="review">
-  <div class="review-header">
-    <div><span class="eyebrow">Review</span><h3>What changes</h3></div>
-    <span class="small muted mono">{prepared.plan.dir}</span>
-  </div>
-  {#if warnings.experimental.length}
-    <div class="note warn" role="alert">
-      <Icon name="alert" />
-      <strong>Experimental mods</strong>
-      <span>{warnings.experimental.join(", ")} {warnings.experimental.length === 1 ? "is" : "are"} marked experimental and may behave unexpectedly.</span>
-    </div>
-  {/if}
-  {#if warnings.untrusted.length}
-    <div class="note warn" role="alert">
-      <Icon name="shield" />
-      <strong>Review third-party mods</strong>
-      <span>{warnings.untrusted.join(", ")} {warnings.untrusted.length === 1 ? "does" : "do"} not come from the tinkerglass organization or a maintainer. Review their sources; mods run with device privileges.</span>
-    </div>
-  {/if}
+  <span class="dir small muted mono">{prepared.plan.dir}</span>
   {#if platform !== "keep" || changed.length}
     <ul class="changes" aria-label="Changes">
       {#if platform !== "keep"}{@render platformCard()}{/if}
@@ -115,16 +97,11 @@
       </ul>
     </details>
   {/if}
-  {#each prepared.plan.warnings as warning}
-    <p class="note warn" role="alert">{warning}</p>
-  {/each}
 </div>
 
 <style>
   .review { display: grid; gap: 14px; min-width: 0; }
-  .review-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px; }
-  .review-header > div { display: grid; gap: 6px; }
-  .review-header .mono { overflow-wrap: anywhere; }
+  .dir { overflow-wrap: anywhere; }
   .changes { display: grid; gap: 10px; list-style: none; padding: 0; margin: 0; }
   .change { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--line);
     border-radius: var(--r-sm); background: var(--surface-2); overflow-wrap: anywhere; }

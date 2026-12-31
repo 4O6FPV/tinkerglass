@@ -5,7 +5,7 @@ import { modSource } from "../../core/src/mod/source.ts";
 import type { Bundle } from "../../core/src/bundle.ts";
 import type { InstalledMods } from "../../core/src/mod/installed.ts";
 import type { KnownMod } from "../../core/src/mod/proxy.ts";
-import { availableUpdates, builtInMods, catalogChoices, catalogReleases, compatibleManifest, compatibleReleases, filterMods, hasLocalUpdate, INSTALLED_LOCAL_VERSION, localChange, localChangeText, updateBadge, isInstalledRelease, isLegacyMod, isSameLocalBuild, isUntrustedItem, LOCAL_VERSION, localCheckoutSha256, marketplaceSelection, needsReplacement, mergeRepositories, modSelectionKey, modVariantKey, replacedOwner, repositoryOptions, sourceLabel, spdxLicenseUrl, versionOptions, fitsPlatforms, onPlatforms, platformOptions, releaseForPlatform, type ListedMod } from "../src/lib/mod-catalog.ts";
+import { availableUpdates, builtInMods, catalogChoices, catalogReleases, compatibleManifest, compatibleReleases, defaultUpdates, filterMods, hasLocalUpdate, INSTALLED_LOCAL_VERSION, localChange, localChangeText, isInstalledRelease, isLegacyMod, isSameLocalBuild, isUntrustedItem, LOCAL_VERSION, localCheckoutSha256, marketplaceSelection, needsReplacement, mergeRepositories, modSelectionKey, modVariantKey, replacedOwner, repositoryOptions, sourceLabel, spdxLicenseUrl, versionOptions, fitsPlatforms, onPlatforms, platformOptions, releaseForPlatform, type ListedMod, picturedRelease } from "../src/lib/mod-catalog.ts";
 import { changeAction, platformAction, reviewWarnings } from "../src/lib/mod-review.ts";
 import { loadModDetails, type ModDetailsTarget } from "../src/lib/mod-details.ts";
 import { highlightJson } from "../src/lib/json-highlight.ts";
@@ -109,11 +109,9 @@ test("local checkout update detection distinguishes identical, version-bumped, a
   assert.equal(localChange(installedSame, checkout030), "rebuild");
   assert.equal(localChange(installedSame, checkoutSame), undefined);
   assert.equal(localChange(installedRemote, checkout030), undefined);
-  assert.equal(updateBadge({ version: "0.2.0", chosen: false, local: "older" }), "older local build");
-  assert.equal(updateBadge({ version: "0.3.0", chosen: true, local: "rebuild" }), "updating to rebuilt 0.3.0");
-  assert.equal(updateBadge({ version: "0.4.0", chosen: false }), "0.4.0 available");
-  assert.deepEqual(localChangeText("older", "0.2.0", "0.3.0"), { note: "Older local build: 0.2.0 (installed: 0.3.0)", install: "Install 0.2.0" });
-  assert.deepEqual(localChangeText("update", "0.3.0", "0.2.1"), { note: "Update available: 0.3.0 (installed: 0.2.1)", install: "Install 0.3.0" });
+  assert.equal(localChangeText("older", "0.2.0"), "Older local build: 0.2.0");
+  assert.equal(localChangeText("rebuild", "0.3.0"), "New local build available");
+  assert.equal(localChangeText("update", "0.3.0"), "Local build 0.3.0 is available");
 
   assert.deepEqual(
     versionOptions([], () => false, checkoutSame, installedSame),
@@ -133,6 +131,8 @@ test("local checkout update detection distinguishes identical, version-bumped, a
       { value: INSTALLED_LOCAL_VERSION, label: "v0.3.0 (installed, local)" },
     ],
   );
+  assert.deepEqual(versionOptions([], () => false, undefined, installedRemote), [{ value: INSTALLED_LOCAL_VERSION, label: "v0.2.1 (installed)" }],
+    "an installed release the marketplace does not list");
   // no digest for the checkout (no release.json, or a bundle for another model): the same version is the installed build
   const checkoutNoDigest = { manifest: manifest("alpha", "0.3.0") };
   assert.equal(isSameLocalBuild(installedSame, checkoutNoDigest), true);
@@ -310,6 +310,15 @@ test("available updates use the newest compatible non-yanked release from the in
   const untrusted = catalogChoices([...choices, { ...mod("4.0.0"), trusted: false }], [installed], false, "zv902", "1.0.1600");
   assert.deepEqual(availableUpdates(installed, untrusted).map(({ tag }) => tag), ["v4.0.0"]);
   assert.deepEqual(availableUpdates({ ...installed, release: null }, choices), []);
+
+  const seen = new Set<string>();
+  const updates = (list: KnownMod[], own = installed) => defaultUpdates([own], list, seen).map(({ sha256 }) => sha256);
+  assert.deepEqual(updates(choices), [], "two archives of the newest version: nothing to pick by itself");
+  assert.deepEqual(updates([{ ...newer, yanked: "unsafe" }]), [], "a withdrawn release is never picked");
+  assert.deepEqual(updates([{ ...newer, source: modSource("https://github.com/other/example") }]), [], "nor another repository's");
+  assert.deepEqual(updates([newer], { ...installed, release: null }), [], "nor any for a local build or a mod without a release");
+  assert.deepEqual(updates([newer]), [newer.sha256]);
+  assert.deepEqual(updates([newer]), [], "once per mod, however often the list is read");
   assert.deepEqual(availableUpdates(installed, [mod("2.0.0-rc.1")]), []);
 });
 
@@ -444,10 +453,11 @@ test("review warns for unverified releases and local archives, not verified rele
       { id: "removed", action: "remove", from: { version: "1.0.0", identity }, to: null },
     ],
   } satisfies Parameters<typeof reviewWarnings>[0];
-  assert.deepEqual(reviewWarnings(prepared).untrusted, ["beta", "gamma"]);
+  const ids = (mods: { id: string }[]) => mods.map(({ id }) => id);
+  assert.deepEqual(ids(reviewWarnings(prepared).untrusted), ["beta", "gamma"]);
   const result = reviewWarnings(prepared, ["beta", "gamma"]);
-  assert.deepEqual(result.untrusted, ["gamma"]);
-  assert.deepEqual(result.experimental, ["alpha", "gamma"]);
+  assert.deepEqual(ids(result.untrusted), ["gamma"]);
+  assert.deepEqual(ids(result.experimental), ["alpha", "gamma"]);
 });
 
 test("the plan says what happens to tinkerglass itself", () => {
@@ -519,7 +529,15 @@ test("untrusted marketplace releases are listed after the rest whatever the sort
 test("a mod that a core module provides is part of tinkerglass, where that module is installed", () => {
   const core = manifest("core.network", "1.0.0", { platforms: { zv902: "1.0.1600" }, provides: { network: ">=0.3.0 <1.0.0" } });
   const bundle = { meta: { mods: [{ manifest: core, files: [] }] } } as unknown as Bundle;
-  assert.deepEqual(builtInMods(bundle, "zv902", "01.00.1600"), ["network"]);
-  assert.deepEqual(builtInMods(bundle, "zv902", ""), ["network"]);
-  assert.deepEqual([builtInMods(bundle, "zv902", "01.00.1700"), builtInMods(bundle, "zv300", ""), builtInMods(null, "zv902", "")], [[], [], []]);
+  assert.deepEqual([...builtInMods(bundle, "zv902", "01.00.1600").keys()], ["network"]);
+  assert.deepEqual([...builtInMods(bundle, "zv902", "").keys()], ["network"]);
+  assert.deepEqual([builtInMods(bundle, "zv902", "01.00.1700"), builtInMods(bundle, "zv300", ""), builtInMods(null, "zv902", "")].map(({ size }) => size), [0, 0, 0]);
+});
+
+test("a release without pictures shows those of the newest one that has some", () => {
+  const listed = (version: string, images?: string[]) => ({ version, manifest: { images } }) as unknown as KnownMod;
+  const none = listed("1.0.0"), old = listed("1.1.0", ["old.png"]), newer = listed("1.2.0", ["new.png"]), versions = [listed("1.3.0"), newer, old, none];
+  assert.equal(picturedRelease(none, versions), newer);
+  assert.equal(picturedRelease(old, versions), old, "its own come first");
+  assert.equal(picturedRelease(none, [none]), none);
 });

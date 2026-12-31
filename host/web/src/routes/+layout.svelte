@@ -57,6 +57,7 @@
   const running = $derived(connection.connected && app.running && !app.lost);
   // in the app the page scrolls by itself, not the window, which SvelteKit puts back to the top
   let main: HTMLElement;
+  let banners = $state(0);   // their height: what sticks below them needs it
   afterNavigate(({ to }) => { if (inApp && !to?.url.hash) main.scrollTop = 0; });
   /** The app's menu opens under its button. */
   const openMenu = (e: MouseEvent & { currentTarget: HTMLElement }) => {
@@ -88,12 +89,12 @@
   </button>
 {/snippet}
 
-<div class="banners">
+<div class="banners" bind:offsetHeight={banners}>
   {#if inApp}
     <header class="bar">
       <nav class="row" aria-label="Pages">
         <a class="home" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}><Icon name="goggles" size={18} /> Goggles
-          {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}</a>
+          {#if running}<span class="dot live" title="tinkerglass is running"></span><span class="sr">(tinkerglass is running)</span>{/if}</a>
         <a href={resolve("/app/settings")} aria-current={here("/app/settings/")}><Icon name="settings" size={18} /> Settings</a>
       </nav>
       <div class="tools">
@@ -152,7 +153,7 @@
          the layout flow, so the header never changes size or moves) -->
     <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
       <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
-      {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
+      {#if running}<span class="dot live" title="tinkerglass is running"></span><span class="sr">(tinkerglass is running)</span>{/if}
     </a>
     <nav class="row">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
@@ -162,7 +163,7 @@
   </div>
 </header>{/if}
 
-<main bind:this={main}>{@render children()}</main>
+<main bind:this={main} style:--banners={`${banners}px`}>{@render children()}</main>
 
 <footer>
   <div class="wrap foot">
