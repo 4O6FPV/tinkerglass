@@ -155,7 +155,7 @@
     <BootStart />
   </div>
 
-  {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
+  {#if app.progress && app.op && ["start", "restart", "save"].includes(app.op.kind)}<Working compact />{/if}
 
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
     <ErrorNote title="The mods stopped after a crash." text={s.last_crash} report ondismiss={dismissCrash}>
