@@ -1232,6 +1232,14 @@ test("a style of two panels: the screen between them, a wide ring, a low header,
   assert.equal(count(frame(`${RAIL},OK,DOWN,OK`, PANELS), 1400, 200, 1560, 500, GREEN), 0, "off");
 });
 
+test("two panels show the red dot of the logs beside the count of errors", () => {
+  const r = root(undefined, bundle(page)), dir = mkdtempSync(join(TMP, "dot-"));
+  writePalette(r, PALETTE_EMBER, PANELS);
+  writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), "2026-12-06T05:30:02.000Z E menu[9] broke\n");
+  run(r, "", join(dir, "f-%02d.ppm"));
+  assert.ok(count(lastFrame(dir, "f-"), 340, 180, 592, 1040, [0xe5, 0x48, 0x4d]) > 200);
+});
+
 test("the pointer reaches the tabs and the arrows of a style of two panels", () => {
   const after = (clicks: string) => {
     const r = root(undefined, bundle(page));

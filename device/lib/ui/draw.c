@@ -717,8 +717,11 @@ static void draw_panel_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int 
     if (focused) tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, FOCUS_RING, C_ACCENT);
     tg_icon(ui, t->icon, r.x + (r.w - icon) / 2, y, icon, 4, fg);
     text_fit(ui, TG_FONT_SMALL, r.x + (r.w - w) / 2, y + icon + 12, t->label, w, fg);
-    if (t->value) tg_ui_text(ui, TG_FONT_SMALL, r.x + r.w - 12 - tg_ui_text_width(ui, TG_FONT_SMALL, t->value), r.y + 6, t->value, C_MUTED);
-    else if (t->dot) dot(ui, r.x + r.w - 30, r.y + 10, t->dot);
+    if (t->dot) dot(ui, r.x + r.w - 30, r.y + (t->value ? 12 : 10), t->dot);
+    if (t->value) {
+        const int vr = r.x + r.w - (t->dot ? 38 : 12);
+        tg_ui_text(ui, TG_FONT_SMALL, vr - tg_ui_text_width(ui, TG_FONT_SMALL, t->value), r.y + 6, t->value, C_MUTED);
+    }
 }
 
 static void draw_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_focus, int dim) {
