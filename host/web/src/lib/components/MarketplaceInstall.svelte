@@ -133,7 +133,7 @@
       // a plan is only valid for the installed mods it was prepared for
       preview = null;
       // before the list is there: it must not select the mod, or an update that needs it, first
-      if (without) leaveOut(without, zips);
+      if (without && draft.without === without) leaveOut(without, zips);
     } catch (e) {
       snapshotError = e instanceof Error ? e.message : String(e);
     } finally {
@@ -206,12 +206,12 @@
     preview = null;
   }
   const isChosen = (id: string) => (draft.avoided && [draft.avoided, ...draft.avoided.off].some((mod) => mod.id === id)) || draft.remove.includes(id) || draft.selectedLocal.includes(id) || draft.selectedMods.some((item) => item.id === id);
+  // a release that needs the mod that was switched off would bring it back
+  const brings = (mod: KnownMod) => !!avoided && !avoided.on && resolveNeeds({ ...needsInput,
+    selectedMods: [...draft.selectedMods, mod] }).neededBy(avoided.id).includes(mod.id);
   /** What Reset goes back to must be free of problems, and so must the selection as the user left it meanwhile. */
   function preselectUpdates(updates: KnownMod[]) {
     const fitting = fittingUpdates(updates, { ...needsInput, selectedMods: draft.preselected, selectedLocal: [], remove: [], files: [] });
-    // an update that needs the mod that was switched off would bring it back
-    const brings = (mod: KnownMod) => !!avoided && !avoided.on && resolveNeeds({ ...needsInput,
-      selectedMods: [...draft.selectedMods, mod] }).neededBy(avoided.id).includes(mod.id);
     const now = fittingUpdates(fitting.filter((mod) => !isChosen(mod.id) && !brings(mod)), needsInput);
     for (const mod of fitting) {
       if (now.includes(mod)) preselect(mod);
@@ -221,7 +221,7 @@
   function preselect(mod: KnownMod) {
     draft.preselected = [...draft.preselected.filter((item) => item.id !== mod.id), mod];
     // found by a later read of the list: what the user chose for this mod meanwhile stays
-    if (!isChosen(mod.id)) toggleMod(mod, false);
+    if (!isChosen(mod.id) && !brings(mod)) toggleMod(mod, false);
   }
   function reset() {
     draft.selectedMods = draft.preselected;
@@ -229,6 +229,7 @@
     draft.remove = [];
     draft.files = [];
     draft.avoided = null;
+    draft.without = null;
     if (fileInput) fileInput.value = "";
     error = "";
     preview = null;

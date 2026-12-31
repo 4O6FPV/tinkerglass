@@ -44,6 +44,23 @@ test("a ZIP file goes with its mod: the one left out, or one that needs it", asy
     local: { sha256, meta: { manifest: { ...zips[1].manifest!, version: "0.9.0", requires: {} } } } } as unknown as InstalledMod;
   const kept = withoutModOrZips("alpha", { ...input, installed: [own] }, zips.slice(0, 2));
   assert.deepEqual([kept.files, kept.off, kept.kept, kept.remove], [[], [], [{ id: "beta", name: "beta" }], []]);
+  // installed alpha and beta v1 (needs alpha), plus two ZIPs of beta: one needs alpha, one does not
+  const ownAlpha = { id: "alpha", version: "1.0.0", release: null,
+    local: { sha256, meta: { manifest: zips[0].manifest! } } } as unknown as InstalledMod;
+  const ownBeta = { id: "beta", version: "0.9.0", release: null,
+    local: { sha256, meta: { manifest: { ...zips[1].manifest!, version: "0.9.0" } } } } as unknown as InstalledMod;
+  for (const order of [twice, twice.toReversed()]) {
+    const mixed = withoutModOrZips("alpha", { ...input, installed: [ownAlpha, ownBeta] }, order);
+    assert.deepEqual([mixed.files, mixed.remove, mixed.off], [[twice[0].file], ["alpha"], []]);
+  }
+  // a marketplace mod that needs a dropped ZIP goes with it
+  const gammaListed = { id: "gamma", name: "gamma", version: "1.0.0", manifest: zips[2].manifest!, source: { url: "https://github.com/o/gamma" }, sha256 } as unknown as KnownMod;
+  const dep = withoutModOrZips("alpha", { ...input, selectedMods: [gammaListed] }, zips.slice(0, 2));
+  assert.deepEqual([dep.selectedMods, dep.files, dep.off.map(({ id }) => id)], [[], [], ["beta", "gamma"]]);
+  // a legacy installed mod whose replacement ZIP needs alpha is removed, not kept
+  const legacyBeta = { id: "beta", version: "0.5.0", release: null } as unknown as InstalledMod;
+  const legacy = withoutModOrZips("alpha", { ...input, installed: [legacyBeta] }, zips.slice(0, 2));
+  assert.deepEqual([legacy.remove, legacy.kept, legacy.off.map(({ id }) => id), legacy.files], [["beta"], [], ["beta"], []]);
 });
 
 test("the panel says what went with the mod", () => {

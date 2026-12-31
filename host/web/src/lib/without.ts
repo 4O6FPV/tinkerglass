@@ -32,12 +32,18 @@ export const readZips = (files: readonly File[]): Promise<ZipMod[]> => Promise.a
 /** withoutMod, where the mods in the ZIP files count as chosen too: a file goes with its mod. */
 export function withoutModOrZips(id: string, input: Omit<NeedsInput, "files">, zips: readonly ZipMod[]) {
   const read = zips.flatMap(({ file, manifest }) => manifest ? [{ file, id: manifest.id, directory: "", manifest }] : []);
-  const all: NeedsInput = { ...input, files: zips.filter(({ manifest }) => !manifest),
+  const unreadable = zips.filter(({ manifest }) => !manifest);
+  const all: NeedsInput = { ...input, files: unreadable,
     selectedLocal: [...input.selectedLocal, ...read.map((mod) => mod.id)], locals: [...read, ...input.locals] };
-  const { selectedLocal, ...rest } = withoutMod(id, all);
   // a file can be of a mod that is chosen otherwise as well, with other needs: each is looked at as the one chosen
-  const stays = new Set(read.filter((mod) => withoutMod(id, { ...all, locals: [mod, ...all.locals],
-    selectedMods: all.selectedMods.filter((other) => other.id !== mod.id) }).selectedLocal.includes(mod.id)).map(({ file }) => file));
+  const keptZips = read.filter((mod) => withoutMod(id, { ...all, locals: [mod, ...all.locals],
+    selectedMods: all.selectedMods.filter((other) => other.id !== mod.id) }).selectedLocal.includes(mod.id));
+  const stays = new Set(keptZips.map(({ file }) => file));
+  // only drop a bad ZIP from the final pass when another surviving source already represents its mod
+  const otherSource = new Set([...keptZips.map((mod) => mod.id), ...input.selectedMods.map((mod) => mod.id), ...input.selectedLocal]);
+  const finalZips = [...keptZips, ...read.filter((mod) => !stays.has(mod.file) && !otherSource.has(mod.id))];
+  const { selectedLocal, ...rest } = withoutMod(id, { ...input, files: unreadable,
+    selectedLocal: [...input.selectedLocal, ...finalZips.map((mod) => mod.id)], locals: [...finalZips, ...input.locals] });
   return { ...rest, selectedLocal: input.selectedLocal.filter((other) => selectedLocal.includes(other)),
     files: zips.filter(({ file, manifest }) => !manifest || stays.has(file)).map(({ file }) => file) };
 }

@@ -72,7 +72,7 @@
     const unsaved = installedMods.filter((m) => dirtyMods[m.id]).map((m) => m.manifest?.name ?? m.id);
     if (!unsaved.length) return;
     // closing or reloading: the browser asks, in its own words
-    if (nav.willUnload || !confirm(`Leave without saving? Your changes to the settings of ${unsaved.join(", ")} will be lost.`)) nav.cancel();
+    if (nav.type === "leave" || !confirm(`Leave without saving? Your changes to the settings of ${unsaved.join(", ")} will be lost.`)) nav.cancel();
   });
   // tinkerglass' own modules cannot be left out; the error of a failed install offers it already
   const suspect = $derived(app.suspect && !app.suspect.startsWith("core") && app.suspect !== "loader"

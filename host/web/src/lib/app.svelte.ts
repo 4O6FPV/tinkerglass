@@ -210,7 +210,7 @@ class App {
   /** Whether going on without this mod can be offered; not while it is unknown what is on the goggles. */
   canLeaveOut(id: string | null | undefined): boolean {
     const pending = draft.fits(this.status) ? [...draft.selectedMods.map((mod) => mod.id), ...draft.selectedLocal, ...this.failed?.mods.map((mod) => mod.id) ?? []] : [];
-    return !this.writeUnknown && canLeaveOut(id, this.status?.mods?.map((mod) => mod.id) ?? [], pending);
+    return !this.writeUnknown && !this.outdated && canLeaveOut(id, this.status?.mods?.map((mod) => mod.id) ?? [], pending);
   }
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
