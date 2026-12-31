@@ -2,6 +2,8 @@
 import { isCore } from "#core/mod/manifest.ts";
 import type { InstalledMod } from "#core/mod/installed.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
+import type { NamedMod } from "./mod-review.ts";
+import type { Avoided } from "./without.ts";
 
 /** What the catalogue has selected by itself already: it does so once, and the user's choice stays. */
 export interface Seen { migrated: Set<string>; updates: Set<string>; recommended: Set<string> }
@@ -30,6 +32,10 @@ export class ModDraft {
   count = $state<number | null>(null);
   /** the installed set the changes were chosen for (installedKey); null: nothing installed, undefined: not read yet */
   on = $state<string | null | undefined>(undefined);
+  /** the mod to switch off once the page has read what is installed ("Apply without") */
+  without = $state.raw<NamedMod | null>(null);
+  /** the mod that was switched off that way: nothing selects it by itself again */
+  avoided = $state.raw<Avoided | null>(null);
   private builds = "";
   /** how often the changes were dropped: what was asked for before that no longer belongs here */
   drops = 0;
@@ -39,8 +45,9 @@ export class ModDraft {
 
   /** The page read what is installed: changes chosen for another set of mods do not fit it. */
   startFrom(installed: Installed & { mods?: readonly Partial<InstalledMod>[] } | null) {
-    const builds = buildsKey(installed?.mods);
+    const { without } = this, builds = buildsKey(installed?.mods);
     if (this.on !== undefined && (!this.fits(installed) || this.builds !== builds)) this.drop();
+    this.without = without;
     this.builds = builds;
     this.on = installedKey(installed);
   }
@@ -56,6 +63,8 @@ export class ModDraft {
     this.choices = [];
     this.count = null;
     this.on = undefined;
+    this.without = null;
+    this.avoided = null;
   }
 }
 

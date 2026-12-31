@@ -5,6 +5,7 @@
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
+  import ApplyWithout from "./ApplyWithout.svelte";
   import BootStart from "./BootStart.svelte";
   import Developer from "./Developer.svelte";
   import Icon from "./Icon.svelte";
@@ -71,11 +72,12 @@
     const unsaved = installedMods.filter((m) => dirtyMods[m.id]).map((m) => m.manifest?.name ?? m.id);
     if (!unsaved.length) return;
     // closing or reloading: the browser asks, in its own words
-    if (nav.willUnload || !confirm(`Leave without saving? Your changes to the settings of ${unsaved.join(", ")} will be lost.`)) nav.cancel();
+    if (nav.type === "leave" || !confirm(`Leave without saving? Your changes to the settings of ${unsaved.join(", ")} will be lost.`)) nav.cancel();
   });
-  const without = (_id: string) => { openMods(); };
-  const suspectName = $derived(app.suspect && !app.suspect.startsWith("core") && app.suspect !== "loader"
-    ? installedMods.find((m) => m.id === app.suspect)?.manifest?.name ?? app.suspect : "");
+  // tinkerglass' own modules cannot be left out; the error of a failed install offers it already
+  const suspect = $derived(app.suspect && !app.suspect.startsWith("core") && app.suspect !== "loader"
+    ? { id: app.suspect, name: installedMods.find((m) => m.id === app.suspect)?.manifest?.name ?? app.suspect } : null);
+  const offered = $derived(!!app.error && !!suspect && app.failed?.suspect?.id === suspect.id);
   // a full install of the installed mods (a new version, switched as a whole: no half-updated mix)
   const update = () => void app.install(app.update?.selection ?? app.selection());
   const upd = $derived(app.update);
@@ -161,9 +163,9 @@
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
     <div class="note bad" role="alert" title={s.last_crash}><Icon name="alert" />
       <strong>tinkerglass stopped after a crash</strong>
-      <span>{suspectName ? `Most likely cause: ${suspectName}. ` : ""}The goggles show their normal menu.</span>
+      <span>{suspect ? `Most likely cause: ${suspect.name}. ` : ""}The goggles show their normal menu.</span>
       <div class="row">
-        {#if suspectName}<button type="button" class="primary" onclick={() => without(app.suspect!)} disabled={!!app.busy}>Reinstall without it</button>{/if}
+        {#if suspect && !offered}<ApplyWithout mod={suspect} />{/if}
         <button type="button" onclick={() => (view = "logs")}>See the log</button>
         <button type="button" class="ghost" onclick={dismissCrash}>Dismiss</button>
       </div>

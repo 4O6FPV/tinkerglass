@@ -41,6 +41,8 @@ import { setClock, type ClockReading } from "#core/clock.ts";
 import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
 import { draft } from "./mod-draft.svelte.ts";
+import type { NamedMod } from "./mod-review.ts";
+import { canLeaveOut } from "./without.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
@@ -115,6 +117,8 @@ class App {
   get localBundle(): Bundle | null { return this.live.bundle; }
   lines = $state<string[]>(keptLog());
   error = $state<string | null>(null);
+  /** the install that `error` is about: the mods it was to bring, and the one that most likely crashed it */
+  failed = $state.raw<{ mods: NamedMod[]; suspect: NamedMod | null } | null>(null);
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
   /** who has the goggles instead, when that is why the last operation failed (only the desktop app knows) */
@@ -203,6 +207,11 @@ class App {
   /** running for display: healthy, or the early report says so */
   get running() { return isRunning(this.status); }
   get suspect() { return suspect(this.status); }
+  /** Whether going on without this mod can be offered; not while it is unknown what is on the goggles. */
+  canLeaveOut(id: string | null | undefined): boolean {
+    const pending = draft.fits(this.status) ? [...draft.selectedMods.map((mod) => mod.id), ...draft.selectedLocal, ...this.failed?.mods.map((mod) => mod.id) ?? []] : [];
+    return !this.writeUnknown && !this.outdated && canLeaveOut(id, this.status?.mods?.map((mod) => mod.id) ?? [], pending);
+  }
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
     if (!this.status?.installed || !this.bundle) return null;
@@ -358,7 +367,7 @@ class App {
    *  end up in `error`. Of several nested or overlapping ones, `busy` names the newest that
    *  still runs. */
   private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
-    if (!this.busy) { this.error = null; this.claimError = null; this.noneChosen = false; this.held = null; }
+    if (!this.busy) { this.error = null; this.failed = null; this.claimError = null; this.noneChosen = false; this.held = null; }
     this.labels.push(label);
     this.busy = label;
     // shared locks coexist: overlapping and nested calls each hold their own
@@ -1193,8 +1202,8 @@ class App {
       this.finalCheck = false;
       this.bootOffRequested = false;
       this.screen = "working";
-      draft.drop();   // declined or refused before this point, the changes stay
       const s = this.session();
+      const named = mods.map((id) => ({ id, name: bundle.meta.mods.find((mod) => mod.manifest.id === id)?.manifest.name ?? id }));
       let g = g0;
       try {
         this.log(`installing over ${g.via === "usb" ? "the USB link" : "ADB"}`);
@@ -1236,12 +1245,18 @@ class App {
           const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);
           if (rate > 0) store("tg.rate", String(Math.round(rate)));
         }
-        if (!res.ok)
+        // until then the changes stay, to be applied again
+        if (res.ok) draft.drop();
+        else {
+          this.failed = { mods: named, suspect: named.find(({ id }) => id === res.suspect) ?? null };
           this.error = this.finalCheck && res.suspect !== undefined
             ? `tinkerglass started, but stopped before its final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
             : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
+        }
       } catch (e) {
-        if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; }
+        // unconfirmed, the changes may be on the goggles already
+        if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; draft.drop(); }
+        else this.failed = { mods: named, suspect: null };
         throw e;
       } finally {
         this.progress = null;

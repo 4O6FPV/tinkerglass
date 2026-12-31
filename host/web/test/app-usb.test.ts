@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { compileModule } from "svelte/compiler";
 import ts from "typescript";
 import type { Bundle } from "#core/bundle.ts";
-import { FIRST_LINK_BUSY, InterfaceBusy, LinkError, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
+import { backendOf } from "#core/backend.ts";
+import { CommitUnconfirmed, FIRST_LINK_BUSY, InterfaceBusy, LinkError, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
 import { StaysEnforcing } from "#core/selinux.ts";
 import type { WebAdbDevice } from "../src/lib/webadb.ts";
 
@@ -571,11 +572,11 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     app.appOpen = false;
   });
 
-  await t.test("pending mod changes are dropped with the goggles and by an install that runs, not by one that is declined", { timeout: 5000 }, async () => {
+  await t.test("pending mod changes are dropped with the goggles and by an install that succeeds, not by one that is declined or fails", { timeout: 5000 }, async () => {
     const { draft } = await import("../src/lib/mod-draft.svelte.ts");
     // a flat install (Goggles N3) has the same directory whatever is in it
     const flat = (version: string) => ({ dir: "/data/tinkerglass", version: "1.0.0", mods: [{ id: "alpha", version }] });
-    const choose = () => { draft.startFrom(flat("1.0.0")); draft.remove = ["alpha"]; draft.seen.updates.add("beta"); draft.count = 1; };
+    const choose = (on: Parameters<typeof draft.startFrom>[0] = flat("1.0.0")) => { draft.drop(); draft.startFrom(on); draft.remove = ["alpha"]; draft.seen.updates.add("beta"); draft.count = 1; };
     const dropped = () => draft.remove.length === 0 && draft.seen.updates.size === 0 && draft.count === null && draft.on === undefined;
     choose();
     draft.startFrom(flat("1.0.0"));
@@ -592,20 +593,54 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     const page = app as unknown as Record<"changing" | "previewSnapshot" | "loadBundle", unknown>;
     Object.assign(page, { changing: (_link: boolean, fn: (g: unknown) => unknown) => fn({ via: "usb" }), previewSnapshot: async () => null,
       loadBundle: async () => ({ meta: { version: "1.0.0", runtime: { files: [] }, mods: [] } }) });
+    const backend = backendOf(null), { install } = backend;
     try {
       choose();
       const declined = app.install([]);
       while (!app.fwQuestion) await new Promise((r) => setTimeout(r, 1));
       app.answerFirmware(false);
       await declined;
-      assert.equal(dropped(), false, "nothing was installed");
+      assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "nothing was installed");
       const ran = app.install([]);
       while (!app.fwQuestion) await new Promise((r) => setTimeout(r, 1));
       app.answerFirmware(true);
       await ran;
       assert.ok(app.error, "the fixture cannot be installed on");
-      assert.equal(dropped(), true);
+      assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "nothing was written: they can be applied again");
+      assert.deepEqual([app.failed, app.canLeaveOut("alpha")], [{ mods: [], suspect: null }, false]);
+
+      const alpha = { manifest: { id: "alpha", name: "Alpha" }, files: [] }, dir = "v1-aaaaaaaa";
+      const status = (mods: string[], more = {}) => ({ installed: true, dir, mods: mods.map((id) => ({ id, version: "1.0.0", kind: "mod" })), session: { running: false, info: null, health: null }, ...more }) as unknown as typeof app.status;
+      page.loadBundle = async () => ({ meta: { version: "1.0.0", runtime: { files: [] }, mods: [alpha] } });
+      const ends = async (result: object | Error, before = status([])) => {
+        choose(before);
+        app.status = before;
+        backend.install = async () => { if (result instanceof Error) throw result; return result as never; };
+        await app.install(["alpha"]);
+      };
+      // rolled back: whether Alpha was only to be added or was there before
+      for (const mods of [[], ["alpha"]]) {
+        await ends({ ok: false, error: "crashed", suspect: "alpha", rolledBack: true, status: status(mods) }, status(mods));
+        assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "the old set is back");
+        assert.deepEqual([app.failed?.suspect, app.canLeaveOut("alpha"), draft.count], [{ id: "alpha", name: "Alpha" }, true, 1]);
+      }
+      // it could not go back: the changes no longer fit, but Alpha is installed
+      await ends({ ok: false, error: "crashed", suspect: "alpha", rolledBack: false, status: status(["alpha"], { dir: "v1-bbbbbbbb" }) });
+      assert.deepEqual([draft.fits(app.status), app.canLeaveOut("alpha")], [false, true]);
+      for (const suspect of [null, "loader", "core.menu"]) {
+        await ends({ ok: false, error: "crashed", suspect, rolledBack: true, status: status([]) });
+        assert.deepEqual([app.failed?.suspect, dropped(), [...draft.remove]], [null, false, ["alpha"]], `${suspect}`);
+      }
+      await ends(new CommitUnconfirmed("no answer"));
+      assert.deepEqual([app.writeUnknown, app.failed, dropped(), app.canLeaveOut("alpha")], [true, null, true, false]);
+      app.writeUnknown = false;
+      await ends({ ok: true, rolledBack: false, status: status(["alpha"], { dir: "v1-bbbbbbbb" }) });
+      assert.deepEqual([app.error, app.failed, dropped()], [null, null, true]);
+      // later, in use
+      app.status = status(["alpha"], { last_crash: "SIGSEGV; suspect=alpha; init" });
+      assert.deepEqual([app.suspect, app.canLeaveOut(app.suspect)], ["alpha", true]);
     } finally {
+      backend.install = install;
       for (const name of ["changing", "previewSnapshot", "loadBundle"]) Reflect.deleteProperty(page, name);
       await app.disconnect();
     }

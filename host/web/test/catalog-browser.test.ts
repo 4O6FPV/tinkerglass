@@ -296,6 +296,19 @@ test("choosing another repository while a local checkout is selected shows its r
   });
 });
 
+test("a local checkout replaces an installed build this version cannot keep", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 60000 }, async () => {
+  await withCatalog("local-only", async (page) => {
+    await page.until("the page", "draft.count !== null");
+    await page.eval(`leave(); app.snapshot = { ...app.snapshot, dir: "/data/other", mods: [{ id: "alpha", version: "0.1.0", release: null, incompatible: { reason: "older" } }] }; enter()`);
+    const on = `document.querySelector('li[data-card="local%3Aalpha"] input[role="switch"]')`;
+    await page.until("the card, off", `${on} && !${on}.checked`);
+    await page.eval(`${on}.click()`);
+    await page.until("the checkout", `draft.selectedLocal[0] === "alpha" && ${on}.checked`);
+    await page.eval(`${on}.click()`);
+    await page.until("off again", `!draft.selectedLocal.length && !${on}.checked`);
+  });
+});
+
 test("a mod's details open in a dialog over the installer, which keeps its choices", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   await withCatalog("installed", async (page) => {
     await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]')`);
@@ -824,5 +837,86 @@ test("on a phone a bar opens the changes as a sheet, and only the sheet applies 
     await review(page);
     await width(page, 1000);
     await page.until("the panel", `document.querySelector("aside li") && !document.querySelector("dialog") && !${BAR}`);
+  });
+});
+
+test("a mod that stopped tinkerglass is switched off with those that need it, and no update brings it back", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const panel = (page: Page, selector = "aside") => page.eval<string>(`document.querySelector("${selector}").innerText`);
+  const lines = (page: Page) => page.eval<string[]>(`[...document.querySelectorAll("aside li")].map((li) => li.innerText.replace(/\\s+/g, " ").trim())`);
+  const again = async (page: Page, meanwhile: string, before = "") => {
+    await page.eval(`${before}leave()`);
+    await page.until("the page left", `!document.querySelector("aside")`);
+    await page.eval(meanwhile);
+    await page.eval("enter()");
+  };
+  await withCatalog("without", async (page) => {
+    // Alpha's and Gamma's updates are included, as without a crash
+    await page.until("the updates", "draft.count === 2");
+    const updates = await lines(page);
+
+    // stopped later: the page opens with nothing chosen, and reads the list afterwards
+    await again(page, `draft.drop(); draft.without = { id: "alpha", name: "Alpha" }`);
+    await page.until("the removals", "draft.count === 2");
+    await delay(300);
+    assert.match(await panel(page), /Alpha most likely stopped tinkerglass last time[\s\S]*switched off in these changes, and so is Beta, which needs it/);
+    assert.deepEqual((await lines(page)).map((line) => line.split(" ")[0]), ["Alpha", "Beta"], "Gamma's update needs Alpha");
+    assert.deepEqual(await page.eval("[app.installs, app.previews]"), [[], []], "nothing is installed by itself");
+    assert.deepEqual((await preview(page)).remove.sort(), ["alpha", "beta"]);
+    await page.eval(`${button("Dismiss")}.click()`);
+    // it stays so when the page is opened again
+    await again(page, "");
+    await page.until("the removals", "draft.count === 2");
+    await delay(300);
+    assert.deepEqual(await page.eval("[...draft.remove].sort()"), ["alpha", "beta"]);
+    await toggle(page);
+    await page.until("on again", `/It is switched on again/.test(document.querySelector("aside").innerText)`);
+    await page.eval(`${button("Reset")}.click()`);
+    await page.until("the updates again", `!/most likely/.test(document.querySelector("aside").innerText) && draft.count === 2`);
+    assert.deepEqual(await lines(page), updates);
+
+    // an install that failed: what was chosen is still there, and the offer is in the panel as well
+    await page.eval(`app.failed = { mods: [], suspect: { id: "alpha", name: "Alpha" } }; app.error = "it crashed"; leave()`);
+    await page.until("the page left", `!document.querySelector("aside")`);
+    await page.eval("enter()");
+    await page.until("the offer", `${button("Apply without Alpha")} && !${button("Apply without Alpha")}.disabled`);
+    assert.deepEqual(await lines(page), updates, "kept");
+    await page.eval(`${button("Apply without Alpha")}.click()`);
+    await page.until("the note", `/Gamma stays at the installed version/.test(document.querySelector("aside").innerText)`);
+    assert.deepEqual(await page.eval("[app.error, app.failed, [...draft.remove].sort(), draft.selectedMods.length]"), [null, null, ["alpha", "beta"], 0]);
+
+    // the user leaves while the ZIP files are read: it is done once the page is open again
+    await page.eval(`${button("Reset")}.click()`);
+    await page.until("the updates again", `!/most likely/.test(document.querySelector("aside").innerText)`);
+    await page.eval(`app.failed = { mods: [], suspect: { id: "alpha", name: "Alpha" } }; app.error = "it crashed"`);
+    await page.until("the offer", button("Apply without Alpha"));
+    await again(page, `0`, `${button("Apply without Alpha")}.click(); `);
+    await page.until("the removals", `[...draft.remove].sort().join() === "alpha,beta"`);
+    assert.equal(await page.eval("draft.without"), null);
+
+    // another file chosen while the first is read
+    await again(page, `draft.without = { id: "alpha", name: "Alpha" }; globalThis.reads = [];
+      const zip = (name, reading) => Object.assign(new File(["x"], name), { arrayBuffer: async () => { reads.push(name); await reading; return new ArrayBuffer(1); } });
+      draft.files = [zip("first.zip", new Promise((resolve) => { globalThis.readOn = resolve; }))]; globalThis.second = zip("second.zip")`);
+    await page.until("the first file", "reads.length === 1");
+    await page.eval("draft.files = [second]; readOn()");
+    await page.until("the end", "draft.without === null");
+    assert.deepEqual(await page.eval("[reads, draft.files.map(({ name }) => name)]"), [["first.zip", "second.zip"], ["second.zip"]]);
+    await page.eval("draft.files = []");
+
+    // other mods are on the goggles by now: the changes go, the request does not
+    await again(page, `draft.without = { id: "alpha", name: "Alpha" }; app.snapshot = { ...app.snapshot, dir: "/data/other" }`);
+    await page.until("the removals", "draft.count === 2");
+
+    // on a phone the sheet opens to say so, once
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("aside")`);
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 640, deviceScaleFactor: 1, mobile: false });
+    await page.eval(`draft.drop(); draft.without = { id: "alpha", name: "Alpha" }; enter()`);
+    await page.until("the sheet", `/most likely stopped/.test(document.querySelector("dialog.apply-sheet[open]")?.innerText)`);
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("dialog")`);
+    await page.eval("enter()");
+    await page.until("the bar", `/2 changes/.test(document.querySelector(".apply-bar")?.innerText)`);
+    assert.equal(await page.eval(`!!document.querySelector("dialog.apply-sheet[open]")`), false);
   });
 });
