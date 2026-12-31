@@ -333,7 +333,7 @@ static int cmd_clock(char **argv) {
 }
 
 static void usage(void) {
-    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|arm|disarm|\n"
+    fputs("usage: tgd boot|start [--detach]|stop|check|status|log [-n N]|arm|disarm|\n"
           "           commit <stage> [--id <install-id>]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|usb [on|off]|\n"
           "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|clock <utc_ms> <zone_min> <at_ms>|version\n",
           stderr);
@@ -378,6 +378,7 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "boot")) return cmd_session(1, 0, 0);
     if (!strcmp(c, "start")) return cmd_session(0, has & 1, (has & 16) != 0);
     if (!strcmp(c, "stop")) return cmd_stop();
+    if (!strcmp(c, "check") && argc == 2) return cmd_check();
     if (!strcmp(c, "status")) return cmd_status();
     if (!strcmp(c, "log")) {
         int n = 200;

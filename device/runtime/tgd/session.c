@@ -512,6 +512,42 @@ static int tgd_changes(const char *version_dir) {
     return tgc_sha256_file("/proc/self/exe", a, NULL) == 0 && tgc_sha256_file(next, b, NULL) == 0 && strcmp(a, b);
 }
 
+/* Asks the new version's tgd, while this session still has its UI, whether it would start that version.
+ * This one keeps running if it refuses (1), does not run here, or cannot be asked. A tgd from before `check`
+ * answers with its usage (2) and gets the session, as it did. */
+static int new_tgd_refuses(const char *version_dir, char *why, size_t n) {
+    char next[PATH_MAX];
+    snprintf(next, sizeof next, "%s/%s", version_dir, TG_FILE_TGD);
+    pid_t pid = fork();
+    if (pid < 0) {
+        snprintf(why, n, "its tgd cannot be asked: %s", strerror(errno));
+        return 1;
+    }
+    if (pid == 0) {
+        signal(SIGTERM, SIG_DFL);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+        execl(next, "tgd", "check", (char *)NULL);
+        _exit(126);
+    }
+    int st = 0, done = 0;
+    for (int t = 0; t < TG_LIMIT_STOP_TIMEOUT_MS && !done; t += 50) {
+        done = waitpid(pid, &st, WNOHANG) == pid;
+        if (!done) tgc_sleep_ms(50);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        snprintf(why, n, "its tgd did not answer");
+        return 1;
+    }
+    if (WIFSIGNALED(st)) snprintf(why, n, "its tgd ended with signal %d", WTERMSIG(st));
+    else if (WEXITSTATUS(st) == 126) snprintf(why, n, "its tgd cannot run here");
+    else if (WEXITSTATUS(st) == 1) snprintf(why, n, "its tgd refuses it");
+    else return 0;
+    return 1;
+}
+
 /* LD_PRELOAD and the module count from the resolved current version dir (so an install
  * during the session doesn't change what a respawn loads), and the core processes of that version. */
 static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char *real, int *pin) {
@@ -791,22 +827,34 @@ static int session(int boot, int detach, int handover) {
         if (selecting >= 0) {
             unlink(p);
             idx_t nx;
-            char nreal[PATH_MAX];
-            int nexp = 0, npin;
+            char nreal[PATH_MAX], cur[TGC_PATH_MAX];
+            int nexp = 0, npin = -1;
             tgd_cores ncores;
             char *npre = NULL;
-            if (tgd_load_current(&nx, err, sizeof err) == 0) {
+            /* A version with its own tgd is that tgd's to load: its SDK or index may be ones
+             * this one refuses. Decided once, so a later read error cannot change it. */
+            tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+            int hand = realpath(cur, nreal) && tgd_changes(nreal);
+            if (hand) {
+                /* keeps a later commit from pruning the version before the exec */
+                char ip[TGC_PATH_MAX];
+                tgc_join(ip, sizeof ip, nreal, TG_FILE_INDEX);
+                npin = open(ip, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+                if (npin < 0) snprintf(err, sizeof err, "cannot open index");
+                else if (new_tgd_refuses(nreal, err, sizeof err)) { close(npin); npin = -1; }
+            } else if (tgd_load_current(&nx, err, sizeof err) == 0) {
                 char terr[300] = "";
                 if (tgd_tree_ensure(&nx, terr, sizeof terr) != 0) tgc_log('W', "tgd", "%s: %s", mode, terr);
                 npre = load_version(&nx, &nexp, &ncores, nreal, &npin);
+                if (!npre) snprintf(err, sizeof err, "cannot resolve %s", TG_PATH_CURRENT);
                 idx_free(&nx);
             }
             close(selecting);
-            if (!npre) {
+            if (hand ? npin < 0 : !npre) {
                 tgc_log('E', "tgd", "%s: switch: cannot load the installed version (%s); this one keeps running", mode, err);
                 continue;
             }
-            tgc_log('I', "tgd", "%s: switching to %s (%d module(s))", mode, strrchr(nreal, '/') + 1, nexp);
+            tgc_log('I', "tgd", "%s: switching to %s", mode, strrchr(nreal, '/') + 1);
             let_ui_settle(proc_age_ms(child), "the modded UI");
             cores_term_link(&cores);
             stop_apps();
@@ -824,14 +872,13 @@ static int session(int boot, int detach, int handover) {
             /* the boot itself went fine; what follows is a host's update */
             if (attempt) boot_ok("ok (updated from a host)");
             attempt = 0;
-            if (tgd_changes(nreal)) {
+            if (hand) {
                 char next[PATH_MAX];
                 snprintf(next, sizeof next, "%s/%s", nreal, TG_FILE_TGD);
                 tgc_log('I', "tgd", "%s: tgd changed: handing the session over to %s's", mode, strrchr(nreal, '/') + 1);
                 /* the session lock and the version pins are close-on-exec: the new tgd takes them anew */
                 execl(next, "tgd", "start", "--handover", (char *)NULL);
                 tgc_log('E', "tgd", "%s: cannot run the new tgd (%s); leaving this session stopped", mode, strerror(errno));
-                free(npre);
                 close(npin);
                 restore_stock("cannot run the new tgd");
                 rc = 1;
@@ -937,6 +984,25 @@ static int session(int boot, int detach, int handover) {
     runf(p, sizeof p, TG_FILE_SESSION);
     unlink(p);
     close(lock);
+    return rc;
+}
+
+/* `tgd check`: whether a session of the installed version would start, as far as that shows without changing
+ * anything. A running session of another tgd asks this before it gives up its UI (new_tgd_refuses). */
+int cmd_check(void) {
+    idx_t x;
+    char err[300], cur[TGC_PATH_MAX], real[PATH_MAX], dir[96], f[PATH_MAX];
+    if (tgd_load_current(&x, err, sizeof err) < 0) return tgd_fail("check: index: %s", err);
+    tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+    idx_dirname(&x, dir, sizeof dir);
+    int rc = 0;
+    if (!realpath(cur, real) || strcmp(dir, strrchr(real, '/') + 1)) rc = tgd_fail("check: cannot resolve %s", TG_PATH_CURRENT);
+    for (int i = 0; !rc && i < x.npreload; i++) {
+        snprintf(f, sizeof f, "%s/%s", real, x.preload[i]);
+        if (access(f, R_OK) < 0) rc = tgd_fail("check: %s: %s", x.preload[i], strerror(errno));
+    }
+    idx_free(&x);
+    if (!rc) printf("ok\n");
     return rc;
 }
 

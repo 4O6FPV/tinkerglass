@@ -423,6 +423,34 @@ test("an update whose tgd changed: the supervisor hands over to the new tgd, sam
   assert.equal(stockStarts(), n, "the stock UI did not come back");
 });
 
+test("a switch the running tgd takes but refuses: the session restarts into the new version, without waiting for a health check first", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  f.g.link.switchVersion = async () => {};   // the request is answered, the old session stays
+  const lines: string[] = [];
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ switchTimeoutMs: 300, log: (s) => lines.push(s) }));
+  assert.equal(res.ok, true, res.error);
+  assert.ok(lines.includes("the running session kept its version; restarting it"), lines.join("\n"));
+  assert.equal(lines.filter((l) => l.startsWith("waiting for the health check")).length, 1, lines.join("\n"));
+  const s = await status(f);
+  assert.equal(s?.version, "0.2.0");
+  assert.equal(s?.session.info?.dir, res.plan.dir);
+  assert.notEqual(s?.session.info?.tgdPid, first.status?.session.info?.tgdPid, "a new supervisor");
+});
+
+test("reloadSession restarts a session that takes the switch but keeps its version", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  const c = await commitOnly(f, "0.2.0");
+  f.g.link.switchVersion = async () => {};
+  const lines: string[] = [];
+  const r = await reloadSession(f.g, { switchTimeoutMs: 300, log: (s) => lines.push(s) });
+  assert.equal(r.ok, true, lines.join("\n"));
+  assert.ok(lines.includes("the running session kept its version; restarting it"), lines.join("\n"));
+  assert.equal(r.status?.session.info?.dir, c.dir);
+  assert.notEqual(r.status?.session.info?.tgdPid, first.status?.session.info?.tgdPid, "a new supervisor");
+});
+
 test("an update that never gets healthy is rolled back", async () => {
   const f = await goggles();
   const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
@@ -436,6 +464,40 @@ test("an update that never gets healthy is rolled back", async () => {
   assert.equal(readlinkSync(join(f.root, "vendor/tinkerglass/current")), first.plan.dir);
   assert.ok(lines.some((l) => /^rolled back to v0\.1\.0-/.test(l)), lines.join("\n"));
   assert.match(readFileSync(join(f.root, "data/tinkerglass/state/last_crash"), "utf8"), /not healthy/);
+});
+
+test("an update whose start fails after the old session was stopped is rolled back", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  f.g.link.switchVersion = async () => {};
+  const start = f.g.link.start.bind(f.g.link);
+  let starts = 0;
+  f.g.link.start = (...a) => starts++ ? start(...a) : Promise.reject(new Error("tgd: cannot start"));
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ switchTimeoutMs: 300 }));
+  assert.equal(res.ok, false);
+  assert.match(String(res.error), /did not become healthy.*; start: tgd: cannot start/);
+  assert.equal(res.rolledBack, true, res.rollbackError);
+  assert.equal(readlinkSync(join(f.root, "vendor/tinkerglass/current")), first.plan.dir);
+  assert.equal(starts, 2, "the previous version was started again");
+});
+
+test("an update whose stop of the old session reports a failure is rolled back", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  f.g.link.switchVersion = async () => {};
+  const stop = f.g.link.stop.bind(f.g.link);
+  let stops = 0;
+  f.g.link.stop = async (...a) => {
+    const said = await stop(...a);
+    if (!stops++) throw new Error("the link did not come back");
+    return said;
+  };
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ switchTimeoutMs: 300 }));
+  assert.equal(res.ok, false);
+  assert.match(String(res.error), /did not become healthy.*; start: the link did not come back/);
+  assert.equal(res.rolledBack, true, res.rollbackError);
+  assert.equal(readlinkSync(join(f.root, "vendor/tinkerglass/current")), first.plan.dir);
+  assert.equal((await status(f))?.session.info?.dir, first.plan.dir, "the previous version runs again");
 });
 
 test("a rollback that throws is still a result: rollbackError, suspect kept", async () => {

@@ -33,6 +33,8 @@ export type Reconnect = (o?: { ended?: boolean }) => Promise<LinkGoggles>;
 export interface SessionOpts {
   log: (s: string) => void;
   healthTimeoutMs?: number;
+  /** how long a session may take to run the version a switch asked for (tests) */
+  switchTimeoutMs?: number;
   session?: (p: SessionProgress) => void;
   running?: (s: TgdStatus) => void;
   /** tgd's log lines while a change runs; `writing`: /vendor or the boot trigger is being written */
@@ -135,10 +137,10 @@ async function linkGone(g: LinkGoggles, ms: number) {
   }
 }
 
-/** Whether the session comes to run `dir` within the time a switch it took may need (the old UI's
- *  settle time, then the new one's start). */
-async function runsDir(c: Conn, dir: string): Promise<boolean> {
-  const end = Date.now() + device.limits.ui_settle_s * 1000 + 15_000;
+/** Whether the session comes to run `dir` within the time a switch it took may need: the old UI's
+ *  settle time, unless that UI is past it (`settled`), then its stop and the new one's start. */
+async function runsDir(c: Conn, dir: string, settled: boolean, o: SessionOpts): Promise<boolean> {
+  const end = Date.now() + (o.switchTimeoutMs ?? (settled ? 0 : device.limits.ui_settle_s * 1000) + 15_000);
   for (;;) {
     if ((await c.status().catch(() => null))?.session.info?.dir === dir) return true;
     if (Date.now() >= end) return false;
@@ -317,23 +319,32 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
 
   opts.step?.("start");
   const oldUi = sessionView(before).ui ?? undefined;
-  let switched = false;
+  let switched = false, startError = "";
   if (switching) {
     log("switching the running session to the new version…");
     try {
       await c.g.link.switchVersion();
-      switched = true;
+      // answered is not done: a tgd from before it handed a version of another SDK to that version's
+      // tgd refuses it and keeps its own running, and nothing but the session's directory tells
+      switched = await runsDir(c, plan.dir, isHealthy(before), opts);
+      if (!switched) log("the running session kept its version; restarting it");
     } catch (e) {
       // the switch restarts core.link, so the link may go with a switch the session took, or with
-      // a cable that dropped before the request arrived: the session's directory tells
-      if (c.g.link.lost) switched = await runsDir(c, plan.dir);
+      // a cable that dropped before the request arrived
+      if (c.g.link.lost) switched = await runsDir(c, plan.dir, isHealthy(before), opts);
       if (!switched) log(`the running session did not switch (${(e as Error).message}); restarting it`);
     }
   }
   if (!switched) {
-    if (switching) { await c.stop(log); opts.stopped?.(); }
-    log("starting…");
-    log(await (await c.live()).link.start(opts.detail));
+    try {
+      if (switching) { await c.stop(log); opts.stopped?.(); }
+      log("starting…");
+      log(await (await c.live()).link.start(opts.detail));
+    } catch (e) {
+      // the health check tells whether it runs all the same; if not, there is a version to go back to
+      if (!previous) throw e;
+      log(`start: ${startError = (e as Error).message}`);
+    }
   }
 
   opts.step?.("health");
@@ -377,7 +388,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   }
 
   const who = suspect(after);
-  const error = `the new version did not become healthy${who ? ` (suspect: ${who})` : ""}`;
+  const error = `the new version did not become healthy${who ? ` (suspect: ${who})` : ""}${startError && `; start: ${startError}`}`;
   log(error);
   let rolledBack = false, rollbackError: string | undefined;
   if (previous) {
@@ -471,9 +482,10 @@ export async function reloadSession(g: LinkGoggles, o: SessionOpts, starting = s
     let switched = false;
     try {
       await c.g.link.switchVersion();
-      switched = true;
+      switched = await runsDir(c, cur, isHealthy(s), o);
+      if (!switched) log("the running session kept its version; restarting it");
     } catch (e) {
-      if (c.g.link.lost) switched = await runsDir(c, cur);
+      if (c.g.link.lost) switched = await runsDir(c, cur, isHealthy(s), o);
       if (!switched) log(`the running session did not switch (${(e as Error).message}); restarting it`);
     }
     if (!switched) return starting(c.g, o);
