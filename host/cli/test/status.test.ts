@@ -8,10 +8,10 @@ const fw = firmwareInfo("01.00.1600", "zv902");
 const status = (over: Partial<TgdStatus> = {}): TgdStatus => ({
   ok: true, tgd: "0.5.0", installed: true, version: "0.5.0", dir: "v0.5.0-abc",
   mods: [{ id: "core.link", version: "1.0.0", kind: "core" }, { id: "qol", version: "0.1.0", kind: "mod" }],
-  other_versions: [], boot_start_installed: true, boot_trigger: true, armed: false, disabled: false, attempts: 0, attempts_max: 2,
+  other_versions: [], boot_start_installed: true, boot_trigger: true, armed: false, attempts: 0, attempts_max: 2,
   build: { current: "", installed: null }, last_boot: null, last_crash: null,
   session: { running: true, info: { healthy: true } as never, health: { pid: 1, loaded: 3, expected: 3, frames: 5, seconds: 30 } },
-  stock_ui: "stopped", vendor_ro: true, ram: false, tree: null, usb: { enabled: true, active: true, restart: false },
+  stock_ui: "stopped", vendor_ro: true, tree: null, usb: { enabled: true, active: true, restart: false },
   battery: { soc: 43, charging: true, temp_c10: 235 }, ...over,
 });
 
@@ -27,12 +27,15 @@ test("status: sections of labelled rows, mods and core apart, no escape codes wi
   assert.match(statusText(status(), fw, { color: true }), /\x1b\[32m●\x1b\[0m healthy/);
 });
 
-test("status: a temporary install, a paused or killed boot start and a crash are said", () => {
-  const text = statusText(status({ ram: true, armed: true, attempts: 1, last_crash: "x; suspect=qol; y" }), fw);
-  assert.match(text, /^ {2}temporary {3}● in RAM\n {14}a restart brings back what is on \/vendor$/m);
-  assert.match(text, /^ {2}boot start {2}● armed, 1\/2 failed starts\n {14}from the \/vendor install/m);
+test("status: a local install is marked with an asterisk", () => {
+  const mods = [{ id: "qol", version: "0.1.0", kind: "mod" as const, local: true }];
+  assert.match(statusText(status({ mods }), fw), /^ {2}qol\* 0\.1\.0$/m);
+});
+
+test("status: a failed or killed boot start and a crash are said", () => {
+  const text = statusText(status({ armed: true, attempts: 1, last_crash: "x; suspect=qol; y" }), fw);
+  assert.match(text, /^ {2}boot start {2}● armed, 1\/2 failed starts$/m);
   assert.match(text, /^── Attention ─+\n {2}! the last crash points at qol$/m);
-  assert.match(statusText(status({ disabled: true }), fw), /^ {2}boot start {2}● NEVER$/m);
 });
 
 test("status: not installed, and many mods fill columns within the width", () => {
@@ -43,4 +46,12 @@ test("status: not installed, and many mods fill columns within the width", () =>
   const grid = lines.slice(at + 1, lines.indexOf("", at));
   assert.ok(grid.length > 1 && grid.length < 12);
   assert.ok(lines.every((l) => l.length <= 80), "fits the width");
+});
+
+test("status: an older supported firmware is told to update, installed or not; the latest is not", () => {
+  const note = /Firmware 01\.00\.0900 still works .* will focus on firmware 01\.00\.1500/;
+  const old = firmwareInfo("01.00.0900", "zv300"), latest = firmwareInfo("01.00.1500", "zv300");
+  assert.match(statusText(status(), old), note);
+  assert.match(statusText(null, old), note);
+  for (const s of [status(), null]) assert.doesNotMatch(statusText(s, latest), /still works/);
 });

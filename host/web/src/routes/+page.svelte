@@ -1,8 +1,14 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import Icon, { type IconName } from "#web/components/Icon.svelte";
-  import { DISCORD_URL, REPO_URL } from "#web/site.ts";
+  import { DISCORD_URL, REPO_URL, RUN_URL, SOURCE, VERSION } from "#web/site.ts";
   import firmware from "../../../../contract/firmware.json";
+
+  const n3Firmware = Object.entries(firmware.platforms.zv300.firmware)
+    .filter(([, entry]) => entry.status === "supported")
+    .map(([version]) => version)
+    .sort()
+    .join(", ");
 
   const features: { icon: IconName; title: string; text: string }[] = [
     { icon: "monitor", title: "PC Display", text: "Use the goggles as a monitor for your computer, with head tracking." },
@@ -15,17 +21,28 @@
     { icon: "power", title: "You decide what stays", text: "Mods run until you power off. Starting them automatically is a separate switch, and it turns itself off when something looks wrong." },
     { icon: "trash", title: "Removable in one click", text: "Uninstall puts the goggles back as they were. Your settings can be kept for later." },
   ];
+  // host/desktop/build.mjs names the files; a development build's are artifacts of its CI run
+  const release = `${REPO_URL}/releases/latest`;
+  const downloads = [
+    { system: "Windows", files: [["tinkerglass-windows-x64.exe", "x64"]] },
+    { system: "macOS", files: [["tinkerglass-macos-arm64.dmg", "Apple silicon"]] },
+    { system: "Linux (AppImage)", files: [["tinkerglass-linux-x64.AppImage", "x64"]] },
+    { system: "Debian, Ubuntu (.deb)", files: [["tinkerglass-linux-x64.deb", "x64"]] },
+  ];
 </script>
 
 <svelte:head>
-  <title>tinkerglass — mods for DJI Goggles 3</title>
-  <meta name="description" content="Install and manage mods on DJI Goggles 3 from the browser: PC Display, custom backgrounds and more." />
+  <title>tinkerglass — mods for DJI Goggles 3 and N3</title>
+  <meta name="description" content="Install and manage mods on DJI Goggles 3 and Goggles N3 from the browser: PC Display, custom backgrounds and more." />
 </svelte:head>
 
 <section class="hero">
   <div class="wrap hero-in">
     <div class="copy">
-      <span class="eyebrow">For DJI Goggles 3 · firmware {firmware.platforms.zv902.latest}</span>
+      <div class="models">
+        <span class="eyebrow">For DJI Goggles 3 and Goggles N3</span>
+        <p class="small muted">Firmware {firmware.platforms.zv902.latest} (Goggles 3) · {firmware.platforms.zv300.latest} (Goggles N3)</p>
+      </div>
       <h1>Mods for your goggles, <span class="grad-text">installed from the browser.</span></h1>
       <p class="lede">
         Plug the goggles in, click Install, and find new entries in their menu. Nothing to download,
@@ -36,7 +53,7 @@
         <a class="btn big" href={resolve("/mods")}>See the mods</a>
       </div>
       <p class="small muted">Works in Chrome or Edge on a computer, and Chrome on Android. Free and
-        <a href={REPO_URL}>open source</a>.</p>
+        <a href={REPO_URL}>open source</a>. There is a <a href="#desktop">desktop app</a>, too.</p>
     </div>
     <div class="art" aria-hidden="true">
       <svg viewBox="0 0 360 260" width="100%">
@@ -86,6 +103,25 @@
   </ol>
 </section>
 
+<section class="wrap block" id="desktop">
+  <h2>Prefer an app?</h2>
+  <p class="muted">The desktop app is the same tinkerglass in a window of its own: it works offline, connects when you plug the
+    goggles in, and brings the <code>tg</code> command line tool.</p>
+  {#if SOURCE === "official"}
+    <div class="grid downloads">
+      {#each downloads as d (d.system)}
+        <div class="card download"><Icon name="download" size={20} /><span><strong>{d.system}</strong><br />
+          {#each d.files as [file, note], i (file)}{i ? " · " : ""}<a href="{release}/download/{file}">{note}</a>{/each}</span></div>
+      {/each}
+    </div>
+    <p class="small muted">The app is not signed yet. macOS: after the first try, allow it in System Settings → Privacy & Security → Open Anyway.
+      Windows: More info → Run anyway. <a href={release}>All files and release notes</a></p>
+  {:else}
+    <p>The desktop apps of this development build ({VERSION}) are artifacts of {#if RUN_URL}<a href={RUN_URL}>its CI run</a>{:else}its CI run{/if};
+      GitHub asks you to sign in to download them. <a href={release}>The latest release</a></p>
+  {/if}
+</section>
+
 <section class="wrap block">
   <h2>Built to be safe</h2>
   <div class="grid two">
@@ -116,9 +152,9 @@
   <div class="card need">
     <h3>What you need</h3>
     <ul>
-      <li>DJI Goggles 3 with firmware {firmware.platforms.zv902.latest} (update with DJI Fly first). DJI Goggles N3: experimental, firmware 01.00.0900 only.</li>
+      <li>DJI Goggles 3 with firmware {firmware.platforms.zv902.latest} (do not update to 01.00.1700 yet). DJI Goggles N3: experimental, firmware {n3Firmware}.</li>
       <li>Chrome or Edge on a computer, or Chrome on Android, and a USB-C cable. iPhone and iPad can't connect (iOS has no WebUSB).</li>
-      <li>On Windows: the WinUSB driver for the goggles' <b>BULK Interface (Interface 4)</b>, once (<a href="https://zadig.akeo.ie">Zadig</a>)</li>
+      <li>On Windows: the <a href="#desktop">desktop app</a> instead of a browser, and DJI Assistant 2 installed, whose USB driver it uses (or, as a fallback, WinUSB with <a href="https://zadig.akeo.ie">Zadig</a>)</li>
     </ul>
   </div>
   <p class="small muted fine">
@@ -139,6 +175,7 @@
       radial-gradient(40% 60% at 0% 100%, var(--hero-glow-2), transparent 70%), radial-gradient(50% 50% at 10% 0%, var(--hero-glow), transparent 70%); }
   .hero-in { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 40px; align-items: center; padding-block: 64px 56px; }
   .copy { display: grid; gap: 20px; }
+  .models { display: grid; gap: 8px; }
   .lede { font-size: 18.5px; color: var(--muted); line-height: 1.55; }
   .cta { gap: 12px; }
   .art svg { display: block; max-width: 420px; margin-inline: auto; filter: drop-shadow(0 24px 40px var(--hero-glow)); animation: float 6s ease-in-out infinite; }
@@ -152,6 +189,8 @@
   .grid { display: grid; gap: 16px; }
   .three { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
   .two { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px 32px; }
+  .downloads { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
+  .download { display: flex; gap: 14px; align-items: center; }
   .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .feature .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
   .feature { gap: 10px; transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; }

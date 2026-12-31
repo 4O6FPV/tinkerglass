@@ -342,6 +342,8 @@ static void do_status(response *r) {
     s->has_tgd_status = true;
     /* this program is the host's, not the installed version's: tgd's build is the installed one */
     if (g_adb) snprintf(s->tgd_status.tgd, sizeof s->tgd_status.tgd, "%s", s->tgd_status.version);
+    net_status_fill(&s->network);
+    s->has_network = true;
     pthread_mutex_lock(&g_launch_mu);
     static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
     static pid_t pids[MAX_ENTRIES];      /* only under g_launch_mu */
@@ -676,10 +678,10 @@ static void do_disk_usage(response *r) {
 }
 
 /* 1: answered later, by the request's own thread (ShellExec) */
-int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *r) {
+int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *r, int64_t at) {
     r->id = q->id;
     if (g_adb) tgc_legacy_data();     /* an install of 0.3.0 or older keeps its data elsewhere */
-    ctx c = { f, q->id };
+    ctx c = { f, q->id, at };
     switch (q->which_body) {
     case tinkerglass_control_v1_Request_launch_tag: do_launch(&q->body.launch, r); break;
     case tinkerglass_control_v1_Request_status_tag: do_status(r); break;
@@ -701,10 +703,10 @@ int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *
     case tinkerglass_control_v1_Request_revert_tag: do_revert(&c, &q->body.revert, r); break;
     case tinkerglass_control_v1_Request_rollback_tag: do_rollback(&c, r); break;
     case tinkerglass_control_v1_Request_uninstall_tag: do_uninstall(&c, &q->body.uninstall, r); break;
-    case tinkerglass_control_v1_Request_leave_ram_tag: do_leave_ram(&c, r); break;
     case tinkerglass_control_v1_Request_switch_version_tag: do_switch(r); break;
     case tinkerglass_control_v1_Request_usb_tag: do_usb(&c, &q->body.usb, r); break;
     case tinkerglass_control_v1_Request_journal_tag: do_journal(&q->body.journal); break;
+    case tinkerglass_control_v1_Request_set_clock_tag: do_clock(&c, &q->body.set_clock, r); break;
     case tinkerglass_control_v1_Request_shell_exec_tag: return do_shell_exec(&c, &q->body.shell_exec, r);
     case tinkerglass_control_v1_Request_shell_open_tag: do_shell_open(f, &q->body.shell_open, r); break;
     case tinkerglass_control_v1_Request_shell_input_tag: do_shell_input(f, &q->body.shell_input, r); break;
@@ -837,7 +839,6 @@ static int valid_name(const char *n) {
  * an interface. The listening socket closes at the first client: a second one is refused. */
 static int serve_socket(const char *name) {
     char tmp[TGC_PATH_MAX];
-#ifndef TG_FLAT   /* the flat layout works under enforcing: what needs the session's domain its hosts do elsewhere */
     /* Anything but "permissive" needs the switch: under enforcing the goggles deny the read of
      * /sys/fs/selinux/enforce itself, so a stock boot answers "unknown", not "enforcing". */
     if (selinux_enforcing() != 0) {
@@ -852,7 +853,6 @@ static int serve_socket(const char *name) {
             return 3;
         }
     }
-#endif
     if (tgc_tmp_dir(tmp, sizeof tmp) < 0) lg('W', "temp folder %s: %s", TG_PATH_TMP, strerror(errno));
     else remove_other_servers(tmp);
     struct sockaddr_un a;
@@ -924,7 +924,10 @@ int main(int argc, char **argv) {
     sigaction(SIGUSR1, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    if (g_adb) _exit(serve_socket(argv[2]));
+    if (g_adb) {
+        tgc_never_to_off();
+        _exit(serve_socket(argv[2]));
+    }
 
     char lock[TGC_PATH_MAX];
     tgc_join(lock, sizeof lock, TG_PATH_RUN, TG_FILE_LINK_LOCK);

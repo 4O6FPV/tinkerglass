@@ -15,13 +15,14 @@
   "imports": {
     "#core/*": "./host/core/src/*",
     "#tg/panel": "./device/sdk/panel.ts",
-    "#mods/*": "./mods/*",
+    "#tg/core/*": "./host/core/src/*",
+    "#tg/cli/*": "./host/cli/src/*",
     "#web/*": "./host/web/src/lib/*"
   },
   "packageManager": "pnpm@12.23.0",
   "scripts": {
     "tg": "node bin/tg.js",
-    "test": "tsx --test --test-force-exit --import=./host/leftovers.ts \"host/**/*.test.ts\" \"device/**/*.test.ts\" \"mods/**/*.test.ts\"",
+    "test": "tsx --test --test-force-exit --import=./host/leftovers.ts \"host/**/*.test.ts\" \"device/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
@@ -52,10 +53,11 @@
     "ajv-formats": "^3.0.1",
     "commander": "^15.1.0",
     "fflate": "^0.8.3",
+    "koffi": "^3.5.0",
     "semver": "^7.7.2"
   },
   "optionalDependencies": {
-    "koffi": "^3.5.0",
+    "sharp": "^0.35.6",
     "usb": "^2.19.2"
   }
 }

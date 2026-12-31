@@ -9,7 +9,7 @@
 import { globSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { lte, major, satisfies, valid } from "semver";
-import { device, firmware, firmwareInfo, platformName, type FlatInstallConfig } from "../contract.ts";
+import { device, firmware, firmwareInfo, platformName } from "../contract.ts";
 import { inspectElf, ALLOWED_NEEDED, EM_AARCH64, ET_DYN, type ElfInfo } from "./elf.ts";
 import { preloadPath, modRoot, supportsFirmware, validateManifest, type Manifest } from "./manifest.ts";
 import { readModRelease } from "./release.ts";
@@ -29,8 +29,6 @@ export interface CompatProfile {
   enforcing: boolean;
   /** N3 flat layout: flat /vendor/tg_* files and data under /data/tinkerglass/current. */
   flatVendor: boolean;
-  /** RAM try (tg dev push) is available on this target. */
-  ram: boolean;
   /** The tinkerglass USB mode is available on this target. */
   usbMode: boolean;
   bootStart: boolean;
@@ -40,18 +38,15 @@ export interface CompatProfile {
 
 interface PlatformFirmwareContract {
   latest: string | null;
-  install?: string;
-  install_flat?: FlatInstallConfig;
+  selinux_policy?: unknown;
+  legacy_flat?: { vendor_prefix: string; data_current: string };
   firmware: Record<string, unknown>;
 }
 
 const platforms = firmware.platforms as Record<string, PlatformFirmwareContract>;
-const n3Platform = Object.keys(platforms).find((id) => platforms[id].install_flat !== undefined);
-if (!n3Platform) throw new Error("contract/firmware.json has no platform with install_flat (Goggles N3)");
+const n3Platform = Object.keys(platforms).find((id) => platforms[id].selinux_policy !== undefined);
+if (!n3Platform) throw new Error("contract/firmware.json has no platform with selinux_policy (Goggles N3)");
 const N3_PLATFORM: string = n3Platform;
-const n3Flat = platforms[N3_PLATFORM].install_flat;
-if (!n3Flat) throw new Error(`contract/firmware.json platform ${N3_PLATFORM} has no install_flat config`);
-const N3_FLAT: FlatInstallConfig = n3Flat;
 
 function platformFirmware(platform: string): string {
   const p = platforms[platform];
@@ -69,12 +64,11 @@ export function getCompatProfile(target: CompatTarget = "n3", firmwareVersion?: 
     if (!Object.hasOwn(platforms[N3_PLATFORM].firmware, fw))
       throw new Error(`firmware ${fw} is not ${N3_PLATFORM} (${platformName(N3_PLATFORM)})`);
     const info = firmwareInfo(fw, N3_PLATFORM);
-    const flatVendor = info.flat !== null;
     return {
       target, name: platformName(info.platform), platform: info.platform, firmware: fw, sdk: device.sdk,
-      enforcing: flatVendor, flatVendor, ram: !flatVendor,
-      usbMode: !flatVendor, bootStart: info.bootStart,
-      vendorRoot: info.flat?.data_current ?? device.paths.vendor_root,
+      enforcing: false, flatVendor: false,
+      usbMode: true, bootStart: info.bootStart,
+      vendorRoot: device.paths.vendor_root,
       dataRoot: device.paths.data_root,
     };
   }
@@ -84,11 +78,10 @@ export function getCompatProfile(target: CompatTarget = "n3", firmwareVersion?: 
     if (!Object.hasOwn(platforms[platform].firmware, fw))
       throw new Error(`firmware ${fw} is not ${platform} (${platformName(platform)})`);
     const info = firmwareInfo(fw, platform);
-    const flatVendor = info.flat !== null;
     return {
       target, name: platformName(info.platform), platform: info.platform, firmware: fw, sdk: device.sdk,
-      enforcing: flatVendor, flatVendor, ram: !flatVendor,
-      usbMode: !flatVendor, bootStart: info.bootStart,
+      enforcing: false, flatVendor: false,
+      usbMode: true, bootStart: info.bootStart,
       vendorRoot: device.paths.vendor_root, dataRoot: device.paths.data_root,
     };
   }
@@ -241,8 +234,7 @@ const G3_PLATFORM_UP = G3_PLATFORM.toUpperCase();
 const HARDCODED_PATH = new RegExp([
   `${escapeRe(device.paths.vendor_root)}(?!\\w)`,
   `${escapeRe(device.paths.data_root)}(?!\\w)`,
-  escapeRe(N3_FLAT.vendor_prefix),
-  escapeRe(N3_FLAT.boot_so),
+  ...(platforms[N3_PLATFORM].legacy_flat ? [escapeRe(platforms[N3_PLATFORM].legacy_flat.vendor_prefix)] : []),
 ].join("|"));
 const SELINUX_TOKEN = new RegExp(`(?<!\\w)${escapeRe(device.paths.dev_mem)}(?!\\w)|\\bsetenforce\\b|\\/sys\\/fs\\/selinux|\\bselinux_state\\b|\\bruncon\\b|\\bsetcon\\s*\\(|\\bdevmem\\b`);
 const BOOT_TRIGGER = new RegExp(`\\b${escapeRe(device.init.payload_marker)}\\b|${escapeRe(device.files.cache_block)}`);
@@ -354,7 +346,7 @@ const RULES: CompatRule[] = [
   {
     id: "source.hardcoded-path",
     title: "Hard-coded tinkerglass device path",
-    description: `Mods must resolve paths through tg_host.path(), the TG_* environment variables or tgc_file_path()/tgc_exec_path(). On N3 files live flat as ${N3_FLAT.vendor_prefix}* in /vendor and under ${N3_FLAT.data_current}, so hard-coded G3 paths break.`,
+    description: "Mods must resolve paths through tg_host.path(), the TG_* environment variables or tgc_file_path()/tgc_exec_path().",
     severity: "error",
     check(ctx) {
       return scanSources(ctx, HARDCODED_PATH).map((hit) => {
@@ -363,9 +355,7 @@ const RULES: CompatRule[] = [
         return issue("source.hardcoded-path", n3 ? "error" : "warning",
           `hard-coded device path ${paths.map((p) => JSON.stringify(p)).join(", ")}${n3 ? " does not resolve on N3" : ""}`, {
             file: hit.source.path, line: hit.line,
-            hint: n3
-              ? `use h->path(TG_PATH_KIND_*), $TG_RUN_ROOT/$TG_DATA_DIR/$TG_CONFIG_FILE, or tgc_file_path()/tgc_exec_path() (executables/libs live as flat ${N3_FLAT.vendor_prefix}* files)`
-              : "use h->path(TG_PATH_KIND_*) or the TG_* environment variables",
+            hint: "use h->path(TG_PATH_KIND_*) or the TG_* environment variables",
           });
       });
     },
@@ -373,10 +363,11 @@ const RULES: CompatRule[] = [
   {
     id: "n3.selinux-bypass",
     title: "SELinux or kernel-memory access",
-    description: "N3 keeps SELinux enforcing and returns EPERM for /dev/mem; mods run in u:r:dji_services:s0 and cannot change the mode.",
+    description: "On a target that stays enforcing, mods run in u:r:dji_services:s0 and can change neither the SELinux mode nor kernel memory. Both supported N3 versions run permissive, so this reports nothing there.",
     severity: "error",
     targets: ["n3"],
     check(ctx) {
+      if (!ctx.profile.enforcing) return [];
       return scanSources(ctx, SELINUX_TOKEN).map((hit) =>
         issue("n3.selinux-bypass", "error", "N3 keeps SELinux enforcing; mods cannot change SELinux mode or write kernel memory", {
           file: hit.source.path, line: hit.line,
@@ -400,7 +391,7 @@ const RULES: CompatRule[] = [
   {
     id: "n3.vendor-write",
     title: "Write or namespace change in /vendor or /system",
-    description: "On N3 /vendor is a flat read-only directory: no directories/symlinks may be created, nothing relabeled, and no stock or system partition may be modified.",
+    description: "On N3 /vendor is a read-only directory: no directories/symlinks may be created, nothing relabeled, and no stock or system partition may be modified.",
     severity: "error",
     targets: ["n3"],
     check(ctx) {
@@ -420,10 +411,11 @@ const RULES: CompatRule[] = [
   {
     id: "n3.data-exec",
     title: "Execute or dlopen from a data/run path",
-    description: `On N3 Enforcing, dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; only flat ${N3_FLAT.vendor_prefix}* files in /vendor are executable and core.menu/tgd resolve those.`,
+    description: "On a target that stays enforcing, dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; install programs through build.bins so tgd puts them in /vendor. Both supported N3 versions run permissive, so this reports nothing there.",
     severity: "warning",
     targets: ["n3"],
     check(ctx) {
+      if (!ctx.profile.enforcing) return [];
       const out: CompatIssue[] = [];
       for (const source of ctx.sources) {
         const text = stripComments(source.text);
@@ -432,7 +424,7 @@ const RULES: CompatRule[] = [
         const line = Math.max(1, lines.findIndex((l) => EXEC_CALL.test(l)) + 1);
         out.push(issue("n3.data-exec", "warning", "exec or dlopen is used together with a mod data/run path; /data is not executable by dji_services on N3", {
           file: source.path, line,
-          hint: `install helpers through build.bins and start them via a menu entry (flat ${N3_FLAT.vendor_prefix}* file), or resolve shared tinkerglass binaries with tgc_exec_path()`,
+          hint: "install helpers through build.bins and start them via a menu entry, or resolve shared tinkerglass binaries with tgc_exec_path()",
         }));
       }
       return out;
@@ -441,10 +433,11 @@ const RULES: CompatRule[] = [
   {
     id: "n3.usb-mode",
     title: "Tinkerglass USB mode usage",
-    description: "The tinkerglass USB mode is unavailable on the N3 (flat /vendor backend), so /dev/usb-ffs endpoints cannot be created or used.",
+    description: "On a target without the tinkerglass USB mode, /dev/usb-ffs endpoints cannot be created or used. Both supported N3 versions have it, so this reports nothing there.",
     severity: "error",
     targets: ["n3"],
     check(ctx) {
+      if (ctx.profile.usbMode) return [];
       const out: CompatIssue[] = scanSources(ctx, USB_MODE_SOURCE).map((hit) =>
         issue("n3.usb-mode", "error", "tinkerglass USB mode is unavailable on N3; /dev/usb-ffs cannot be used", {
           file: hit.source.path, line: hit.line,
@@ -738,7 +731,7 @@ export function checkModDir(dir: string, opts: CompatCheckOptions = {}): CompatR
   }
   let manifest: Manifest;
   try {
-    manifest = validateManifest(raw, "mod.json");
+    manifest = validateManifest(raw, "mod.json", profile.platform);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return invalidReport("manifest.invalid", msg, profile, "checkout");

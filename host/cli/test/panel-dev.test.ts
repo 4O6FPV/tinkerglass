@@ -5,43 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { sha256Hex, type FileEntry } from "../../core/src/bundle.ts";
-import { device } from "../../core/src/contract.ts";
-import { validateManifest } from "../../core/src/mod/manifest.ts";
-import { readModRelease, writeModRelease } from "../../core/src/mod/release.ts";
-import { trackedBuildModDirs } from "../src/build.ts";
 import { livePanels } from "../src/panel-dev.ts";
-import { buildPanelHtml } from "../src/panel-build.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
-
-test("in-tree mod panels build as standalone releases", async () => {
-  for (const dir of trackedBuildModDirs(root)) {
-    const manifest = JSON.parse(readFileSync(join(dir, "mod.json"), "utf8"));
-    if (!manifest.web?.panel) continue;
-    const html = await buildPanelHtml(root, dir);
-    assert.match(html, /<script type="module">/);
-    assert.doesNotMatch(html, /<script[^>]+src=/);
-  }
-});
-
-test("legacy first-party mods package without standalone panels", async () => {
-  for (const id of ["network", "screencast"]) {
-    const dir = join(root, "mods", id);
-    const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
-    const bytes = new Uint8Array([1]);
-    const paths = Object.keys(manifest.build?.bins ?? {}).map((bin) => `mods/${id}/bin/${bin}`);
-    const files: FileEntry[] = await Promise.all(paths.map(async (path) => ({
-      path, sha256: await sha256Hex(bytes), size: bytes.length, mode: "0755", label: "exec",
-    })));
-    const release = await readModRelease(writeModRelease(
-      { schema: 1, sdk: device.sdk, manifest, files },
-      new Map(paths.map((path) => [path, bytes])),
-    ));
-    assert.equal(release.meta.panel, undefined);
-    assert.equal(release.meta.manifest.web?.panel, undefined);
-  }
-});
 
 test("live panels rebuild as standalone HTML and invalidate stale install bundles", async () => {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "tg-panel-dev-test-")));

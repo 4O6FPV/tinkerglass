@@ -1,6 +1,7 @@
 // Every command of `tg`, registered into registry.ts's tree by importing its module.
 import "./commands.ts";
 import "./compat.ts";
+import "./desktop.ts";
 import "./dev.ts";
 import "./devtest.ts";
 import "./mod-attest.ts";

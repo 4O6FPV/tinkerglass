@@ -32,7 +32,24 @@ before(() => {
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-const realBackground = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/background/mod.json"), "utf8")));
+// the Network module's settings as it ships them (device/core/network/mod.json has the manifest)
+const networkMod = validateManifest({
+  schema: 2, id: "network", name: "Network", version: "0.3", summary: "s", build: { preload: { src: ["n.c"] } },
+  config: {
+    mode: {"type": "enum", "label": "Mode", "default": "hotspot", "options": ["hotspot", "join"], "live": true},
+    ssid: {"type": "string", "label": "Network name", "default": "", "live": true, "when": {"mode": "join"}},
+    psk: {"type": "string", "label": "Network password", "default": "", "live": true, "secret": true, "when": {"mode": "join"}},
+    ap_ssid: {"type": "string", "label": "Hotspot name", "default": "tinkerglass", "live": true, "when": {"mode": "hotspot"}},
+    ap_psk: {"type": "string", "label": "Hotspot password", "default": "tinkerglass", "live": true, "when": {"mode": "hotspot"}},
+    hotspot_5g: {"type": "bool", "label": "5 GHz hotspot", "default": true, "live": true, "when": {"mode": "hotspot"}},
+    channel: {"type": "int", "label": "2.4 GHz channel", "default": 6, "min": 1, "max": 13, "step": 1, "live": true, "when": {"mode": "hotspot", "hotspot_5g": false}},
+    channel_5g: {"type": "enum", "label": "5 GHz channel", "default": "36", "options": ["36", "40", "44", "48"], "live": true, "when": {"mode": "hotspot", "hotspot_5g": true}},
+    band: {"type": "enum", "label": "Join band", "default": "both", "options": ["both", "5low", "5", "24"], "live": true, "when": {"mode": "join"}},
+    country: {"type": "string", "label": "Hotspot country", "default": "US", "live": true, "when": {"mode": "hotspot"}},
+  },
+  home: { order: 10, glyph: "signal", idle: "Off", hint: "Mode picks the hotspot or a network to join", card: true, footer: "Network", pills: ["signal", "person"] },
+  page: { status: true },
+});
 // a mod with a normal setting (needs a reload) and a live one: background 3.x's two choices
 const background = validateManifest({
   schema: 2, id: "background", name: "Background", version: "3", summary: "s", build: { preload: { src: ["b.c"] } },
@@ -81,7 +98,7 @@ const RAIL = "DOWN,OK";             // Home -> Mods
 const SYSTEM = "DOWN,DOWN,DOWN,OK"; // Home -> System
 
 test("the goggles' 5 GHz switch reads legacy off before saving the next press", () => {
-  const network = validateManifest({ ...background, id: "network", config: {
+  const network = validateManifest({ ...background, id: "core.network", config: {
     hotspot_5g: {type: "bool", label: "5 GHz hotspot", default: true, live: true},
     channel_5g: {type: "enum", label: "Channel", default: "36", options: ["36", "48"], live: true},
   } });
@@ -95,21 +112,36 @@ test("the goggles' 5 GHz switch reads legacy off before saving the next press", 
   assert.match(conf(r, "network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
 });
 
+test("a core module's settings answer to the id it provides too, on one page", () => {
+  const network = validateManifest({ ...background, id: "core.network", name: "Network", schema: 3, sdk: "^1.1.0", version: "1.0.0", platforms: { zv902: "*" }, provides: { network: "*" },
+    config: { ap_psk: { type: "string", label: "Hotspot password", default: "tinkerglass", live: true, secret: true } } });
+  const own = ["string\tcore.network\tap_psk\ttinkerglass\tHotspot password", "live\tcore.network\tap_psk", "secret\tcore.network\tap_psk"];
+  const text = settingsText(bundle(network));
+  assert.ok(text.endsWith([...own, ...own.map((l) => l.replace("core.network", "network"))].join("\n") + "\n"), text);
+  assert.equal(text.match(/^mod\t/gm)!.length, 1);
+  assert.deepEqual(last(root(undefined, bundle(network)), MODS_LIST).items.map((i) => i.label), ["Network"]);
+});
+
 test("schema lines come from mod.json config (strings too: read-only on the goggles)", () => {
   const named = validateManifest({
     schema: 2, id: "named", name: "Named", version: "1", summary: "s", build: { preload: { src: ["n.c"] } },
     config: { name: { type: "string", label: "Your name", default: "goggles" } },
   });
   assert.equal(settingsText(bundle(named)), "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n");
-  assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
-    "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
-    "live\tbackground\tpicture\n");
   assert.equal(settingsText([{ manifest: background, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
     "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
     "enum\tbackground\tscreensaver\tDJI pictures\tScreensaver\tDJI pictures|Background|My picture\n" +
     "live\tbackground\tscreensaver\n");
+});
+
+test("an enum of 24 options lists the last one, and the console saves it", () => {
+  const looks = validateManifest({ ...background, config: {
+    look: { type: "enum", label: "Look", default: "Look 1", options: Array.from({ length: 24 }, (_, i) => `Look ${i + 1}`), live: true },
+  } });
+  const r = root(undefined, bundle(looks));
+  run(r, `${RAIL},OK,OK,UP,OK,BACK,BACK`);   // the list wraps from the first option to the last
+  assert.equal(conf(r), "look=Look 24\n");
 });
 
 test("the Mods list shows each mod's current values, not how many settings it has", () => {
@@ -430,7 +462,7 @@ test("two options are a choice: left/right steps it, OK also steps forward", () 
 });
 
 test("a setting shows only while its when holds, as edited on the page; the focus stays on its row", () => {
-  const network = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
+  const network = networkMod;
   const text = settingsText(bundle(network));
   assert.match(text, /^int\tnetwork\tchannel\t.*\nlive\tnetwork\tchannel\nwhen\tnetwork\tchannel\tmode\thotspot\nwhen\tnetwork\tchannel\thotspot_5g\t0\n/m);
   assert.match(text, /^when\tnetwork\tssid\tmode\tjoin$/m);
@@ -506,9 +538,10 @@ test("Turn off reports what it could not do: the console stays to retry a failed
   const OFF = `${SYSTEM},DOWN,DOWN,DOWN,OK,LEFT,OK`;   // the danger dialog's focus starts on Cancel
   const r = root();
   mkdirSync(tg(r, "state"));
+  writeFileSync(tg(r, "state/armed"), "armed\n");
   mkdirSync(tg(r, "run/stop.req"));   // a directory where the request goes: the write fails
   const s = screens(r, `${OFF},BACK,BACK`);
-  assert.ok(existsSync(tg(r, "state/disabled")), "off at power-on");
+  assert.ok(!existsSync(tg(r, "state/armed")), "off at power-on");
   assert.deepEqual(s.map((x) => x.note).filter(Boolean), ["Off at power-on, not stopped"]);
   assert.deepEqual([s.at(-1)!.title, s.at(-1)!.content], ["System", false], "still open: the first Back went to the rail");
   rmSync(tg(r, "run/stop.req"), { recursive: true });
@@ -516,10 +549,11 @@ test("Turn off reports what it could not do: the console stays to retry a failed
   assert.ok(existsSync(tg(r, "run/stop.req")), "the retry stops the mods");
   assert.ok(again.at(-1)!.content, "and closes the console: the Backs after it are never read");
 
-  const r2 = root();                   // no state directory: the marker cannot be written
+  const r2 = root();                   // a directory where the marker is: it cannot be removed
+  mkdirSync(tg(r2, "state/armed"), { recursive: true });
   run(r2, `${OFF},BACK,BACK`);
-  assert.ok(existsSync(tg(r2, "run/stop.req")) && !existsSync(tg(r2, "state/disabled")));
-  assert.match(readFileSync(tg(r2, "log/tinkerglass.log"), "utf8"), /cannot write .*state\/disabled/);
+  assert.ok(existsSync(tg(r2, "run/stop.req")));
+  assert.match(readFileSync(tg(r2, "log/tinkerglass.log"), "utf8"), /cannot remove .*state\/armed/);
 });
 
 // mods as their mod.json would declare them: a program with a switch and a status card, PC Display, and a
@@ -800,7 +834,7 @@ test("the Mods list is in name order, whatever the case", () => {
 });
 
 test("the network page shows the hotspot password and the join name, never the join password", () => {
-  const network = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
+  const network = networkMod;
   const r = root(undefined, bundle(network));
   const strings = () => of(last(r, `${RAIL},OK`), K.ROW).map((i) => [i.label, i.value]);
   assert.deepEqual(strings(), [["Hotspot name", "tinkerglass"], ["Hotspot password", "tinkerglass"], ["Hotspot country", "US"]]);
@@ -869,10 +903,12 @@ test("a status card alone makes a page: the mod is in the Mods list", () => {
   assert.deepEqual(last(withMenu(radar, pcMod), MODS_LIST).items.map((i) => i.label), ["PC Display"], "without page: Home only");
 });
 
-test("a mod without settings has a page of its entries; a core mod's entries stay in the More menu", () => {
+test("a mod without settings has a page of its entries, a core module too, but not the console's own entry", () => {
   assert.match(settingsText(bundle(pcMod)), /^open\tpcdisplay\tpcdisplay\.0\tPC Display$/m);
   const core = validateManifest({ ...pcMod, id: "core.extra", name: "Extra" });
-  assert.doesNotMatch(settingsText(bundle(core)), /^open\t/m);
+  assert.match(settingsText(bundle(core)), /^open\tcore\.extra\tcore\.extra\.0\tPC Display$/m);
+  const console = validateManifest({ ...pcMod, id: "core.settings", name: "Console" });
+  assert.doesNotMatch(settingsText(bundle(console)), /^open\t/m);
   const page = last(withMenu(pcMod), `${MODS_LIST},OK`);
   assert.deepEqual(page.items.map((i) => [i.kind, i.label]), [[K.SUBMENU, "PC Display"]], "its home has no page block: no card");
 });
@@ -1171,6 +1207,48 @@ test("a styled palette file changes the console's shapes; an empty style and a c
   assert.ok(count(bevel, 320, 40, 1600, 1040, [0x00, 0xff, 0x00]) > 2000, "panels have the light side of a bevel");
   const plain = frame(PALETTE_EMBER);
   assert.equal(count(plain, 320, 40, 1600, 1040, [0x00, 0xff, 0x00]), 0);
+});
+
+const PANELS = [8, 90, 0, 0, 0, 0, 0, 0xff1f1f20, 0, 0xff00ee8b, 0xffffffff, 0];
+const page = validateManifest({ ...background, config: {
+  tone: { type: "enum", label: "Tone", default: "Soft", options: ["Soft", "Bright", "Off"], live: true },
+  loud: { type: "bool", label: "Loud", default: true, live: true },
+} });
+
+test("a style of two panels: the screen between them, a wide ring, a low header, a pill switch", () => {
+  const frame = (keys: string, style?: number[]) => {
+    const r = root(undefined, bundle(page)), dir = mkdtempSync(join(TMP, "panels-"));
+    writePalette(r, PALETTE_EMBER, style);
+    run(r, keys, join(dir, "f-%02d.ppm"));
+    return lastFrame(dir, "f-");
+  };
+  const at = pixels(frame("", PANELS)), CARD = "20,11,9", ACCENT = "255,138,76";
+  assert.deepEqual([460, 592, 700].map((x) => at(x, 990).join()), [CARD, "0,0,0", CARD], "the rail, the gap, the page");
+  assert.deepEqual([188, 191, 192].map((y) => at(460, y).join() === ACCENT), [true, true, false], "4 px around the focused tab");
+  assert.notEqual(at(1000, 148).join(), CARD, "the title's rule, 78 px down");
+  assert.equal(at(1000, 211).join(), CARD, "not where the toolkit has it");
+  const GREEN = [0x00, 0xee, 0x8b];
+  assert.ok(count(frame(`${RAIL},OK,DOWN`, PANELS), 1400, 200, 1560, 500, GREEN) > 1500, "a switch that is on");
+  assert.equal(count(frame(`${RAIL},OK,DOWN,OK`, PANELS), 1400, 200, 1560, 500, GREEN), 0, "off");
+});
+
+test("two panels show the red dot of the logs beside the count of errors", () => {
+  const r = root(undefined, bundle(page)), dir = mkdtempSync(join(TMP, "dot-"));
+  writePalette(r, PALETTE_EMBER, PANELS);
+  writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), "2026-12-06T05:30:02.000Z E menu[9] broke\n");
+  run(r, "", join(dir, "f-%02d.ppm"));
+  assert.ok(count(lastFrame(dir, "f-"), 340, 180, 592, 1040, [0xe5, 0x48, 0x4d]) > 200);
+});
+
+test("the pointer reaches the tabs and the arrows of a style of two panels", () => {
+  const after = (clicks: string) => {
+    const r = root(undefined, bundle(page));
+    writePalette(r, PALETTE_EMBER, PANELS);
+    run(r, `CLICK@345:430,CLICK@900:200,${clicks}`);   // Mods, left of the toolkit's tabs; its first row
+    return conf(r);
+  };
+  assert.equal(after("CLICK@1530:240"), "tone=Off\n", "the down arrow steps back");
+  assert.equal(after("CLICK@592:900,CLICK@1530:240"), "tone=Off\n", "a click between the panels does not close the console");
 });
 
 test("a theme's title band stays out of a danger question", () => {

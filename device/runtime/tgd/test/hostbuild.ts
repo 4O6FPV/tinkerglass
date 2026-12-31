@@ -6,7 +6,7 @@ import { chmodSync, closeSync, ftruncateSync, mkdirSync, openSync, writeFileSync
 import { dirname, join } from "node:path";
 import { tgdSources } from "../../../../host/cli/src/build.ts";
 import { gen, genHeader } from "../../../../host/cli/src/gen.ts";
-import { firmwareInfo } from "../../../../host/core/src/contract.ts";
+import { device } from "../../../../host/core/src/contract.ts";
 
 /** tgd for the Goggles 3, or as it is built for `platform`: its contract header lies next to `out`. */
 export function buildHostTgd(repo: string, out: string, platform?: string): void {
@@ -18,26 +18,53 @@ export function buildHostTgd(repo: string, out: string, platform?: string): void
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", ...header.flatMap((h) => ["-include", h]), "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
     "-I", control, "-I", pb,
-    "-o", out, ...tgdSources(repo, !!platform && !!firmwareInfo(null, platform).flat),
+    "-o", out, ...tgdSources(repo),
     join(repo, "device/runtime/common/tgc.c"),
   ], { stdio: "inherit" });
 }
 
+/** DJI's message tool as core.hub's clock program runs it, for fake goggles whose clock is
+ *  $TG_ROOT/clock ("UTC_SECONDS ZONE_MIN", 1700000000 at UTC+2 to begin with); behaviour from
+ *  $TG_TEST_TOOL: ok, silent, hang, refuse, stuck, taken (its bus address). */
+export function fakeClockTool(root: string, tool = true): void {
+  const path = join(root, device.clock.tool);
+  mkdirSync(dirname(path), { recursive: true });
+  if (tool) writeFileSync(path, CLOCK_TOOL, { mode: 0o755 });
+  writeFileSync(join(root, "clock"), "1700000000 120\n");
+}
+const CLOCK_TOOL = `#!/bin/sh
+date +%s%3N > "$TG_ROOT/started"
+echo "$* preload=$LD_PRELOAD" >> "$TG_ROOT/calls"
+for p; do :; done
+b() { printf %d "0x$(echo "$p" | cut -c"$1")"; }
+[ "$TG_TEST_TOOL" = silent ] && exit 0
+[ "$TG_TEST_TOOL" = hang ] && exec sleep 30 >&- 2>&-
+[ "$TG_TEST_TOOL" = refuse ] && { printf 'Resp message, len 1\\n e0 \\n'; exit 0; }
+[ "$TG_TEST_TOOL" = taken ] && { printf 'duss_event_send_sync_v2() error: -1007\\noperation fail, error: -1007\\n'; exit 255; }
+year=$(printf %d "0x$(echo "$p" | cut -c3-4)$(echo "$p" | cut -c1-2)")
+zone=$(printf %d "0x$(echo "$p" | cut -c17-18)$(echo "$p" | cut -c15-16)"); [ "$zone" -gt 32767 ] && zone=$((zone - 65536))
+local=$(date -u -d "$year-$(b 5-6)-$(b 7-8) $(b 9-10):$(b 11-12):$(b 13-14)" +%s)
+[ "$TG_TEST_TOOL" = stuck ] || echo "$((local - zone * 60)) $zone" > "$TG_ROOT/clock"
+printf 'Resp message, len 1\\n 00 \\n'
+`;
+
 /** The hub (core.hub) for the host: paths under $TG_ROOT, a fake MCU instead of DJI's bus
- *  ($TG_ROOT/mcu, mcu.log; behaviour from $TG_TEST_IMU, see device/core/hub/mcu_fake.c). */
-export function buildHostHub(repo: string, out: string): void {
+ *  ($TG_ROOT/mcu, mcu.log; behaviour from $TG_TEST_IMU, see device/core/hub/mcu_fake.c). `platform` as for buildHostTgd. */
+export function buildHostHub(repo: string, out: string, platform?: string): void {
   gen(repo, false);
+  const header = platform ? [`${out}.contract.h`] : [];
+  for (const h of header) writeFileSync(h, genHeader(platform));
   const hub = join(repo, "device/core/hub");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
-    "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
-    "-o", out, ...["hub", "imu", "mcu_fake"].map((f) => join(hub, `${f}.c`)), join(repo, "device/runtime/common/tgc.c"),
+    "-Wno-format-truncation", "-std=gnu11", ...header.flatMap((h) => ["-include", h]), "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
+    "-o", out, ...["hub", "imu", "clock", "mcu_fake"].map((f) => join(hub, `${f}.c`)), join(repo, "device/runtime/common/tgc.c"),
     "-lm", "-lpthread",
   ], { stdio: "inherit" });
 }
 
 /** core.link's own sources (its mod.json lists the same) */
-const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c"];
+const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c", "netstatus.c"];
 
 /** tgd's sources that core.link links in for the status (its mod.json lists the same) */
 const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb", "selinux"];
@@ -127,7 +154,8 @@ export function fakeMem(dir: string, words: Record<number, number>) {
 }
 
 /** /vendor, a fake /system/bin/dji_glasses, the build properties and an enforcing kernel whose
- *  selinux_state is at a matrix address (tgd boot's switch succeeds). */
+ *  selinux_state is at a matrix address (tgd boot's switch succeeds); where a policy does the
+ *  switch, tgd reads the mode from the kernel's own file. */
 export function makeFakeRoot(dir: string): void {
   mkdirSync(join(dir, "vendor/etc"), { recursive: true });   // stock; tgd never creates it
   mkdirSync(join(dir, "data"), { recursive: true });  // the data partition
@@ -143,6 +171,8 @@ export function makeFakeRoot(dir: string): void {
   writeFileSync(join(dir, "props/ro.build.display.id"), "test-build");
   writeFileSync(join(dir, "props/init.svc.dji_glasses"), "running");
   fakeMem(dir, { [MEM_B]: 0x01000100 });
+  mkdirSync(join(dir, "sys/fs/selinux"), { recursive: true });
+  writeFileSync(join(dir, "sys/fs/selinux/enforce"), "1");
 }
 
 /** Short timers so sessions become healthy within ~1 s. */

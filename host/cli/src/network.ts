@@ -1,8 +1,10 @@
-// `tg network`: the network mod's settings from the command line, checked as the goggles' program checks them
-// (mods/network/web/settings.ts); the password is shown only when asked for.
+// `tg network`: core.network's settings from the command line, checked as the goggles' program checks them
+// (host/core/src/network-settings.ts); the password is shown only when asked for.
 import { Option, type Command } from "commander";
+import { Code, LinkError } from "../../core/src/link.ts";
+import { ConfigRefused } from "./config-cmd.ts";
 import { allowEmpty } from "./registry.ts";
-import { AP_ADDRESS, apChannel, bandOf, BANDS, CHANNELS_5G, FALLBACK_COUNTRY, FIELDS, fromConfig, invalid, LIMITS, MODES, problems, pskState, type Band, type Field, type Mode, type Network } from "../../../mods/network/web/settings.ts";
+import { AP_ADDRESS, apChannel, bandOf, BANDS, CHANNELS_5G, FALLBACK_COUNTRY, FIELDS, fromConfig, invalid, LIMITS, MODES, problems, pskState, type Band, type Field, type Mode, type Network } from "../../core/src/network-settings.ts";
 
 /** The settings the command line gives, by field. */
 export type NetworkFlags = Partial<Record<Field, string>>;
@@ -18,6 +20,7 @@ const FIELD_HELP: Record<Field, string> = {
   channel_5g: `hotspot channel on 5 GHz, ${CHANNELS_5G.join(", ")}, or off`,
   band: BANDS.join(", "),
   country: "two-letter country code of the 5 GHz hotspot",
+  hostname: "the mDNS name, NAME.local (auto: from the Wi-Fi MAC; empty: announce nothing)",
 };
 
 /** One option for each setting; their values are checked by `networkChanges`. */
@@ -54,10 +57,20 @@ export function networkChanges(flags: NetworkFlags): Partial<Network> {
   return out;
 }
 
-/** The installed network mod's settings; the goggles answer an empty set for a mod they do not have. */
+const NO_NETWORK = "the tinkerglass on the goggles has no Network module (core.network): it is installed on the Goggles 3 with " +
+  "firmware 1.0.1600 only, and replaces the Network mod from before; install a current build";
+
+/** The installed network module's settings; the goggles answer an empty set for one they do not have. */
 export function installedNetwork(config: Record<string, string>): Network {
-  if (!Object.keys(config).length) throw new Error("the tinkerglass on the goggles has no network mod: install a build with it");
+  if (!Object.keys(config).length) throw new Error(NO_NETWORK);
   return fromConfig(config);
+}
+
+/** The error to show when `e` only says the goggles have no settings of core.network, else null. */
+export function missingNetwork(e: unknown): Error | null {
+  const gone = e instanceof LinkError && e.code === Code.NOT_FOUND && /has no settings in the installed version/.test(e.message)
+    || e instanceof ConfigRefused && e.problems.length > 0 && e.problems.every((p) => /has none$/.test(p.reason));
+  return gone ? new Error(NO_NETWORK) : null;
 }
 
 const MODE: Record<Mode, string> = {
@@ -83,12 +96,13 @@ export function networkText(n: Network, showPsk: boolean): string {
     `channel:   ${apChannel(n)} (${n.hotspot_5g ? "5 GHz, --channel_5g" : "2.4 GHz, --channel"}, hotspot only)`,
     `band:      ${BAND[n.band]}`,
     `country:   ${n.country || FALLBACK_COUNTRY} (5 GHz hotspot; --country=CC overrides)`,
+    `mDNS name: ${n.hostname ? `${n.hostname}.local` : "(none: announces nothing)"} (--hostname; auto: tinkerglass-<id>)`,
   ];
   lines.push(`address:   ${n.mode === "hotspot" ? AP_ADDRESS : "given by the network's DHCP"}`);
   for (const [f, why] of Object.entries(problems(n))) lines.push(`warning: the network program refuses the stored --${f}: it ${why}`);
   lines.push(
-    "The More → tinkerglass → Mods → Network switch starts or stops the link (the mode only picks which); More → tinkerglass → Mods → Screen Cast uses it while it is up, else USB. A change of mode or settings in use applies at once.",
-    "watch:     tg screencast (USB); on the network start it with tg screencast --serve, then use --discover or --host=ADDRESS (no password: anyone on that network can watch)",
+    "The More → Network switch starts or stops the link (the mode only picks which); the Screen Cast mod's page uses it while it is up, else USB. A change of mode or settings in use applies at once.",
+    "watch:     tg run screencast (USB); on the network start it with tg run screencast --serve, then use --discover or --host=ADDRESS (no password: anyone on that network can watch)",
   );
   return lines.join("\n");
 }

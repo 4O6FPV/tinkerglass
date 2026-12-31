@@ -1,16 +1,24 @@
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
-  import type { Manifest } from "#core/mod/manifest.ts";
+  import { authorNames, type Manifest } from "#core/mod/manifest.ts";
   import AuthorLinks from "./AuthorLinks.svelte";
   import type { ModSource } from "#core/mod/source.ts";
   import { isTrusted, type ModTrust } from "#core/mod/trust.ts";
   import type { VersionOption } from "#web/mod-catalog.ts";
+  import type { CardOutcome } from "#web/pending.ts";
   import Icon from "./Icon.svelte";
   import { modIcon } from "#web/mod-icons.ts";
   import ModFacts from "./ModFacts.svelte";
+  import ImageCarousel from "./ImageCarousel.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
+  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, places = 1, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, builtIn = false, onselect, onopen, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
+    /** screenshot URLs: a catalogue card, with a picture on top */
+    images?: string[];
+    platforms?: VersionOption[];
+    platform?: string;
+    onplatform?: (id: string) => void;
+    platformBadges?: boolean;
     id: string;
     manifest?: Manifest;
     version?: string;
@@ -31,68 +39,81 @@
     origin?: string;
     /** the owner of the repository of an installed mod with this ID that installing this replaces */
     replaces?: string;
-    /** an install from before the marketplace or local build: what happens to it */
-    migration?: "migrate" | "remove" | "unlisted" | "local-untrusted" | "incompatible";
+    /** how many repositories offer it, on a card of the installer */
+    places?: number;
     yanked?: string;
-    /** a newer release of this installed mod: its version, and whether it is chosen */
-    update?: { version: string; chosen: boolean };
     local?: boolean;
-    selected?: boolean;
+    /** the switch: the mod is on the goggles after Apply */
+    on?: boolean;
+    outcome?: CardOutcome;
+    /** what there is to know about the installed version, and the button that changes it */
+    note?: { text: string; label?: string; action?: () => void };
     disabled?: boolean;
+    /** the switch alone cannot be used */
+    locked?: boolean;
+    /** part of tinkerglass now: there is nothing to choose */
+    builtIn?: boolean;
+    /** a card of the installer, with a switch */
     onselect?: () => void;
+    /** shows the installed mod's page */
+    onopen?: () => void;
     detailHref?: string;
+    /** a plain click on the name shows the details in a dialog; a new tab or window opens `detailHref` */
+    ondetails?: () => void;
     children?: Snippet;
   } = $props();
 
+  const uid = $props.id();
   const icon = $derived(modIcon(id));
   const name = $derived(manifest?.name ?? id);
+  const authors = $derived(manifest ? authorNames(manifest).join(", ") : "");
+  const byline = $derived([version, authors && `by ${authors}`, places > 1 && `in ${places} places`].filter(Boolean).join(" · "));
 </script>
 
-<article class="available" class:selected class:update={!!update}>
-  <div class="top">
-    <span class="mod-icon"><Icon name={icon} size={22} /></span>
-    <div class="heading">
-      <h3>{#if detailHref}<a href={detailHref} target={onselect ? "_blank" : undefined}
-        rel={onselect ? "noopener" : undefined} aria-label={onselect ? `${name} details (opens in a new tab)` : undefined}>{name}</a>{:else}{name}{/if}</h3>
-      {#if origin}<p class="origin" class:untrusted={!!trust && !isTrusted(trust)}>from {#if source}<a href={source.url} title={source.url}
-        target={onselect ? "_blank" : undefined} rel={onselect ? "noopener" : undefined}>{origin}</a>{:else}<strong>{origin}</strong>{/if}</p>{/if}
-      {#if manifest?.authors?.length}<p class="byline">by <AuthorLinks authors={manifest.authors} /></p>{/if}
+<article class="available {outcome?.tone ?? ""}" class:pictured={!!images} class:chosen={!!onselect}>
+  {#if images}
+    <div class="picture">
+      <ImageCarousel {images} {name} {icon} controls={!onselect} onopen={ondetails} />
+      {#if outcome}<span class="outcome" id="{uid}-outcome">{outcome.label}</span>{/if}
     </div>
-    {#if onselect}
-      <label class="select">
-        <input type="checkbox" checked={selected} onchange={(event) => { const box = event.currentTarget; onselect(); void tick().then(() => { box.checked = selected; }); }} disabled={disabled || (yanked !== undefined && !selected)}
-          aria-label={`Select ${local ? "local" : "remote"} ${name}${manifest ? "" : ` (${id})`}`} />
+  {/if}
+  <div class="body">
+  <div class="top">
+    {#if !images}<span class="mod-icon"><Icon name={icon} size={22} /></span>{/if}
+    <div class="heading">
+      <h3>{#if detailHref}<a href={detailHref} onclick={(e) => {
+        if (!ondetails || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        ondetails();
+      }}>{name}</a>{:else}{name}{/if}</h3>
+      {#if onselect}{#if byline}<p class="byline short" title={byline}>{byline}</p>{/if}
+      {:else if manifest?.authors?.length}<p class="byline">by <AuthorLinks authors={manifest.authors} /></p>{/if}
+      {#if origin}<p class="origin" class:untrusted={!!trust && !isTrusted(trust)}>from {#if source}<a href={source.url} title={source.url}
+        target="_blank" rel="noopener noreferrer">{origin}</a>{:else}<strong>{origin}</strong>{/if}</p>{/if}
+    </div>
+    {#if onselect && !builtIn}
+      <label class="switch">
+        <input type="checkbox" role="switch" name="on" checked={on} disabled={disabled || locked}
+          onchange={(event) => { const box = event.currentTarget; onselect(); void tick().then(() => { box.checked = on; }); }}
+          aria-label={manifest ? name : `${name} (${id})`} aria-describedby={[outcome && `${uid}-outcome`, locked && note && `${uid}-note`].filter(Boolean).join(" ") || undefined} />
       </label>
     {/if}
   </div>
 
-  {#if manifest}
-    <p class="summary">{manifest.summary}</p>
-    <div class="meta">
-    {#if repositories.length > 1}<VersionSelect label="Repository" name="repository" options={repositories} value={repository} onchange={onrepository} {disabled} />{/if}
-    <VersionSelect options={versions} value={versionValue} onchange={onversion} {disabled}>
-      {#snippet note()}{#if update}<span class="badge">{update.chosen ? `updating to ${update.version}` : `${update.version} available`}</span>{/if}{/snippet}
-    </VersionSelect>
-    <ModFacts {manifest} {source} {tag} {stars} {downloads} {attestations} {trust} />
-    </div>
+  {#if manifest}<p class="summary" class:short={!!onselect}>{manifest.summary}</p>
   {:else}
     <p class="small muted">Mod details unavailable in the current bundle.</p>
-    {#if version}<div class="facts"><span class="fact">v{version}</span></div>{/if}
+    {#if version && !onselect}<div class="facts"><span class="fact">v{version}</span></div>{/if}
   {/if}
 
-  {#if migration}
-    <p class="migration" class:warn={migration !== "migrate"} role="status">
-      <Icon name={migration === "migrate" ? "refresh" : "alert"} size={14} />
-      {migration === "migrate" ? "Will be migrated to this marketplace release"
-        : migration === "remove" ? "Will be removed"
-        : migration === "local-untrusted" ? "Installed locally — select a marketplace release to replace it, or uncheck to remove it"
-        : migration === "incompatible" ? "Built for another tinkerglass version and not in the marketplace: it will be removed"
-        : "Not in the marketplace: unselect it to remove it"}
-    </p>
+  {#if builtIn}<p class="note-line">Part of tinkerglass: nothing to install</p>{/if}
+  {#if note}
+    <p class="note-line" id="{uid}-note">{note.text}{#if note.label}
+      <button type="button" class="link" {disabled} aria-label={`${note.label}: ${name}`} onclick={note.action}>{note.label}</button>{/if}</p>
   {/if}
 
   {#if replaces}
-    <p class="migration warn" role="note">
+    <p class="replaces" role="note">
       <Icon name="alert" size={14} />
       Same mod ID as the installed one from {replaces}: installing this replaces it
     </p>
@@ -100,51 +121,75 @@
 
   {#if yanked !== undefined}<p class="yanked" role="alert">Yanked{yanked ? `: ${yanked}` : ""}</p>{/if}
 
+  {#if manifest}
+    <div class="meta">
+    {#if repositories.length > 1}<VersionSelect label="Repository" name="repository" options={repositories} value={repository} onchange={onrepository} {disabled} />{/if}
+    <VersionSelect label="Platform" name="platform" options={platforms} value={platform} onchange={onplatform} {disabled} />
+    <VersionSelect options={versions} value={versionValue} onchange={onversion} {disabled} />
+    <ModFacts {manifest} {source} {tag} {stars} {downloads} {attestations} {trust} {local} platforms={platformBadges} plain={!!onselect} />
+    </div>
+  {/if}
+
+  {#if onopen}<div class="open"><button type="button" aria-label="Open {name} in My goggles" onclick={onopen}>Open <Icon name="arrow" size={16} /></button></div>{/if}
+
   {@render children?.()}
+  </div>
 </article>
 
 <style>
-  .available { position: relative; display: flex; flex-direction: column; gap: 14px; min-width: 0; height: 100%; padding: 20px;
-    border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow);
-    overflow-wrap: anywhere; transition: border-color 0.15s, box-shadow 0.15s; }
+  .available { --tone: transparent; min-width: 0; height: 100%; display: flex; flex-direction: column; border: 1px solid var(--line);
+    border-radius: var(--r); background: var(--surface); box-shadow: 0 0 0 1px var(--tone), var(--shadow); overflow-wrap: anywhere;
+    transition: border-color 0.15s, box-shadow 0.15s; }
   .available:hover { border-color: var(--line-strong); }
-  .badge { padding: 1px 6px; line-height: 1.2; border-radius: 5px; background: var(--update); color: var(--update-ink); font-size: 11px; font-weight: 700; }
-  .available.selected { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); }
-  .available.update { border-color: color-mix(in srgb, var(--update) 70%, var(--line)); background: color-mix(in srgb, var(--update) 7%, var(--surface)); }
+  .add { --tone: var(--accent); }
+  .remove { --tone: var(--bad); }
+  .change { --tone: var(--accent-2); }
+  .older { --tone: var(--warn); }
+  .add, .remove, .change, .older, .add:hover, .remove:hover, .change:hover, .older:hover { border-color: var(--tone); }
+  .picture { position: relative; overflow: hidden; border-radius: calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0; }
+  .outcome { position: absolute; top: 10px; left: 10px; max-width: calc(100% - 20px); padding: 4px 10px; border-radius: 8px;
+    background: var(--tone); color: var(--surface); font-size: 13.5px; font-weight: 680; line-height: 1.45; pointer-events: none; }
+  .chosen { border: 0; box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+  .chosen:is(.add, .remove, .change, .older) { box-shadow: 0 0 0 2px var(--tone), var(--shadow); }
+  .chosen .picture { border-radius: var(--r) var(--r) 0 0; }
+  .body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+  .pictured .body { gap: 10px; padding: 14px 16px 16px; }
+  .chosen .body { gap: 8px; }
+  .open { padding-top: 6px; }
+  .open button { padding: 0 14px; }
   .top { display: flex; align-items: flex-start; gap: 12px; }
   .mod-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
     color: var(--accent); background: var(--accent-soft); }
   .heading { display: grid; gap: 4px; flex: 1; min-width: 0; }
-  .select { display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin: -16px -16px 0 0; cursor: pointer; }
-  .select:has(input:disabled) { cursor: not-allowed; }
-  .select::after { content: ""; position: absolute; inset: 0; z-index: 1; cursor: pointer; }
-  .select:has(input:disabled)::after { cursor: not-allowed; }
-  .select input { position: relative; z-index: 2; appearance: none; width: 23px; height: 23px; margin: 0; cursor: inherit;
-    border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); display: grid; place-items: center;
-    transition: background 0.15s, border-color 0.15s; }
-  .select input::after { content: ""; width: 10px; height: 5px; margin-top: -2px; border-left: 2px solid var(--accent-ink);
-    border-bottom: 2px solid var(--accent-ink); transform: rotate(-45deg) scale(0); transition: transform 0.12s; }
-  .select input:checked { background: var(--accent); border-color: var(--accent); }
-  .select input:checked::after { transform: rotate(-45deg) scale(1); }
-  .select input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .select input:disabled { opacity: 0.5; }
-  .available :global(a), .available :global(button) { position: relative; z-index: 2; }
-  h3 { font-size: 17px; }
+  .pictured .heading { gap: 2px; }
+  .chosen .heading { gap: 0; }
+  .chosen h3 { font-weight: 700; letter-spacing: normal; }
+  h3 { font-size: 17px; line-height: 1.3; }
   h3 a { color: inherit; text-decoration: none; }
   h3 a:hover { color: var(--accent); text-decoration: underline; }
   .summary { color: var(--muted); line-height: 1.5; }
-  .byline { color: var(--muted); font-size: 13px; }
-  .origin { color: var(--muted); font-size: 13px; }
+  .pictured .summary { font-size: 14px; line-height: 1.45; }
+  .summary.short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .byline, .origin { color: var(--muted); font-size: 13.5px; line-height: 1.4; }
+  .byline.short { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .origin.untrusted { color: var(--bad); }
   .origin a, .origin strong { color: inherit; font-weight: 600; text-decoration: none; }
   .origin a:hover { text-decoration: underline; }
-  .meta { display: grid; gap: 14px; margin-top: auto; }
+  .note-line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; font-size: 13.5px; font-weight: 620; line-height: 1.45; font-variant-numeric: tabular-nums; }
+  .note-line .link { display: inline-flex; font-size: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
+  .meta { display: grid; gap: 6px; margin-top: auto; }
+  /* label beside its dropdown; touch screens keep the 44 px height of app.css */
+  .meta :global(.version) { grid-template-columns: minmax(6.5em, auto) minmax(0, 1fr); align-items: center; gap: 8px; }
+  .meta :global(.version select) { min-width: 0; padding-block: 4px; padding-left: 8px; border-radius: 8px; font-size: 13px; }
+  .meta :global(.facts) { margin-top: 6px; }
+  .chosen .meta :global(.facts) { margin-top: 4px; }
+  .meta :global(.facts:not(:has(*))) { display: none; }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .fact { padding: 4px 9px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; }
-  .migration { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
-  .migration.warn { background: var(--warn-soft); color: var(--warn); }
+  .replaces { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 600; }
+  .replaces :global(svg) { flex: none; }
   .yanked { padding: 10px 12px; border-radius: var(--r-sm); background: var(--bad-soft); color: var(--bad); font-size: 13px; }
   @media (max-width: 600px) {
-    .available { padding: 16px; }
+    .body { padding: 16px; }
   }
 </style>

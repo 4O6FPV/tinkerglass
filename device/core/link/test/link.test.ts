@@ -11,7 +11,8 @@ import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink, buildHostTgd, fakeMem, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
-import { BootMode, ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, FrameReader, LinkError, PROTOCOL, PowerAction, SessionMode, Role, ServerMessage, Topic, UsbAction, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
+import { BootMode, ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, FrameReader, LinkError, LinkState, PROTOCOL, PowerAction, SessionMode, Role, ServerMessage, Topic, UsbAction, WifiMode, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
+import { NetworkFailureReason } from "../../../../host/core/src/gen/tinkerglass-control.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
 import { readyLine, socketPipe } from "../../../../host/cli/src/adb.ts";
 import { connect as netConnect, createServer, type Socket } from "node:net";
@@ -67,8 +68,8 @@ const MENU = [
   "core.settings.app\t80\tSettings\t\t\tcore/bin/settings\t",
 ];
 
-// the most that a manifest allows: 16 options of 60 characters
-const LOOKS = Array.from({ length: 16 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"));
+// the most that a manifest allows: 24 options of 60 characters
+const LOOKS = Array.from({ length: 24 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"));
 
 // what the install writes to manifests/<id>.json: compact JSON, any field passed through
 const MANIFEST_MAX = device.limits.mod_manifest_max;
@@ -243,6 +244,77 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.close();
   });
 
+  test("status carries core.network's state, trusted only while its holder lives", async () => {
+    const r = makeRoot();
+    const net = join(r.run, "network");
+    mkdirSync(net);
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.WEB_APP, "test", 4000);
+    const down = (await l.status()).network!;
+    assert.equal(down.wifi?.state, LinkState.DOWN, "no module, no files: down");
+    assert.equal(down.mdns?.running, false);
+
+    // a file names a pid, and /proc/<pid>/comm has to be the program's
+    const holder = spawn(APPS.demo, ["30"], { stdio: "ignore" });
+    procs.push(holder);
+    const stat = (pid: number) => readFileSync(`/proc/${pid}/stat`, "utf8");
+    const start = (pid: number) => stat(pid).slice(stat(pid).lastIndexOf(")") + 2).split(" ")[19];
+    const comm = readFileSync(`/proc/${holder.pid}/comm`, "utf8").trim();
+    const writeState = (extra = "") => writeFileSync(join(net, "network.state"),
+      `state=up\nlink=wifi\nmode=hotspot\npid=${holder.pid}\nstart=${start(holder.pid!)}\ninterface=wlan0\naddress=192.168.4.1\nssid=tinkerglass\nsince=1764937000\nband=24\n${extra}`);
+    writeState();
+    assert.equal((await l.status()).network?.wifi?.state, LinkState.DOWN, `a pid running another program (${comm}) is no holder`);
+
+    // the program's name is the comm of the holder: our own sleeper under that name (a copy of /bin/sleep is no program where coreutils is one multi-call binary)
+    const named = join(r.dir, "network");
+    copyFileSync(APPS.demo, named);
+    const real = spawn(named, ["30"], { stdio: "ignore" });
+    procs.push(real);
+    const lines = (pid: number, st: string) => `state=${st}\nlink=wifi\nmode=hotspot\npid=${pid}\nstart=${start(pid)}\ninterface=wlan0\naddress=192.168.4.1\nssid=tinkerglass\nsince=1764937000\nband=24\n`;
+    writeFileSync(join(net, "network.state"), lines(real.pid!, "up"));
+    writeFileSync(join(net, "status"), `pid=${real.pid}\nstart=${start(real.pid!)}\ntone=green\nvalue=tinkerglass\ndevice=192.168.4.50\tphone\nviewer=192.168.4.9\t50 fps\n`);
+    const up = (await l.status()).network!;
+    assert.deepEqual([up.wifi?.state, up.wifi?.mode, up.wifi?.ssid, up.wifi?.address, up.wifi?.band, Number(up.wifi?.since)],
+      [LinkState.UP, WifiMode.HOTSPOT, "tinkerglass", "192.168.4.1", "24", 1764937000]);
+    assert.deepEqual(up.devices, [{ address: "192.168.4.50", name: "phone" }], "devices, not viewers");
+
+    // a pid that was reused: the same number with another start time
+    writeFileSync(join(net, "network.state"), lines(real.pid!, "up").replace(/start=\d+/, "start=1"));
+    assert.equal((await l.status()).network?.wifi?.state, LinkState.DOWN);
+
+    // the red reading of a press that brought nothing up, only while down
+    writeFileSync(join(net, "status"), "tone=red\nvalue=Not connected\ndetail=Set the network name and password in the web app\nreason=no_network\n");
+    const failed = (await l.status()).network!;
+    assert.deepEqual([failed.failure?.reason, failed.failure?.detail], [NetworkFailureReason.NO_NETWORK, "Set the network name and password in the web app"]);
+    writeFileSync(join(net, "status"), "tone=red\nvalue=x\ndetail=y\nreason=of a later version\n");
+    assert.deepEqual((await l.status()).network!.failure, { reason: NetworkFailureReason.UNSPECIFIED, detail: "y" });
+    writeFileSync(join(net, "network.state"), lines(real.pid!, "up"));
+    assert.equal((await l.status()).network?.failure, undefined, "no failure while the link is up");
+
+    // the responder
+    writeFileSync(join(net, "mdns.state"), `pid=${real.pid}\nstart=${start(real.pid!)}\nhostname=tinkerglass-ab12.local\n`);
+    assert.equal((await l.status()).network?.mdns?.running, false, "its comm is not network_mdns");
+    const mdnsBin = join(r.dir, "network_mdns");
+    copyFileSync(APPS.demo, mdnsBin);
+    const mdns = spawn(mdnsBin, ["30"], { stdio: "ignore" });
+    procs.push(mdns);
+    writeFileSync(join(net, "mdns.state"), `pid=${mdns.pid}\nstart=${start(mdns.pid!)}\nhostname=tinkerglass-ab12.local\n`);
+    const both = (await l.status()).network!;
+    assert.deepEqual([both.mdns?.running, both.mdns?.hostname], [true, "tinkerglass-ab12.local"]);
+    assert.ok(both.addresses.every((a) => a.address !== "127.0.0.1"), "no loopback");
+
+    // a change of these files is a status event
+    const seen: LinkEvent[] = [];
+    l.onEvent((e) => seen.push(e));
+    await l.subscribe([Topic.STATUS]);
+    await sleep(700);
+    seen.length = 0;
+    writeFileSync(join(net, "network.state"), lines(real.pid!, "stopping"));
+    await until(() => seen.some((e) => e.$case === "status"), 3000, "the status event");
+    await l.close();
+  });
+
   test("launch: through the menu's request, waits for ready, answers with the pid", async () => {
     const r = makeRoot();
     startLink(r);
@@ -366,6 +438,35 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.close();
   });
 
+  const NET = (...ids: string[]) => [...SETTINGS, `mod\t${ids[0]}\tNetwork`,
+    ...ids.flatMap((id) => [`string\t${id}\tap_psk\ttinkerglass\tHotspot password`, `live\t${id}\tap_psk`])];
+  test("settings: core.network answers to the Network mod's id and keeps its file; that mod itself is left alone", async () => {
+    const r = makeRoot(), conf = join(r.dir, "data/tinkerglass/config/network.conf");
+    writeFileSync(conf, "ap_psk=hunter2 hunter2\n");
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.WEB_APP, "tg 0.4.0", 4000);
+    const seen: string[] = [];
+    l.onEvent((e) => { if (e.$case === "config") seen.push(e.value.mod); });
+    await l.subscribe([Topic.CONFIG]);
+    const psk = async (id: string) => (await l.getConfig(id)).mods.map((m) => [m.mod, settings(m.values)]);
+    await assert.rejects(l.getConfig("network"), (e: LinkError) => e.code === Code.NOT_FOUND, "neither is installed");
+    writeFileSync(join(r.version, "settings"), NET("core.network", "network").join("\n") + "\n");
+    for (const id of ["core.network", "network"]) assert.deepEqual(await psk(id), [[id, { ap_psk: "hunter2 hunter2" }]], id);
+    assert.deepEqual((await l.getConfig()).mods.map((m) => m.mod).filter((id) => id.endsWith("network")), ["core.network"], "not twice where every mod is asked for");
+    assert.equal((await l.setConfig("network", { ap_psk: "correct horse" }, true)).reloadNeeded, false);
+    assert.deepEqual(await psk("core.network"), [["core.network", { ap_psk: "correct horse" }]]);
+    await l.setConfig("core.network", { ap_psk: "battery staple" }, true);
+    assert.equal(readFileSync(conf, "utf8"), "ap_psk=battery staple\n");
+    assert.deepEqual(readdirSync(dirname(conf)).filter((f) => f.endsWith(".conf")), ["network.conf"]);
+    await until(() => seen.length > 0, 3000, "the config event");
+    assert.deepEqual([...new Set(seen)], ["core.network"]);
+    writeFileSync(join(r.version, "settings"), NET("network").join("\n") + "\n");
+    assert.deepEqual(await psk("network"), [["network", { ap_psk: "battery staple" }]]);
+    await assert.rejects(l.getConfig("core.network"), (e: LinkError) => e.code === Code.NOT_FOUND);
+    await l.close();
+  });
+
   test("settings: defaults from the schema, values checked, merged key by key, other lines kept", async () => {
     const r = makeRoot();
     await holdSession(r);                          // a reload needs a session to do it
@@ -402,8 +503,8 @@ describe("core.link", { timeout: 60_000 }, () => {
     await assert.rejects(l.getManifest("demo"), (e: LinkError) => e.code === Code.IO, "longer than the limit");
     writeFileSync(join(r.version, "manifests/demo.json"), "x".repeat(MANIFEST_MAX));
     assert.equal((await l.getManifest("demo")).manifest.length, MANIFEST_MAX, "exactly the limit fits one answer");
-    set = await l.setConfig("quick", { look: LOOKS[15] }, false);
-    assert.equal(settings(set.values).look, LOOKS[15], "the last option is a valid choice, not replaced by the default");
+    set = await l.setConfig("quick", { look: LOOKS[23] }, false);
+    assert.equal(settings(set.values).look, LOOKS[23], "the last option is a valid choice, not replaced by the default");
     await l.close();
   });
 
@@ -601,16 +702,17 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.equal(stop.ending, true);
     assert.match(stop.message, /this link closes with the session/);
     await until(() => existsSync(calls) && readFileSync(calls, "utf8").includes("stop\n"), 3000, "tgd stop after the answer");
-    // never: the kill switch over tgd, then the stop (still answered first)
-    const never = await l.setBoot(BootMode.NEVER);
-    assert.equal(never.ending, true);
-    await until(() => readFileSync(calls, "utf8").endsWith("safe on\nstop\n"), 3000, "safe on, then stop");
     // an uninstall's result has to reach the host: refused while the session runs, nothing run
     await assert.rejects(l.uninstall(false), (e: LinkError) => e.code === Code.NO_UI && /stop it first/.test(e.message));
     assert.ok(!readFileSync(calls, "utf8").includes("uninstall"));
     const usb = await l.usb();
     assert.deepEqual([usb.enabled, usb.active], [true, false]);
     await assert.rejects(l.usb(99 as UsbAction), (e: LinkError) => e.code === Code.INVALID && /unknown USB action 99/.test(e.message));
+    // the clock: the time as right when the request arrived, on the goggles' uptime
+    const up = () => Math.round(Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) * 1000), sent = up();
+    assert.equal(await l.setClock(1_800_000_000_123, -300), "done clock");
+    const clock = /^clock 1800000000123 -300 (\d+)$/m.exec(readFileSync(calls, "utf8"));
+    assert.ok(clock && Number(clock[1]) >= sent - 20 && Number(clock[1]) <= up() + 20, `${clock?.[1]} ${sent} ${up()}`);   // /proc/uptime: 10 ms steps
     await l.journal("from the test\nsecond line");
     assert.match(readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8"), /I journal\[\d+\] from the test second line\n/);
     const stage = await l.newStage();
@@ -644,7 +746,7 @@ describe("core.link", { timeout: 60_000 }, () => {
       // a later commit takes the shared receipt and current before this one's answer goes out
       `echo "vendor ${other} v3-other v2-fake" > "${state}/install_id"\nln -sfn v3-other "${cur}"\n` +
       `echo "installed v2-fake (install id $id, previous v1-test)"\n`);
-    const res = await l.commit(st, false);
+    const res = await l.commit(st);
     assert.equal(res.code, Code.OK, res.message);
     assert.equal(res.committed?.dir, "v2-fake");
     assert.equal(res.committed?.installId, readFileSync(idf, "utf8").trim());
@@ -652,21 +754,62 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.close();
   });
 
-  test("boot on from never: a failed safe off puts the kill switch back, and says when that fails too", async () => {
+  test("a request that waits for a free slot in the queue is stamped on arrival, not when it gets one", async () => {
     const r = makeRoot();
     const calls = join(r.dir, "tgd.calls");
     mkdirSync(join(r.version, "bin"), { recursive: true });
-    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\necho "$*" >> "${calls}"\n` +
-      `case "$1 $2" in "safe off") echo "kill switch off, but the boot trigger could not be planted"; exit 1;; "safe on") echo "cannot write state"; exit 1;; esac\necho "done $1"\n`);
+    // a slow rollback holds the worker while the queue fills up behind it
+    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\ncase "$1" in rollback) sleep 1;; esac\necho "$*" >> "${calls}"\necho "done $1"\n`);
     execFileSync("chmod", ["755", join(r.version, "bin/tgd")]);
-    writeFileSync(join(r.dir, "data/tinkerglass/state/disabled"), "disabled\n");
     startLink(r);
     const l = await connect(r);
     await l.hello(Role.CLI, "test", 4000);
-    const on = await l.setBoot(BootMode.ON).then(() => assert.fail("boot on succeeded"), (e: LinkError) => e);
-    assert.equal(on.code, Code.FAILED);
-    assert.equal(on.message, "kill switch off, but the boot trigger could not be planted; the kill switch could not be put back: cannot write state");
-    assert.equal(readFileSync(calls, "utf8"), "safe off\nsafe on\n", "no arm after the failed safe off");
+    const up = () => Math.round(Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) * 1000);
+    const rolling = l.rollback(() => {});
+    await sleep(100);
+    const sent = up();
+    // QUEUE (16) fill the queue, the 17th waits in the reader for a slot
+    await Promise.all([...Array(17).keys()].map((i) => l.setClock(1_800_000_000_000 + i, 0)));
+    await rolling.catch(() => {});
+    const last = /^clock 1800000000016 0 (\d+)$/m.exec(readFileSync(calls, "utf8"));
+    assert.ok(last && Number(last[1]) <= sent + 300, `stamped at ${last?.[1]}, sent at ${sent}`);   // the rollback ends ~900 ms later
+    await l.close();
+  });
+
+  test("start at power-on: tgd arm and disarm; 0.4.0's never becomes off when a host connects", async () => {
+    const r = makeRoot(), calls = join(r.dir, "tgd.calls"), state = join(r.dir, "data/tinkerglass/state");
+    mkdirSync(join(r.version, "bin"), { recursive: true });
+    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\necho "$*" >> "${calls}"\necho "done $1"\n`);
+    execFileSync("chmod", ["755", join(r.version, "bin/tgd")]);
+    for (const f of ["armed", "disabled"]) writeFileSync(join(state, f), `${f}\n`);
+    const { link: l } = await serverLink(r, LINK);
+    await l.hello(Role.CLI, "test", 4000);
+    assert.equal((await l.status()).tgdStatus?.armed, false);
+    assert.deepEqual([existsSync(join(state, "armed")), existsSync(join(state, "disabled"))], [false, false]);
+    assert.equal((await l.setBoot(BootMode.ON)).message, "done arm");
+    assert.equal((await l.setBoot(BootMode.OFF)).message, "done disarm");
+    await assert.rejects(l.setBoot(3 as BootMode), (e: LinkError) => e.code === Code.INVALID && /on or off/.test(e.message));
+    assert.equal(readFileSync(calls, "utf8"), "arm\ndisarm\n");
+    await l.close();
+  });
+
+  test("over ADB a RAM try of 0.4.0 refuses commit, rollback, revert and uninstall without running a tgd", async () => {
+    const r = makeRoot(), calls = join(r.dir, "tgd.calls");
+    mkdirSync(join(r.version, "bin"), { recursive: true });
+    writeFileSync(join(r.version, "bin/tgd"), `#!/bin/sh\necho "$*" >> "${calls}"\necho done\n`);
+    execFileSync("chmod", ["755", join(r.version, "bin/tgd")]);
+    const { link: l } = await serverLink(r, LINK, { TG_TEST_TMPFS: "1" });
+    await l.hello(Role.CLI, "test", 4000);
+    const refused = /temporary install of an earlier version is still active: restart the goggles/;
+    const stage = await l.newStage(), dir = r.dir + stage;
+    mkdirSync(join(dir, "files/bin"), { recursive: true });
+    writeFileSync(join(dir, "files/bin/tgd"), readFileSync(join(r.version, "bin/tgd")));
+    assert.match((await l.commit(stage)).message, refused);
+    assert.ok(!existsSync(dir), "the stage is gone");
+    assert.match((await l.rollback()).message, refused);
+    assert.match((await l.revert("v1-test", "0123", "v0-old")).message, refused);
+    await assert.rejects(l.uninstall(false), refused);
+    assert.ok(!existsSync(calls), "no tgd ran");
     await l.close();
   });
 

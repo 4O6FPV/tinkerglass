@@ -69,7 +69,7 @@ test("the lowest free link interface wins; one this page holds is skipped; both 
 test("an interface another program holds is passed over for the next one", async () => {
   const { dev } = fakeDevice(async (n) => { if (n === 9) throw heldElsewhere(); });
   assert.equal((await openLink(dev)).interfaceNumber, 10);
-  await assert.rejects(openLink(dev), /Both link interfaces of the goggles are in use[\s\S]*another tab[\s\S]*eyepiece-pc/);
+  await assert.rejects(openLink(dev), /Both link interfaces of the goggles are in use[\s\S]*another tab[\s\S]*desktop app/);
 });
 
 test("first only (the web app): interface 0 held anywhere is busy, the next one is never taken", async () => {
@@ -84,7 +84,7 @@ test("first only (the web app): interface 0 held anywhere is busy, the next one 
   assert.match(FIRST_LINK_BUSY, /another tab, browser window or program[\s\S]*uses ADB[\s\S]*Reconnect/);
 });
 
-test("last first (tg screencast): the highest free interface, else the lower one", async () => {
+test("last first (tg run screencast): the highest free interface, else the lower one", async () => {
   const { dev, state } = fakeDevice(async () => {});
   assert.equal((await openLink(dev, "last-first")).interfaceNumber, 10);
   assert.equal((await openLink(dev, "last-first")).interfaceNumber, 9, "the last one held: the first");

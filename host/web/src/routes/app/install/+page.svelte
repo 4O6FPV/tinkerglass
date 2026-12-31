@@ -9,6 +9,10 @@
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
 
+  // opened from "My goggles", with a link or with the browser's Back
+  if (app.screen === "overview" && app.status?.installed && !app.outdated && !app.occupied)
+    app.screen = app.status.mods?.some((mod) => mod.kind !== "core") ? "marketplace" : "install";
+
   const blockedPress = (e: PointerEvent) => {
     if (app.busy && e.target instanceof Element && e.target.closest("button:disabled, input:disabled")) app.nudges++;
   };
@@ -27,12 +31,12 @@
 <section class="wrap stack page">
   {#if app.writeUnknown}
     <ErrorNote title="The goggles may still be writing" text={WRITE_UNKNOWN}>
-      <div class="row"><button onclick={() => void app.checkWrite()}><Icon name="refresh" size={16} /> Check status</button></div>
+      <div class="row"><button class="small" onclick={() => void app.checkWrite()}><Icon name="refresh" size={16} /> Check status</button></div>
       {#if app.writeCheckError}<p role="alert" style="color: var(--bad)">{app.writeCheckError}</p>{/if}
     </ErrorNote>
   {/if}
   {#if app.error && app.screen !== "marketplace"}
-    <ErrorNote text={app.error} ondismiss={() => { app.error = null; }} />
+    <ErrorNote text={app.error} report ondismiss={() => { app.error = null; }} />
   {/if}
 
   {#if app.screen === "marketplace"}
@@ -45,5 +49,5 @@
 {#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
-  .page { padding-block: 28px 40px; }
+  .page { padding-block: 20px 32px; }
 </style>

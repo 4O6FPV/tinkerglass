@@ -96,8 +96,16 @@ export function adbAvailable(): boolean {
   return spawnSync(ADB, ["version"], { encoding: "utf8" }).status === 0;
 }
 
+/** End the adb server. After the goggles re-enumerate on USB (the ADB switch), the server can keep
+ *  the old transport and report the new device as offline until it is restarted. */
+export async function adbKillServer(): Promise<void> {
+  await adb(["kill-server"]);
+}
+
+/** Throws when adb cannot list: that is not the same as no device. */
 export async function adbDevices(): Promise<{ serial: string; state: string }[]> {
   const r = await adb(["devices"]);
+  if (r.code !== 0) throw new Error(`adb devices failed: ${r.err.trim().slice(-200) || `exit ${r.code}`}`);
   return r.out.toString().split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 2)
     .map(([serial, state]) => ({ serial, state }));
 }
@@ -113,6 +121,13 @@ export class AdbDevice implements Device {
     this.serial = serial;
     this.sel = serial ? ["-s", serial] : [];
     this.label = serial ? `adb ${serial}` : "adb";
+  }
+
+  /** The serial adb knows these goggles by, which over USB is the device's own serial number. */
+  async usbSerial(): Promise<string | undefined> {
+    if (this.serial) return this.serial;
+    const s = (await adb(["get-serialno"])).out.toString("utf8").trim();
+    return s && s !== "unknown" ? s : undefined;
   }
 
   async sh(cmd: string): Promise<ShellResult> {

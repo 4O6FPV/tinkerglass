@@ -1,5 +1,5 @@
 import proxyContract from "../../../../contract/mod-proxy.json" with { type: "json" };
-import { decodeStatement, GITHUB_ACTIONS_ISSUER, verifyAttestation, type AttestationVerdict } from "../sigstore.ts";
+import { decodeStatement, GITHUB_ACTIONS_ISSUER, verifyAttestation, type AttestationIdentity, type AttestationVerdict } from "../sigstore.ts";
 import { VOUCH_PREDICATE } from "../sigstore-sign.ts";
 import type { ModSource } from "./source.ts";
 
@@ -95,6 +95,59 @@ function githubRepository(url: string | undefined): { owner: string; repo: strin
   } catch { return undefined; }
 }
 
+/** A condensed attestation, as the mod proxy lists it: enough to filter by trust, nothing to verify with. The identity
+ *  is that of the signing certificate, present only where the proxy could verify the bundle. */
+export interface AttestationSummary extends Pick<AttestationIdentity, "issuer" | "subject" | "signer" | "repository" | "ref"> {
+  /** the statement's predicate type */
+  type: string;
+}
+
+export async function summarizeBundle(
+  bundle: unknown, digest: string, verify: typeof verifyAttestation = verifyAttestation,
+): Promise<AttestationSummary> {
+  const type = decodeStatement(bundle).predicateType ?? "";
+  const { verified, identity } = await verify(bundle, digest);
+  if (!verified || !identity) return { type };
+  const { issuer, subject, signer, repository, ref } = identity;
+  // the subject names a person only for a sign-in; a workflow's is in `signer` already
+  const person = issuer && SIGNIN_ISSUERS.includes(issuer) ? subject : undefined;
+  return {
+    type, ...(issuer ? { issuer } : {}), ...(person ? { subject: person } : {}), ...(signer ? { signer } : {}),
+    ...(repository ? { repository } : {}), ...(ref ? { ref } : {}),
+  };
+}
+
+/** The roles of an attestation signed by `identity`; `type`: its predicate type, read only where it matters. */
+function rolesOf(identity: AttestationIdentity, type: () => string | undefined, source: ModSource, tag: string, policy: TrustPolicy): TrustRole[] {
+  // a person who signed in (GitHub, Google or Microsoft): the certificate names them by email
+  if (identity.issuer && SIGNIN_ISSUERS.includes(identity.issuer)) {
+    const email = identity.subject?.toLowerCase();
+    return email && emailMaintainers(policy).includes(email) ? ["maintainer"] : [];
+  }
+  if (identity.issuer !== GITHUB_ACTIONS_ISSUER) return [];
+  const signer = githubRepository(identity.repository);
+  const home = githubRepository(source.url);
+  const roles: TrustRole[] = [];
+  const provenance = !!signer && !!home && signer.owner === home.owner && signer.repo === home.repo &&
+    identity.ref === `refs/tags/${tag}` && type() === SLSA_PROVENANCE;
+  if (provenance) roles.push("provenance");
+  if (provenance && signer.owner === policy.org.toLowerCase()) roles.push("org");
+  if (signer && githubMaintainers(policy).some((name) => name.toLowerCase() === signer.owner)) roles.push("maintainer");
+  else if (signer && repositoryMaintainers(policy).includes(`${signer.owner}/${signer.repo}`) &&
+      vouchedBy(identity.signer, `${signer.owner}/${signer.repo}`) && type() === VOUCH_PREDICATE) roles.push("maintainer");
+  return roles;
+}
+
+/** What listed summaries claim, for filtering only: installs verify the bundles themselves (`assessTrust`). */
+export function summaryTrust(
+  attestations: readonly AttestationSummary[], source: ModSource, tag: string, policy: TrustPolicy = TRUST_POLICY,
+): ModTrust {
+  const trust: ModTrust = { ...NO_TRUST };
+  for (const attestation of attestations)
+    for (const role of rolesOf(attestation, () => attestation.type, source, tag, policy)) trust[role] = true;
+  return trust;
+}
+
 export interface BundleTrust {
   verdict: AttestationVerdict;
   roles: TrustRole[];
@@ -106,25 +159,8 @@ export async function assessBundle(
   verify: typeof verifyAttestation = verifyAttestation,
 ): Promise<BundleTrust> {
   const verdict = await verify(bundle, digest);
-  const identity = verdict.identity;
-  if (!verdict.verified || !identity) return { verdict, roles: [] };
-  // a person who signed in (GitHub, Google or Microsoft): the certificate names them by email
-  if (identity.issuer && SIGNIN_ISSUERS.includes(identity.issuer)) {
-    const email = identity.subject?.toLowerCase();
-    return { verdict, roles: email && emailMaintainers(policy).includes(email) ? ["maintainer"] : [] };
-  }
-  if (identity.issuer !== GITHUB_ACTIONS_ISSUER) return { verdict, roles: [] };
-  const signer = githubRepository(identity.repository);
-  const home = githubRepository(source.url);
-  const roles: TrustRole[] = [];
-  const provenance = !!signer && !!home && signer.owner === home.owner && signer.repo === home.repo &&
-    identity.ref === `refs/tags/${tag}` && decodeStatement(bundle).predicateType === SLSA_PROVENANCE;
-  if (provenance) roles.push("provenance");
-  if (provenance && signer.owner === policy.org.toLowerCase()) roles.push("org");
-  if (signer && githubMaintainers(policy).some((name) => name.toLowerCase() === signer.owner)) roles.push("maintainer");
-  else if (signer && repositoryMaintainers(policy).includes(`${signer.owner}/${signer.repo}`) &&
-      vouchedBy(identity.signer, `${signer.owner}/${signer.repo}`) && decodeStatement(bundle).predicateType === VOUCH_PREDICATE) roles.push("maintainer");
-  return { verdict, roles };
+  if (!verdict.verified || !verdict.identity) return { verdict, roles: [] };
+  return { verdict, roles: rolesOf(verdict.identity, () => decodeStatement(bundle).predicateType, source, tag, policy) };
 }
 
 export async function assessTrust(

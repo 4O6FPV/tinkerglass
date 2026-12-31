@@ -43,9 +43,9 @@ node host/proxy/src/main.ts [--port=8787] [--host=127.0.0.1] [--dir=<dir>] [--co
 Proxy responses have CORS headers (origin `*`; methods `GET, HEAD, POST, DELETE, OPTIONS`; allowed request headers `accept`,
 `content-type`, `authorization`, `if-none-match`; exposed `content-length, etag, x-mod-tag, x-mod-sha256,
 x-mod-release-id, x-mod-asset-id, retry-after`); `OPTIONS` answers 204. Successful metadata GET/HEAD responses use
-`cache-control: public, max-age=0, s-maxage=60, must-revalidate`: browsers revalidate; shared caches may reuse for 60
-seconds. Health, errors, announcements, uploads and preflight responses use `cache-control: no-store`; errors are
-`{ "error": msg }`.
+`cache-control: public, max-age=0, s-maxage=60, must-revalidate` and an `etag` (`If-None-Match` gives 304):
+browsers revalidate; shared caches may reuse for 60 seconds. Health, errors, announcements, uploads and preflight
+responses use `cache-control: no-store`; errors are `{ "error": msg }`.
 
 `<forge>` is the host. `<path>` is owner plus repository. The literal segment `-` ends it, so any repository name is
 unambiguous. Routes remain host-keyed so other adapters can be added later; only `github.com` is supported now.
@@ -55,7 +55,7 @@ The former `POST /repos/<forge>/<path>[?tag=<tag>]` is removed.
 
 | Route | Result |
 |---|---|
-| `GET /repos` | `RepoList`: `{ repos: Repo[] }`, sorted by URL |
+| `GET /repos` | `RepoList`: `{ repos: Repo[] }`, sorted by URL. Each `Repo` carries its `stars`, each variant its `downloads` and `attestations`, so a catalogue needs no further request. `attestations` condenses each bundle to `{ type, issuer, subject, signer, repository, ref }` (identity only where the proxy verified it): enough to filter by trust, not to verify |
 | `GET /repos/<forge>/<path>` | one `Repo`; 404 if never seen (no forge contact) |
 | `DELETE /repos/<forge>/<path>` | delete repository and its releases (needs `cache:delete`) |
 | `POST /repos/<forge>/<path>/-/releases/<tag>` | announce: fetch, verify and cache the entire release; returns the `Repo` |
@@ -91,7 +91,9 @@ tag), `x-mod-sha256`, `x-mod-release-id`, `x-mod-asset-id`,
 Every origin GET 200 counts as a download. Counts exclude CDN cache hits, GitHub downloads and downloads through other
 proxies; they are not total client downloads. Screenshot image GET/HEAD requests are cache-only and use
 `.../releases/<tag>/mods/<mod-id>/variants/<sha256>/images/<index>`, where index is zero-based in that variant's
-`manifest.images`. Responses include
+`manifest.images`. With `?width=640` the image comes scaled down as WebP (made on first request, then kept on disk), or
+as it is
+where it cannot be scaled or the optional `sharp` package is not installed. Responses include
 the image content type, size, SHA-256 ETag and the same cache policy; matching `If-None-Match` returns 304.
 
 | Status | Cause |
@@ -159,7 +161,8 @@ the proxy does not select variants or verify that the requesting device is compa
 
 ## Storage and caching
 
-- `<dir>/db.sqlite` (WAL): metadata. `<dir>/sha256/<digest>`: archives and screenshot images. `<dir>/bundles/<id>`: bundles (id is the SHA-256 of
+- `<dir>/db.sqlite` (WAL): metadata. `<dir>/sha256/<digest>`: archives, screenshot images and their thumbnails (each
+  under its own digest, mapped from the screenshot's; removed with it). `<dir>/bundles/<id>`: bundles (id is the SHA-256 of
   the canonical JSON). Blobs are immutable, written as temp file plus rename.
 - Image metadata is keyed by repository, release tag, mod ID, variant digest and image index. Removing a variant removes
   its image references; content-addressed blobs remain while any cached archive or release image references them.
@@ -175,9 +178,10 @@ the proxy does not select variants or verify that the requesting device is compa
 ### CDN
 
 Successful metadata GET/HEAD responses are eligible for shared caching for 60 seconds. Repository, release, mod and
-variant listings can change when releases are added or yanks change through the admin API; stars, downloads and attestations
-also change. A CDN can therefore serve these values up to 60 seconds stale. Health, errors, announcements, uploads and
-preflights remain `no-store`. Metadata responses have no ETags; expiration triggers a full origin response.
+variant listings can change when releases are added or yanks change through the admin API; stars, downloads and
+attestations also change. A CDN can therefore serve these values up to 60 seconds stale. Health, errors, announcements,
+uploads and preflights remain `no-store`. Metadata responses carry an ETag, so revalidation of unchanged metadata is a
+304.
 
 Configure the CDN to cache GET/HEAD archive, image and metadata URLs and respect origin cache headers, including `s-maxage`
 and `no-store`; do not override error TTLs or cache POSTs. Configure Cloudflare cache eligibility for these routes if
@@ -210,7 +214,7 @@ database per variant and changed through the admin API; `yanked` is not a config
 | Key | Default |
 |---|---|
 | `refreshSeconds` | 3600; integer from 0 to 2147483 seconds between star refreshes, 0 turns the refresh off |
-| `maxArchiveBytes` | `device.limits.ram_bytes` (also the maximum) |
+| `maxArchiveBytes` | `device.limits.archive_bytes` (also the maximum) |
 | `adminPublicKey` | unset disables cache deletes, yank changes and token uploads (404), not uploads of verifying bundles; Ed25519 public key PEM; `TG_PROXY_ADMIN_PUBLIC_KEY` or `TG_PROXY_ADMIN_PUBLIC_KEY_FILE` (path to the PEM) also work, not both |
 | `requestsPerMinute` | 5; positive integer, per client IP |
 | `trustedProxies` | `[]`; exact IP addresses allowed to supply `CF-Connecting-IP` |

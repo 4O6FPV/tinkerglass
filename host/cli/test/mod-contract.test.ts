@@ -3,9 +3,9 @@ import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { genMod, genModHeader, modContractHeader } from "../src/gen.ts";
-
-const root = join(import.meta.dirname, "../../..");
+import { genHeader, genMod, genModHeader } from "../src/gen.ts";
+import device from "../../../contract/device.json" with { type: "json" };
+import firmware from "../../../contract/firmware.json" with { type: "json" };
 
 test("a mod contract becomes TG_<BLOCK>_<KEY> defines", () => {
   const h = genModHeader("my_mod", {
@@ -20,6 +20,14 @@ test("a mod contract becomes TG_<BLOCK>_<KEY> defines", () => {
   assert.match(h, /^#define TG_LIMIT_MY_MOD_FRAMES \{ 1, 2, 4 \}$/m);
   assert.match(h, /^#define TG_LIMIT_MY_MOD_NAMES \{ "a", "b" \}$/m);
   assert.doesNotMatch(h, /COMMENT|NOTE/);
+});
+
+test("a platform's own clock values replace device.json's, the others stay", () => {
+  const clock = (platform: string) => Object.fromEntries([...genHeader(platform).matchAll(/^#define TG_CLOCK_(\w+) (.+)$/gm)].map((m) => [m[1], m[2]]));
+  const unmeasured = clock("zv999");
+  assert.equal(unmeasured.SEND_LEAD_MS, String(device.clock.send_lead_ms));
+  assert.deepEqual(clock("zv902"), { ...unmeasured, SEND_LEAD_MS: "200", SENDER: "7680" });
+  assert.deepEqual(clock("zv300"), { ...unmeasured, SEND_LEAD_MS: "200" });
 });
 
 test("a mod contract cannot redefine a platform name", () => {
@@ -76,18 +84,37 @@ test("genMod writes the header into the mod's gen/ and reports drift in check mo
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-const modId = (dir: string) => (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { id: string }).id;
-
-test("every tracked mod's committed contract header is current", () => {
-  for (const f of globSync("mods/*/contract.json", { cwd: root })) {
-    const dir = join(root, dirname(f));
-    for (const g of genMod(dir, modId(dir), true)) assert.equal(g.changed, false, `${basename(dir)}: run tg dev build --experimental and commit ${g.path}`);
-  }
+test("a platform's own liveview values replace device.json's in its header only", () => {
+  const n3 = firmware.platforms.zv300 as { liveview?: Record<string, unknown> };
+  const channel = (header: string) => /#define TG_LIVEVIEW_CHANNEL (.*)/.exec(header)![1];
+  const size = (header: string) => /#define TG_LIVEVIEW_BUFFER_SIZE (.*)/.exec(header)![1];
+  const stock = genHeader("zv902");
+  assert.equal(channel(genHeader("zv300")), channel(stock), "no own value: the shared one");
+  assert.deepEqual([size(stock), size(genHeader("zv300"))], ["816", "456"]);
+  assert.match(genHeader("zv300"), /#define TG_LIVEVIEW_CLEAN_CHANNEL "zv900_liveview_pigeon_chn"\n/);
+  assert.match(genHeader("zv300"), /#define TG_LIVEVIEW_CLEAN_CHANNEL_ID 1\b/);
+  const own = n3.liveview;
+  try {
+    n3.liveview = { $comment: "test", channel: "own_chn" };
+    assert.equal(channel(genHeader("zv300")), '"own_chn"');
+    assert.match(genHeader("zv300"), /#define TG_LIVEVIEW_DEVICE "local_mdc"/);
+    assert.equal(genHeader("zv902"), stock);
+    for (const bad of [{ chanel: "x" }, { channel_id: "1" }, { libs: "x" }]) {
+      n3.liveview = bad;
+      assert.throws(() => genHeader("zv300"), /does not match a value/);
+    }
+  } finally { n3.liveview = own; }
 });
 
-test("every committed mod contract header has its contract.json", () => {
-  for (const f of globSync("mods/*/gen/tg_*_contract.h", { cwd: root })) {
-    const dir = join(root, dirname(dirname(f)));
-    assert.ok(existsSync(join(dir, "contract.json")) && f.endsWith(modContractHeader(modId(dir))), `${f}: no contract.json generates it; delete it`);
-  }
+test("every core module's committed contract header is current, and has its contract.json", () => {
+  const root = join(import.meta.dirname, "../../.."), at = (pattern: string) => globSync(`device/core/*/${pattern}`, { cwd: root });
+  const id = (dir: string) => (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { id: string }).id;
+  const made = at("contract.json").flatMap((f) => {
+    const dir = join(root, dirname(f));
+    return genMod(dir, id(dir), true).map((g) => {
+      assert.equal(g.changed, false, `${basename(dir)}: run tg dev build --experimental and commit ${g.path}`);
+      return join(dirname(f), "gen", basename(g.path));
+    });
+  });
+  assert.deepEqual(at("gen/tg_*_contract.h").sort(), made.sort());
 });

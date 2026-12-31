@@ -31,12 +31,12 @@ test("a bundle that names unknown goggles is refused: the name becomes part of a
 });
 
 test("an install of the wrong model's bundle stops before it touches the goggles", async () => {
-  for (const [ours, theirs, version] of [["zv902", "zv300", "01.00.1600"], ["zv300", "zv902", "01.00.0900"]]) {
+  for (const [ours, theirs, version] of [["zv902", "zv300", "01.00.1600"], ["zv300", "zv902", "01.00.0900"], ["zv300", "zv902", "01.00.1500"]]) {
     const firmware = firmwareInfo(version, ours), touched: string[] = [];
     const dev: Device = { label: "fake", firmware, permissive: true,
       async sh(cmd) { touched.push(cmd); return { out: "", code: 0 }; }, async push(p) { touched.push(p); }, async pull(p) { touched.push(p); return new Uint8Array(); } };
     await assert.rejects(backendOf(firmware).install(dev, bundle(theirs), { mods: [], bootStart: false },
-      { firmware, target: "vendor", log: () => {}, service: async () => { throw new Error("opened the service channel"); } }), /this tinkerglass build is for/);
+      { firmware, log: () => {} }), /this tinkerglass build is for/);
     assert.deepEqual(touched, [], ours);
   }
 });

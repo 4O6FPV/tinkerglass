@@ -19,14 +19,14 @@ static const char *const TEXTS[] = { "", "Volume", "PC Display", "A label far to
 
 static tg_ui_item any_item(void) {
     static const uint32_t dots[] = { 0, TG_UI_DOT_AMBER, 0x80ffffffu };
-    return (tg_ui_item){ .label = TEXT, .detail = MAYBE(TEXT), .value = TEXT, .kind = (int)rnd(TG_ITEM_METER + 1), .pos = (int)rnd(101), .max = 100,
+    return (tg_ui_item){ .label = TEXT, .detail = MAYBE(TEXT), .value = TEXT, .kind = (int)rnd(TG_ITEM_TILE + 1), .pos = (int)rnd(101), .max = 100,
                          .icon = (int)rnd(8), .level = (int)rnd(4), .dot = dots[rnd(3)], .danger = !rnd(5), .tag = MAYBE("live"),
                          .keys = MAYBE("OK  open") };
 }
 
 static void themed(tg_ui *a, tg_ui *b, tg_palette *pal, tg_style *st) {
     for (int i = 0; i < TG_PAL_COUNT; i++) pal->color[i] = (rnd(4) ? 0xff000000u : (uint32_t)rnd(256) << 24) | (rnd(4096) << 12 | rnd(4096));
-    *st = (tg_style){ .square = rnd(3) * 50, .flags = rnd(8), .bevel_light = 0xffffffffu, .bevel_dark = 0xff000000u,
+    *st = (tg_style){ .square = rnd(3) * 50, .flags = rnd(16), .bevel_light = 0xffffffffu, .bevel_dark = 0xff000000u,
                       .title_from = rnd(2) ? 0xff000080u : 0, .title_to = 0xff1084d0u, .title_text = 0xffffffffu, .field = 0xffffffffu,
                       .field_edge = 0xff808080u, .check = 0xff000000u, .thumb = 0xffc0c0c0u };
     tg_ui *both[] = { a, b };
@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     tg_ui_screen s = { .tabs = tabs, .ntabs = 4, .live = live, .nlive = 2, .items = it, .hint = "BACK  categories" };
     for (int i = 0; i < panes; i++) {
         unsigned what = i ? rnd(12) : 0;
-        if (what == 0) { n = (int)rnd(12) + 1; for (int k = 0; k < n; k++) it[k] = any_item(); s.pinned = rnd(3) ? 0 : (int)rnd(3); s.scroll = !rnd(4); }
+        if (what == 0) { n = (int)rnd(12) + 1; for (int k = 0; k < n; k++) it[k] = any_item(); s.pinned = rnd(3) ? 0 : (int)rnd(3); s.pinned_top = rnd(3) ? 0 : (int)rnd(3); s.scroll = !rnd(4); }
         else if (what == 1) { s.focus = !s.focus; }
         else if (what == 2) { s.tab = (int)rnd(4); s.dim_rail = rnd(2); }
         else if (what == 3) { s.head = (tg_ui_head){ .title = TEXT, .status = MAYBE(TEXT), .note = MAYBE("Saved"), .note_failed = rnd(2) }; }

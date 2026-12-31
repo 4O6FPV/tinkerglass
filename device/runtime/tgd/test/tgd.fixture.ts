@@ -88,7 +88,7 @@ export const sha = (b: Buffer | string) => createHash("sha256").update(b).digest
 export interface StageFile { path: string; data: string | Buffer; mode?: string; label?: string }
 
 /** Write a stage dir and return its device path. */
-export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; rcData?: string; extra?: string[]; files?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string } = {}) {
+export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; rcData?: string; extra?: string[]; files?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string; policy?: string } = {}) {
   const st = join(r.dir, "data/tinkerglass/stage");
   rmSync(st, { recursive: true, force: true });
   const files: StageFile[] = opts.files ?? [
@@ -101,6 +101,7 @@ export function stage(r: Root, opts: { version?: string; sdk?: string; rc?: bool
   ];
   if (opts.hub !== undefined) files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
   if (opts.link !== undefined) files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
+  if (opts.policy !== undefined) files.push({ path: "sepolicy", data: opts.policy, label: "file" });
   for (const f of files) f.data = opts.binaries?.[f.path] ?? f.data;
   const lines = ["tinkerglass-index 1", `version ${opts.version ?? "0.1.0"}`];
   lines.push(`id ${sha(files.map((f) => f.path + sha(f.data)).join()).slice(0, 8)}`, `sdk ${opts.sdk ?? device.sdk}`);
@@ -133,7 +134,7 @@ export interface TgdResult {
   [k: string]: unknown;
 }
 
-const currentOf = (r: Root) => { try { return readlinkSync(join(r.dir, "vendor/tinkerglass/current")); } catch { return ""; } };
+export const currentOf = (r: Root) => { try { return readlinkSync(join(r.dir, "vendor/tinkerglass/current")); } catch { return ""; } };
 const versionDirs = (r: Root) => { try { return readdirSync(join(r.dir, "vendor/tinkerglass")).filter((d) => d.startsWith("v")).length; } catch { return 0; } };
 
 /** `tgd status`'s "name: value" lines, typed back ("-" none, yes/no booleans, lists split). */
@@ -154,7 +155,7 @@ export function parseStatus(out: string): Record<string, unknown> {
 export function tgd(r: Root, ...args: string[]): TgdResult {
   const receiptPath = "data/tinkerglass/state/install_id";
   const receiptOf = () => { try { return read(r, receiptPath); } catch { return ""; } };   // a test may block it with a dir
-  const before = { current: currentOf(r), receipt: receiptOf(), ram: receiptOf().startsWith("ram ") };
+  const before = { current: currentOf(r), receipt: receiptOf() };
   const p = spawnSync(TGD, args, { env: r.env, encoding: "utf8", timeout: 20000 });
   const out = p.stdout ?? "";
   const line = out.trim().split("\n").filter(Boolean).pop() ?? "";
@@ -163,19 +164,16 @@ export function tgd(r: Root, ...args: string[]): TgdResult {
   switch (args[0]) {
     case "commit": {
       const receipt = receiptOf();
-      const [mode, id, dir, prev] = receipt.trim().split(" ");
+      const [, id, dir, prev] = receipt.trim().split(" ");
       if ((p.status === 0 || p.status === 3) && receipt !== before.receipt)
-        Object.assign(res, { dir, install_id: id, previous: prev === "-" ? null : prev, ram: mode === "ram" });
+        Object.assign(res, { dir, install_id: id, previous: prev === "-" ? null : prev });
       break;
     }
     case "rollback": case "revert":
       Object.assign(res, { swapped: currentOf(r) !== before.current, current: currentOf(r) || null });
       break;
     case "uninstall":
-      if (res.ok) Object.assign(res, { left: versionDirs(r), ram: before.ram && /RAM try/.test(line) });
-      break;
-    case "leave-ram":
-      res.ram = /^RAM try ended/.test(line);
+      if (res.ok) Object.assign(res, { left: versionDirs(r) });
       break;
     case "status":
       Object.assign(res, parseStatus(out));

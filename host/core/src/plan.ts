@@ -1,9 +1,9 @@
 // Install planner: bundle + selection → the staging tree, the device index and
 // the generated menu file. Pure (no device access), shared by web and CLI.
 import { requireBundleFor, sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
-import { device, targetPlatform } from "./contract.ts";
+import { device, firmwareInfo, targetPlatform } from "./contract.ts";
 import { dirName, isAlpha, isCore, modMaturity, modRoot, preloadPath, supportsFirmware, supportsPlatform } from "./mod/manifest.ts";
-import { satisfies, valid } from "semver";
+import { intersects, satisfies, valid } from "semver";
 
 /** Core modules in preload order. */
 export const CORE_ORDER = ["core.display", "core.menu"];
@@ -18,20 +18,54 @@ export interface Resolved {
   warnings: string[];
 }
 
+/** The core modules an install of `bundle` carries: all of them, except one that names the platforms it is for (schema 3)
+ *  and is not for this one, and one whose firmware range excludes the goggles' firmware (left out, with a warning). */
+export function selectedCore(bundle: Pick<Bundle, "meta">, firmware: string | null, platform: string = targetPlatform()): { ids: Set<string>; warnings: string[] } {
+  const ids = new Set<string>(), warnings: string[] = [];
+  for (const { manifest: m } of bundle.meta.mods) {
+    if (!isCore(m.id) || !supportsPlatform(m, platform)) continue;
+    if (m.schema === 3 && firmware !== null && !supportsFirmware(m, platform, firmware)) {
+      warnings.push(`${m.name} is left out: it supports ${platform} firmware ${m.platforms[platform]}, not ${firmware}`);
+      continue;
+    }
+    ids.add(m.id);
+  }
+  return { ids, warnings };
+}
+
+/** Installed mods that a core module of this install takes over (its `conflicts`: the Network mod became core.network):
+ *  mod id → the core module's id. They are removed by the install instead of refusing it. */
+export function replacedByCore(bundle: Bundle, installed: readonly { id: string; version: string }[], firmware: string | null, platform: string = targetPlatform()): Map<string, string> {
+  const replaced = new Map<string, string>(), core = selectedCore(bundle, firmware, platform).ids;
+  for (const { manifest: m } of bundle.meta.mods) {
+    if (m.schema !== 3 || !core.has(m.id)) continue;
+    for (const [id, range] of Object.entries(m.conflicts ?? {})) {
+      const mod = installed.find((x) => x.id === id);
+      if (mod && valid(mod.version) && satisfies(mod.version, range, { includePrerelease: true })) replaced.set(id, m.id);
+    }
+  }
+  return replaced;
+}
+
 /** Schema 2 adds required modules; schema 3 validates the selected set. */
 export function resolveSelection(bundle: Bundle, wanted: string[], firmware: string | null, platform: string = targetPlatform()): Resolved {
   if (valid(bundle.meta.sdk) !== bundle.meta.sdk) throw new Error(`invalid mod SDK version ${bundle.meta.sdk}`);
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m]));
   if (byId.size !== bundle.meta.mods.length) throw new Error("duplicate mod id in bundle");
-  const chosen = new Set<string>(bundle.meta.mods.filter((m) => isCore(m.manifest.id)).map((m) => m.manifest.id));
-  const warnings: string[] = [];
+  const { ids: chosen, warnings: left } = selectedCore(bundle, firmware, platform);
+  const warnings = [...left];
+  const provided = new Map<string, { by: string; range: string }>();
+  for (const id of chosen) {
+    const m = byId.get(id)!.manifest;
+    if (m.schema === 3) for (const [stood, range] of Object.entries(m.provides ?? {})) provided.set(stood, { by: id, range });
+  }
   const add = (id: string, why: string) => {
     if (chosen.has(id)) return;
     const m = byId.get(id);
     if (!m) throw new Error(`${why}: no mod "${id}" in this bundle`);
     chosen.add(id);
     if (m.manifest.schema === 2)
-      for (const r of m.manifest.requires ?? []) add(r, `${id} requires ${r}`);
+      for (const r of m.manifest.requires ?? []) if (!provided.has(r)) add(r, `${id} requires ${r}`);
   };
   for (const id of wanted) add(id, "selection");
   for (const id of chosen) {
@@ -44,6 +78,11 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
     if (!satisfies(bundle.meta.sdk, m.sdk))
       throw new Error(`${id} requires mod SDK ${m.sdk}; selected ${bundle.meta.sdk}`);
     for (const [required, range] of Object.entries(m.requires ?? {})) {
+      const stand = chosen.has(required) ? undefined : provided.get(required);
+      if (stand) {
+        if (!intersects(stand.range, range)) throw new Error(`${id} requires ${required} ${range}; ${stand.by} stands in for ${required} ${stand.range}`);
+        continue;
+      }
       if (!chosen.has(required)) throw new Error(`${id} requires ${required} ${range}; select it first`);
       const version = byId.get(required)!.manifest.version;
       if (!valid(version) || !satisfies(version, range))
@@ -94,11 +133,6 @@ export interface Plan {
   bootStart: boolean;       // arm boot start after the install
 }
 
-// tgd reserves the remaining tmpfs space for staging and rollback.
-export function fitsRamInstall(plan: Pick<Plan, "files">): boolean {
-  return plan.files.reduce((sum, file) => sum + file.data.length, 0) <= Math.floor(device.limits.ram_bytes / 3);
-}
-
 /** One line per menu entry: id, priority, label, subtitle, icon, run, args. */
 export function menuText(mods: BundleMod[]): string {
   const clean = (s: string) => s.replace(/[\t\r\n]/g, " ").trim();
@@ -145,6 +179,7 @@ export function menuText(mods: BundleMod[]): string {
  *                           while that setting holds one of the values (bool as 1|0)
  *   string <id> <key> <default> <label>   read-only on the goggles (no keyboard there): set in the web app
  *   secret <id> <key>      after its string: a password, shown only as set or not
+ * A core module's fields come once more under each id it provides, after its own and without a `mod` line.
  * Readers skip
  * lines they don't know, so a new line kind needs no new version.
  */
@@ -155,8 +190,8 @@ export function settingsText(mods: BundleMod[]): string {
     const fields = Object.entries(m.manifest.config ?? {});
     const h = m.manifest.home;
     const id = m.manifest.id;
-    // core entries are in the More menu, not on a page
-    const entries = isCore(id) ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.kind !== "hidden")
+    // the console's own entry is in the More menu, not on a page
+    const entries = id === "core.settings" ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.kind !== "hidden")
       .sort((a, b) => (a.e.priority ?? 500) - (b.e.priority ?? 500));
     if (!fields.length && !h && !entries.length) continue;
     lines.push(["mod", id, clean(m.manifest.name)].join("\t"));
@@ -171,23 +206,32 @@ export function settingsText(mods: BundleMod[]): string {
       if (m.manifest.page?.status) lines.push(["page", id, clean(m.manifest.page.idle ?? ""), clean(m.manifest.page.hint ?? "")].join("\t"));
     }
     for (const { e, i } of entries) lines.push(["open", id, `${id}.${i}`, clean(e.page_label ?? e.label)].join("\t"));
-    for (const [k, f] of fields) {
-      if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
-      else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
-      else if (f.type === "string") lines.push(["string", id, k, clean(f.default), clean(f.label)].join("\t"));
-      else lines.push(["int", id, k, String(f.default), f.label,
-        [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
-      if (f.live) lines.push(["live", id, k].join("\t"));
-      if (f.secret) lines.push(["secret", id, k].join("\t"));
-      for (const [ref, want] of Object.entries(f.when ?? {}))
-        lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
-    }
+    const declare = (id: string) => {
+      for (const [k, f] of fields) {
+        if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
+        else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
+        else if (f.type === "string") lines.push(["string", id, k, clean(f.default), clean(f.label)].join("\t"));
+        else lines.push(["int", id, k, String(f.default), f.label,
+          [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
+        if (f.live) lines.push(["live", id, k].join("\t"));
+        if (f.secret) lines.push(["secret", id, k].join("\t"));
+        for (const [ref, want] of Object.entries(f.when ?? {}))
+          lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
+      }
+    };
+    declare(id);
+    // also under the id of a mod it stands in for, without a `mod` line (no page): a tg from before asks for
+    // the settings by that id, and runs a control server of its own on the goggles, so only this file can answer it
+    if (m.manifest.schema === 3) for (const stood of Object.keys(m.manifest.provides ?? {})) declare(stood);
   }
   return lines.join("\n") + "\n";
 }
 
-export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = targetPlatform()): Promise<Plan> {
+/** `policy`: the permissive copy of the unit's own SELinux policy (permissive.ts), where the firmware
+ *  needs one; it becomes a file of the version like any other. */
+export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform: string = targetPlatform(), policy?: Uint8Array): Promise<Plan> {
   requireBundleFor(bundle, platform);
+  const fw = firmwareInfo(firmware, platform);
   const { mods, warnings } = resolveSelection(bundle, sel.mods, firmware, platform);
   /* the boot rc is part of every version; it only runs when init parses it
    * after the trigger set ctl.loadrc, and `tgd arm` is what plants that */
@@ -200,6 +244,8 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
   };
   for (const e of bundle.meta.runtime.files) take(e);
   for (const m of mods) for (const e of m.files) take(e);
+  if (policy && fw.policy)
+    files.push({ path: fw.policy.file, data: policy, entry: { path: fw.policy.file, sha256: await sha256Hex(policy), size: policy.length, mode: "0644", label: "file" } });
 
   const menu = new TextEncoder().encode(menuText(mods));
   const menuEntry: FileEntry = {
@@ -228,7 +274,10 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
     .sort((a, b) => order(a.manifest.id) - order(b.manifest.id) || a.manifest.id.localeCompare(b.manifest.id))
     .map((m) => preloadPath(m.manifest.id));
 
-  const lines = [`tinkerglass-index ${device.index_format}`, `version ${bundle.meta.version}`, `id ${id}`, `sdk ${device.sdk}`];
+  // The index names the SDK of the bundle, not of the host that planned it: the bundle carries the tgd
+  // that commits it, and that tgd refuses an index built for another SDK. An older bundle stays installable
+  // from a newer host (the CLI takes an explicit bundle path), which writing the host's SDK would break.
+  const lines = [`tinkerglass-index ${device.index_format}`, `version ${bundle.meta.version}`, `id ${id}`, `sdk ${bundle.meta.sdk}`];
   for (const f of files) {
     const e = f.entry;
     lines.push(`file ${e.path} ${e.mode} ${e.label} ${e.sha256} ${e.size}`);

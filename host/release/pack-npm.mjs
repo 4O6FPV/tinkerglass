@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { unzipSync } from "fflate";
+import { addNotices, bundledPackages } from "./notices.mjs";
 
 const flag = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -36,19 +37,20 @@ const [version] = versions;
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "dist"), { recursive: true });
 
-// `usb` (libusb) and `koffi` (the Windows WinUSB link) are native and installed beside it; vite and the svelte plugin build panels, which only a checkout does
-const external = ["usb", "koffi", "vite", "@sveltejs/vite-plugin-svelte"];
-await build({
+// `usb` (libusb), `koffi` (the Windows drivers) and `sharp` (the mod proxy's thumbnails) are native and installed beside it; vite and the svelte plugin build panels, which only a checkout does
+const external = ["usb", "koffi", "sharp", "vite", "@sveltejs/vite-plugin-svelte"];
+const { metafile } = await build({
   entryPoints: [join(root, "host/cli/src/main.ts")],
   outfile: join(out, "dist/tg.js"),
   bundle: true, platform: "node", format: "esm", target: "node24",
-  external, define: { TG_PACKAGED: "true" }, legalComments: "none", logLevel: "warning",
+  external, define: { TG_PACKAGED: "true" }, metafile: true, legalComments: "none", logLevel: "warning",
   banner: { js: "#!/usr/bin/env node" },
 });
 chmodSync(join(out, "dist/tg.js"), 0o755);
 
 cpSync(site, join(out, "site"), { recursive: true });
 for (const f of ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"]) cpSync(join(root, f), join(out, f));
+addNotices(join(out, "THIRD-PARTY-NOTICES"), bundledPackages(metafile));
 cpSync(join(root, "host/release/npm-README.md"), join(out, "README.md"));
 
 writeFileSync(join(out, "package.json"), JSON.stringify({
@@ -63,7 +65,7 @@ writeFileSync(join(out, "package.json"), JSON.stringify({
   type: "module",
   bin: { tg: "dist/tg.js" },
   engines: pkg.engines,
-  optionalDependencies: Object.fromEntries(external.filter((n) => pkg.optionalDependencies?.[n]).map((n) => [n, pkg.optionalDependencies[n]])),
+  ...Object.fromEntries(["dependencies", "optionalDependencies"].map((kind) => [kind, Object.fromEntries(external.filter((n) => pkg[kind]?.[n]).map((n) => [n, pkg[kind][n]]))])),
   files: ["dist", "site", "LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"],
   publishConfig: { access: "public", provenance: true },
 }, null, 2) + "\n");

@@ -4,8 +4,9 @@
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { diagnostics } from "#web/diagnostics.svelte.ts";
+  import { connectEstimate } from "#web/progress.ts";
   import Icon from "./Icon.svelte";
-  import Message from "./Message.svelte";
+  import ErrorNote from "./ErrorNote.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
   let copied = $state(false);
@@ -13,6 +14,14 @@
   const connected = $derived(!!app.dev || (!!app.g && !app.g.link.lost));
   const res = $derived(diagnostics.result);
   const summary = $derived(res?.summary ?? null);
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!diagnostics.connectWait) return;
+    now = Date.now();
+    const tick = setInterval(() => (now = Date.now()), 250);
+    return () => clearInterval(tick);
+  });
+  const waitEst = $derived(diagnostics.connectWait ? connectEstimate(diagnostics.connectWait, now) : null);
 
   function fmtBytes(n: number): string {
     if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
@@ -90,7 +99,11 @@
     {#if diagnostics.running}
       <p class="small muted progress-line" aria-live="polite">
         {#if diagnostics.stage === "usb"}
-          Enabling ADB over USB…
+          {#if waitEst}
+            Enabling ADB over USB — {waitEst.detail} (keep plugged in and don't reload)
+          {:else}
+            Enabling ADB over USB…
+          {/if}
         {:else if diagnostics.stage === "waiting"}
           Waiting for the goggles to reconnect in ADB mode…
         {:else}
@@ -110,11 +123,7 @@
     {/if}
 
     {#if diagnostics.error}
-      <div class="note bad" role="alert">
-        <Icon name="alert" />
-        <strong>The scan failed</strong>
-        <Message text={diagnostics.error} />
-      </div>
+      <ErrorNote title="The scan failed" text={diagnostics.error} />
     {/if}
   </div>
 
@@ -195,7 +204,7 @@
           <dt>Installed</dt><dd>{summary.tinkerglass.installed ? "yes" : "no"}</dd>
           <dt>Layout</dt><dd>{summary.tinkerglass.layout}</dd>
           <dt>Version</dt><dd class="mono">{summary.tinkerglass.version ?? "—"}</dd>
-          <dt>Boot start</dt><dd>{summary.tinkerglass.disabled ? "disabled (kill switch)" : summary.tinkerglass.armed ? "armed" : "off"}</dd>
+          <dt>Boot start</dt><dd>{summary.tinkerglass.armed ? "armed" : "off"}</dd>
           <dt>Boot trigger</dt><dd>{summary.tinkerglass.bootTrigger}</dd>
           <dt>Attempts</dt><dd class="mono">{summary.tinkerglass.attempts ?? "—"}</dd>
           <dt>Last boot</dt><dd class="mono">{summary.tinkerglass.lastBoot ?? "—"}</dd>
@@ -231,7 +240,7 @@
           {/if}
         {/if}
         {#if diagnostics.removeFailed && app.claimError !== null}<UsbClaimNote />{/if}
-        {#if diagnostics.removeFailed && app.error}<div class="note bad" role="alert"><Icon name="alert" /><strong>Uninstall failed</strong><Message text={app.error} /></div>{/if}
+        {#if diagnostics.removeFailed && app.error}<ErrorNote title="Uninstall failed" text={app.error} />{/if}
       </div>
     {/if}
 

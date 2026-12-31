@@ -16,19 +16,29 @@ function runCli(args: string[]) {
 }
 
 test("tg dev check --json reports N3 findings and supports --target=g3", () => {
-  const n3 = runCli(["dev", "check", "--json", "template"]);
-  assert.equal(n3.code, 1, n3.err);
-  const report = JSON.parse(n3.out);
-  assert.equal(report.ok, false);
-  assert.equal(report.target, "n3");
-  assert.equal(report.platform, "zv300");
-  assert.equal(report.reports[0].profile.platform, "zv300");
-  assert.equal(report.reports.length, 1);
-  assert.equal(report.reports[0].issues[0].rule, "manifest.platform-missing");
+  const dir = mkdtempSync(join(tmpdir(), "tg-cli-compat-"));
+  try {
+    writeFileSync(join(dir, "mod.json"), JSON.stringify({
+      schema: 3, sdk: "^1.0.0", id: "g3only", name: "G3 only", version: "1.0.0", summary: "test",
+      platforms: { zv902: "1.0.1600" }, build: { preload: { src: ["main.c"] } },
+    }));
+    writeFileSync(join(dir, "main.c"), "int g3only;\n");
+    const n3 = runCli(["dev", "check", "--json", `--dir=${dir}`]);
+    assert.equal(n3.code, 1, n3.err);
+    const report = JSON.parse(n3.out);
+    assert.equal(report.ok, false);
+    assert.equal(report.target, "n3");
+    assert.equal(report.platform, "zv300");
+    assert.equal(report.reports[0].profile.platform, "zv300");
+    assert.equal(report.reports.length, 1);
+    assert.equal(report.reports[0].issues[0].rule, "manifest.platform-missing");
 
-  const g3 = runCli(["dev", "check", "--json", "--target=g3", "template"]);
-  assert.equal(g3.code, 0, g3.err);
-  assert.equal(JSON.parse(g3.out).ok, true);
+    const g3 = runCli(["dev", "check", "--json", "--target=g3", `--dir=${dir}`]);
+    assert.equal(g3.code, 0, g3.err);
+    assert.equal(JSON.parse(g3.out).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("tg dev check --strict fails on warnings, --list-rules and bad options behave", () => {
@@ -36,7 +46,7 @@ test("tg dev check --strict fails on warnings, --list-rules and bad options beha
   try {
     writeFileSync(join(dir, "mod.json"), JSON.stringify({
       schema: 3, sdk: "^1.0.0", id: "warnonly", name: "Warn only", version: "1.0.0", summary: "test",
-      platforms: { zv300: "1.0.900" }, build: { preload: { src: ["main.c"] } },
+      platforms: { zv300: "1.0.1500" }, build: { preload: { src: ["main.c"] } },
     }));
     writeFileSync(join(dir, "main.c"), "const char *g3 = \"ZV902Resources_GetBackgroundExternalBitmap\";\n");
     const relaxed = runCli(["dev", "check", "--json", `--dir=${dir}`]);

@@ -6,13 +6,14 @@ import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
+import { KNOWN_PLATFORMS, targetPlatform } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { INSTALLED, packageVersion, requireCheckout } from "./registry.ts";
+import { pinHost } from "./host-build.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -112,7 +113,7 @@ export function stageGeneratedAssets(modDir: string, from: string, to: string): 
     if (!entry.isFile()) throw new Error(`generated asset ${name} is not a plain file`);
     if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error(`bad generated asset name ${JSON.stringify(name)}`);
     if (existsSync(join(modDir, "assets", name))) throw new Error(`generated asset ${name} is already in the mod's assets/`);
-    if ((total += statSync(join(from, name)).size) > device.limits.ram_bytes) throw new Error("generated assets exceed release limits");
+    if ((total += statSync(join(from, name)).size) > device.limits.archive_bytes) throw new Error("generated assets exceed release limits");
     copyFileSync(join(from, name), join(to, "assets", name));
   }
   return entries.map(({ name }) => name);
@@ -124,7 +125,7 @@ export function readModImages(dir: string, manifest: Manifest): Map<string, Uint
   for (const path of manifest.images ?? []) {
     const file = join(dir, path);
     const size = statSync(file).size;
-    if ((total += size) > device.limits.ram_bytes) throw new Error(`${manifest.id}: images exceed release limits`);
+    if ((total += size) > device.limits.archive_bytes) throw new Error(`${manifest.id}: images exceed release limits`);
     images.set(path, new Uint8Array(readFileSync(file)));
   }
   return images;
@@ -138,11 +139,11 @@ function gitRev(root: string): string | undefined {
   }
 }
 
-export function discoverMods(root: string): { dir: string; manifest: Manifest }[] {
+export function discoverMods(root: string, platform = targetPlatform()): { dir: string; manifest: Manifest }[] {
   const dirs = globSync("device/core/*/mod.json", { cwd: root }).sort();
   return dirs.map((p) => {
     const file = join(root, p);
-    const manifest = validateManifest(JSON.parse(readFileSync(file, "utf8")), p);
+    const manifest = validateManifest(JSON.parse(readFileSync(file, "utf8")), p, platform);
     if (!isCore(manifest.id)) throw new Error(`${p}: device/core only permits core modules`);
     return { dir: dirname(file), manifest };
   });
@@ -182,40 +183,39 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
   });
 }
 
-export function localBuildModDirs(root: string): string[] {
-  const dir = join(root, "mods-external");
-  if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
-}
+const OLD_LOCAL_MODS = "mods-external";
+let toldOldLocalMods = false;
 
-export function trackedBuildModDirs(root: string): string[] {
-  const dir = join(root, "mods");
-  if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
+/** The folders with local checkouts: mods/, and mods-external/, where they were until 0.5.0. */
+export const localModRoots = (root: string): string[] =>
+  ["mods", OLD_LOCAL_MODS].map((name) => join(root, name)).filter((dir) => existsSync(dir));
+
+export function localBuildModDirs(root: string): string[] {
+  const dirs = modDirsAt(localModRoots(root), true);
+  if (!toldOldLocalMods && dirs.some((dir) => !relative(join(root, OLD_LOCAL_MODS), dir).startsWith(".."))) {
+    toldOldLocalMods = true;
+    process.stderr.write(`./${OLD_LOCAL_MODS} is deprecated: move its checkouts to ./mods (both are read)\n`);
+  }
+  return dirs;
 }
 
 export function selectBuildMods(
-  root: string, opts: { only?: string[]; experimental?: boolean; externalMod?: string; coreOnly?: boolean },
+  root: string, opts: { only?: string[]; experimental?: boolean; externalMod?: string; coreOnly?: boolean; platform?: string },
 ): { dir: string; manifest: Manifest }[] {
   if (opts.coreOnly && (opts.only || opts.externalMod))
     throw new Error("--core-only cannot be combined with --only or an explicit mod");
-  const discovered = discoverMods(root);
-  const readMods = (dirs: string[], kind: string) => {
-    const ids = new Set<string>();
-    return dirs.map((dir) => {
-      const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
-      if (manifest.schema !== 3) throw new Error(`${dir}: ${kind} mods require manifest schema 3`);
-      if (ids.has(manifest.id)) throw new Error(`duplicate ${kind} mod id ${manifest.id}`);
-      ids.add(manifest.id);
-      return { dir, manifest };
-    });
-  };
+  const platform = opts.platform ?? targetPlatform();
+  const discovered = discoverMods(root, platform);
   if (opts.coreOnly) return discovered;
-  const tracked = opts.externalMod ? [] : readMods(trackedBuildModDirs(root), "tracked");
-  const local = readMods(opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root), "local");
-  const overrides = new Set(local.map(({ manifest }) => manifest.id));
-  const mods = [...tracked.filter(({ manifest }) => !overrides.has(manifest.id)), ...local];
-  return modsForBuild([...discovered, ...mods], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
+  const ids = new Set<string>();
+  const local = (opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root)).map((dir) => {
+    const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir, platform);
+    if (manifest.schema !== 3) throw new Error(`${dir}: local mods require manifest schema 3`);
+    if (ids.has(manifest.id)) throw new Error(`duplicate local mod id ${manifest.id}`);
+    ids.add(manifest.id);
+    return { dir, manifest };
+  });
+  return modsForBuild([...discovered, ...local], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
 }
 
 /** The version a build gets: package.json's plus a suffix, so no build shares a version with a
@@ -250,24 +250,9 @@ export function checkPreloadExports(path: string, dynSyms: string): void {
   }
 }
 
-/** tgd's sources: the flat layout's build (TG_FLAT in the contract header) has no installer of its
- *  own and no switch to permissive. */
-export const tgdSources = (root: string, flat: boolean): string[] =>
-  ["boot", "cores", "index", "plat", "session", "state", "tgd", "tree", "usb", ...(flat ? [] : ["install", "selinux"])].map((f) => join(root, `device/runtime/tgd/${f}.c`));
-
-/** boot.flat.rc repeats the flat boot file paths and the trigger property; fail the build on drift. */
-export function checkFlatBootRc(rc: string, cfg: FlatInstallConfig): void {
-  const want = [
-    `on property:${device.init.boot_trigger_property}=1\n`,
-    "start tinkerglass_boot\n",
-    "service tinkerglass_boot /system/bin/dji_glasses\n",
-    "setenv PATH /system/bin:/system/xbin:/vendor/bin\n",
-    `setenv LD_PRELOAD ${cfg.boot_so}\n`,
-    "setenv TG_TG_BOOT 1\n",
-  ];
-  const missing = want.filter((w) => !rc.includes(w));
-  if (missing.length) throw new Error(`device/runtime/boot/boot.flat.rc does not match contract: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
-}
+/** tgd's sources. */
+export const tgdSources = (root: string): string[] =>
+  ["boot", "cores", "install", "index", "plat", "selinux", "session", "state", "tgd", "tree", "usb"].map((f) => join(root, `device/runtime/tgd/${f}.c`));
 
 type BuildOpts = {
   /** the goggles to build for (default: the target platform) */
@@ -375,8 +360,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 
   const sdk = join(root, "device/sdk");
   const common = join(root, "device/runtime/common");
-  const COMMON = ["-O2", "-g0", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
-    "-fdata-sections", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", `-DTG_BUILD_VERSION="${version}"`, ...contract.common, "-I", sdk, "-I", common];
+  const commonFlags = (headers: string[]) => ["-O2", "-g0", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
+    "-fdata-sections", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", `-DTG_BUILD_VERSION="${version}"`, ...headers, "-I", sdk, "-I", common];
   const LD = ["-Wl,--gc-sections", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now"];
   const warnings: string[] = [];
   const files = new Map<string, { local: string; mode: "0755" | "0644"; label: Label }>();
@@ -388,8 +373,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   const jobs: Promise<string>[] = [];
   const lines: (string | Promise<string>)[] = [];
   const say = (s: string) => lines.push(s);
-  const compile = (kind: "exe" | "lib" | "preload", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
-    const shared = kind !== "exe";
+  const compile = (kind: "exe" | "lib" | "preload", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}, headers = contract.common) => {
+    const shared = kind !== "exe", COMMON = commonFlags(headers);
     const dst = join(stage, relOut);
     mkdirSync(dirname(dst), { recursive: true });
     const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(shared ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
@@ -415,23 +400,19 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 
   // runtime
   say("runtime");
-  const { flat } = firmwareInfo(null);
   // tgd fills the control protocol's TgdStatus struct (state.c, shared with core.link): headers only
   const pb = join(root, "device/lib/nanopb");
-  compile("exe", device.files.tgd, [...tgdSources(root, !!flat), join(common, "tgc.c")],
-    { cflags: ["-I", pb, "-I", join(root, "device/core/link/gen")], libs: ["dl"] });
+  const tgdUnit = { cflags: ["-I", pb, "-I", join(root, "device/core/link/gen")], libs: ["dl"] };
+  compile("exe", device.files.tgd, [...tgdSources(root), join(common, "tgc.c")], tgdUnit);
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
-  if (flat) {
-    // what boot.flat.rc starts tgd with (docs/architecture.md, "Two layouts, two backends")
-    compile("lib", "lib/bootstrap.so", [join(root, "device/runtime/boot/bootstrap.c")]);
-  }
-  const rcRel = device.files.boot_rc;
-  const rcSrc = join(root, flat ? "device/runtime/boot/boot.flat.rc" : "device/runtime/boot/boot.rc");
-  const rcText = readFileSync(rcSrc, "utf8");
-  if (flat) checkFlatBootRc(rcText, flat); else checkBootRc(rcText);
-  copyFileSync(rcSrc, join(stage, rcRel));
-  files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
+  const bootRc = (rel: string, src: string, check: (text: string) => void) => {
+    check(readFileSync(join(root, src), "utf8"));
+    mkdirSync(dirname(join(stage, rel)), { recursive: true });
+    copyFileSync(join(root, src), join(stage, rel));
+    files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
+  };
+  bootRc(device.files.boot_rc, "device/runtime/boot/boot.rc", checkBootRc);
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime, with their licence
   for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || n === "OFL.txt").sort()) {
     const rel = `${device.files.ui_fonts}/${f}`;
@@ -470,8 +451,17 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       compile("preload", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
     }
 
-    for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
-      compile("exe", `${rootRel}/bin/${name}`, ...withLibs(unit, expand(dir, unit.src), dir));
+    for (const [name, unit] of Object.entries(m.build?.bins ?? {})) {
+      const rel = `${rootRel}/bin/${name}`, how = withLibs(unit, expand(dir, unit.src), dir);
+      compile("exe", rel, ...how);
+      // mods released before the move have the provided mod's paths compiled in. A second file, not a link: the
+      // tgd of every version so far takes a version with a symlink in it for busy and never deletes it
+      for (const id of m.schema === 3 ? Object.keys(m.provides ?? {}) : []) {
+        const checkout = mods.find((other) => other.manifest.id === id);
+        if (checkout) throw new Error(`${id} is part of tinkerglass now (${m.id}): remove its checkout ${relative(root, checkout.dir)}`);
+        files.set(`${modRoot(id)}/bin/${name}`, { local: join(stage, rel), mode: "0755", label: "exec" });
+      }
+    }
     for (const [name, img] of Object.entries(m.build?.images ?? {})) {
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
@@ -569,21 +559,28 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     version,
     zip: relative(root, zipPath),
     bytes: total,
-    files: [...meta.runtime.files, ...meta.mods.flatMap((m) => m.files)],
+    files: [...meta.runtime.files, ...meta.mods.flatMap((m) => m.files), ...(meta.flat?.files ?? [])],
     mods: meta.mods.map((m) => m.manifest.id),
     warnings,
   };
 }
 
 /** Build the standalone archives of an external checkout, one for each goggles model it supports (or for `only`),
- *  with its optional prebuilt panel and the files made for its assets/ outside the checkout. */
-export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string, generatedAssets?: string): Promise<{ zips: string[]; warnings: string[] }> {
+ *  with its optional prebuilt panel, the SHA-256 of its programs for the PC in `hostDir`, and the files made for its
+ *  assets/ outside the checkout. */
+export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string, hostDir?: string, generatedAssets?: string): Promise<{ zips: string[]; warnings: string[] }> {
   const modDir = resolve(dir);
-  const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
+  const source = readFileSync(join(modDir, "mod.json"), "utf8");
+  const manifest = validateManifest(JSON.parse(source), modDir, only ?? targetPlatform());
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
   if (!!manifest.web?.panel !== !!panelDir) throw new Error("provide --panel=<built panel directory> exactly when the manifest declares a panel");
 
-  const targets = platformManifests(manifest, only);
+  if (Object.values(manifest.host ?? {}).some((f) => f.sha256)) throw new Error("host: sha256 is written when the mod is packed; remove it from mod.json");
+  const host = hostDir ? (await pinHost(manifest, hostDir)).host : manifest.host;
+  const targets = platformManifests(manifest, only).flatMap(({ platform }) => {
+    const own = validateManifest(JSON.parse(source), modDir, platform);   // `requires` differs by platform
+    return platformManifests(host ? { ...own, host } : own, platform);
+  });
   const panel = new Map<string, Uint8Array>();
   const panelFiles: PanelFile[] = [];
   if (panelDir) {
@@ -595,7 +592,7 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
         if (entry.isDirectory()) await collect(path);
         else if (entry.isFile()) {
           panelBytes += statSync(join(base, path)).size;
-          if (panelBytes > device.limits.ram_bytes || panelFiles.length >= device.limits.max_files)
+          if (panelBytes > device.limits.archive_bytes || panelFiles.length >= device.limits.max_files)
             throw new Error("panel exceeds release limits");
           const bytes = new Uint8Array(readFileSync(join(base, path)));
           panel.set(path, bytes);

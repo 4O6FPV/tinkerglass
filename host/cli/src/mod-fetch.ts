@@ -25,8 +25,8 @@ list.action(act<ModSourceOpts & ProxyOpts & { all?: boolean; sort?: "downloads" 
     const proxyUrl = proxy ? proxy.url : String(url);
     const verified = await Promise.all((await listKnownMods(proxyUrl, !!opts.all)).map(async (mod) =>
       ({ mod, trust: await proxiedTrust(proxyUrl, mod) })));
-    const mods = verified.filter(({ trust }) => (opts.allowUntrusted || isTrusted(trust)) && matchesTrust(trust, trustFilter))
-      .map(({ mod, trust }) => ({ ...mod, trust }));
+    const mods = verified.flatMap(({ mod, trust }) =>
+      trust && (opts.allowUntrusted || isTrusted(trust)) && matchesTrust(trust, trustFilter) ? [{ ...mod, trust }] : []);
     if (sort) mods.sort((a, b) => compareModCounts(a[sort], b[sort]) ||
       a.name.localeCompare(b.name) || a.source.url.localeCompare(b.source.url));
     const lines = mods.map((mod) =>

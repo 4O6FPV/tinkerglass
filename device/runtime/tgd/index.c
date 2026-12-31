@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,33 +37,47 @@ static int is_hex(const char *s, size_t len) {
     return 1;
 }
 
-#ifdef TG_FLAT
-#define IDX_FORMAT 1
-static int path_ok(const char *p) {
-    return p[0] == '/' && tgc_valid_relpath(p + 1) &&
-           (!strncmp(p, TG_FLAT_PREFIX, strlen(TG_FLAT_PREFIX)) || !strncmp(p, TG_PATH_CURRENT "/", strlen(TG_PATH_CURRENT "/")));
-}
-/* The fields as the versioned index has them; 0 for a record only the hosts use. */
-static int flat_fields(char **tok, int *nt) {
-    static char file[] = "file";
-    if (*nt == 6 && !strcmp(tok[0], "file") && (!strcmp(tok[1], "vendor") || !strcmp(tok[1], "data"))) {
-        tok[1] = tok[2];
-        tok[2] = tok[3];
-        tok[3] = file;
-    } else if (*nt == 3 && !strcmp(tok[0], "preload")) *nt = 2;
-    else if (*nt == 2 && (!strcmp(tok[0], "layout") || !strcmp(tok[0], "data") || !strcmp(tok[0], "boot_so") || !strcmp(tok[0], "boot_script"))) return 0;
-    return 1;
-}
-#else
 #define IDX_FORMAT TG_INDEX_FORMAT
 #define path_ok tgc_valid_relpath
-#endif
+
+/* One SemVer component as a number. The host accepts components beyond INT_MAX, which `%d` would read as
+ * something else; one that does not fit is refused rather than compared. */
+static int sdk_part(const char **s, int *out) {
+    const char *p = *s;
+    if (*p < '0' || *p > '9') return 0;
+    long v = 0;
+    for (; *p >= '0' && *p <= '9'; p++) {
+        v = v * 10 + (*p - '0');
+        if (v > INT_MAX) return 0;
+    }
+    *out = (int)v;
+    *s = p;
+    return 1;
+}
+
+/* Whether a runtime of SDK `have` runs an install of SDK `want`: the same major, and no newer than the
+ * runtime, as the loader asks of every module. Exact equality would refuse the version a rollback
+ * returns to: after an SDK bump the retained one names the SDK it was built with, not this one. */
+static int sdk_fits(const char *want, const char *have) {
+    int w[3] = { 0, 0, 0 }, h[3] = { 0, 0, 0 };
+    for (int i = 0; i < 3; i++) {
+        if (!sdk_part(&want, &w[i]) || (i < 2 && *want++ != '.')) return 0;
+        if (!sdk_part(&have, &h[i]) || (i < 2 && *have++ != '.')) return 0;
+    }
+    if (*want || *have) return 0;       /* exactly major.minor.patch: nothing to guess at */
+    if (w[0] != h[0]) return 0;
+    for (int i = 1; i < 3; i++)
+        if (w[i] != h[i]) return w[i] < h[i];
+    return 1;
+}
 
 #define FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); goto bad; } while (0)
 
 int idx_load(idx_t *x, const char *path, char *err, int errlen) {
     if (idx_read(x, path, err, errlen) < 0) return -1;
-    if (strcmp(x->sdk, TG_SDK_VERSION) != 0) {
+    /* An install of a newer SDK is refused (this runtime cannot run it); one of an older SDK is not, since
+     * a retained version comes back through here on a rollback and keeps the SDK it was built with. */
+    if (!sdk_fits(x->sdk, TG_SDK_VERSION)) {
         snprintf(err, (size_t)errlen, "index SDK %s, runtime SDK %s", x->sdk, TG_SDK_VERSION);
         idx_free(x);
         return -1;
@@ -97,9 +112,6 @@ int idx_read(idx_t *x, const char *path, char *err, int errlen) {
             have_header = 1;
             continue;
         }
-#ifdef TG_FLAT
-        if (!flat_fields(tok, &nt)) continue;
-#endif
         const char *t = tok[0];
         if (!strcmp(t, "version") && nt == 2) {
             if (!tgc_valid_token(tok[1], IDX_TOKEN - 1) || x->version[0]) FAIL("line %d: bad version", lineno);
@@ -154,16 +166,11 @@ int idx_read(idx_t *x, const char *path, char *err, int errlen) {
     f = NULL;
     if (!have_header) FAIL("empty index");
     if (!x->version[0] || !x->id[0]) FAIL("missing version or id");
-#ifdef TG_FLAT   /* test builds of 2026-12 had neither it nor a tgd: readable, for an update; idx_load refuses to start them */
-    const int old = !x->sdk[0];
-#else
-    const int old = 0;
     if (!x->sdk[0]) FAIL("missing SDK version");
-#endif
     if (x->npreload < 1 || strcmp(x->preload[0], IDX_LOADER)) FAIL("first preload must be the loader");
     for (int i = 0; i < x->npreload; i++)
         if (!idx_find(x, x->preload[i])) FAIL("preload %s not in files", x->preload[i]);
-    if (!old && !idx_find(x, IDX_TGD)) FAIL("index lacks %s", IDX_TGD);
+    if (!idx_find(x, IDX_TGD)) FAIL("index lacks %s", IDX_TGD);
     if (x->rc[0] && !idx_find(x, x->rc)) FAIL("boot_rc %s not in files", x->rc);
     return 0;
 bad:

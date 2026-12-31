@@ -139,20 +139,53 @@ interface ManifestFields {
   home?: HomeDecl;
   page?: PageDecl;
   web?: { panel?: string };
+  host?: Record<string, HostFile>;   // the program for the PC, by `<platform>-<arch>` of Node, or `any`
+}
+
+/** A mod's program for the PC (docs/mods.md, Programs for the PC). */
+export interface HostFile {
+  file: string;           // a .tar.gz of the mod's release
+  run: string[];          // the command: "./…" is a file in it, a leading "node" tg's own Node
+  sha256?: string;        // written when the mod is packed
+}
+
+/** The program for a system, by Node's `process.platform` and `process.arch`. */
+export function hostFile(host: Manifest["host"], platform: string, arch: string): HostFile | undefined {
+  return host?.[`${platform}-${arch}`] ?? host?.any;
 }
 
 export type Manifest = ManifestFields & (
   | { schema: 2; authors?: string[]; experimental?: boolean; firmware?: string[]; requires?: string[]; conflicts?: string[] }
   | { schema: 3; authors?: (ModAuthor | string)[]; maturity?: ModMaturity;
       sdk: string; platforms: ModPlatforms;
-      requires?: Record<string, string>; conflicts?: Record<string, string> }
+      requires?: Record<string, string>; conflicts?: Record<string, string>; provides?: Record<string, string> }
 );
 
-/** Throws with a readable message when the manifest is invalid. */
-export function validateManifest(m: unknown, where = "mod.json"): Manifest {
+/** A source mod.json's `requires` for one platform: a map of platform IDs in place of a range names the
+ *  platforms that need the mod. Bundles and archives are for one platform and carry plain ranges only. */
+function requiresFor(m: Manifest, platform: string | undefined, fail: (msg: string) => never): Manifest {
+  if (m.schema !== 3 || !Object.values(m.requires ?? {}).some((need) => typeof need !== "string")) return m;
+  const requires: Record<string, string> = {};
+  for (const [id, need] of Object.entries(m.requires as Record<string, string | Record<string, string>>)) {
+    if (typeof need === "string") { requires[id] = need; continue; }
+    if (platform === undefined) return fail(`requires: ${id} is per platform, which only a mod's source may be; build it for one platform`);
+    for (const [p, range] of Object.entries(need)) {
+      if (!Object.hasOwn(m.platforms, p)) fail(`requires: ${id} names platform ${p}, which platforms does not list`);
+      if (!validRange(range)) fail(`requires: ${id} must have a SemVer range for ${p}`);
+    }
+    if (Object.hasOwn(need, platform)) requires[id] = need[platform];
+  }
+  const x = { ...m, requires };
+  if (!Object.keys(requires).length) delete (x as { requires?: unknown }).requires;
+  return x;
+}
+
+/** Throws with a readable message when the manifest is invalid. `platform`: for a mod's source, the
+ *  platform it is read for (requiresFor); left out for a bundle, an archive or an installed mod. */
+export function validateManifest(m: unknown, where = "mod.json", platform?: string): Manifest {
   const fail = (msg: string): never => { throw new Error(`${where}: ${msg}`); };
   validateModSchema(m, where);
-  const x = m;
+  const x = requiresFor(m, platform, fail);
   // installed as manifests/<id>.json and sent whole in one control-link answer (get_manifest)
   const size = new TextEncoder().encode(JSON.stringify(x)).length;
   if (size > device.limits.mod_manifest_max)
@@ -183,11 +216,14 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     }
     if (!/^\d/.test(x.version) || !valid(x.version)) fail("version must be a SemVer version");
     if (!validRange(x.sdk)) fail("sdk must be a SemVer range");
-    for (const [field, constraints] of [["requires", x.requires], ["conflicts", x.conflicts]] as const) {
+    for (const [field, constraints] of [["requires", x.requires], ["conflicts", x.conflicts], ["provides", x.provides]] as const) {
       for (const [id, range] of Object.entries(constraints ?? {}))
         if (!validRange(range)) fail(`${field}: ${id} must have a SemVer range`);
     }
+    if (x.provides && !isCore(x.id)) fail("provides: only a core module may stand in for another mod");
   }
+  for (const [key, { run }] of Object.entries(x.host ?? {}))
+    if (!/^(\.\/.+|[^/\\]+)$/.test(run[0])) fail(`host.${key}: \`run\` starts with a file of the archive, as in ./${run[0].replace(/^[./\\]+/, "")}, or with the name of a command`);
   const bins = Object.keys(x.build?.bins ?? {});
   // the preload is built without them: the libraries start threads, own the screen or the USB interface, all wrong inside the stock UI
   if (x.build?.preload?.use?.length) fail("build.preload cannot use SDK libraries (they are for build.bins)");

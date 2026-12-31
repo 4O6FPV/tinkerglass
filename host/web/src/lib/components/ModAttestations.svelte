@@ -7,26 +7,32 @@
   import { predicateLabel, predicateNote, provenanceView } from "#web/attestation-view.ts";
   import { highlightJson } from "#web/json-highlight.ts";
   import type { ModSource } from "#core/mod/source.ts";
+  import type { AttestationSummary } from "#core/mod/trust.ts";
 
   type Item = { statement: AttestationStatement; verdict: AttestationVerdict; roles: TrustRole[]; githubId?: number };
-  let { digest, source, id, archiveUrl, repoUrl, tag }: {
+  let { digest, source, id, archiveUrl, repoUrl, tag, listed, onloaded }: {
     digest: string; source: ModSource; id: string; archiveUrl?: string; repoUrl?: string; tag?: string;
+    /** the listing's summaries, under which the bundles are cached */
+    listed?: AttestationSummary[];
+    onloaded?: () => void;
   } = $props();
   let items = $state<Item[]>([]);
   let loading = $state(true);
   let error = $state("");
 
   $effect(() => {
-    const current = digest, currentSource = source, currentTag = tag ?? "", currentId = id;
+    const current = digest, currentSource = source, currentTag = tag ?? "", currentId = id, currentListed = listed;
     let active = true;
     loading = true; error = ""; items = [];
-    loadAttestations(currentSource, currentTag, currentId, current)
+    loadAttestations(currentSource, currentTag, currentId, current, currentListed)
       .then((bundles) => Promise.all(bundles.map(async ({ bundle, githubId }): Promise<Item> => {
         const { verdict, roles } = await assessBundle(bundle, currentSource, currentTag, current);
         return { statement: decodeStatement(bundle), verdict, roles, ...(githubId !== undefined ? { githubId } : {}) };
       })))
       .then((value) => {
-        if (active) items = value.sort((a, b) => (b.verdict.signedAt?.getTime() ?? 0) - (a.verdict.signedAt?.getTime() ?? 0));
+        if (!active) return;
+        items = value.sort((a, b) => (b.verdict.signedAt?.getTime() ?? 0) - (a.verdict.signedAt?.getTime() ?? 0));
+        onloaded?.();
       },
         (e) => { if (active) error = e instanceof Error ? e.message : String(e); })
       .finally(() => { if (active) loading = false; });

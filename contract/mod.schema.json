@@ -87,6 +87,13 @@
     "web": {
       "type": "object",
       "properties": { "panel": { "$ref": "#/$defs/relativePath" } }
+    },
+    "host": {
+      "description": "The mod's program for the PC, an archive of the same release for each system and processor, or for all the others (`any`).",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^(any|(linux|win32|darwin)-(x64|arm64))$" },
+      "additionalProperties": { "$ref": "#/$defs/hostFile" }
     }
   },
   "allOf": [
@@ -110,7 +117,7 @@
           "experimental": false,
           "firmware": false,
           "tinkerglass": false,
-          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
+          "id": { "$ref": "#/$defs/modId" },
           "version": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
@@ -133,14 +140,34 @@
               ]
             }
           },
-          "requires": { "$ref": "#/$defs/constraints" },
+          "requires": { "$ref": "#/$defs/requirements" },
           "conflicts": { "$ref": "#/$defs/constraints" },
+          "provides": {
+            "description": "Core modules only: mod IDs this module stands in for, each with the range of that mod's versions whose programs, files and settings it still offers. A mod that requires such an ID is satisfied when the two ranges overlap; the build puts this module's programs at that mod's paths (mods/<id>/bin/) too.",
+            "$ref": "#/$defs/constraints"
+          },
           "web": { "required": ["panel"] }
         }
       }
     }
   ],
   "$defs": {
+    "hostFile": {
+      "type": "object",
+      "required": ["file", "run"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}\\.tar\\.gz$", "description": "Name of the release file with the program and everything it needs." },
+        "run": {
+          "description": "The command and its first arguments: ./<path> is a file of the archive, a leading node is the Node.js of tinkerglass, everything else is taken as it is.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "type": "string", "minLength": 1, "maxLength": 1024, "not": { "pattern": "[\\u0000-\\u001f\\u007f]|^\\./(.*/)?\\.\\.(/|$)" } }
+        },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Written by `tg dev pack --host`; not in the mod's sources." }
+      }
+    },
     "strings": { "type": "array", "items": { "type": "string" } },
     "modId": { "type": "string", "pattern": "^(core\\.)?[a-z][a-z0-9_]{1,31}$" },
     "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
@@ -153,6 +180,22 @@
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/modId" },
       "additionalProperties": { "$ref": "#/$defs/semverRange" }
+    },
+    "requirements": {
+      "description": "Mod IDs to SemVer ranges. In a mod's source a range may instead map platform IDs to ranges: only those platforms require the mod. The build resolves it for its platform; bundles and archives carry plain ranges.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/modId" },
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/semverRange" },
+          {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+            "additionalProperties": { "$ref": "#/$defs/semverRange" }
+          }
+        ]
+      }
     },
     "relativePath": {
       "type": "string",
@@ -259,7 +302,7 @@
         "options": {
           "type": "array",
           "minItems": 2,
-          "maxItems": 16,
+          "maxItems": 24,
           "items": {
             "allOf": [
               { "$ref": "#/$defs/configText" },

@@ -20,7 +20,7 @@ export const PREVIEW_URL: string | undefined = PREVIEW_PR && SOURCE_URL ? `${SOU
  *  CI), and the sha256 of the one this build was made with; "" when it was built without it */
 export const BUNDLES: Record<string, { path: string; sha256: string }> = JSON.parse(import.meta.env.VITE_TG_BUNDLES || "{}");
 
-/** the project's main site, GitHub home and community chat (linked, never embedded: no third-party requests) */
-export const SITE_URL = "https://tinkerglass.org";
-export const REPO_URL = "https://github.com/tinkerglass-org/tinkerglass";
-export const DISCORD_URL = "https://discord.gg/VDQUHDF6An";
+/** the CI run that built this site: a development build's desktop apps are its artifacts */
+export const RUN_URL: string | undefined = import.meta.env.VITE_TG_RUN || undefined;
+
+export { DISCORD_URL, REPO_URL, SITE_URL } from "./links.ts";

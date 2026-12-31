@@ -21,12 +21,14 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
-| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see [analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog)) |
 | A web panel | `web.panel` | sandboxed browser iframe from its installed release or local checkout |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
-`core.` are first-party and always installed (display, menu, settings, hub); their run and data
-folders drop the prefix (`core.hub` → `run/hub/`), and their menu entries stay in the More menu.
+`core.` are first-party and always installed (display, menu, settings, hub, network); their run and data
+folders drop the prefix (`core.hub` → `run/hub/`), and their menu entries stay in the More menu. A core
+module with a schema 3 manifest names its `platforms`: it is left out of the install on the others (and
+where the firmware is outside its range), so a mod that needs one lists it in `requires` and names the platforms too.
 
 ## Version compatibility
 
@@ -53,11 +55,15 @@ The compatibility contract is:
   actual SDK version recorded in a built module.
 - `requires` and `conflicts`: maps from mod IDs to SemVer ranges defining which other mods must,
   or must not, be selected for the mod to **load**.
+  In a mod's source a range in `requires` may map platform IDs to ranges instead
+  (`"network": { "zv902": "^0.3.0" }`): only the platforms it names, which `platforms` must list too,
+  require that mod. The build resolves it, so bundles and archives carry plain ranges.
 - `platforms`: map from device platform IDs to firmware SemVer ranges on which the mod can load.
 
 Before installation, the planner checks each selected schema 3 mod's `sdk` range against the
 bundle's SDK version. It checks that every required mod is selected with a matching version, and
-rejects a selected conflicting mod only when its version matches the conflict range. Requirements
+rejects a selected conflicting mod only when its version matches the conflict range; an installed mod that a core module of the install conflicts with gives way to it instead (the review says "Now built in"), as the Network mod did when it became `core.network`. A core module's `provides` names mods it stands in for and the
+versions of them it still answers as: a mod that requires `network` needs no new release while `core.network` provides it. Requirements
 are not selected automatically. The planner also checks `platforms` against the target platform
 and known firmware; installation rejects an unknown firmware version. An offline preview warns
 when firmware compatibility cannot be checked.
@@ -105,7 +111,7 @@ select variants.
 For a schema 3 mod in a separate checkout, build a release archive with:
 
 ```sh
-tg dev pack --dir=../tinkerglass-mod-my_mod
+tg dev pack --dir=../tinkerglass-mod-my_mod   # with a program for the PC: --host=<folder with its archives>
 ```
 
 It builds one archive for each goggles model in the manifest's `platforms`, as a build has one model's addresses
@@ -113,7 +119,7 @@ and limits compiled in: `out/tinkerglass-mod.zip` for the Goggles 3, `out/tinker
 (`--platform=<id>`: only that one). Each carries the release metadata (`release.json`, whose `platforms` names that
 model only, so the app and `tg` offer and install it on no other) and every file. A mod with `web.panel` must also supply
 `--panel=<directory>` containing its prebuilt panel, with `index.html` as entry point.
-Publish them all as assets of one release and use the mod's version, optionally prefixed with
+Publish them all, and the archives of a [program for the PC](#programs-for-the-pc), as assets of one release and use the mod's version, optionally prefixed with
 `v`, as the release tag. Add the `tinkerglass-mod` topic in the GitHub repository's About settings;
 the proxy and direct CLI downloads reject repositories without it before fetching releases.
 The topic is not publisher verification. Hashes detect corruption; they do not prove
@@ -215,9 +221,11 @@ the CLI do, from the SHA-256 of the downloaded bytes and the Sigstore bundles st
 
 Only the first two are trusted. The catalog and installs accept only trusted mods by default; the web app's
 Developer setting (this page session) and the CLI's `--allow-untrusted` also allow the rest, including mods without any
-attestation, ZIPs and local checkouts. The CLI checks every release it reads, through a proxy or straight from GitHub
-(for GitHub it asks the API for the repository's and the maintainers' attestations itself), including the installed
-releases `mod plan` and `mod apply` read again. The catalog filters by trust; `tg mod list` lists trusted mods
+attestation and ZIPs. An installed mod needs neither: whatever its origin (an untrusted release, a local
+checkout, a ZIP) it stays shown and kept, and it updates from its own source; the setting only gates mods that are
+not installed. The reviews name untrusted updates, and `tg` replaces a trusted installed release (or one this version cannot read) with an untrusted one
+only with `--allow-untrusted`. A ZIP named on the `tg` command line needs no flag: you chose that file. The CLI checks every other release it reads, through a proxy or straight from GitHub
+(for GitHub it asks the API for the repository's and the maintainers' attestations itself). The catalog filters by trust; `tg mod list` lists trusted mods
 and takes `--allow-untrusted` and `--trust=provenance|org|maintainer`.
 Any workflow in a repository can satisfy a check for that repository, so trust proves who built or vouched for the
 archive, not that the workflow or the mod is safe.
@@ -241,8 +249,8 @@ The web detail page loads a release's bundles and verifies each in the browser (
 DSSE signature, the Fulcio certificate chain and the Rekor signed entry timestamp, against the pinned
 Sigstore public-good trust root. Build provenance is shown as readable rows. Bundles from other Sigstore
 instances (such as GitHub's own for private repositories) show as not verified. Each bundle also shows what it vouches
-for. The cards' badge counter is the cached bundle count; the "Trusted" or "Untrusted" chip is the verification result,
-the same one installs use.
+for. The cards' badge counter and trust filter go by the attestations the listing condenses, unverified; the "Trusted"
+or "Untrusted" chip on a mod's page is the verification result, the same one installs use.
 
 ## Web panels
 
@@ -252,9 +260,8 @@ component that takes a `client: PanelClient` prop (`import type { PanelClient } 
 calls `connectPanel()` from `#tg/panel` in the iframe, mounts the component with the client, and
 may import shared styles from `#tg/panel.css`.
 
-The in-tree Network and Screen Cast panels are legacy site-bundled panels, not standalone
-release panels. They use `web/LegacyPanel.svelte` and their manifests do not declare
-`web.panel`; an app without those bundled panels shows generic settings instead.
+A panel or a program built from `host/index.ts` may use npm packages: list them in a `package.json` with its `pnpm-lock.yaml` in the root of the
+mod's repository. The workflows install them (without their install scripts) before building; locally run `pnpm install` there.
 
 Build and pack a standalone panel with:
 
@@ -266,7 +273,8 @@ tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
 `restart()`, `requestRestart()`, `launch(menuIndex, args)` (answers the started app's `pid`) and
-`stream.open({ pid })/send/recv/close` and `capture.start({ fps, width, height })`. All operations are
+`stream.open({ pid })/send/recv/close`, `capture.start({ fps, width, height })` and, in the desktop app,
+[`launchHost(args)`](#programs-for-the-pc). All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
 Builds flatten source asset globs, so use `assets/<basename>` for installed assets;
 `restart()` and `requestRestart()` ask the host to confirm before reloading the goggles' UI;
@@ -274,8 +282,8 @@ Builds flatten source asset globs, so use `assets/<basename>` for installed asse
 data slots and menu entries are limited to the mod's manifest;
 data and stream payloads have size limits; a panel has one stream at a time, to its own mod. Close
 the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
-Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform RAM
-limit. This exposes device files to panel code without confirmation; install panels you trust.
+Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform's archive
+limit (`limits.archive_bytes`, 32 MiB). This exposes device files to panel code without confirmation; install panels you trust.
 `panelPaths.stockBackground` names the stock JPEG path.
 `getPreference(key)` and `setPreference(key, value)` store small browser-local preferences
 separately for each mod; they are not stored on the goggles. Keys contain 1–64 ASCII letters,
@@ -294,12 +302,11 @@ installed panels. Panel-specific styles can override the app's defaults with mor
 Panels have no separate open/close controls. Device access
 closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
 need a reinstall; panels are never downloaded from the marketplace.
-For local checkout development, put the checkout under `./mods-external` and run
-`tg web`. Web edits rebuild the panel and reload its sandboxed iframe without
+For local checkout development, put the checkout under `./mods`, install it with
+`tg dev push` or from the app that `tg web` serves. Web edits rebuild the panel and reload its sandboxed iframe without
 reinstalling the mod. Reloading resets panel state and closes its device session. The client
 is scoped to the installed manifest. For a local checkout only the rebuilt `index.html` is
-available through `asset()`; other panel assets require an installed panel. The install bundle
-rebuilds separately before it can be previewed.
+available through `asset()`; other panel assets require an installed panel.
 Installed panels run in an opaque-origin iframe without direct WebUSB access, but **can
 access the network** and use every panel operation. Only open panels from publishers you trust.
 
@@ -328,13 +335,6 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `tg dev proto`.
 
-End any temporary install before previewing or applying a persistent installation with the
-CLI, so the preview includes the underlying persistent mod set (`tg dev push --undo`, or a
-restart). In the app a persistent install made while a temporary one runs plans from the
-running set and lists "End the temporary install" as its first step in the review; the
-install then ends the try and installs the reviewed plan. The overview's "End try" does the
-first step alone.
-
 `tg mod fetch <URL>` downloads and
 validates a repository's latest stable release without installing it, adding it to the same
 registry and content-addressed cache as `tg mod proxy` (default `$XDG_CACHE_HOME/tinkerglass/mods`,
@@ -355,27 +355,26 @@ Use `--mod-proxy=<url>` for a running
 proxy, or `--proxy-dir` and `--proxy-config` for a different local cache and configuration. Sort
 the list with `--sort=downloads` or `--sort=stars`.
 The proxy fetches and caches each release; the app checks its identity and archive
-again before use. The catalogue supports metadata search, source, maturity and trust filters, and
-sorting by name, downloads, stars, attestations or author. Download counts cover only archives
+again before use. The catalogue supports metadata search, source, maturity and trust filters (and,
+without goggles, a platform filter; each card then chooses platform and version apart), and
+sorting by stars (the default), name, downloads, attestations or author. Download counts cover only archives
 served by that proxy, not GitHub or other proxies. Missing star counts are omitted. Remote cards link to
-the repository and listed release; select a mod's title for its full metadata and highlighted manifest.
+the repository and listed release; each card shows the release's screenshots as the proxy cached them; select a mod's title for its full metadata and highlighted manifest.
 Entries removed while the catalog loads are omitted and logged; refresh to load the current catalog.
 The catalog groups cached releases by repository and offers non-yanked versions compatible with the connected
 firmware and selected platform SDK. Without connected goggles, the public catalog shows trusted non-yanked versions and cannot check compatibility.
-Installed releases are selected at their installed version; unselect them to remove them in the next plan.
-Installed mods without a visible trusted release remain installed but are hidden until the untrusted-mod setting is enabled.
+Installed releases are selected at their installed version; unselect them to remove them with the next install.
+Installed mods stay listed whatever their trust, and so do newer releases from their own source.
 Cards show newer compatible, non-yanked releases already known to the marketplace. Keep the installed version or
-select an update per mod; the preview rejects incompatible dependencies instead of updating them automatically.
-Same-tag variants are identified by their archive digests. The selected tag and digest are pinned for the install preview; mod dependencies and conflicts are checked
-when preparing the plan. A proxy caches releases when they are requested or explicitly announced, not by enumerating
+select an update per mod; the review rejects incompatible dependencies instead of updating them automatically.
+Same-tag variants are identified by their archive digests. The selected tag and digest are pinned for the review; mod dependencies and conflicts are checked
+when preparing it. A proxy caches releases when they are requested or explicitly announced, not by enumerating
 GitHub releases.
-Remote detail URLs identify the release as `/mod/<host>/<owner>/<repo>/<tag>?mod=<id>&sha256=<digest>`; local checkout URLs
-use `/mod/local/<directory>` (or `/mod/local` for a checkout at `mods/`). Installed
+Remote detail URLs identify the release as `/mod/<host>/<owner>/<repo>/<tag>?mod=<id>&sha256=<digest>`. Installed
 mod details require the goggles to remain connected in the app. The bundled proxy supports only github.com; the host-keyed
 proxy API can add other adapters later.
-On a local development server, checkout and remote mods share the catalogue. Enable untrusted
-mods to select checkouts; a plan containing a checkout can only be tried until restart.
-Other plans use only the platform from the local bundle.
+On a local development server the catalogue also lists the local checkouts, and the app installs the
+selected ones with the platform of the local bundle ([dev.md](dev.md#local-mod-checkouts)).
 The review
 shows the final mod changes and warns about experimental mods and third-party releases or ZIPs.
 `tg web` starts a local proxy. Static sites default to `https://api.tinkerglass.org`.
@@ -394,22 +393,23 @@ private releases must remain private. See [proxy configuration](mod-proxy.md#con
 `tg mod installed` reads the current installed set and shows each mod's release source and
 digest, or marks it as legacy when no release metadata was indexed. Metadata that is intact but
 that this tinkerglass's schema rejects (a mod built for another version) marks the mod
-*incompatible*: no plan keeps it, a plan that brings the same mod ID replaces it (`--updates` from the
-repository it came from), and any other plan removes it and says so. Metadata that does not match the
+*incompatible*: no install keeps it, one that brings the same mod ID replaces it (`--updates` from the
+repository it came from), and any other install removes it and says so. Metadata that does not match the
 index (hash, size, files) or is not JSON stays an error.
 
-Preview a complete marketplace selection without changing the goggles:
+`tg install` installs a complete mod set: it shows the review (what changes) and asks before
+anything is written. `--dry-run` shows the review alone:
 
 ```sh
-pnpm tg dev build --core-only
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip https://github.com/owner/tinkerglass-mod-my_mod
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip --remove=old_mod
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip ./tinkerglass-mod.zip
-tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates --temporary
+tg install https://github.com/owner/tinkerglass-mod-my_mod
+tg install --remove=old_mod
+tg install --updates --dry-run
+tg install ./tinkerglass-mod.zip
+pnpm tg dev build --core-only && tg install --bundle=out/tinkerglass-0.1.1.zip --updates
 ```
 
-Replace the example bundle name with the build output. URL arguments select the latest release;
+Without `--bundle` the platform is the working tree's (built core-only), or the one an installed
+copy of `tg` carries; replace the example bundle name with the build output. URL arguments select the latest release;
 without a URL an installed mod stays pinned to its exact release and is downloaded by tag.
 `--updates` checks the latest release
 for every installed repository-sourced mod; it cannot be combined with URL or ZIP arguments.
@@ -418,47 +418,119 @@ With known firmware, an installed variant is retained when it remains eligible a
 Otherwise, updates choose the only variant that passes archive SDK and attestation checks; if several pass,
 or firmware is unknown and several are compatible, select one explicitly instead of using `--updates`.
 For a cached release, pass one repository
-URL with `--mod-proxy=<url> --id=<id> --tag=<tag> --sha256=<digest>` to `mod plan` and `mod apply`,
+URL with `--mod-proxy=<url> --id=<id> --tag=<tag> --sha256=<digest>` to `tg install`,
 or the same selection flags to `mod fetch`. Use `mod list --all` to find cached variants.
 An update fails if a repository's latest release changes its mod ID; select that repository explicitly instead.
 The web app also accepts ZIP files alongside repository URLs. ZIP mods are validated, and their
-unpacked device files, metadata and panel assets are installed on the goggles. Later plans and
-panels read those files from the goggles; declared screenshots are also retained for later plans.
+unpacked device files, metadata and panel assets are installed on the goggles. Later installs and
+panels read those files from the goggles; declared screenshots are also retained for later installs.
 No automatic update source is inferred. ZIPs may contain
 prereleases. Check the ZIP's origin: its contents are not publisher-authenticated.
 If a release
-is unavailable or incompatible, the preview fails rather than falling back to an older version.
+is unavailable or incompatible, the review fails rather than falling back to an older version.
 Each legacy mod must be explicitly
-removed or replaced by a repository URL or ZIP. The preview reports source changes, validates the whole
-selection and never installs it. To install, run `mod apply` with the same arguments: it shows the
-plan and asks `apply this plan? [y/N]`, then installs the releases it just downloaded. Without a
-terminal (or with `--json`) it refuses unless given `--yes` (install without asking) or the full
-`--confirm=<digest>` printed by `mod plan` (install only if the plan is still exactly that one). Add
-`--temporary` to both commands to try the selection until restart; temporary installs do not arm boot
-start. A changed installed set, platform, release, firmware, boot-start state or install target
-invalidates a confirmation.
-The web app downloads releases for its preview and
-requires a separate confirmation click. The new download path has not yet been validated on
+removed or replaced by a repository URL or ZIP. The review reports source changes and validates the whole
+selection; `tg install` then asks `install? [y/N]` and installs the releases it just downloaded.
+Without a terminal (or with `--json`) it refuses unless given `--yes` (install without asking).
+The install stops if the installed set or start at power-on changed since
+the review.
+The web app downloads releases for its review; its Install button installs them. The new download path has not yet been validated on
 hardware or with a real private repository.
-The preview shows mod authors' declared behavior, not a sandbox or verified permissions list;
+The review shows mod authors' declared behavior, not a sandbox or verified permissions list;
 device-native mod code runs with device privileges.
+
+## Programs for the PC
+
+A mod can bring a program that runs on the PC, written in any language. Users start it with `tg run <mod> [args…]`, and in the
+[desktop app](desktop.md) the mod's panel starts it with `launchHost`. It needs SDK 1.7.0.
+
+```json
+"sdk": "^1.7.0",
+"host": {
+  "linux-x64": { "file": "my-mod-linux-x64.tar.gz", "run": ["./bin/my-mod"] },
+  "win32-x64": { "file": "my-mod-win32-x64.tar.gz", "run": ["./my-mod.exe"] }
+}
+```
+
+- The keys are Node's `platform` and `arch` (`linux`, `win32`, `darwin`; `x64`, `arm64`), or `any` for all systems without an
+  entry of their own.
+- `file` is a file of the mod's GitHub release: always a `.tar.gz`, with the program and everything it needs. It keeps the
+  executable flags, and every system can unpack it (Windows since version 10). The mod's own archive for the goggles stays a ZIP.
+- `run` is the command with its first arguments, and the user's arguments follow. There is no shell in between.
+  - `./…` is a file or folder of the archive.
+  - A leading `node` is the Node.js that `tg` and the app bring, so nobody has to install one.
+  - Everything else is taken as it is. A command such as `python3` or `java` must be installed on the user's PC, else the start
+    fails and says so.
+- The program starts in the folder the user is in, not in its own, so `--out=video.h264` lands where they expect it. It finds
+  its own files next to itself (`import.meta.dirname`, `__file__`).
+
+| Program | `run` |
+|---|---|
+| native | `["./bin/my-mod"]` |
+| Node.js | `["node", "./main.mjs"]` |
+| Python | `["python3", "./main.py"]`; on Windows `["py", "./main.py"]` |
+| Java | `["java", "-jar", "./my-mod.jar"]` |
+
+For users, prefer a program that brings its runtime (PyInstaller, jpackage) and is started like a native one: most PCs have no
+Java, Windows no Python, and an app started from the macOS Finder does not see what Homebrew installed.
+
+- **Node.js:** `tg dev host` bundles `host/index.ts` into the `.mjs` that `run` names and packs it. It may import `#tg/core/…`
+  (`host/core/src`) and `#tg/cli/…` (`host/cli/src`), which are not a stable API. The packages `usb` and `koffi` come from `tg`
+  and the app (the app has `koffi` only on Windows), unless the archive has its own in `node_modules`.
+- Packing the mod (`tg dev pack --host=<folder with the archives>`, which `mod-release.yml` does) writes the SHA-256 of every
+  archive into the released `mod.json`. That release is attested and the goggles keep its manifest, so exactly those archives
+  are unpacked and need no check of their own. They are downloaded on first use and kept until another version is used.
+- `tg run` takes the version installed on the goggles. Without goggles it takes the one that ran last, else, for the mods of
+  tinkerglass-org (`tinkerglass-mod-<id>`), the latest trusted release, so a program that works over the network needs no
+  USB. `tg run --serial=<serial>` reaches the program as `ANDROID_SERIAL`; `--adb` is only for reading the mod.
+
+The panel and its program decide themselves how they work together: over its stdin and stdout, a WebSocket on localhost, or
+the goggles. A program that listens on localhost must ask for a secret, for example a random token the panel passes to it:
+every website the user opens can connect to that port, too.
+
+```ts
+if (client.launchHost) {                       // undefined in a browser: only the desktop app can run programs
+  const program = await client.launchHost(["--serve", token]);
+  for await (const chunk of program.stdout) …  // also stdin, stderr, exited (the exit code) and kill()
+}
+```
+
+One program runs at a time for a panel, and it ends with the panel: by SIGTERM, on which it must end the processes it
+started, and after 3 s by SIGKILL; on Windows at once, together with those processes. Before a mod's first start the app asks the user, once
+per repository. Output waits in the program until the panel reads it: read what it writes, or it stops at a full pipe.
+
+To try it from a checkout, run `tg dev host --dir=<checkout>` (with `--from=<folder with the archive>` unless it is built from
+`host/index.ts`): a local build's manifest has no SHA-256, and then this copy runs.
+
+`mod-release.yml` builds `host/index.ts` itself. Any other program is built and packed by the mod's own jobs, which upload the
+archives as artifacts that the release job takes:
+
+```yaml
+  release:
+    needs: [program-linux, program-windows]
+    uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@<commit>
+    with:
+      host-artifacts: program-*
+```
 
 ## Checking N3 compatibility
 
-Goggles N3 (`zv300`, firmware `01.00.0900`) keeps SELinux enforcing and uses the flat `/vendor`
-layout: preload libraries and executables live as flat `/vendor/tg_*` files, data lives under
-`/data/tinkerglass/current`, `/vendor` cannot gain directories, and RAM tries and the tinkerglass
-USB mode are unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
-range covering the firmware, and its code must respect those constraints.
+Goggles N3 (`zv300`) supports `01.00.0900` and `01.00.1500`. Both install like the Goggles 3:
+versioned directories under `/vendor/tinkerglass`, SELinux permissive (through a patched copy of
+the unit's own policy), and the tinkerglass USB mode. A schema 3 mod installs there only when
+`platforms` lists `zv300` with a range covering the firmware. Earlier tinkerglass versions used
+another layout on `01.00.0900` (flat `/vendor/tg_*` files, SELinux enforcing, no USB mode): to run there too, a mod takes its paths
+from `h->path()` or the TG_* variables and needs neither the USB mode nor permissive SELinux.
 
 `tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
 
 | Command | Does |
 |---|---|
-| `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
+| `tg dev check [mod ...]` | check the mod checkouts in `mods/` against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
-| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
+| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 |
+| `tg dev check --firmware=01.00.0900 ...` | check against another firmware version of the target than its newest |
 | `tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
 | `tg dev check --list-rules` | print the rule catalogue |
 
@@ -477,12 +549,12 @@ Errors fail the check; warnings fail only with `--strict`:
 | `manifest.sdk` | error | the manifest's `sdk` range does not accept the bundle/app SDK |
 | `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3) |
 | `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
-| `source.hardcoded-path` | error on N3, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
-| `n3.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 keeps SELinux enforcing) |
+| `source.hardcoded-path` | warning | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
+| `n3.selinux-bypass` | error, only on a target that stays enforcing (none now) | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` |
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
-| `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
-| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3) |
+| `n3.data-exec` | warning, only on a target that stays enforcing (none now) | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` while SELinux is enforcing |
+| `n3.usb-mode` | error, only on a target without the tinkerglass USB mode (none now) | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
 | `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
@@ -583,7 +655,7 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   options exactly; an `int` a whole number inside `min`..`max` on its `step`; a `string` up to 95 bytes
   (the goggles turn line breaks into spaces), and a longer one fails the whole change before anything
   is written. An unknown key or one bad value
-  refuses the whole change (`--json`: `refused` lists each with what is allowed; for `network`
+  refuses the whole change (`--json`: `refused` lists each with what is allowed; for `network` (`core.network`)
   also what the mod's own check refuses first). These are
   `cfg_get`'s rules, except that a value it would replace by the default or bring into range is
   refused instead, and that `cfg_get` does not enforce `step`. When the installed settings file
@@ -611,7 +683,9 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   filters them instead, untested). A program that reads the
   controller itself calls `tg_ui_motion(ui, 0)`. `tg_ui_pointer(ui, 1)` reports the pointer as
   `TG_UI_POINT`/`TG_UI_CLICK` with `tg_ui_hit()` naming the `tg_ui_pane` target under it (the
-  console does; the toolkit's dialogs and lists take the pointer in every program). Preview its
+  console does; the toolkit's dialogs and lists take the pointer in every program). What a program
+  draws itself becomes a target with `tg_ui_target_add()` (`TG_UI_CUSTOM`, its id in `index`),
+  added after `tg_ui_pane`, or after `tg_ui_targets_clear()` without a pane. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,CLICK@900:375,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`. `tg_ui_set_palette()` swaps the
   16-role `tg_palette` (`device/sdk/tg_palette.h`), and `tg_ui_load_palette()` syncs it live from
@@ -621,7 +695,7 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `$TG_RUN_ROOT/display/overlay`, shown while it holds `display/overlay.lock`).
   A theme can change shapes too: `tg_ui_set_style()` takes a `tg_style` (corner radii, bevelled
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
-  card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
+  card, or `TG_STYLE_PANELS`: the rail and the page as two panels), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
 - Other SDK library for `use`: `nanopb` (protobuf runtime). `use` is for programs
   (`build.bins`); a preload cannot have it.
@@ -735,8 +809,8 @@ flash. core.settings and core.display only read it:
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
 lines with "error", "fail", "cannot" or "refus" count as errors, "warn", "weak", "stale" or "retry"
-as warnings. [mods/template](../mods/template) declares a row and writes its status from the stock
-UI; mods/pcdisplay writes one while its bridge serves a PC. The host tests in
+as warnings. [template](https://github.com/tinkerglass-org/tinkerglass-mod-template) declares a row and writes its status from the stock
+UI; [pcdisplay](https://github.com/tinkerglass-org/tinkerglass-mod-pcdisplay) writes one while its bridge serves a PC. The host tests in
 `device/core/settings/test` run the console with fake mods that are on Home only by declaring it.
 
 ## Code inside dji_glasses
@@ -826,11 +900,56 @@ Rules:
 New providers (screen grant, buttons) come through this repository as part of
 `core.hub` (`device/core/hub/hub.h`); their topics will appear in `tg_hub.h`.
 
+## The goggles' clock
+
+Any mod can set the goggles' clock with [`device/sdk/tg_clock.h`](../device/sdk/tg_clock.h) (header
+only, SDK 1.10.0), whatever its source of the time: a screen, NTP, GPS.
+
+```c
+#include "tg_clock.h"
+
+int rc = tg_clock_set(utc_ms, 60);                   /* UTC in ms, the zone in minutes east of UTC */
+int rc = tg_clock_set(utc_ms, TG_CLOCK_KEEP_ZONE);   /* a source that knows no zone */
+if (rc != TG_CLOCK_OK) { /* tg_clock_strerror(rc); TG_CLOCK_UNCONFIRMED: it may be set all the same */ }
+```
+
+It runs `core.hub`'s program once (`tinkerglass_hub --set-clock`), which sends DJI's message and reads
+the clock back; the hub itself need not run. The call blocks for a second or more, so not on a UI
+thread. `TG_CLOCK_BUSY`: another program was setting it or had the needed address on DJI's message bus,
+as head tracking has on the Goggles N3, and nothing was sent. The time jumps: not while recording or
+flying. On the Goggles 3 a time set while DJI's 2.4 GHz service is stopped, as it is with Analog on, is
+lost at the next power-off unless the service runs again before (docs/safety.md).
+
+## Announcing a service on the network
+
+A mod that listens on the network does not run an mDNS responder (two cannot share port 5353): it registers its
+service with `core.network`'s, with [`device/sdk/tg_mdns.h`](../device/sdk/tg_mdns.h) (header only; the mod
+declares `"requires": { "core.network": "^1.0.0" }` and `"sdk": "^1.10.0"`). The responder announces it under the goggles' own name
+(DNS-SD, RFC 6763) for as long as the mod's process lives.
+
+```c
+#include "tg_mdns.h"
+
+const char *txt[] = { "version=2", "path=/api" };
+tg_mdns_ensure(5000);                       /* holds the responder for this process, turns it on if it is off; -1: failed */
+tg_mdns_publish("mymod.http", "_http._tcp", "My service", 8080, txt, 2);   /* file name: <mod id>.<name> */
+/* ... on exit: */
+tg_mdns_withdraw("mymod.http");
+tg_mdns_release();                          /* it goes off with the last mod that holds it, unless the user turned it on */
+```
+
+The type is `_name._tcp` or `_udp` (name of 1 to 15 characters of a-z, 0-9, `-`), the instance 1 to 63 printable
+bytes without a dot, at most 8 services are announced in all and 1300 bytes of TXT each (limits in
+`device/core/network/contract.json`); the responder refuses and logs what does not fit (`run/network/mdns.log`) and
+removes the file of a writer that is gone. `tg_mdns_publish_dns_txt` takes a TXT record already encoded as DNS
+carries it. The format of the files, what the responder answers and its limits (no probing) are in
+`device/core/network/README.md`. `tg_mdns_ensure` and `tg_mdns_release` wait or leave requests: not on a UI thread.
+
 ## Test
 
 ```sh
 pnpm tg dev build --only=my_mod      # compile, ELF dependency check, size budget
 pnpm tg dev check my_mod             # static N3 compatibility check (manifest, source, built ELF with --release)
-pnpm tg dev push my_mod              # RAM install on G3 (ask before running on someone's goggles; N3 has no RAM try)
+pnpm tg dev push my_mod --no-boot-start   # install it; a restart brings back the stock goggles (ask before running on someone's goggles)
 tg logs -f --mod=my_mod
 ```

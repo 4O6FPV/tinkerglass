@@ -13,8 +13,7 @@ static long long stamp_of(const char *path) {
            (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
-/* the session's state as tgd keeps it: its run files and the state folder (armed, kill switch,
- * last crash) */
+/* the session's state as tgd keeps it: its run files and the state folder (armed, last crash) */
 static long long status_stamp(void) {
     static const char *const run[] = { TG_FILE_SESSION, TG_FILE_HEALTH, TG_FILE_CRASH };
     char p[TGC_PATH_MAX];
@@ -24,11 +23,17 @@ static long long status_stamp(void) {
         s = s * 31 + stamp_of(p);
     }
     tgc_path(p, sizeof p, TG_PATH_STATE);
-    return s * 31 + stamp_of(p);
+    return (s * 31 + stamp_of(p)) * 31 + net_status_stamp();
 }
 
 #define MAX_CONFS 40
 typedef struct { char mod[64]; long long stamp; } conf_stamp;
+
+/* the mod a settings file is of: the Network mod's is core.network's where that is installed (tgc_cfg_path) */
+static const char *conf_mod(const char *name) {
+    static __thread tgc_cfg_field f;
+    return !strcmp(name, TG_NETWORK_MOD) && tgc_cfg_fields(TG_NETWORK_ID, &f, 1) > 0 ? TG_NETWORK_ID : name;
+}
 
 /* every config/<mod>.conf with its stamp; returns how many */
 static int conf_stamps(conf_stamp *out) {
@@ -167,7 +172,7 @@ void *event_thread(void *arg) {
                 if (j < nwas && was[j].stamp == now[i].stamp) continue;
                 memset(&ev, 0, sizeof ev);
                 ev.which_body = tinkerglass_control_v1_Event_config_tag;
-                snprintf(ev.body.config.mod, sizeof ev.body.config.mod, "%s", now[i].mod);
+                snprintf(ev.body.config.mod, sizeof ev.body.config.mod, "%s", conf_mod(now[i].mod));
                 send_event(f, &ev);
             }
         }

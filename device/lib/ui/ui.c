@@ -218,7 +218,7 @@ static int st_ready(tg_ui *ui) {
 }
 
 static const char *const ITEM_KIND[] = { "submenu", "toggle", "choice", "slider", "action", "header", "picker",
-                                         "hero", "live", "row", "alert", "note", "filter", "bar", "log", "meter" };
+                                         "hero", "live", "row", "alert", "note", "filter", "bar", "log", "meter", "tile" };
 
 void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
     if (!st_ready(ui)) return;
@@ -510,7 +510,8 @@ static int pointer_event(tg_ui *ui, int x, int y, int click) {
     int left_tab = ui->hover.zone == TG_UI_TAB;      /* its highlight goes */
     /* a click may open another screen: its target at the same zone and index is a new one */
     ui->hover = click ? (tg_ui_target){ 0 } : t;
-    if (!click && (same || (t.zone != TG_UI_TAB && t.zone != TG_UI_ITEM && !left_tab))) return TG_UI_NONE;
+    int target = t.zone == TG_UI_TAB || t.zone == TG_UI_ITEM || t.zone == TG_UI_CUSTOM;
+    if (!click && (same || (!target && !left_tab))) return TG_UI_NONE;
     ui->hit = t;
     ui->pointing = 1;
     /* a list the click opens goes under the clicked row, which may not be the drawn selection */
@@ -527,6 +528,8 @@ static void pointer_rest(tg_ui *ui) {
 
 void tg_ui_pointer(tg_ui *ui, int on) { ui->pointer = on; }
 tg_ui_target tg_ui_hit(const tg_ui *ui) { return ui->hit; }
+void tg_ui_target_add(tg_ui *ui, int x, int y, int w, int h, int id) { ui_hit_add(ui, x, y, w, h, TG_UI_CUSTOM, id); }
+void tg_ui_targets_clear(tg_ui *ui) { ui->nhits = 0; }
 
 #ifndef TG_HOST
 /* ---- device: DJI display HAL ------------------------------------------- */

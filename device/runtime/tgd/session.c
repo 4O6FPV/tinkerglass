@@ -2,12 +2,11 @@
  * Sessions: decide, stop the stock UI, run dji_glasses with the mods,
  * supervise it, and fall back to the stock UI on any failure.
  *
- * Boot sessions (tgd boot) additionally require: armed, no kill switch,
- * firmware build unchanged since install, bypass key not held, and fewer than
+ * Boot sessions (tgd boot) additionally require: armed, firmware build
+ * unchanged since install, bypass key not held, and fewer than
  * TG_LIMIT_BOOT_ATTEMPTS_MAX starts that never became healthy. Every check
  * runs before any mod code; every "no" leaves the stock UI alone and SELinux
- * enforcing. Then the switch to permissive (selinux.c), or no session at all; the flat layout
- * (TG_FLAT) runs enforcing.
+ * enforcing. Then the switch to permissive (selinux.c), or no session at all.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -156,15 +155,6 @@ static void clear_child_files(void) {
 
 /* "mods/<id>/..." → id, "core/<n>.so" → core.<n>, loader → loader */
 static void mod_of_path(const char *path, char *out, size_t n) {
-#ifdef TG_FLAT
-    /* by its name in /vendor (host/core/src/flat.ts, flatLibName) */
-    const char *f = strstr(path, TG_FLAT_PREFIX);
-    size_t l = f ? strcspn(f + strlen(TG_FLAT_PREFIX), ". ") : 0;
-    if (!l) { snprintf(out, n, "unknown"); return; }
-    f += strlen(TG_FLAT_PREFIX);
-    if (!strncmp(f, "core_", 5)) snprintf(out, n, "core.%.*s", (int)l - 5, f + 5);
-    else snprintf(out, n, "%.*s", (int)l, f);
-#else
     const char *s = strstr(path, "/mods/");
     if (s) {
         s += 6;
@@ -181,7 +171,6 @@ static void mod_of_path(const char *path, char *out, size_t n) {
     }
     if (strstr(path, TG_FILE_LOADER)) { snprintf(out, n, "loader"); return; }
     snprintf(out, n, "unknown");
-#endif
 }
 
 /* Most likely culprit of a death: the module whose init was running, else the
@@ -294,13 +283,8 @@ static int is_zombie(pid_t pid) {
 /* The name of a program of the install, NULL for any other. */
 static const char *own_program(const char *exe) {
     char root[TGC_PATH_MAX];
-#ifdef TG_FLAT
-    P(root, TG_FLAT_PREFIX);
-    return strncmp(exe, root, strlen(root)) ? NULL : exe + strlen(root);
-#else
     P(root, TG_PATH_VENDOR_ROOT);
     return strncmp(exe, root, strlen(root)) || exe[strlen(root)] != '/' ? NULL : strrchr(exe, '/') + 1;
-#endif
 }
 static void stop_apps(void) {
     pid_t pids[MAX_APPS];
@@ -403,11 +387,11 @@ static long stock_ui_age_ms(void) {
  * away (the app's Stop while the mods are starting) must not get the stock UI stopped, a modded UI
  * started and, after that one has settled too, the stock UI back (half a minute of a dark or
  * changing screen). */
-static int stop_stock(void) {
+static int stop_stock(int handover) {
     char st[32];
     long age = stock_ui_age_ms();
 #ifdef TG_LIMIT_STOCK_UI_WAIT_S
-    for (long t = 0; age < 0; t += 200) {
+    for (long t = 0; age < 0 && !handover; t += 200) {   /* a handover: there is none to wait for */
         if (stop_requested()) return 1;
         if (t >= STOCK_UI_WAIT_MS) return -1;
         tgc_sleep_ms(200);
@@ -446,8 +430,8 @@ static pid_t spawn_ui(const char *preload, int expected) {
     signal(SIGTERM, SIG_DFL);
     setenv("LD_PRELOAD", preload, 1);
     setenv("TG_EXPECT", exp, 1);
-#ifdef TG_FLAT
-    setenv("TG_CURRENT_DIR", TG_PATH_CURRENT, 1);   /* for mods built against an SDK that has it elsewhere */
+#ifdef TG_FLAT_PREFIX
+    setenv("TG_CURRENT_DIR", TG_PATH_CURRENT, 1);   /* for mods built for these goggles' other layout */
 #endif
     execl(ui, "dji_glasses", "-g", "-f", (char *)NULL);
     _exit(127);
@@ -534,11 +518,9 @@ static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char 
     char cur[TGC_PATH_MAX];
     tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
     if (!realpath(cur, real)) return NULL;
-#ifndef TG_FLAT
     char dir[96];
     idx_dirname(x, dir, sizeof dir);
     if (strcmp(dir, strrchr(real, '/') + 1)) return NULL;
-#endif
     size_t cap = (size_t)x->npreload * (TGC_PATH_MAX + 1) + 1;
     char *preload = calloc(1, cap);
     if (!preload) return NULL;
@@ -547,12 +529,7 @@ static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char 
         (*pin = open(index, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) { free(preload); return NULL; }
     for (int i = 0; i < x->npreload; i++) {
         size_t l = strlen(preload);
-#ifdef TG_FLAT
-        char lib[TGC_PATH_MAX];
-        snprintf(preload + l, cap - l, "%s%s", i ? ":" : "", P(lib, x->preload[i]));
-#else
         snprintf(preload + l, cap - l, "%s%s/%s", i ? ":" : "", real, x->preload[i]);
-#endif
     }
     *expected = x->npreload - 1;
     cores_setup(cores, real, x);
@@ -592,17 +569,8 @@ static int session(int boot, int detach, int handover) {
         }
         tgc_log('I', "tgd", "boot: started in %s, %s s after power-on", ctx[0] ? ctx : "unknown domain", up);
     }
-    statef(p, sizeof p, TG_FILE_DISABLED);
-    int kill_switch = tgc_exists(p);
-    if (kill_switch) {
-        tgc_log('I', "tgd", "%s: kill switch on, stock UI", mode);
-        if (boot && boot_trigger_remove() < 0)
-            tgc_log('W', "tgd", "could not remove the boot trigger");
-        if (!detach && !boot) return tgd_fail("kill switch is on (tgd safe off)");
-        return 0;
-    }
     statef(p, sizeof p, TG_FILE_ARMED);
-    int armed = tgc_exists(p);
+    int armed = tgc_never_to_off() == 0 && tgc_exists(p);
     if (boot && !armed) {
         boot_trigger_remove();
         return 0;
@@ -632,7 +600,7 @@ static int session(int boot, int detach, int handover) {
     if (boot && !x.rc[0]) {
         idx_free(&x);
         tgc_log('I', "tgd", "boot: current version has no boot rc, leaving stock UI");
-        if (!tgd_is_ram() && tgd_arm(0, err, sizeof err) < 0) tgc_log('W', "tgd", "boot: %s", err);
+        if (tgd_arm(0, err, sizeof err) < 0) tgc_log('W', "tgd", "boot: %s", err);
         return 0;
     }
     /* the same tree every time: create what is missing, fix modes and labels */
@@ -725,7 +693,6 @@ static int session(int boot, int detach, int handover) {
         tgc_log('E', "tgd", "%s: cannot resolve %s", mode, TG_PATH_CURRENT);
         return boot ? 0 : tgd_fail("cannot resolve current version");
     }
-#ifndef TG_FLAT
     /* every boot gate has passed: permissive from here, or no session */
     if (boot && selinux_permissive("tgd", "boot") < 0) {
         /* counts as a failed start: a switch that cannot succeed fails on every boot, and the
@@ -736,7 +703,6 @@ static int session(int boot, int detach, int handover) {
         close(lock);
         return 0;
     }
-#endif
 
     if (!detach && !boot) {
         /* foreground start from a shell: report before blocking */
@@ -746,7 +712,7 @@ static int session(int boot, int detach, int handover) {
 
     clear_run();
     tgc_log('I', "tgd", "%s: starting dji_glasses with %d module(s)", mode, expected);
-    int kept = stop_stock();
+    int kept = stop_stock(handover);
     if (kept) {
         /* stopped before anything was taken over: the stock UI simply stays */
         runf(p, sizeof p, TG_FILE_STOP_REQ);
@@ -985,9 +951,9 @@ static int session(int boot, int detach, int handover) {
 }
 
 /* handover: the previous tgd stopped its UI and exec'd this one (the stock UI is not running).
- * Whatever keeps this session from starting (the kill switch, a stop asked for during the switch,
- * a failure) must bring the stock UI back, as the old tgd's stop would have; not when a start that
- * came between took the session lock (its session owns the screen). */
+ * Whatever keeps this session from starting (a stop asked for during the switch, a failure) must
+ * bring the stock UI back, as the old tgd's stop would have; not when a start that came between
+ * took the session lock (its session owns the screen). */
 int cmd_session(int boot, int detach, int handover) {
     int rc = session(boot, detach, handover);
     if (handover && !g_ui_taken && !g_lock_held) restore_stock("the handed-over session did not start");

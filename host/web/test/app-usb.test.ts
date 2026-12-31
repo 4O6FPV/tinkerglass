@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { compileModule } from "svelte/compiler";
 import ts from "typescript";
 import type { Bundle } from "#core/bundle.ts";
-import { FIRST_LINK_BUSY, InterfaceBusy, LinkError, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
+import { backendOf } from "#core/backend.ts";
+import { CommitUnconfirmed, FIRST_LINK_BUSY, InterfaceBusy, LinkError, USB_CLASS, USB_LINK_PROTOCOL, USB_SUBCLASS, type LinkEvent } from "#core/link.ts";
 import { StaysEnforcing } from "#core/selinux.ts";
 import type { WebAdbDevice } from "../src/lib/webadb.ts";
 
@@ -19,6 +20,7 @@ const fx = globalThis as unknown as {
 
 test("the web app uses one transport at a time, and only the goggles it is connected to", async (t) => {
   const appUrl = new URL("../src/lib/app.svelte.ts", import.meta.url);
+  const draftUrl = new URL("../src/lib/mod-draft.svelte.ts", import.meta.url);
   const linkUrl = new URL("../../core/src/link.ts", import.meta.url);
   const moduleUrl = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
   const hook = registerHooks({
@@ -28,8 +30,12 @@ test("the web app uses one transport at a time, and only the goggles it is conne
         if (specifier === "./site.ts") return moduleUrl('export const SOURCE = "official", BUNDLES = {}, PREVIEW_PR = undefined;');
         if (specifier === "./update.svelte.ts") return moduleUrl('export const BUSY_LOCK = "test";');
         if (specifier === "./connection.svelte.ts") return moduleUrl("export const connection = {};");
-        if (specifier === "./webadb.ts") return moduleUrl(`export const WebAdbDevice = { connect: (...a) => globalThis.adbConnect(...a) };
-          export const grantedAdbDevice = async () => globalThis.adbGranted();
+        if (specifier === "./webadb.ts") return moduleUrl(`export const sameGoggles = ([d]) => d;
+          export const WebAdbDevice = { connect: (...a) => globalThis.adbConnect(...a) };
+          export const grantedAdbDevice = async (expected) => {
+            const d = globalThis.adbGranted();
+            return !d || !expected || d === expected || (!!d.serialNumber && d.vendorId === expected.vendorId && d.serialNumber === expected.serialNumber) ? d : undefined;
+          };
           export const sameUsbDevice = (a, b) => a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);`);
         if (specifier === "#core/adblink.ts") return moduleUrl("export const serverOf = () => ({}); export const connectAdb = async (dev) => dev.serve();");
         if (specifier === "#core/link.ts") return moduleUrl(`export * from ${JSON.stringify(linkUrl.href)};
@@ -42,8 +48,8 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       // chain then refuses; a .js file whose package names no type is CommonJS
       if (url.startsWith("file:") && /\.c?js$/.test(url) && (context.format ?? "commonjs") === "commonjs")
         return { format: "commonjs", source: readFileSync(new URL(url)), shortCircuit: true };
-      if (url !== appUrl.href) return next(url, context);
-      const plain = ts.transpileModule(readFileSync(appUrl, "utf8"), {
+      if (url !== appUrl.href && url !== draftUrl.href) return next(url, context);
+      const plain = ts.transpileModule(readFileSync(new URL(url), "utf8"), {
         compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
       }).outputText;
       return { source: compileModule(plain, { generate: "client" }).js.code, format: "module", shortCircuit: true };
@@ -66,7 +72,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     async subscribe() {}
     async close() { if (this.transport && !this.closed) open--; this.closed = true; }
     async status() { return { tgdStatus: tgdStatus() }; }
-    async getConfig() { return { mods: [{ mod: "network", values: [{ key: "ap_psk", value: this.password }] }] }; }
+    async getConfig() { return { mods: [{ mod: "core.network", values: [{ key: "ap_psk", value: this.password }] }] }; }
   }
   class Usb {
     vendorId = 1;
@@ -99,12 +105,15 @@ test("the web app uses one transport at a time, and only the goggles it is conne
   fx.adbConnect = async (_exact, usb) => { const d = new AdbFixture((usb as Usb | undefined) ?? b); adbs.push(d); return d; };
   fx.adbGranted = () => b;
   const asAdb = (fixture: AdbFixture) => fixture as unknown as WebAdbDevice;
-  Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return [b]; }, addEventListener() {} } });
+  /** the page's WebUSB connect/disconnect listeners, registered when the app is created */
+  const usbEvents: Record<string, (e: { device: unknown }) => void> = {};
+  Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return [b]; },
+    addEventListener(type: string, fn: (e: { device: unknown }) => void) { usbEvents[type] = fn; } } });
   t.after(() => Reflect.deleteProperty(navigator, "usb"));
   const { app } = await import("../src/lib/app.svelte.ts");
   app.bundle = {} as Bundle;
   Object.assign(app, { bundlePlatform: "zv902" });
-  const password = async () => (await app.g?.getConfig("network"))?.ap_psk;
+  const password = async () => (await app.g?.getConfig("core.network"))?.ap_psk;
   const grant = (...devices: unknown[]) =>
     Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return devices; }, addEventListener() {} } });
   const loseLink = () => {
@@ -113,6 +122,27 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     emit({ $case: "closing", closing: { reason: "fixture" } });
   };
   const idle = async () => { while (app.busy) await new Promise((r) => setTimeout(r, 1)); };
+
+  // closing the desktop app asks only while an install is written, not for a connection
+  for (const [busy, writing] of [["Connecting", null], ["Restarting", null], ["Installing", "Installing"], [null, null]] as const) {
+    app.busy = busy;
+    assert.equal(app.writing, writing);
+  }
+
+  // the desktop app names adb only for the ADB interface, or when it is known to have the goggles
+  const { UsbClaimError, UsbHeld } = await import("#core/usb.ts");
+  let holders = { adb: true, programs: [] as string[] };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { tgDesktop: { usbHolders: async () => holders } } });
+  const heldAfter = async (e: Error) => {
+    await (app as unknown as { guard(label: string, fn: () => Promise<void>): Promise<void> }).guard("Connecting", async () => { throw e; });
+    return app.held?.adb;
+  };
+  assert.equal(await heldAfter(new UsbHeld("in use")), true);
+  assert.equal(await heldAfter(new UsbClaimError("no access")), false);
+  holders = { adb: true, programs: ["adb"] };
+  assert.equal(await heldAfter(new UsbClaimError("in use")), true);
+  Reflect.deleteProperty(globalThis, "window");
+  Object.assign(app, { error: null, claimError: null, held: null });
 
   // on ADB of goggles A; B comes up in the tinkerglass mode: its link replaces A's ADB
   const adbA = new AdbFixture(a);
@@ -275,9 +305,10 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     }
     const busy = new BusyUsb("busy");
     fx.adbConnect = async (_exact, usb) => { const d = new AdbFixture((usb as Usb | undefined) ?? b); adbs.push(d); return d; };
+    fx.adbGranted = () => busy;  // these goggles' own ADB
     grant(busy);
     app.disconnected = false;
-    app.dev = asAdb(new AdbFixture(b));
+    app.dev = asAdb(new AdbFixture(busy));
     app.usb = busy as unknown as USBDevice;
     await (app as unknown as { releaseAdb(d: USBDevice): Promise<void> }).releaseAdb(busy as unknown as USBDevice);
     assert.match(app.linkBusy ?? "", /Both link interfaces of the goggles are in use/);
@@ -291,6 +322,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     assert.equal(busy.connects, 2, "Reconnect tries the link once");
     assert.equal(app.dev, asAdb(adbs.at(-1)!), "still on ADB");
     await app.disconnect();
+    fx.adbGranted = () => b;
     grant(b);
   });
 
@@ -403,6 +435,124 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     await app.disconnect();
   });
 
+  await t.test("lost goggles come back as they were; other goggles are a new Connect that forgets the old ones", { timeout: 2000 }, async () => {
+    const setFw = (fw: unknown) => (app as unknown as { setFw(fw: unknown): void }).setFw(fw);
+    const n3 = { platform: "zv300", version: "01.00.0900", status: "supported" };
+    const lose = (usb: Usb) => {
+      app.disconnected = false;
+      app.usb = usb as unknown as USBDevice;
+      setFw(n3);
+      app.screen = "install";
+      app.lost = true;
+    };
+    // the same goggles (a new USBDevice after re-enumeration, same serial): the link again, the model kept
+    lose(b);
+    const again = new Usb("b");
+    grant(again);
+    usbEvents.connect({ device: again });
+    await idle();
+    for (let i = 0; i < 400 && app.lost; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual([app.lost, app.usb, app.fw, app.screen], [false, again, n3, "install"]);
+    await app.disconnect();
+
+    // other goggles while these are lost: nothing of A is used for B
+    lose(a);
+    grant(b);
+    usbEvents.connect({ device: b });
+    await new Promise((r) => setTimeout(r, 1));
+    await idle();
+    assert.equal(app.usb, b);
+    assert.equal(app.g?.via, "usb");
+    assert.notEqual(app.fw?.platform, "zv300", "A's model and firmware are forgotten");
+    assert.equal(app.lost, false);
+
+    // Reconnect with only other goggles on the bus does the same
+    lose(a);
+    await app.reconnect();
+    assert.equal(app.usb, b);
+    assert.notEqual(app.fw?.platform, "zv300");
+    await app.disconnect();
+  });
+
+  await t.test("lost goggles are still waited for when others come up that need a click to connect", { timeout: 2000 }, async () => {
+    const adbGranted = fx.adbGranted;
+    const stock = { vendorId: 1, serialNumber: "c", configurations: [] };   // DJI's own USB mode, no ADB
+    try {
+      fx.adbGranted = () => undefined;
+      app.disconnected = false;
+      app.usb = b as unknown as USBDevice;
+      app.screen = "install";
+      app.lost = true;
+      grant(stock);
+      usbEvents.connect({ device: stock });
+      await new Promise((r) => setTimeout(r, 5));
+      await idle();
+      assert.deepEqual([app.lost, app.usb, app.screen, app.error], [true, b, "install", null]);
+      grant(stock, b);
+      usbEvents.connect({ device: b });
+      for (let i = 0; i < 100 && app.lost; i++) await new Promise((r) => setTimeout(r, 5));
+      assert.deepEqual([app.lost, app.g?.via, app.screen], [false, "usb", "install"]);
+    } finally {
+      fx.adbGranted = adbGranted;
+      await app.disconnect();
+      grant(b);
+    }
+  });
+
+  await t.test("a Disconnect while lost goggles are picked up wins, and a Connect right after it works", { timeout: 5000 }, async () => {
+    const adbConnect = fx.adbConnect;
+    const restore = () => (app as unknown as { restore(skipLink?: boolean): Promise<boolean> }).restore;
+    const lose = (usb: Usb) => { app.disconnected = false; app.usb = usb as unknown as USBDevice; app.lost = true; };
+    const released = () => assert.deepEqual([app.link, app.dev, app.g, app.usb, app.status, app.screen, open], [null, null, null, null, null, "start", 0]);
+    class SlowUsb extends Usb {
+      entered = Promise.withResolvers<void>();
+      resume = Promise.withResolvers<void>();
+      async connect() { this.entered.resolve(); await this.resume.promise; return super.connect(); }
+    }
+    open = 0; most = 0;
+    try {
+      const slow = new SlowUsb("b");
+      grant(slow);
+      lose(slow);
+      const overLink = restore().call(app);
+      await slow.entered.promise;
+      await app.disconnect();
+      slow.resume.resolve();
+      assert.equal(await overLink, false);
+      released();
+
+      grant(b);
+      const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+      fx.adbConnect = async (_exact, usb) => { entered.resolve(); await resume.promise; return new AdbFixture(usb as Usb); };
+      lose(b);
+      const overAdb = restore().call(app, true);
+      await entered.promise;
+      await app.disconnect();
+      const connecting = app.connect();
+      resume.resolve();
+      assert.equal(await overAdb, false);
+      await connecting;
+      assert.deepEqual([app.g?.via, app.dev, open, most], ["usb", null, 1, 1], "only the new Connect holds the goggles");
+      await app.disconnect();
+
+      // the marketplace page opens ADB by itself while there is no link
+      const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+      fx.adbConnect = async (_exact, usb) => { asked.resolve(); await answer.promise; return new AdbFixture(usb as Usb); };
+      app.disconnected = false;
+      app.usb = b as unknown as USBDevice;
+      const forMarketplace = app.ensureGoggles();
+      await asked.promise;
+      await app.disconnect();
+      answer.resolve();
+      await forMarketplace;
+      released();
+    } finally {
+      fx.adbConnect = adbConnect;
+      await app.disconnect();
+      grant(b);
+    }
+  });
+
   await t.test("the unknown-device question ends when its device goes, also before it is asked", { timeout: 2000 }, async () => {
     const page = app as unknown as { askUnknownDevice(id: unknown, d: unknown): Promise<boolean>; usbGone(d: unknown): void };
     const id = { raw: "wm170", assumedPlatform: "zv902" }, gone = new Usb("gone");
@@ -420,5 +570,79 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     assert.equal(await asked, false);
     assert.equal(app.deviceQuestion, null);
     app.appOpen = false;
+  });
+
+  await t.test("pending mod changes are dropped with the goggles and by an install that succeeds, not by one that is declined or fails", { timeout: 5000 }, async () => {
+    const { draft } = await import("../src/lib/mod-draft.svelte.ts");
+    // a flat install (Goggles N3) has the same directory whatever is in it
+    const flat = (version: string) => ({ dir: "/data/tinkerglass", version: "1.0.0", mods: [{ id: "alpha", version }] });
+    const choose = (on: Parameters<typeof draft.startFrom>[0] = flat("1.0.0")) => { draft.drop(); draft.startFrom(on); draft.remove = ["alpha"]; draft.seen.updates.add("beta"); draft.count = 1; };
+    const dropped = () => draft.remove.length === 0 && draft.seen.updates.size === 0 && draft.count === null && draft.on === undefined;
+    choose();
+    draft.startFrom(flat("1.0.0"));
+    assert.equal(dropped(), false, "the same mods are installed");
+    draft.startFrom(flat("1.1.0"));
+    assert.deepEqual([draft.remove.length, draft.seen.updates.size], [0, 0]);
+    const status = { ...flat("1.1.0"), mods: [{ id: "core.menu", version: "1.0.0" }, ...flat("1.1.0").mods] };
+    assert.deepEqual([draft.fits(status), draft.fits(flat("1.0.0")), draft.fits(null)], [true, false, false], "the status names the core modules too");
+
+    choose();
+    await app.disconnect();
+    assert.equal(dropped(), true, "other goggles may come next");
+
+    const page = app as unknown as Record<"changing" | "previewSnapshot" | "loadBundle", unknown>;
+    Object.assign(page, { changing: (_link: boolean, fn: (g: unknown) => unknown) => fn({ via: "usb" }), previewSnapshot: async () => null,
+      loadBundle: async () => ({ meta: { version: "1.0.0", runtime: { files: [] }, mods: [] } }) });
+    const backend = backendOf(null), { install } = backend;
+    try {
+      choose();
+      const declined = app.install([]);
+      while (!app.fwQuestion) await new Promise((r) => setTimeout(r, 1));
+      app.answerFirmware(false);
+      await declined;
+      assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "nothing was installed");
+      const ran = app.install([]);
+      while (!app.fwQuestion) await new Promise((r) => setTimeout(r, 1));
+      app.answerFirmware(true);
+      await ran;
+      assert.ok(app.error, "the fixture cannot be installed on");
+      assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "nothing was written: they can be applied again");
+      assert.deepEqual([app.failed, app.canLeaveOut("alpha")], [{ mods: [], suspect: null }, false]);
+
+      const alpha = { manifest: { id: "alpha", name: "Alpha" }, files: [] }, dir = "v1-aaaaaaaa";
+      const status = (mods: string[], more = {}) => ({ installed: true, dir, mods: mods.map((id) => ({ id, version: "1.0.0", kind: "mod" })), session: { running: false, info: null, health: null }, ...more }) as unknown as typeof app.status;
+      page.loadBundle = async () => ({ meta: { version: "1.0.0", runtime: { files: [] }, mods: [alpha] } });
+      const ends = async (result: object | Error, before = status([])) => {
+        choose(before);
+        app.status = before;
+        backend.install = async () => { if (result instanceof Error) throw result; return result as never; };
+        await app.install(["alpha"]);
+      };
+      // rolled back: whether Alpha was only to be added or was there before
+      for (const mods of [[], ["alpha"]]) {
+        await ends({ ok: false, error: "crashed", suspect: "alpha", rolledBack: true, status: status(mods) }, status(mods));
+        assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "the old set is back");
+        assert.deepEqual([app.failed?.suspect, app.canLeaveOut("alpha"), draft.count], [{ id: "alpha", name: "Alpha" }, true, 1]);
+      }
+      // it could not go back: the changes no longer fit, but Alpha is installed
+      await ends({ ok: false, error: "crashed", suspect: "alpha", rolledBack: false, status: status(["alpha"], { dir: "v1-bbbbbbbb" }) });
+      assert.deepEqual([draft.fits(app.status), app.canLeaveOut("alpha")], [false, true]);
+      for (const suspect of [null, "loader", "core.menu"]) {
+        await ends({ ok: false, error: "crashed", suspect, rolledBack: true, status: status([]) });
+        assert.deepEqual([app.failed?.suspect, dropped(), [...draft.remove]], [null, false, ["alpha"]], `${suspect}`);
+      }
+      await ends(new CommitUnconfirmed("no answer"));
+      assert.deepEqual([app.writeUnknown, app.failed, dropped(), app.canLeaveOut("alpha")], [true, null, true, false]);
+      app.writeUnknown = false;
+      await ends({ ok: true, rolledBack: false, status: status(["alpha"], { dir: "v1-bbbbbbbb" }) });
+      assert.deepEqual([app.error, app.failed, dropped()], [null, null, true]);
+      // later, in use
+      app.status = status(["alpha"], { last_crash: "SIGSEGV; suspect=alpha; init" });
+      assert.deepEqual([app.suspect, app.canLeaveOut(app.suspect)], ["alpha", true]);
+    } finally {
+      backend.install = install;
+      for (const name of ["changing", "previewSnapshot", "loadBundle"]) Reflect.deleteProperty(page, name);
+      await app.disconnect();
+    }
   });
 });

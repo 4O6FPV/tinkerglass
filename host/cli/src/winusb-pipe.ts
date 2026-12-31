@@ -57,10 +57,10 @@ const interfaceOf = (path: string) => parseInt(/mi_([0-9a-f]{2})/i.exec(path)?.[
  *  present or available (both held by other programs). */
 export function openWinUsbInterface(
   backend: WinUsbBackend,
-  opts: { guid: string; vid: number; pid: number },
+  opts: { guid: string; vid: number; pid: number; lastFirst?: boolean },
 ): Pipe | null {
   const paths = backend.enumerate(parseGuid(opts.guid)).filter((p) => matchesVidPid(p, opts.vid, opts.pid))
-    .sort((a, b) => interfaceOf(a) - interfaceOf(b));
+    .sort((a, b) => (interfaceOf(a) - interfaceOf(b)) * (opts.lastFirst ? -1 : 1));
   for (const path of paths) {
     const h = backend.open(path);
     if (!h) continue;
@@ -130,8 +130,7 @@ let cachedBackend: Promise<WinUsbBackend | null> | null = null;
 async function loadKoffiBackend(): Promise<WinUsbBackend | null> {
   if (process.platform !== "win32") return null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let koffi: any;
-  try { koffi = (await import("koffi")).default; } catch { return null; }
+  const koffi: any = (await import("koffi")).default;
 
   const setupapi = koffi.load("setupapi.dll");
   const kernel32 = koffi.load("kernel32.dll");
@@ -256,8 +255,9 @@ async function loadKoffiBackend(): Promise<WinUsbBackend | null> {
   };
 }
 
-/** Open the goggles' lowest free link interface on Windows (null on other OSes or if absent/busy). */
-export async function openWindowsLinkPipe(): Promise<Pipe | null> {
+/** Open the goggles' lowest free link interface on Windows (null on other OSes or if absent/busy); `lastFirst`: the highest,
+ *  which leaves the first to the web app. */
+export async function openWindowsLinkPipe(lastFirst = false): Promise<Pipe | null> {
   cachedBackend ??= loadKoffiBackend();
   const backend = await cachedBackend;
   if (!backend) return null;
@@ -265,5 +265,6 @@ export async function openWindowsLinkPipe(): Promise<Pipe | null> {
     guid: device.usb.mode_guid,
     vid: device.usb.vid,
     pid: device.usb.pid,
+    lastFirst,
   });
 }

@@ -20,7 +20,7 @@
 
 #define MAX_MODS 32
 #define MAX_FIELDS TG_LIMIT_SETTINGS_FIELDS   /* the manifest check keeps a mod within it */
-#define MAX_OPTS 16
+#define MAX_OPTS 24
 #define MAX_WHEN 4   /* contract/mod.schema.json, config `when` */
 #define TXT 64
 #define LOG_LINES 64
@@ -466,7 +466,7 @@ static void load_apps(void) {
     for (char *line = strtok_r(buf, "\n", &save); line && g_napps < MAX_APPS; line = strtok_r(NULL, "\n", &save)) {
         char *t[9];
         int n = split(line, '\t', t, 9);
-        if (n < 7 || !strncmp(t[0], "core.", 5)) continue;
+        if (n < 7 || !strncmp(t[0], "core.settings.", 14)) continue;
         const char *kind = n >= 8 ? t[7] : "app";
         if (!strcmp(kind, "hidden")) continue;
         app_t *a = &g_apps[g_napps];
@@ -698,6 +698,18 @@ static int request(const char *dir, const char *file, const char *what) {
         return 0;
     }
     tgc_log('I', "settings", "%s requested", file);
+    return 1;
+}
+
+/* Start at power-on off, as `tgd disarm`; the trigger left in /cache is removed by the next tgd boot. */
+static int boot_start_off(void) {
+    char p[TGC_PATH_MAX];
+    tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_ARMED);
+    if (unlink(p) < 0 && errno != ENOENT) {
+        tgc_log('E', "settings", "cannot remove %s: %s", p, strerror(errno));
+        return 0;
+    }
+    tgc_log('I', "settings", "start at power-on off");
     return 1;
 }
 
@@ -1480,7 +1492,7 @@ static int system_key(tg_ui *ui, console_t *c, int i) {
         else tgc_log('E', "settings", "cannot request the %s: %s", off ? "power-off" : "reboot", strerror(errno));
         if (c->action == ACT_NONE) c->note = off ? "Not powered off" : "Not rebooted";
     } else {
-        int off = action == ACT_OFF && request(TG_PATH_STATE, TG_FILE_DISABLED, "disabled\n");
+        int off = action == ACT_OFF && boot_start_off();
         int stop = request(TG_PATH_RUN, TG_FILE_STOP_REQ, "stop\n");
         if (stop) c->action = action == ACT_OFF && !off ? ACT_STOP_ONLY : action;
         else c->note = off ? "Off at power-on, not stopped" : action == ACT_OFF ? "Not turned off" : "Not stopped";
@@ -1698,7 +1710,7 @@ int main(int argc, char **argv) {
         tg_ui_present(ui);
         usleep(800000);
     } else if (c.action == ACT_STOP_ONLY) {
-        tg_ui_message(ui, "Stopping mods…", "The switch that keeps tinkerglass off at power-on could not be set.");
+        tg_ui_message(ui, "Stopping mods…", "Start at power-on could not be turned off.");
         tg_ui_present(ui);
         usleep(2500000);
     } else if (c.reload) {

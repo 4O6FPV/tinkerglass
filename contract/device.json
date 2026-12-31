@@ -2,7 +2,7 @@
   "$comment": "Single source of truth for device paths, labels, keys and limits. C: generated device/sdk/tg_contract.h (written by tg dev build). TS: import this file.",
   "name": "tinkerglass",
   "platform": "zv902",
-  "sdk": "1.9.0",
+  "sdk": "1.11.0",
   "index_format": 1,
   "paths": {
     "vendor_mount": "/vendor",
@@ -104,6 +104,8 @@
     "hub_socket": "hub/hub.sock",
     "hub_lock": "hub/hub.lock",
     "hub_imu_on": "hub/imu_on",
+    "hub_clock_lock": "hub/clock.lock",
+    "hub_clock_bus": "hub/clock_bus.json",
     "link": "core/bin/tinkerglass_link",
     "link_lock": "link/link.lock",
     "app_ready": "ready",
@@ -119,10 +121,13 @@
   },
   "tree": {
     "$comment": "Mode and label of every directory tinkerglass creates. tgd creates and repairs them (commit and every session start), with umask 022, so the result is the same whatever created a directory first. Host code creates none (core.link makes the upload stage in the temp folder).",
-    "vendor": { "mode": "0755", "label": "file", "$comment": "vendor_root, every directory inside a version, the RAM tmpfs root" },
+    "vendor": { "mode": "0755", "label": "file", "$comment": "vendor_root and every directory inside a version" },
     "data": { "mode": "0771", "label": "data", "$comment": "data_dirs and the per-mod dirs. system_data_file, not vendor_data_file: under enforcing dji_services may only use files in vendor_data_file dirs (no getattr, read, create on the dirs), while dji_domain has full dir and file rights on core_data_file_type (the label of DJI's /data/dji)" },
+    "tmp": { "mode": "0755", "label": "data", "$comment": "paths.tmp (host control server and upload stages); mode and label checked without walking its contents" },
     "data_dirs": ["data_root", "config", "data", "state", "log", "run", "run_ui"],
-    "mod_dirs": ["run", "data"]
+    "mod_dirs": ["run", "data"],
+    "$shared_dirs": "Folders in a mod's run dir that other mods write into, <run dir>/<folder>: made where that mod is installed.",
+    "shared_dirs": ["network/mdns.d"]
   },
   "init": {
     "service_boot": "tinkerglass_boot",
@@ -161,7 +166,7 @@
     "stop_timeout_ms": 5000,
     "max_files": 512,
     "max_path": 200,
-    "ram_bytes": 33554432,
+    "archive_bytes": 33554432,
     "screencap_scales": [1, 2, 4],
     "screencast_fps_max": 30,
     "screencast_first_client_s": 30,
@@ -324,12 +329,33 @@
     "discovery_batch": 32,
     "log_lines_per_min": 60
   },
+  "clock": {
+    "$comment": "DJI's 'set date' DUML message (sent by core.hub's program, device/core/hub/clock.c): year (little endian, 2 bytes), month, day, hour, minute, second, in local time; then the time zone, minutes east of UTC (little endian, 2 bytes, signed), which the goggles keep in whole hours. Without the zone they read the time in the zone they have. One byte back: 0 = set. Measured on a Goggles N3 (fw 01.00.0900), where time and zone are kept while the goggles are off; on a Goggles 3 (fw 01.00.1600) DJI's tool set both too, and they survived a power-off (docs/safety.md). tolerance_s: a difference this small counts as the same time. tool: DJI's message tool, which sends it. sender: its address on the message bus, type << 8 | index. 7687 is test/diag from DJI's own config, which core.hub's IMU helper holds during head tracking; any other index of type test gets a config of ours (hub_clock_bus). send_lead_ms: how long before its second the tool is started, because the goggles take the time about this much later. firmware.json's `clock` has the values of the platforms where these two differ or were measured.",
+    "tool": "/system/bin/dji_mb_ctrl",
+    "zone_max_min": 840,
+    "target": 60,
+    "cmd_set": 0,
+    "cmd_id": 74,
+    "year_min": 2020,
+    "year_max": 2099,
+    "tolerance_s": 2,
+    "sender": 7687,
+    "send_lead_ms": 200
+  },
   "network": {
-    "$comment": "The network mod's program (run with its run dir and config) as the core and other mods start it; see mods/network/README.md. hold_poll_ms is the holder's polling interval; stop_wait_ms is the teardown grace. up_ms is the consumer's budget for one bring-up attempt, including a preceding teardown and a cold join (driver, interface, association and DHCP). A caller behind another up shares its result, even on failure; behind a down it waits and then tries. The mod's own values are in mods/network/contract.json.",
+    "$comment": "core.network's program (run with its run dir and config) as the core and other mods start it; see device/core/network/README.md. mod is the name of its run and data folders and of its program (the comm of its holder); id is its module id and the name of its manifest; config is its settings file, still the one of the Network mod it was until 1.0.0, so that a rollback and the mods that name it read the same settings. hold_poll_ms is the holder's polling interval; stop_wait_ms is the teardown grace. up_ms is the consumer's budget for one bring-up attempt, including a preceding teardown and a cold join (driver, interface, association and DHCP). A caller behind another up shares its result, even on failure; behind a down it waits and then tries. state is the link's state file in the run folder (core.link reads it for the control protocol's Status.network), entry is the switch's menu entry id (a launch request with it and the argument up or down starts or stops the link; the id is the module's id and the entry's place in its mod.json), mdns_bin is the mDNS responder's program (its `up` starts it, `down` stops it), mdns_entry its menu entry's id (a launch request with it and the argument up or down starts or stops it; the id is the module's id and the entry's place in its mod.json) and mdns_dir the folder in the network mod's run dir where other mods register the services it announces (tg_mdns.h). Its own values are in device/core/network/contract.json.",
+    "id": "core.network",
     "mod": "network",
-    "bin": "mods/network/bin/network",
+    "config": "network.conf",
+    "bin": "core/bin/network",
+    "entry": "core.network.0",
+    "state": "network.state",
     "hold_poll_ms": 1000,
     "stop_wait_ms": 6000,
-    "up_ms": 90000
+    "up_ms": 90000,
+    "mdns_bin": "core/bin/network_mdns",
+    "mdns_dir": "mdns.d",
+    "mdns_entry": "core.network.1",
+    "mdns_state": "mdns.state"
   }
 }

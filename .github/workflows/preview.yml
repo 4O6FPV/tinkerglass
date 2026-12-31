@@ -104,12 +104,29 @@ jobs:
           PR: ${{ steps.pr.outputs.n }}
           URL: https://pr-${{ steps.pr.outputs.n }}.pr-previews.tinkerglass.org/app/
           SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN: ${{ github.event.workflow_run.id }}
         with:
           script: |
-            const { PR, URL, SHA } = process.env;
+            const { PR, URL, SHA, RUN } = process.env;
+            // the desktop app's installers, by their fixed names only (the PR's code names the artifacts);
+            // GitHub gives artifacts only to people who are signed in
+            const APPS = { "Windows": "tinkerglass-windows-x64.exe", "macOS (Apple silicon)": "tinkerglass-macos-arm64.dmg",
+              "Linux AppImage": "tinkerglass-linux-x64.AppImage", "Linux .deb": "tinkerglass-linux-x64.deb" };
+            let apps = "";
+            try {
+              const built = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, { ...context.repo, run_id: Number(RUN), per_page: 100 });
+              apps = Object.entries(APPS).flatMap(([label, name]) => {
+                const a = built.find((x) => x.name === name);
+                return a ? [`[${label}](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${RUN}/artifacts/${a.id})`] : [];
+              }).join(" · ");
+            } catch (e) {
+              core.warning(`No app links: ${e.message}`);
+            }
             const marker = "<!-- tinkerglass-preview -->";
-            const body = `${marker}\n**Preview:** ${URL}\n\nBuilt from ${SHA.slice(0, 8)}. ` +
-              `"Try" runs it from the goggles' RAM; a restart brings back what was installed. ` +
+            const body = `${marker}\n**Preview:** ${URL}\n\n` +
+              (apps && `**Desktop app:** ${apps} (needs a GitHub login, kept for 14 days)\n\n`) +
+              `Built from ${SHA.slice(0, 8)}. ` +
+              `Installing it replaces the version on the goggles; tinkerglass.org installs the release again. ` +
               `**Warning:** this code is untested and potentially unsafe. Use it at your own risk.`;
             const issue_number = Number(PR);
             try {

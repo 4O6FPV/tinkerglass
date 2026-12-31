@@ -2,7 +2,7 @@
  * The on-device directory tree. Every directory tinkerglass uses is created and
  * repaired here, with the mode and SELinux label the contract gives its class
  * (TG_TREE_*), so a unit ends up the same whether the directory came from an
- * install, a RAM try, an older version, a shell with umask 000 or init with
+ * install, an older version, a shell with umask 000 or init with
  * umask 077. Called by commit (all dirs), every session start (data dirs) and
  * status (check only).
  *
@@ -93,29 +93,48 @@ static int tree_files(const char *dir, const char *label, int check_only, char *
     return soft;
 }
 
-/* Data tree: the fixed dirs (parent first) and run/<dir>, data/<dir> per mod.
- * Missing or non-directory entries fail; mode/label problems are warnings
- * (a boot session must not fail on a relabel the domain may not be allowed). */
+/* One data directory and its files. -1 with `err` when it is unusable; a mode or label that stays wrong only sets
+ * *soft (a boot session must not fail on a relabel the domain may not be allowed), the first one said in `err`. */
+static int data_dir(const char *p, int check_only, int *soft, char *err, int n) {
+    char why[300];
+    int r = tree_dir(p, TG_TREE_DATA_MODE, TG_TREE_DATA_LABEL, 1, check_only, why, sizeof why);
+    if (r < 0) { snprintf(err, (size_t)n, "%s", why); return -1; }
+    if (r == 0) r = tree_files(p, TG_TREE_DATA_LABEL, check_only, why, sizeof why);
+    if (r > 0 && !*soft) { snprintf(err, (size_t)n, "%s", why); *soft = 1; }
+    return 0;
+}
+
+static int has_dir(const idx_t *x, const char *name, size_t len) {
+    for (int m = 0; x && m < x->ndirs; m++)
+        if (strlen(x->dirs[m]) == len && !strncmp(x->dirs[m], name, len)) return 1;
+    return 0;
+}
+
+/* Data tree: the fixed dirs (parent first), run/<dir> and data/<dir> per mod, and the shared folders in them. */
 static int data_tree(const idx_t *x, int check_only, char *err, int n) {
     static const char *dirs[] = TG_TREE_DATA_DIRS;
     static const char *under[] = TG_TREE_MOD_DIRS;
+    static const char *shared[] = TG_TREE_SHARED_DIRS;
     char p[TGC_PATH_MAX], why[300];
     int soft = 0;
     for (int i = 0; i < TG_TREE_DATA_DIRS_COUNT; i++) {
         tgc_path(p, sizeof p, dirs[i]);
-        int r = tree_dir(p, TG_TREE_DATA_MODE, TG_TREE_DATA_LABEL, 1, check_only, why, sizeof why);
-        if (r < 0) { snprintf(err, (size_t)n, "%s", why); return -1; }
-        if (r == 0) r = tree_files(p, TG_TREE_DATA_LABEL, check_only, why, sizeof why);
-        if (r > 0 && !soft) { snprintf(err, (size_t)n, "%s", why); soft = 1; }
+        if (data_dir(p, check_only, &soft, err, n) < 0) return -1;
     }
     for (int m = 0; x && m < x->ndirs; m++)
         for (int i = 0; i < TG_TREE_MOD_DIRS_COUNT; i++) {
             tgc_join(p, sizeof p, under[i], x->dirs[m]);
-            int r = tree_dir(p, TG_TREE_DATA_MODE, TG_TREE_DATA_LABEL, 1, check_only, why, sizeof why);
-            if (r < 0) { snprintf(err, (size_t)n, "%s", why); return -1; }
-            if (r == 0) r = tree_files(p, TG_TREE_DATA_LABEL, check_only, why, sizeof why);
-            if (r > 0 && !soft) { snprintf(err, (size_t)n, "%s", why); soft = 1; }
+            if (data_dir(p, check_only, &soft, err, n) < 0) return -1;
         }
+    for (int i = 0; i < TG_TREE_SHARED_DIRS_COUNT; i++) {
+        if (!has_dir(x, shared[i], strcspn(shared[i], "/"))) continue;
+        tgc_join(p, sizeof p, TG_PATH_RUN, shared[i]);
+        if (data_dir(p, check_only, &soft, err, n) < 0) return -1;
+    }
+    tgc_path(p, sizeof p, TG_PATH_TMP);
+    int r = tree_dir(p, TG_TREE_TMP_MODE, TG_TREE_TMP_LABEL, 1, check_only, why, sizeof why);
+    if (r < 0) { snprintf(err, (size_t)n, "%s", why); return -1; }
+    if (r > 0 && !soft) { snprintf(err, (size_t)n, "%s", why); soft = 1; }
     if (!soft) err[0] = 0;
     return soft;
 }

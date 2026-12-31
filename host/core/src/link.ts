@@ -70,6 +70,8 @@ export const WRITE_WINDOW = 8;
 export const TIMEOUTS = {
   read: 8_000, write: 10_000, start: 30_000, stop: 40_000, boot: 20_000,
   settle: 60_000, revert: 90_000, uninstall: 120_000, usb: 20_000,
+  // core.hub's program gives up after 20 s
+  clock: 25_000,
   // far beyond any measured commit: past it the result is unknown, not failed
   commit: 600_000,
 } as const;
@@ -693,13 +695,13 @@ export class ControlLink {
     return s.path;
   }
 
-  /** The stage's own tgd installs it (/vendor, or RAM). Code.FAILED with `committed` set: the
+  /** The stage's own tgd installs it. Code.FAILED with `committed` set: the
    *  version is published but a later step failed (settle or revert it with the receipt). */
-  async commit(stage: string, ram: boolean, onProgress?: OnProgress): Promise<{ committed?: Committed; message: string; code: Code }> {
+  async commit(stage: string, onProgress?: OnProgress): Promise<{ committed?: Committed; message: string; code: Code }> {
     // the writing warning stays until the answer, a lost link or this deadline ends the wait
     let r: Response;
     try {
-      r = await this.request({ $case: "commit", value: { stage, ram } }, TIMEOUTS.commit, "commit", onProgress);
+      r = await this.request({ $case: "commit", value: { stage } }, TIMEOUTS.commit, "commit", onProgress);
     } catch (e) {
       const why = e instanceof RequestTimeout ? `no answer in ${TIMEOUTS.commit / 60_000} minutes`
         : this.lost ? `the link went before the answer (${this.lost.message})` : null;
@@ -735,10 +737,6 @@ export class ControlLink {
     return { message: r.message, uninstalled: reply(r, "uninstalled") };
   }
 
-  leaveRam(onProgress?: OnProgress): Promise<Done> {
-    return this.ending({ $case: "leaveRam", value: {} }, "leave the RAM try", TIMEOUTS.stop, onProgress);
-  }
-
   /** The running session switches to the installed version (its tgd hands over when tgd changed). */
   async switchVersion(): Promise<void> {
     await this.ok({ $case: "switchVersion", value: {} }, "switch", TIMEOUTS.read);
@@ -748,6 +746,12 @@ export class ControlLink {
   async usb(action: UsbAction = UsbAction.UNSPECIFIED, onProgress?: OnProgress): Promise<UsbState & { message: string }> {
     const r = await this.ok({ $case: "usb", value: { action } }, "USB mode", TIMEOUTS.usb, onProgress);
     return { enabled: false, active: false, config: "", switching: false, ...reply(r, "usb"), message: r.message };
+  }
+
+  /** Set the goggles' clock (`tgd clock`): `utcMs` is taken as right when the server receives it.
+   *  Throws with tgd's line when it is not set. */
+  async setClock(utcMs: number, zoneMin: number, onProgress?: OnProgress): Promise<string> {
+    return (await this.ok({ $case: "setClock", value: { utcMs: Math.round(utcMs), zoneMin } }, "setting the clock", TIMEOUTS.clock, onProgress)).message;
   }
 
   /** A line in the goggles' log from this host (installs, who did what). */
@@ -893,11 +897,11 @@ async function retried<T>(fn: () => Promise<T>): Promise<T> {
 /** The busy message when no link interface is free: who usually holds them. */
 export const LINKS_BUSY = "Both link interfaces of the goggles are in use; stop one of these programs, then try again:\n" +
   "- another tab or window with this app\n" +
-  "- eyepiece-pc, or a tinkerglass command in a terminal (tg screencast, tg dev shell)\n" +
+  "- the tinkerglass desktop app, a mod's program (PC Display), or a tg command in a terminal (tg run, tg dev shell)\n" +
   "- none of these: replug the goggles";
 
 /** The busy message when the first link interface, the only one the web app takes, is held. */
-export const FIRST_LINK_BUSY = "The goggles' link is in use by another tab, browser window or program (eyepiece-pc, a tg command), " +
+export const FIRST_LINK_BUSY = "The goggles' link is in use by another tab, browser window or program (the desktop app, PC Display, a tg command), " +
   "so this one uses ADB. Close the other one, then Reconnect.";
 
 /** A link interface of the device (class/subclass/protocol, never by number). */
@@ -911,7 +915,7 @@ export const hasLink = (dev: USBDevice) => dev.configurations.some((c) => c.inte
 
 /** Which link interface to claim: by default the lowest free one. "first-only" (the web app): the
  *  lowest-numbered one or none (FIRST_LINK_BUSY), so a holder in any tab, browser or program is
- *  seen by the claim itself. "last-first" (`tg screencast`): the highest free one, which leaves
+ *  seen by the claim itself. "last-first" (`tg run screencast`): the highest free one, which leaves
  *  the first to the web app. */
 export type LinkOrder = "lowest-free" | "first-only" | "last-first";
 
