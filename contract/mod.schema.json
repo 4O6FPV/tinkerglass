@@ -142,6 +142,10 @@
           },
           "requires": { "$ref": "#/$defs/requirements" },
           "conflicts": { "$ref": "#/$defs/constraints" },
+          "provides": {
+            "description": "Core modules only: mod IDs this module stands in for, each with the range of that mod's versions whose programs, files and settings it still offers. A mod that requires such an ID is satisfied when the two ranges overlap.",
+            "$ref": "#/$defs/constraints"
+          },
           "web": { "required": ["panel"] }
         }
       }

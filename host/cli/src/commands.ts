@@ -425,7 +425,7 @@ function reviewLines(prepared: LocalPlan | MarketplacePlan, version: string, boo
       : "localSha256" in item && item.localSha256 ? `local ZIP sha256:${item.localSha256}` : "(local directory, or legacy)"}`
     : "none";
   const lines = [`review: tinkerglass ${version}, ${prepared.plan.dir}${dryRun ? "; no device changes" : ""}`];
-  for (const change of prepared.changes) lines.push(`${change.action} ${change.id}: ${describe(change.from)} -> ${describe(change.to)}`);
+  for (const change of prepared.changes) lines.push(`${change.action} ${change.id}: ${describe(change.from)} -> ${change.action === "built-in" ? `part of tinkerglass (${change.core}), its settings stay` : describe(change.to)}`);
   lines.push(`boot start: ${bootStart}`);
   for (const change of prepared.changes)
     if (change.to) {

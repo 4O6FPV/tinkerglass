@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "../src/bundle.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { makePlan, platformDowngradeFor, platformUpdateFor, resolveSelection } from "../src/plan.ts";
 import { githubModSource } from "../src/mod/source.ts";
+import type { GitHubRelease } from "../src/github-mod.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device } from "../src/device.ts";
 import { install } from "../src/install.ts";
@@ -431,9 +433,9 @@ test("an installed mod that a core module conflicts with is removed by the insta
     await planMarketplace(platform, snapshot, [], ["network"], "01.00.1600", unexpected, unexpected, [], undefined, "zv902"),
     await planMarketplaceUpdates(platform, snapshot, [], "01.00.1600", unexpected, unexpected, undefined, "zv902"),
   ]) {
-    assert.deepEqual(plan.changes.map(({ id, action }) => [id, action]), [["network", "remove"]]);
+    assert.deepEqual(plan.changes.map(({ id, action, core }) => [id, action, core]), [["network", "built-in", "core.network"]]);
     assert.deepEqual(ids(plan.plan), ["core.network"]);
-    assert.ok(plan.plan.warnings.some((w) => /network 0\.4\.0 is removed: core\.network takes over/.test(w)));
+    assert.deepEqual(plan.plan.warnings.filter((w) => /network/.test(w)), [], "nothing to warn of");
   }
 
   // a platform the core module is left out on keeps the mod as it is: nothing replaces it there
@@ -445,8 +447,17 @@ test("an installed mod that a core module conflicts with is removed by the insta
   const archive = writeModRelease(meta, new Map([[path, lib]]));
   const local = await composeLocalMods(platform, [{ sha256: await sha256Hex(archive), mod: await readModRelease(archive) }]);
   const preview = await planLocalMods(local, snapshot, ["alpha"], "01.00.1600", unexpected, undefined, undefined, "zv902");
-  assert.deepEqual(preview.changes.map(({ id, action }) => [id, action]), [["network", "remove"], ["alpha", "add-local"]]);
+  assert.deepEqual(preview.changes.map(({ id, action }) => [id, action]), [["network", "built-in"], ["alpha", "add-local"]]);
   assert.deepEqual(ids(preview.plan).sort(), ["alpha", "core.network"]);
+
+  // Network asked for, as an old link or a command that names its ZIP does: left out, and said, nothing else fails
+  const again = writeModRelease({ ...meta, manifest: mod("network", { version: "0.5.0" }).manifest, files: [{ ...meta.files[0], path: "mods/network/network.so" }] }, new Map([["mods/network/network.so", lib]]));
+  const zip = { sha256: await sha256Hex(again), mod: await readModRelease(again) };
+  for (const [from, notes] of [[null, ["network is already part of tinkerglass (core.network): there is nothing to add"]], [snapshot, []]] as const) {
+    const asked = await planMarketplace(platform, from, [], [], "01.00.1600", unexpected, unexpected, [zip], undefined, "zv902");
+    assert.deepEqual(ids(asked.plan), ["core.network"]);
+    assert.deepEqual(asked.plan.warnings.filter((w) => /network/.test(w)), notes);
+  }
 });
 
 test("installed snapshots accept newer SDK metadata and mark malformed SDKs incompatible", async () => {
@@ -605,4 +616,31 @@ test("an installed release vouches for its own source and mod only, also an inco
   assert.equal(installedFrom(mods, "https://github.com/owner/tinkerglass-mod-delta", "delta"), true);
   assert.equal(installedFrom(mods, "https://github.com/owner/tinkerglass-mod-delta", "alpha"), false);
   assert.equal(installedFrom(undefined, identity.source), false);
+});
+
+// tinkerglass 0.4.0 installed Network 0.3.0 and Screen Cast 0.4.0 from its own bundle: no release.json, so no source.
+// The web app then asks for the newest listed release of each (ModCatalog.svelte, legacyIds), Network's too.
+test("an update from 0.4.0 in the web app: Network's request falls away, Screen Cast moves to its release", async () => {
+  const runtime = strToU8("runtime"), hash = await sha256Hex(runtime);
+  const entries = ([["bin/tgd", "0755", "exec"], ["bin/tg-usbd", "0755", "exec"], ["lib/loader.so", "0644", "lib"], ["boot.rc", "0644", "file"]] as const)
+    .map(([path, mode, label]) => ({ path, mode, label, size: runtime.length, sha256: hash }));
+  const coreNetwork = JSON.parse(readFileSync(new URL("../../../device/core/network/mod.json", import.meta.url), "utf8")) as object;
+  const platform: Bundle = { source: "local", files: new Map(entries.map((entry) => [entry.path, runtime])),
+    meta: { schema: 1, name: "tinkerglass", version: "0.5.0", sdk: device.sdk, runtime: { files: entries }, mods: [{ manifest: validateManifest(coreNetwork), files: [] }] } };
+  const installed: InstalledMods = { dir: "v0.4.0-01234567", version: "0.4.0", mods: [
+    { id: "network", version: "0.3.0", release: null }, { id: "screencast", version: "0.4.0", release: null }] };
+  const release = async (id: string, version: string, extra: object): Promise<GitHubRelease> => {
+    const path = `mods/${id}/${id}.so`, data = strToU8(id);
+    const archive = writeModRelease({ schema: 1, sdk: device.sdk, manifest: mod(id, { version, platforms: { zv902: "1.0.1600" }, ...extra }).manifest,
+      files: [{ path, size: data.length, sha256: await sha256Hex(data), mode: "0644", label: "lib" }] }, new Map([[path, data]]));
+    return { source: githubModSource(`https://github.com/tinkerglass-org/tinkerglass-mod-${id}`), archive, tag: `v${version}`, releaseId: 1, assetId: 2,
+      digest: await sha256Hex(archive), mod: await readModRelease(archive, `v${version}`) };
+  };
+  const newest = [await release("network", "0.5.0", {}), await release("screencast", "0.8.0", { requires: { network: ">=0.3.0 <1.0.0" } })];
+  const plan = await planMarketplace(platform, installed, newest.map((r) => ({ source: r.source, id: r.mod.meta.manifest.id, tag: r.tag, sha256: r.digest })), [], "01.00.1600",
+    async () => { throw new Error("nothing installed has a release to download"); }, async (source) => newest.find((r) => r.source.url === source.url)!, [], undefined, "zv902");
+  assert.deepEqual(plan.changes.map(({ id, action, from, to }) => [id, action, from?.version, to?.version]),
+    [["network", "built-in", "0.3.0", undefined], ["screencast", "migrate", "0.4.0", "0.8.0"]]);
+  assert.deepEqual(plan.plan.mods.map((m) => m.manifest.id).sort(), ["core.network", "screencast"]);
+  assert.deepEqual(plan.plan.warnings, []);
 });

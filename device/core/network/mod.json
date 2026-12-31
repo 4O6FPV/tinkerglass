@@ -16,6 +16,9 @@
   "conflicts": {
     "network": "*"
   },
+  "provides": {
+    "network": ">=0.3.0 <1.0.0"
+  },
   "maturity": "beta",
   "capabilities": [
     "the Wi-Fi radio (loads the sprdwl driver, runs hostapd or wpa_supplicant, dnsmasq and DHCP, and refuses while DJI's own Wi-Fi is on)",

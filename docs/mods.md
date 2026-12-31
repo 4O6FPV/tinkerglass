@@ -62,7 +62,8 @@ The compatibility contract is:
 
 Before installation, the planner checks each selected schema 3 mod's `sdk` range against the
 bundle's SDK version. It checks that every required mod is selected with a matching version, and
-rejects a selected conflicting mod only when its version matches the conflict range; an installed mod that a core module of the install conflicts with is removed by the install instead (the review lists it), as the Network mod was when it became `core.network`. Requirements
+rejects a selected conflicting mod only when its version matches the conflict range; an installed mod that a core module of the install conflicts with gives way to it instead (the review says "Now built in"), as the Network mod did when it became `core.network`. A core module's `provides` names mods it stands in for and the
+versions of them it still answers as: a mod that requires `network` needs no new release while `core.network` provides it. Requirements
 are not selected automatically. The planner also checks `platforms` against the target platform
 and known firmware; installation rejects an unknown firmware version. An offline preview warns
 when firmware compatibility cannot be checked.

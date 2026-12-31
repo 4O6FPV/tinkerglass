@@ -3,7 +3,7 @@
 import { requireBundleFor, sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
 import { device, firmwareInfo, targetPlatform } from "./contract.ts";
 import { dirName, isAlpha, isCore, modMaturity, modRoot, preloadPath, supportsFirmware, supportsPlatform } from "./mod/manifest.ts";
-import { satisfies, valid } from "semver";
+import { intersects, satisfies, valid } from "semver";
 
 /** Core modules in preload order. */
 export const CORE_ORDER = ["core.display", "core.menu"];
@@ -63,6 +63,11 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
       for (const r of m.manifest.requires ?? []) add(r, `${id} requires ${r}`);
   };
   for (const id of wanted) add(id, "selection");
+  const provided = new Map<string, { by: string; range: string }>();
+  for (const id of chosen) {
+    const m = byId.get(id)!.manifest;
+    if (m.schema === 3) for (const [stood, range] of Object.entries(m.provides ?? {})) provided.set(stood, { by: id, range });
+  }
   for (const id of chosen) {
     const m = byId.get(id)!.manifest;
     if (m.schema === 2) {
@@ -73,6 +78,11 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
     if (!satisfies(bundle.meta.sdk, m.sdk))
       throw new Error(`${id} requires mod SDK ${m.sdk}; selected ${bundle.meta.sdk}`);
     for (const [required, range] of Object.entries(m.requires ?? {})) {
+      const stand = chosen.has(required) ? undefined : provided.get(required);
+      if (stand) {
+        if (!intersects(stand.range, range)) throw new Error(`${id} requires ${required} ${range}; ${stand.by} stands in for ${required} ${stand.range}`);
+        continue;
+      }
       if (!chosen.has(required)) throw new Error(`${id} requires ${required} ${range}; select it first`);
       const version = byId.get(required)!.manifest.version;
       if (!valid(version) || !satisfies(version, range))
