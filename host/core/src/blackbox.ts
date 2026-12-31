@@ -1,9 +1,15 @@
-// dji_services command transport for the N3 two-domain /vendor push (docs/architecture.md, "Two layouts, two backends").
+// dji_services command transport used to enable ADB on Goggles N3 fw 01.00.0900 (bootadb.ts).
 // Pure frame matching and a retrying ServiceRunner over an abstract raw link; the CLI/WebUSB
 // transports supply the USB read/write side.
 import type { BlackboxConfig } from "./contract.ts";
 import { blackboxServiceFrame, frame } from "./duml.ts";
-import type { ServiceRunner } from "./vendorpush.ts";
+
+/** Runs one shell command as dji_services (blackbox DUML 0x5d/0x19/0x31 on the N3). Resolves on success. */
+export type ServiceRunner = (cmd: string) => Promise<void>;
+
+export function serviceCommandBytes(cmd: string, channel: { command_prefix: string; max_client_bytes: number }): number {
+  return new TextEncoder().encode(channel.command_prefix + cmd).length;
+}
 
 export interface DumlFrame {
   sender: number;

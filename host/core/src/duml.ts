@@ -80,8 +80,8 @@ export function blackboxCommandPayload(cmd: string, cfg: BlackboxConfig): Uint8A
   return blackboxPayload(cmd, cfg, false);
 }
 
-/** dji_services shell payload for the two-domain /vendor push (arbitrary short shell command, same
- *  254-byte client limit; callers build the command in vendorpush.ts). */
+/** dji_services shell payload for N3 01.00.0900 ADB provisioning (arbitrary short shell command, same
+ *  254-byte client limit; callers build the command in bootadb.ts). */
 export function blackboxServicePayload(cmd: string, cfg: BlackboxConfig): Uint8Array {
   return blackboxPayload(cmd, cfg, true);
 }
