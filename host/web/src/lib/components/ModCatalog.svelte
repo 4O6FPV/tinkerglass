@@ -54,6 +54,7 @@
   import type { ModDetailsTarget } from "#web/mod-details.ts";
 
   let {
+    onlist,
     onselect,
     onpreselect,
     onversion,
@@ -71,6 +72,8 @@
     onselectInstalled,
     recommended = [],
   }: {
+    /** the marketplace's list was read */
+    onlist?: (mods: KnownMod[]) => void;
     onselect?: (mod: KnownMod, selected: boolean) => void;
     /** a mod the catalogue selects by itself, once */
     onpreselect?: (mod: KnownMod) => void;
@@ -536,7 +539,10 @@
     error = "";
     try {
       const result = await listKnownMods();
-      if (current === loadRevision) mods = result;
+      if (current === loadRevision) {
+        mods = result;
+        onlist?.(result);
+      }
     } catch (e) {
       if (current === loadRevision)
         error = e instanceof Error ? e.message : String(e);

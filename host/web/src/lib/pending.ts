@@ -1,13 +1,16 @@
 import type { InstalledMod } from "#core/mod/installed.ts";
-import { localAction, releaseAction } from "#core/mod/plan.ts";
+import { isCore, isExperimental, type Manifest } from "#core/mod/manifest.ts";
+import { localAction, releaseAction, type MarketplaceChange, type MarketplacePlan } from "#core/mod/plan.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
-import { modVariantKey, type LocalCheckout } from "./mod-catalog.ts";
-import { changeAction, platformAction, type PlatformAction } from "./mod-review.ts";
+import { isTrusted, summaryTrust } from "#core/mod/trust.ts";
+import { formatKb } from "#core/sysinfo.ts";
+import { modSelectionKey, modVariantKey, type LocalCheckout } from "./mod-catalog.ts";
+import { changeAction, platformAction, reviewWarnings, type ModWarnings, type NamedMod, type PlatformAction } from "./mod-review.ts";
 
 export type PendingSource =
   | { kind: "release"; url: string; tag: string; sha256: string }
   | { kind: "local"; sha256?: string }
-  | { kind: "file" };
+  | { kind: "file"; sha256?: string };
 
 export interface PendingLine {
   /** the mod's ID; of a ZIP file, whose mod only the review reads: `file:` and its position */
@@ -20,7 +23,13 @@ export interface PendingLine {
   /** null also where the version is not known yet */
   to: string | null;
   source?: PendingSource;
+  /** what the new version declares it does on the goggles */
+  declares?: string[];
 }
+
+const declared = (capabilities: readonly string[] = [], panel = false): string[] =>
+  [...capabilities, ...(panel ? ["Adds a page to this app"] : [])];
+const declaredBy = (manifest: Manifest | undefined): string[] => declared(manifest?.capabilities, !!manifest?.web?.panel);
 
 export interface PendingInput {
   installed: readonly InstalledMod[];
@@ -51,6 +60,7 @@ export function pendingChanges(input: PendingInput): PendingLine[] {
     ...selectedMods.map((mod) => ({
       id: mod.id, name: mod.name, to: mod.version as string | null,
       source: { kind: "release", url: mod.source.url, tag: mod.tag, sha256: mod.sha256 } as PendingSource,
+      declares: declaredBy(mod.manifest),
       actionOn: (own: InstalledMod) => releaseAction(own, { source: mod.source.url, tag: mod.tag, sha256: mod.sha256 }),
     })),
     ...selectedLocal.map((id) => {
@@ -58,6 +68,7 @@ export function pendingChanges(input: PendingInput): PendingLine[] {
       return {
         id, name: local?.manifest?.name ?? id, to: local?.manifest?.version ?? null,
         source: { kind: "local", ...(local?.sha256 ? { sha256: local.sha256 } : {}) } as PendingSource,
+        declares: declaredBy(local?.manifest),
         actionOn: (own: InstalledMod) => localAction(own, local?.sha256),
       };
     }),
@@ -69,15 +80,15 @@ export function pendingChanges(input: PendingInput): PendingLine[] {
       const name = own.release?.manifest.name ?? own.local?.meta.manifest.name ?? own.id;
       lines.push({ id: own.id, name, kind: "mod", action: "remove", from: own.version, to: null });
     } else if (request) {
-      const { id, name, to, source } = request;
+      const { id, name, to, source, declares } = request;
       const action = changeAction({
         action: request.actionOn(own), from: { version: own.version }, to: to === null ? null : { version: to },
       });
-      if (action !== "keep") lines.push({ id, name, kind: "mod", action, from: own.version, to, source });
+      if (action !== "keep") lines.push({ id, name, kind: "mod", action, from: own.version, to, source, declares });
     }
   }
-  for (const { id, name, to, source } of requests)
-    if (!installed.some((own) => own.id === id)) lines.push({ id, name, kind: "mod", action: "add", from: null, to, source });
+  for (const { id, name, to, source, declares } of requests)
+    if (!installed.some((own) => own.id === id)) lines.push({ id, name, kind: "mod", action: "add", from: null, to, source, declares });
   files.forEach((file, index) => lines.push({
     id: `file:${index}`, name: file.name, kind: "file", action: "file", from: null, to: null, source: { kind: "file" },
   }));
@@ -87,15 +98,15 @@ export function pendingChanges(input: PendingInput): PendingLine[] {
 /** What a line says will happen, below the mod's name. */
 export function pendingText({ action, from, to, source }: PendingLine): string {
   const local = source?.kind === "local";
-  const next = local ? `local build${to ? ` ${to}` : ""}` : to ?? "";
+  const next = local ? `local build${to ? ` ${to}` : ""}` : `${to ?? ""}${source?.kind === "file" ? " from a ZIP file" : ""}`;
   switch (action) {
-    case "file": return "Add from this ZIP file; the review shows what is in it";
+    case "file": return "Add from this ZIP file; you see what is in it before it is installed";
     case "install": return `Install ${next}`;
     case "add": return `Add ${next}`;
     case "remove": return `Remove ${from}`;
     case "update": return `Update ${from} → ${next}`;
     case "downgrade": return `Downgrade ${from} → ${next}`;
-    case "migrate": return `Replace ${from} with ${next}${local ? "" : " from the list"}`;
+    case "migrate": return `Replace ${from} with ${next}${source?.kind === "release" ? " from the list" : ""}`;
     case "replace-source": return `Change source: ${from} → ${next}${
       source?.kind === "release" ? ` from ${new URL(source.url).pathname.slice(1)}` : ""}`;
   }
@@ -105,4 +116,112 @@ export function pendingText({ action, from, to, source }: PendingLine): string {
 export function sameSelection(a: readonly KnownMod[], b: readonly KnownMod[]): boolean {
   const keys = (mods: readonly KnownMod[]) => mods.map((mod) => `${mod.source.url}\0${mod.id}\0${modVariantKey(mod)}`).sort().join("\n");
   return keys(a) === keys(b);
+}
+
+/** The warnings about the mods that will be on the goggles, as far as the listing and the installed metadata tell:
+ *  the full check verifies the attestations, and may find more. */
+export function pendingWarnings(
+  { installed, selectedMods, selectedLocal, locals, remove }: PendingInput, listed: readonly KnownMod[],
+): ModWarnings {
+  const experimental: NamedMod[] = [], untrusted: NamedMod[] = [];
+  const claimsTrust = (mod: KnownMod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag));
+  const add = (id: string, manifest: Manifest | undefined, trusted: boolean) => {
+    const mod = { id, name: manifest?.name ?? id };
+    if (manifest && isExperimental(manifest)) experimental.push(mod);
+    if (!trusted) untrusted.push(mod);
+  };
+  for (const mod of selectedMods) add(mod.id, mod.manifest, claimsTrust(mod));
+  for (const id of selectedLocal) add(id, locals.find((item) => item.id === id)?.manifest, false);
+  for (const own of installed) {
+    if (remove.includes(own.id) || selectedLocal.includes(own.id) || selectedMods.some((mod) => mod.id === own.id)) continue;
+    if (own.local) add(own.id, own.local.meta.manifest, false);
+    else if (own.release) {
+      const { source, tag, sha256 } = own.release.identity;
+      const known = listed.find((mod) => modSelectionKey(mod) === `${source}\0${own.id}` && modVariantKey(mod) === `${tag}:${sha256}`);
+      // one the marketplace does not list says nothing about its trust yet
+      add(own.id, own.release.manifest, !known || claimsTrust(known));
+    }
+  }
+  return { experimental, untrusted };
+}
+
+/** What the panel showed when Apply was pressed. */
+export interface Shown { lines: readonly PendingLine[]; warnings: ModWarnings; selectedLocal: readonly string[] }
+
+/** The full check's result (app.previewMarketplace), as far as the comparison reads it. */
+export interface Checked {
+  snapshot: { version: string } | null;
+  prepared: { plan: Pick<MarketplacePlan["plan"], "version" | "mods" | "warnings">; changes: MarketplaceChange[] };
+  downgrade: { from: string; to: string } | null;
+  localBuild: boolean;
+  bootStart: boolean;
+  trustedIds: readonly string[];
+}
+
+/** A partition whose free space is smaller than the files to install (storageEstimate). */
+export interface Shortage { mount: string; sizeKb: number; freeKb: number }
+
+/** `change`, `space`: only `text` says it. The rest the review shows by itself, `text` says why it stopped. */
+export interface Finding { kind: "change" | "space" | "downgrade" | "warning" | "experimental" | "untrusted" | "boot"; text: string }
+
+function plannedLines({ snapshot, prepared: { plan, changes }, downgrade }: Checked, selectedLocal: readonly string[]): PendingLine[] {
+  const current = snapshot?.version ?? null;
+  const platform = platformAction(current, plan.version, !!downgrade);
+  const lines: PendingLine[] = platform === "keep" ? []
+    : [{ id: "tinkerglass", name: "tinkerglass", kind: "platform", action: platform, from: current, to: plan.version }];
+  for (const change of changes) {
+    const action = changeAction(change);
+    if (action === "keep") continue;
+    const { id, from, to } = change;
+    const source: PendingSource | undefined = !to ? undefined
+      : to.identity ? { kind: "release", url: to.identity.source, tag: to.identity.tag, sha256: to.identity.sha256 }
+      : { kind: selectedLocal.includes(id) ? "local" : "file", sha256: to.localSha256 };
+    lines.push({
+      id, name: plan.mods.find(({ manifest }) => manifest.id === id)?.manifest.name ?? id, kind: "mod", action,
+      from: from?.version ?? null, to: to?.version ?? null, source, ...(to ? { declares: declared(to.capabilities, to.panel) } : {}),
+    });
+  }
+  return lines;
+}
+
+function sameSource(a: PendingSource | undefined, b: PendingSource | undefined): boolean {
+  if (!a || !b) return a === b;
+  if (a.kind === "release" && b.kind === "release") return a.url === b.url && a.tag === b.tag && a.sha256 === b.sha256;
+  // a digest not known before the check is something the panel did not show
+  return a.kind === "local" && b.kind === "local" && !!a.sha256 && a.sha256 === b.sha256;
+}
+
+/** The planned change is the one shown. The name of what is removed is only a label: the plan has no manifest of it. */
+const sameLine = (shown: PendingLine, planned: PendingLine): boolean =>
+  shown.kind === planned.kind && shown.id === planned.id && shown.action === planned.action &&
+  shown.from === planned.from && shown.to === planned.to && sameSource(shown.source, planned.source) &&
+  (planned.action === "remove" || shown.name === planned.name) &&
+  (planned.declares ?? []).every((text) => shown.declares?.includes(text));
+
+/** What the full check found that the panel had not shown before the click. Only when this is empty may an install
+ *  follow without asking; a downgrade of tinkerglass, the plan's own warnings, a ZIP file and an untested build that
+ *  starts at power-on always ask. */
+export function unshown(shown: Shown, checked: Checked, shortages: readonly Shortage[] = []): Finding[] {
+  const { prepared: { plan, changes }, downgrade, localBuild, bootStart, trustedIds } = checked;
+  const found: Finding[] = [];
+  const planned = plannedLines(checked, shown.selectedLocal);
+  for (const line of planned)
+    if (!shown.lines.some((item) => sameLine(item, line))) found.push({ kind: "change", text: `${line.name}: ${pendingText(line)}` });
+  for (const line of shown.lines) {
+    if (line.kind === "file") found.push({ kind: "change", text: `${line.name} was read: its mod is in the list below` });
+    else if (!planned.some((item) => item.kind === line.kind && item.id === line.id))
+      found.push({ kind: "change", text: `${line.name}: no change after all` });
+  }
+  for (const { manifest: { id, name } } of plan.mods)
+    if (!isCore(id) && !changes.some((change) => change.id === id)) found.push({ kind: "change", text: `${name}: installed as well` });
+  if (downgrade) found.push({ kind: "downgrade", text: `Platform downgrade: ${downgrade.from} → ${downgrade.to}` });
+  for (const text of plan.warnings) found.push({ kind: "warning", text });
+  const warnings = reviewWarnings({ plan, changes }, trustedIds);
+  for (const kind of ["experimental", "untrusted"] as const)
+    for (const { id, name } of warnings[kind])
+      if (!shown.warnings[kind].some((mod) => mod.id === id && mod.name === name)) found.push({ kind, text: name });
+  if (localBuild && bootStart) found.push({ kind: "boot", text: "A local build starts at power-on" });
+  for (const { mount, sizeKb, freeKb } of shortages)
+    found.push({ kind: "space", text: `There may not be enough space: ${formatKb(sizeKb)} to install on ${mount}, ${formatKb(freeKb)} free` });
+  return found;
 }

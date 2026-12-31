@@ -22,10 +22,19 @@ export const app = {
   async loadBundle() {},
   async loadLiveBundle() { return this.localBundle; },
   async releaseMarketplace() {},
+  /** the plan the full check returns, once the test lets it (window.app.check); without one it fails */
+  plan: null as unknown,
+  check: null as (() => void) | null,
+  hold: false,
+  installs: [] as { mods: string[]; downgrade?: boolean; checked: boolean }[],
   async previewMarketplace(selections: { source: { url: string }; tag: string }[], remove: string[], _files: File[],
-    _expected: unknown, local: string[]): Promise<never> {
+    _expected: unknown, local: string[]): Promise<unknown> {
     this.previews.push({ selections: selections.map((mod) => `${mod.source.url}@${mod.tag}`), remove: [...remove], local: [...local] });
+    if (this.hold) await new Promise<void>((resolve) => { this.check = resolve; });
+    if (this.plan) return this.plan;
     throw new Error("preview recorded");
   },
-  async install() {},
+  async install(mods: string[], opts: { downgrade?: boolean; marketplace?: unknown } = {}) {
+    this.installs.push({ mods, downgrade: opts.downgrade, checked: !!this.plan && JSON.stringify(opts.marketplace) === JSON.stringify(this.plan) });
+  },
 };

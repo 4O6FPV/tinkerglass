@@ -6,7 +6,9 @@
   import type { KnownMod } from "#core/mod/proxy.ts";
   import type { InstalledMods } from "#core/mod/installed.ts";
   import { platformDowngradeFor } from "#core/plan.ts";
-  import { pendingChanges, sameSelection } from "#web/pending.ts";
+  import { backendOf } from "#core/backend.ts";
+  import { storageEstimate } from "#core/sysinfo.ts";
+  import { pendingChanges, pendingWarnings, sameSelection, unshown, type Finding, type PendingInput, type Shortage } from "#web/pending.ts";
   import {
     DEFAULT_MODS,
     isLegacyMod,
@@ -32,7 +34,11 @@
   let adding = $state(false);
   let error = $state("");
   let catalogRevision = $state(0);
+  /** the checked plan, while the panel asks about it; `found`: what it has that the panel had not shown */
   let preview = $state<MarketplacePreview | null>(null);
+  let found = $state<Finding[]>([]);
+  let listed = $state.raw<KnownMod[]>([]);
+  let left = false;
   let snapshot = $state<InstalledMods | null>(null);
   let snapshotLoading = $state(true);
   let snapshotError = $state("");
@@ -57,20 +63,23 @@
   ]);
   // a local build brings the tinkerglass of its own bundle, as previewMarketplace does
   const offered = $derived((selectedLocal.length ? app.localBundle : null) ?? app.bundle);
-  const pending = $derived(
-    snapshotLoading || snapshotError
-      ? []
-      : pendingChanges({
-          installed, selectedMods, selectedLocal, locals, remove, files,
-          platform: offered && {
-            installed: snapshot?.version ?? null,
-            offered: offered.meta.version,
-            downgrade: !!snapshot && !!platformDowngradeFor({ version: snapshot.version, mods: app.status?.mods }, offered),
-          },
-        }),
-  );
+  const input = $derived<PendingInput>({
+    installed, selectedMods, selectedLocal, locals, remove, files,
+    platform: offered && {
+      installed: snapshot?.version ?? null,
+      offered: offered.meta.version,
+      downgrade: !!snapshot && !!platformDowngradeFor({ version: snapshot.version, mods: app.status?.mods }, offered),
+    },
+  });
+  const pending = $derived(snapshotLoading || snapshotError ? [] : pendingChanges(input));
   const kept = $derived(installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
     .map((own) => ({ id: own.id, name: own.release?.manifest.name ?? own.local?.meta.manifest.name ?? own.id })));
+  const download = $derived.by(() => {
+    const mods = selectedMods.filter(({ id }) => pending.some((line) => line.id === id && line.source?.kind === "release"));
+    // a listing without sizes, and a local build, which is not downloaded from there
+    return mods.some(({ size }) => size === undefined) ? null : mods.reduce((sum, { size }) => sum + (size ?? 0), 0);
+  });
+  const warnings = $derived(pendingWarnings(input, listed));
   const canReset = $derived(
     remove.length > 0 || selectedLocal.length > 0 || files.length > 0 || !sameSelection(selectedMods, preselected),
   );
@@ -96,6 +105,7 @@
     loadLocalMods();
   });
   onDestroy(() => {
+    left = true;
     void app.releaseMarketplace();
   });
 
@@ -180,16 +190,34 @@
     remove = remove.filter((item) => item !== id);
     preview = null;
   }
-  async function prepare() {
+  /** Where the files to install are larger than the free space; nothing when it cannot be read (`tgd` refuses then). */
+  async function shortages({ prepared }: MarketplacePreview): Promise<Shortage[]> {
+    try {
+      if (!app.fw || !app.g) return [];
+      const [bytes, { disks }] = await Promise.all([backendOf(app.fw).installBytes(prepared.plan, app.fw), app.g.systemInfo()]);
+      return storageEstimate(bytes, disks).flatMap(({ mount, sizeKb, freeKb }) =>
+        freeKb !== undefined && sizeKb > freeKb ? [{ mount, sizeKb, freeKb }] : []);
+    } catch { return []; }
+  }
+  /** The full check, then the install; stops in between when the check found what the panel had not shown. */
+  async function apply() {
+    if (busy) return;
     busy = true;
     error = "";
     preview = null;
+    // what the user agreed to: later changes of the panel do not count
+    const shown = { lines: pending, warnings, selectedLocal };
     const requested = selectedMods, removals = remove, chosenFiles = files, installed = snapshot, local = selectedLocal;
     try {
       const ready = await app.previewMarketplace(requested, removals, chosenFiles, installed, local);
+      const short = await shortages(ready);
+      // leaving the page takes the click back
+      if (left) return;
       // a selection that changed while it ran makes this review stale
       if (requested !== selectedMods || removals !== remove || chosenFiles !== files || installed !== snapshot || local !== selectedLocal) return;
-      preview = ready;
+      found = unshown(shown, ready, short);
+      if (found.length || app.busy) preview = ready;
+      else install(ready);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -197,15 +225,14 @@
       catalogRevision++;
     }
   }
-  function install() {
-    if (!preview) return;
-    const selected = preview.prepared.plan.mods
+  function install(checked: MarketplacePreview) {
+    const selected = checked.prepared.plan.mods
       .filter((mod) => !mod.manifest.id.startsWith("core."))
       .map((mod) => mod.manifest.id);
     // whatever happened, a plan is prepared again for the goggles as they are now
     void app.install(selected, {
-      marketplace: preview,
-      downgrade: !!preview.downgrade,
+      marketplace: checked,
+      downgrade: !!checked.downgrade,
     }).finally(() => {
       preview = null;
     });
@@ -217,7 +244,7 @@
 <div class="install-page">
   <header class="intro">
     <h2>{app.status?.installed ? "Mods" : "Choose your first mods"}</h2>
-    <p class="muted">Check mods to install or keep them, uncheck installed mods to remove them, then review the changes.</p>
+    <p class="muted">Check mods to install or keep them, uncheck installed mods to remove them, then apply the changes.</p>
     {#if app.allowUntrusted}<p class="note warn">
       Mods run with device privileges. Check each repository or ZIP before
       installing. Settings and data are kept.
@@ -264,6 +291,9 @@
           />
         {:else}
           <ModCatalog
+            onlist={(mods) => {
+              listed = mods;
+            }}
             recommended={app.status?.installed ? [] : DEFAULT_MODS}
             onselect={toggleMod}
             onpreselect={preselect}
@@ -331,7 +361,11 @@
   <PendingChanges
     lines={pending}
     {kept}
+    {download}
+    {warnings}
     {preview}
+    {found}
+    checking={busy}
     localIds={selectedLocal}
     {canReset}
     locked={busy || adding || !!app.busy}
@@ -340,7 +374,7 @@
     ondismiss={() => {
       error = "";
     }}
-    onreview={prepare}
+    onapply={apply}
     onreset={reset}
     oncancel={app.status?.installed
       ? () => {
@@ -348,7 +382,9 @@
           void goto(resolve("/app"));
         }
       : undefined}
-    oninstall={install}
+    onconfirm={() => {
+      if (preview) install(preview);
+    }}
     onback={() => {
       preview = null;
     }}
