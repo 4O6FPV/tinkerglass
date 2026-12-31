@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { genHeader, genMod, genModHeader } from "../src/gen.ts";
 import device from "../../../contract/device.json" with { type: "json" };
@@ -104,4 +104,17 @@ test("a platform's own liveview values replace device.json's in its header only"
       assert.throws(() => genHeader("zv300"), /does not match a value/);
     }
   } finally { n3.liveview = own; }
+});
+
+test("every core module's committed contract header is current, and has its contract.json", () => {
+  const root = join(import.meta.dirname, "../../.."), at = (pattern: string) => globSync(`device/core/*/${pattern}`, { cwd: root });
+  const id = (dir: string) => (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { id: string }).id;
+  const made = at("contract.json").flatMap((f) => {
+    const dir = join(root, dirname(f));
+    return genMod(dir, id(dir), true).map((g) => {
+      assert.equal(g.changed, false, `${basename(dir)}: run tg dev build --experimental and commit ${g.path}`);
+      return join(dirname(f), "gen", basename(g.path));
+    });
+  });
+  assert.deepEqual(at("gen/tg_*_contract.h").sort(), made.sort());
 });
