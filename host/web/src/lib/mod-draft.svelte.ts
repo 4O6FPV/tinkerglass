@@ -1,5 +1,6 @@
 // The changes chosen on the Mods page and not applied yet: they stay while the user looks at "My goggles".
 import { isCore } from "#core/mod/manifest.ts";
+import type { InstalledMod } from "#core/mod/installed.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
 
 /** What the catalogue has selected by itself already: it does so once, and the user's choice stays. */
@@ -11,6 +12,9 @@ interface Installed { dir?: string; version?: string; mods?: readonly { id: stri
 /** Not only its directory: a flat install (Goggles N3) always has the same one. */
 const installedKey = (on: Installed | null | undefined): string | null => on?.dir ? [on.dir, on.version,
   ...(on.mods ?? []).flatMap(({ id, version }) => isCore(id) ? [] : [`${id}@${version}`])].join(" ") : null;
+/** Tells builds of one version apart, which the goggles' status cannot. */
+const buildsKey = (mods: readonly Partial<InstalledMod>[] = []): string =>
+  mods.map(({ id, local, release }) => `${id}@${local?.sha256 ?? release?.identity.sha256}`).join(" ");
 
 export class ModDraft {
   selectedMods = $state<KnownMod[]>([]);
@@ -26,17 +30,23 @@ export class ModDraft {
   count = $state<number | null>(null);
   /** the installed set the changes were chosen for (installedKey); null: nothing installed, undefined: not read yet */
   on = $state<string | null | undefined>(undefined);
+  private builds = "";
+  /** how often the changes were dropped: what was asked for before that no longer belongs here */
+  drops = 0;
 
   /** The changes were chosen for what is installed now. */
   fits(installed: Installed | null | undefined): boolean { return this.on !== undefined && this.on === installedKey(installed); }
 
   /** The page read what is installed: changes chosen for another set of mods do not fit it. */
-  startFrom(installed: Installed | null) {
-    if (this.on !== undefined && !this.fits(installed)) this.drop();
+  startFrom(installed: Installed & { mods?: readonly Partial<InstalledMod>[] } | null) {
+    const builds = buildsKey(installed?.mods);
+    if (this.on !== undefined && (!this.fits(installed) || this.builds !== builds)) this.drop();
+    this.builds = builds;
     this.on = installedKey(installed);
   }
 
   drop() {
+    this.drops++;
     this.selectedMods = [];
     this.selectedLocal = [];
     this.remove = [];

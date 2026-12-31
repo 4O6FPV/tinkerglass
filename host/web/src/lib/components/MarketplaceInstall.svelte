@@ -112,8 +112,10 @@
       // the setting may have been turned off since: what it hides cannot stay chosen
       if (!app.allowUntrusted) {
         draft.files = [];
-        draft.selectedMods = draft.selectedMods.filter((mod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag)) ||
-          installedFrom(read?.mods, mod.source.url, mod.id));
+        const shown = (mod: KnownMod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag)) ||
+          installedFrom(read?.mods, mod.source.url, mod.id);
+        draft.selectedMods = draft.selectedMods.filter(shown);
+        draft.preselected = draft.preselected.filter(shown);
       }
       snapshot = read;
       storedHolds = readHolds();

@@ -95,6 +95,7 @@ async function withCatalog(scenario: string, body: (page: Page) => Promise<void>
       tsconfig: `${ui}tsconfig.json`,
       resolve: { alias: [
         { find: /^#web\/app\.svelte\.ts$/, replacement: `${ui}app.ts` },
+        { find: /^#web\/mod-proxy\.ts$/, replacement: `${ui}mod-proxy.ts` },
         { find: "$app/paths", replacement: `${ui}paths.ts` },
         { find: "$app/navigation", replacement: `${ui}navigation.ts` },
         { find: "$app/state", replacement: `${ui}state.svelte.ts` },
@@ -497,6 +498,37 @@ test("what was chosen is still there when the page is opened again, until the go
     await shows(page, "Will be removed");
     await again(page, "draft.drop()");
     await shows(page, "Will be updated");
+    // rebuilt: the same version from another file
+    await toggle(page);
+    await shows(page, "Will be removed");
+    await again(page, `{ const [alpha, ...others] = app.snapshot.mods, { release } = alpha;
+      app.snapshot = { ...app.snapshot, mods: [{ ...alpha, release: { ...release, identity: { ...release.identity, sha256: "f".repeat(64) } } }, ...others] }; }`);
+    await shows(page, "Will be updated");
+  });
+  await withCatalog("legacy", async (page) => {
+    await page.until("the migration", "draft.preselected.length === 1");
+    await again(page, "app.allowUntrusted = false");
+    await page.until("the page again", `document.querySelector("aside") && draft.selectedMods.length === 0`);
+    assert.equal(await page.eval("draft.preselected.length"), 0, "Reset does not bring back what is hidden");
+  });
+  // a repository's answer that comes after the goggles were disconnected
+  await withCatalog("needs", async (page) => {
+    const ask = `(() => { const input = document.querySelector('input[inputmode="url"]'); input.value = "https://github.com/owner-c/gamma-mod";
+      input.dispatchEvent(new Event("input", { bubbles: true })); input.form.requestSubmit(); })()`;
+    const answer = async () => {
+      await page.eval("answerRepository([gamma])");
+      await page.until("the end of the request", `!document.querySelector('input[inputmode="url"]').disabled`);
+    };
+    const chosen = () => page.eval<string[]>("draft.selectedMods.map(({ id }) => id)");
+    await page.until("the page", `document.querySelector('input[inputmode="url"]') && draft.count === 0`);
+    await page.eval(`globalThis.gamma = draft.choices.find(({ id }) => id === "gamma"); ${ask}`);
+    await answer();
+    assert.deepEqual(await chosen(), ["gamma"]);
+    await page.eval("draft.drop()");
+    await page.eval(ask);
+    await page.eval("draft.drop()");
+    await answer();
+    assert.deepEqual(await chosen(), []);
   });
 });
 
