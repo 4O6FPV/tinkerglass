@@ -9,6 +9,10 @@
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
 
+  // opened from "My goggles", with a link or with the browser's Back
+  if (app.screen === "overview" && app.status?.installed && !app.outdated && !app.occupied)
+    app.screen = app.status.mods?.some((mod) => mod.kind !== "core") ? "marketplace" : "install";
+
   const blockedPress = (e: PointerEvent) => {
     if (app.busy && e.target instanceof Element && e.target.closest("button:disabled, input:disabled")) app.nudges++;
   };

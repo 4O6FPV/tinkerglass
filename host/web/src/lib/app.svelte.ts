@@ -40,6 +40,7 @@ import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { setClock, type ClockReading } from "#core/clock.ts";
 import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
+import { draft } from "./mod-draft.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
@@ -131,6 +132,8 @@ class App {
    *  (the pill keeps its width, so nothing moves) */
   savedFor = $state<string | null>(null);
   private savedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** An operation runs that the Mods page would get in the way of; a short save of a setting does not count. */
+  get occupied() { return !!this.op || (!!this.busy && this.busy !== "Saving"); }
   /** progress of the operation that is running (install, update, restart, save) */
   progress = $state<Timeline | null>(null);
   /** what that operation is, for the progress view */
@@ -1031,10 +1034,13 @@ class App {
 
   /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
   private marketplaceAdb = false;
+  /** the way back to the link after the page was left: who comes back meanwhile waits for it */
+  private releasing: Promise<void> | undefined;
 
   /** The marketplace reads the installed set and prepares plans through `g`. Right after an install
    *  the control link is still being re-opened and there is none; use ADB until it is back. */
   async ensureGoggles(): Promise<void> {
+    await this.releasing?.catch(() => {});
     if (this.g || this.link || this.busy || !this.usb || this.disconnected || this.lost) return;
     if (this.dev) { await this.overAdb(this.dev); return; }
     const d = await this.connectAdb();
@@ -1050,7 +1056,7 @@ class App {
     if (!this.marketplaceAdb) return;
     this.marketplaceAdb = false;
     if (this.busy || !this.usb || !this.dev || this.link) return;
-    await this.backToLink(false);
+    await (this.releasing = this.backToLink(false));
   }
 
   async installedSnapshot(): Promise<InstalledMods | null> {
@@ -1196,6 +1202,7 @@ class App {
       this.finalCheck = false;
       this.bootOffRequested = false;
       this.screen = "working";
+      draft.drop();   // declined or refused before this point, the changes stay
       const s = this.session();
       let g = g0;
       try {
@@ -1426,6 +1433,7 @@ class App {
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     this.disconnected = true;
+    draft.drop();
     this.deviceQuestion?.answer(false);   // as "Stop here": the connect waiting on it ends
     this.linkBusy = null;
     clearInterval(this.healthTimer);

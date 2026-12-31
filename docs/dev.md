@@ -151,7 +151,7 @@ pnpm tg web
 
 The web development server watches mod checkouts under `mods-external/`, rebuilds and
 restarts after changes, and retains the last successful bundle on a build
-failure. The app lists the checkouts in its mod catalogue (`/mods`, **Add or remove mods**)
+failure. The app lists the checkouts in its mod catalogue (`/mods`, and **Mods** in the app)
 and installs the selected ones, as `tg dev push` does. Start at power-on stays as it is: to have a
 restart bring back the stock goggles, turn it off in the overview first.
 Building local mods
@@ -206,7 +206,7 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `devicedialog`, `connecting`,
   `needclick`, `nonechosen`, `disconnected`, `network`, `network-join`). The last two show the Network panel (a default hotspot,
   or join for `network-join`). Append `-untested` for the firmware warning, `#logs`/`#more`
-  for a tab.
+  for these parts of My goggles.
 - Someone's PR, no checkout: `tg dev push --pr=<n> --no-boot-start` installs its bundle; a
   restart brings back the stock goggles. Installing the release again and `tg boot on` bring back
   the previous state. `tg web --pr=<n>` serves the site CI built

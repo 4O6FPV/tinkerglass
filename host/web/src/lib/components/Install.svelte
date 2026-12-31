@@ -1,8 +1,6 @@
 <script lang="ts">
   // Install (or change the mods): the mods to choose from, already ticked as recommended,
   // one primary action, Install.
-  import { goto } from "$app/navigation";
-  import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { isAlpha, isCore, modMaturity, requiredIds, supportsFirmware, supportsPlatform, type Manifest } from "#core/mod/manifest.ts";
   import { installsEnforcing } from "#core/selinux.ts";
@@ -124,7 +122,6 @@
       <button class="primary big" onclick={go} disabled={blocked}>
         <Icon name="download" /> {reinstall ? `Install ${selected} mod${selected === 1 ? "" : "s"}` : "Install"}
       </button>
-      {#if reinstall}<button class="ghost" onclick={() => { app.screen = "overview"; void goto(resolve("/app")); }} disabled={!!app.busy}>Cancel</button>{/if}
     </div>
     <p class="small muted">{selected - hidden} of {mods.length} selected. The display and menu services come with every install.</p>
   </div>

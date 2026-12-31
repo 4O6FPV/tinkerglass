@@ -12,7 +12,7 @@
   import ImageCarousel from "./ImageCarousel.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, places = 1, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, onselect, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
+  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, places = 1, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, onselect, onopen, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
     /** screenshot URLs: a catalogue card, with a picture on top */
     images?: string[];
     platforms?: VersionOption[];
@@ -53,6 +53,8 @@
     locked?: boolean;
     /** a card of the installer, with a switch */
     onselect?: () => void;
+    /** shows the installed mod's page */
+    onopen?: () => void;
     detailHref?: string;
     /** a plain click on the name shows the details in a dialog; a new tab or window opens `detailHref` */
     ondetails?: () => void;
@@ -125,6 +127,8 @@
     </div>
   {/if}
 
+  {#if onopen}<div class="open"><button type="button" aria-label="Open {name} in My goggles" onclick={onopen}>Open <Icon name="arrow" size={16} /></button></div>{/if}
+
   {@render children?.()}
   </div>
 </article>
@@ -148,6 +152,8 @@
   .body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 20px; }
   .pictured .body { gap: 10px; padding: 14px 16px 16px; }
   .chosen .body { gap: 8px; }
+  .open { padding-top: 6px; }
+  .open button { padding: 0 14px; }
   .top { display: flex; align-items: flex-start; gap: 12px; }
   .mod-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
     color: var(--accent); background: var(--accent-soft); }

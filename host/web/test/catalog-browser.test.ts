@@ -436,6 +436,62 @@ test("an update is included until it is skipped, and Reset brings it back", { sk
   });
 });
 
+test("what was chosen is still there when the page is opened again, until the goggles have other mods", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const shows = (page: Page, outcome: string) => page.until(outcome || "no outcome", `${CARD}?.querySelector('input[role="switch"]')
+    && (${CARD}.querySelector(".outcome")?.textContent ?? "") === ${JSON.stringify(outcome)}`);
+  const count = (page: Page, value: number) => page.until(`the count ${value}`, `draft.count === ${value}`);
+  const again = async (page: Page, meanwhile = "") => {
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("aside")`);
+    if (meanwhile) await page.eval(meanwhile);
+    await page.eval("enter()");
+  };
+  const chooseFile = `(() => { const list = new DataTransfer(); list.items.add(new File(["x"], "mod.zip"));
+    const input = document.querySelector('input[type="file"]'); input.files = list.files; input.dispatchEvent(new Event("change", { bubbles: true })); })()`;
+  await withCatalog("update", async (page) => {
+    await shows(page, "Will be updated");
+    await count(page, 1);
+    await page.eval(`${cardButton("Skip")}.click()`);
+    await shows(page, "");
+    await count(page, 0);
+    await again(page);
+    await shows(page, "");
+    await delay(300);
+    await shows(page, "");
+    assert.equal(await page.eval("draft.count"), 0, "the skipped update is not selected again");
+    await page.eval(`${button("Reset")}.click()`);
+    await shows(page, "Will be updated");
+
+    await toggle(page);
+    await shows(page, "Will be removed");
+    await page.eval(chooseFile);
+    await count(page, 2);
+    await page.eval("leave()");
+    assert.equal(await page.eval("draft.count"), 2, "the tab still counts them");
+    await page.eval("enter()");
+    await shows(page, "Will be removed");
+    await page.until("the file by its name", `document.querySelector('input[type="file"]').files[0]?.name === "mod.zip"`);
+    // turning untrusted mods off hides the file field
+    await again(page, "app.allowUntrusted = false");
+    await shows(page, "Will be removed");
+    await count(page, 1);
+
+    // another client installed something meanwhile
+    await again(page, `app.snapshot = { ...app.snapshot, dir: "/data/other" }`);
+    await shows(page, "Will be updated");
+    assert.equal(await page.eval<boolean>(`${button("Reset")}.disabled`), true, "it starts over");
+    // a flat install stays in its directory
+    await toggle(page);
+    await shows(page, "Will be removed");
+    await again(page, `app.snapshot = { ...app.snapshot, mods: [...app.snapshot.mods, { id: "other", version: "1.0.0", release: null }] }`);
+    await shows(page, "Will be updated");
+    await toggle(page);
+    await shows(page, "Will be removed");
+    await again(page, "draft.drop()");
+    await shows(page, "Will be updated");
+  });
+});
+
 test("an older version that was applied stays, with its update on offer, until the user updates", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   const outcome = (page: Page, text: string) => page.until(text || "no outcome", `${CARD}?.querySelector('input[role="switch"]') &&
     (${CARD}.querySelector(".outcome")?.textContent ?? "") === ${JSON.stringify(text)}`);

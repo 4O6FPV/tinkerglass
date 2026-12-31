@@ -5,6 +5,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
+  import AppTabs, { showsTabs } from "#web/components/AppTabs.svelte";
   import Banner from "#web/components/Banner.svelte";
   import Icon from "#web/components/Icon.svelte";
   import UpdateNotice from "#web/components/UpdateNotice.svelte";
@@ -54,6 +55,8 @@
   const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected));
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
+  const onApp = $derived(!!(here("/app/") || here("/app/install/")));
+  const tabs = $derived((onApp || inApp) && showsTabs());
   const running = $derived(connection.connected && app.running && !app.lost);
   // in the app the page scrolls by itself, not the window, which SvelteKit puts back to the top
   let main: HTMLElement;
@@ -93,8 +96,9 @@
   {#if inApp}
     <header class="bar">
       <nav class="row" aria-label="Pages">
-        <a class="home" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}><Icon name="goggles" size={18} /> Goggles
-          {#if running}<span class="dot live" title="tinkerglass is running"></span><span class="sr">(tinkerglass is running)</span>{/if}</a>
+        {#if tabs}<AppTabs {running} inApp={onApp} />
+        {:else}<a class="home" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}><Icon name="goggles" size={18} /> Goggles
+          {#if running}<span class="dot live" title="tinkerglass is running"></span><span class="sr">(tinkerglass is running)</span>{/if}</a>{/if}
         <a href={resolve("/app/settings")} aria-current={here("/app/settings/")}><Icon name="settings" size={18} /> Settings</a>
       </nav>
       <div class="tools">
@@ -148,6 +152,7 @@
       <svg viewBox="66 132 380 248" width="46" height="30" aria-hidden="true"><defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent-2)"/></linearGradient></defs><circle cx="190" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40"/><circle cx="190" cy="256" r="38" fill="var(--accent)"/><circle cx="322" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40" opacity="0.45"/></svg>
       tinkerglass
     </a>
+    {#if tabs}<nav aria-label="App"><AppTabs {running} /></nav>{:else}
     <!-- the app is the centrepiece: always in the middle, the same on every page; it is lit
          while you are in it, and a green dot on its corner says the mods run (the dot is out of
          the layout flow, so the header never changes size or moves) -->
@@ -155,9 +160,11 @@
       <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
       {#if running}<span class="dot live" title="tinkerglass is running"></span><span class="sr">(tinkerglass is running)</span>{/if}
     </a>
+    {/if}
     <nav class="row">
-      <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
-      <a class="hide-xs" href={resolve("/about")} aria-current={here("/about/")}>About</a>
+      <!-- the public list: in the app, Mods is the place where they are installed -->
+      {#if !tabs}<a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>{/if}
+      <a class={tabs ? "hide-s" : "hide-xs"} href={resolve("/about")} aria-current={here("/about/")}>About</a>
       {@render themeButton()}
     </nav>
   </div>
@@ -218,7 +225,7 @@
   /* brand left, the app in the middle, the rest right: three columns, so nothing moves between pages */
   .top-in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding-block: 12px; }
   .brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 760; font-size: 19px; color: var(--ink); text-decoration: none; letter-spacing: -0.02em; justify-self: start; }
-  nav { gap: 4px; justify-self: end; flex-wrap: nowrap; }
+  nav.row { gap: 4px; justify-self: end; flex-wrap: nowrap; }
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
   nav a:hover { color: var(--ink); background: var(--accent-soft); }
   nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
@@ -265,6 +272,7 @@
     .bar { padding: 4px 8px; }
     .theme-btn { width: 44px; height: 44px; }
     .app { padding-inline: 18px; }
+    .hide-s { display: none !important; }
   }
   /* no room for these; the footer links to GitHub and Discord, too */
   @media (max-width: 480px) { .bar .out { display: none; } }

@@ -2,9 +2,11 @@
   import { onDestroy, onMount } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { draft } from "#web/mod-draft.svelte.ts";
   import { app, localMods, type MarketplacePreview } from "#web/app.svelte.ts";
   import type { KnownMod } from "#core/mod/proxy.ts";
-  import type { InstalledMods } from "#core/mod/installed.ts";
+  import { installedFrom, type InstalledMods } from "#core/mod/installed.ts";
+  import { isTrusted, summaryTrust } from "#core/mod/trust.ts";
   import { platformDowngradeFor } from "#core/plan.ts";
   import { backendOf } from "#core/backend.ts";
   import { storageEstimate } from "#core/sysinfo.ts";
@@ -27,13 +29,7 @@
   import ModSkeletons from "./ModSkeletons.svelte";
   import PendingChanges from "./PendingChanges.svelte";
 
-  let selectedMods = $state<KnownMod[]>([]);
-  let selectedLocal = $state<string[]>([]);
-  /** what the catalogue selected by itself: Reset goes back to it */
-  let preselected = $state<KnownMod[]>([]);
-  let files = $state<File[]>([]);
   let fileInput = $state<HTMLInputElement>();
-  let remove = $state<string[]>([]);
   let busy = $state(false);
   let adding = $state(false);
   let error = $state("");
@@ -42,10 +38,10 @@
   let preview = $state<MarketplacePreview | null>(null);
   let found = $state<Finding[]>([]);
   let listed = $state.raw<KnownMod[]>([]);
-  /** the releases the catalogue offers for these goggles */
-  let choices = $state.raw<KnownMod[]>([]);
   let storedHolds = $state.raw<StoredHolds>({});
   let left = false;
+  /** the catalogue has said what is on offer: before that the number of changes is not known */
+  let offersRead = $state(false);
   let snapshot = $state<InstalledMods | null>(null);
   let snapshotLoading = $state(true);
   let snapshotError = $state("");
@@ -61,16 +57,17 @@
     })),
   );
   // a local build brings the tinkerglass of its own bundle, as previewMarketplace does
-  const offered = $derived((selectedLocal.length ? app.localBundle : null) ?? app.bundle);
+  const offered = $derived((draft.selectedLocal.length ? app.localBundle : null) ?? app.bundle);
   const needsInput = $derived<NeedsInput>({
-    installed, selectedMods, selectedLocal, locals, remove, files, choices,
+    installed, selectedMods: draft.selectedMods, selectedLocal: draft.selectedLocal, locals, remove: draft.remove,
+    files: draft.files, choices: draft.choices,
     core: offered && offered.meta.mods.map((mod) => mod.manifest).filter((manifest) => isCore(manifest.id)),
   });
   /** the selection as it is applied: with what the chosen mods need */
   const needs = $derived(resolveNeeds(needsInput));
   const updateReasons = $derived(new Map(installed.flatMap((own) => {
-    const updates = availableUpdates(own, choices);
-    if (updates.length !== 1 || remove.includes(own.id) || [...selectedLocal, ...selectedMods.map(({ id }) => id)].includes(own.id)) return [];
+    const updates = availableUpdates(own, draft.choices);
+    if (updates.length !== 1 || draft.remove.includes(own.id) || [...draft.selectedLocal, ...draft.selectedMods.map(({ id }) => id)].includes(own.id)) return [];
     const reason = updateReason(updates[0], needsInput);
     return reason ? [[own.id, reason] as const] : [];
   })));
@@ -81,10 +78,10 @@
     ),
   );
   const sources = $derived([
-    ...new Set(selectedMods.map((mod) => mod.source.url)),
+    ...new Set(draft.selectedMods.map((mod) => mod.source.url)),
   ]);
   const input = $derived<PendingInput>({
-    installed, selectedMods: needs.selectedMods, selectedLocal, locals, remove: needs.remove, files, addedFor: needs.addedFor,
+    installed, selectedMods: needs.selectedMods, selectedLocal: draft.selectedLocal, locals, remove: needs.remove, files: draft.files, addedFor: needs.addedFor,
     platform: offered && {
       installed: snapshot?.version ?? null,
       offered: offered.meta.version,
@@ -101,13 +98,23 @@
   });
   const warnings = $derived(pendingWarnings(input, listed));
   const canReset = $derived(
-    remove.length > 0 || selectedLocal.length > 0 || files.length > 0 || !sameSelection(selectedMods, preselected),
+    draft.remove.length > 0 || draft.selectedLocal.length > 0 || draft.files.length > 0 || !sameSelection(draft.selectedMods, draft.preselected),
   );
+  $effect(() => { if (offersRead && !snapshotLoading && !snapshotError) draft.count = pending.length; });
   async function loadInstalled() {
     snapshotLoading = true;
     snapshotError = "";
     try {
-      snapshot = await app.installedSnapshot();
+      const read = await app.installedSnapshot();
+      if (left) return;
+      draft.startFrom(read);
+      // the setting may have been turned off since: what it hides cannot stay chosen
+      if (!app.allowUntrusted) {
+        draft.files = [];
+        draft.selectedMods = draft.selectedMods.filter((mod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag)) ||
+          installedFrom(read?.mods, mod.source.url, mod.id));
+      }
+      snapshot = read;
       storedHolds = readHolds();
       // a plan is only valid for the installed mods it was prepared for
       preview = null;
@@ -129,6 +136,13 @@
     void loadInstalled();
     loadLocalMods();
   });
+  // the browser's file field starts out empty: it names the files that are still chosen
+  $effect(() => {
+    if (!fileInput || fileInput.files?.length || !draft.files.length) return;
+    const list = new DataTransfer();
+    for (const file of draft.files) list.items.add(file);
+    fileInput.files = list.files;
+  });
   onDestroy(() => {
     left = true;
     void app.releaseMarketplace();
@@ -139,78 +153,78 @@
       mod,
       isSelected,
       installed,
-      selectedMods,
-      remove,
+      draft.selectedMods,
+      draft.remove,
     );
-    selectedMods = next.requests;
-    remove = next.removed;
-    selectedLocal = selectedLocal.filter((id) => id !== mod.id);
+    draft.selectedMods = next.requests;
+    draft.remove = next.removed;
+    draft.selectedLocal = draft.selectedLocal.filter((id) => id !== mod.id);
     preview = null;
   }
-  const isChosen = (id: string) => remove.includes(id) || selectedLocal.includes(id) || selectedMods.some((item) => item.id === id);
+  const isChosen = (id: string) => draft.remove.includes(id) || draft.selectedLocal.includes(id) || draft.selectedMods.some((item) => item.id === id);
   /** What Reset goes back to must be free of problems, and so must the selection as the user left it meanwhile. */
   function preselectUpdates(updates: KnownMod[]) {
-    const fitting = fittingUpdates(updates, { ...needsInput, selectedMods: preselected, selectedLocal: [], remove: [], files: [] });
+    const fitting = fittingUpdates(updates, { ...needsInput, selectedMods: draft.preselected, selectedLocal: [], remove: [], files: [] });
     const now = fittingUpdates(fitting.filter((mod) => !isChosen(mod.id)), needsInput);
     for (const mod of fitting) {
       if (now.includes(mod)) preselect(mod);
-      else preselected = [...preselected.filter((item) => item.id !== mod.id), mod];
+      else draft.preselected = [...draft.preselected.filter((item) => item.id !== mod.id), mod];
     }
   }
   function preselect(mod: KnownMod) {
-    preselected = [...preselected.filter((item) => item.id !== mod.id), mod];
+    draft.preselected = [...draft.preselected.filter((item) => item.id !== mod.id), mod];
     // found by a later read of the list: what the user chose for this mod meanwhile stays
     if (!isChosen(mod.id)) toggleMod(mod, false);
   }
   function reset() {
-    selectedMods = preselected;
-    selectedLocal = [];
-    remove = [];
-    files = [];
+    draft.selectedMods = draft.preselected;
+    draft.selectedLocal = [];
+    draft.remove = [];
+    draft.files = [];
     if (fileInput) fileInput.value = "";
     error = "";
     preview = null;
   }
   function toggleLocal(id: string) {
-    const wasSelected = selectedLocal.includes(id);
-    selectedLocal = wasSelected
-      ? selectedLocal.filter((item) => item !== id)
-      : [...selectedLocal, id];
-    selectedMods = selectedMods.filter((item) => item.id !== id);
-    remove =
+    const wasSelected = draft.selectedLocal.includes(id);
+    draft.selectedLocal = wasSelected
+      ? draft.selectedLocal.filter((item) => item !== id)
+      : [...draft.selectedLocal, id];
+    draft.selectedMods = draft.selectedMods.filter((item) => item.id !== id);
+    draft.remove =
       wasSelected && installed.some((item) => item.id === id)
-        ? [...new Set([...remove, id])]
-        : remove.filter((item) => item !== id);
+        ? [...new Set([...draft.remove, id])]
+        : draft.remove.filter((item) => item !== id);
     preview = null;
   }
   function addMods(mods: KnownMod[]) {
     for (const mod of mods) {
-      selectedMods = [
-        ...selectedMods.filter((item) => item.id !== mod.id),
+      draft.selectedMods = [
+        ...draft.selectedMods.filter((item) => item.id !== mod.id),
         mod,
       ];
-      selectedLocal = selectedLocal.filter((id) => id !== mod.id);
-      remove = remove.filter((id) => id !== mod.id);
-      selectedLocal = selectedLocal.filter((id) => id !== mod.id);
+      draft.selectedLocal = draft.selectedLocal.filter((id) => id !== mod.id);
+      draft.remove = draft.remove.filter((id) => id !== mod.id);
+      draft.selectedLocal = draft.selectedLocal.filter((id) => id !== mod.id);
     }
     preview = null;
     catalogRevision++;
   }
   function removeSource(url: string) {
-    selectedMods = selectedMods.filter((mod) => mod.source.url !== url);
+    draft.selectedMods = draft.selectedMods.filter((mod) => mod.source.url !== url);
     preview = null;
   }
   function keepVersion(id: string) {
-    selectedMods = selectedMods.filter((mod) => mod.id !== id);
-    selectedLocal = selectedLocal.filter((item) => item !== id);
-    remove = remove.filter((item) => item !== id);
+    draft.selectedMods = draft.selectedMods.filter((mod) => mod.id !== id);
+    draft.selectedLocal = draft.selectedLocal.filter((item) => item !== id);
+    draft.remove = draft.remove.filter((item) => item !== id);
     preview = null;
   }
   function applyFix(fix: Fix) {
     if ("keep" in fix) return keepVersion(fix.keep);
-    selectedMods = selectedMods.filter((mod) => !fix.off.includes(mod.id));
-    selectedLocal = selectedLocal.filter((id) => !fix.off.includes(id));
-    remove = [...new Set([...remove, ...fix.off.filter((id) => installed.some((mod) => mod.id === id))])];
+    draft.selectedMods = draft.selectedMods.filter((mod) => !fix.off.includes(mod.id));
+    draft.selectedLocal = draft.selectedLocal.filter((id) => !fix.off.includes(id));
+    draft.remove = [...new Set([...draft.remove, ...fix.off.filter((id) => installed.some((mod) => mod.id === id))])];
     preview = null;
   }
   /** Where the files to install are larger than the free space; nothing when it cannot be read (`tgd` refuses then). */
@@ -229,15 +243,15 @@
     error = "";
     preview = null;
     // what the user agreed to: later changes of the panel do not count
-    const shown = { lines: pending, warnings, selectedLocal };
-    const requested = needs, chosenFiles = files, installed = snapshot, local = selectedLocal;
+    const shown = { lines: pending, warnings, selectedLocal: draft.selectedLocal };
+    const requested = needs, chosenFiles = draft.files, installed = snapshot, local = draft.selectedLocal;
     try {
       const ready = await app.previewMarketplace([...requested.selectedMods], [...requested.remove], chosenFiles, installed, local);
       const short = await shortages(ready);
       // leaving the page takes the click back
       if (left) return;
       // a selection that changed while it ran makes this review stale
-      if (!sameSelection(requested.selectedMods, needs.selectedMods) || requested.remove.join() !== needs.remove.join() || chosenFiles !== files || installed !== snapshot || local !== selectedLocal) return;
+      if (!sameSelection(requested.selectedMods, needs.selectedMods) || requested.remove.join() !== needs.remove.join() || chosenFiles !== draft.files || installed !== snapshot || local !== draft.selectedLocal) return;
       found = unshown(shown, ready, short);
       if (found.length || app.busy) preview = ready;
       else install(ready);
@@ -252,7 +266,7 @@
     const selected = checked.prepared.plan.mods
       .filter((mod) => !mod.manifest.id.startsWith("core."))
       .map((mod) => mod.manifest.id);
-    const requested = needs.selectedMods, offers = choices;
+    const requested = needs.selectedMods, offers = draft.choices;
     // whatever happened, a plan is prepared again for the goggles as they are now
     void app.install(selected, {
       marketplace: checked,
@@ -316,25 +330,28 @@
             onpreselect={preselect}
             onpreselectUpdates={preselectUpdates}
             onchoices={(mods) => {
-              choices = mods;
+              draft.choices = mods;
+              offersRead = true;
             }}
+            seen={draft.seen}
             {holds}
             onupdate={(mod) => setHolds(withoutHold(readHolds(), mod, installed))}
             onkeep={keepVersion}
+            onopen={(id) => void goto(`${resolve("/app")}#mod-${id}`)}
             {selectedVariants}
             disabled={busy || adding}
             {selected}
             {installed}
             {locals}
-            {selectedLocal}
+            selectedLocal={draft.selectedLocal}
             onselectLocal={toggleLocal}
             removed={[...needs.remove]}
             onselectInstalled={(id, isSelected) => {
-              remove = isSelected
-                ? [...new Set([...remove, id])]
-                : remove.filter((item) => item !== id);
-              selectedMods = selectedMods.filter((item) => item.id !== id);
-              selectedLocal = selectedLocal.filter((item) => item !== id);
+              draft.remove = isSelected
+                ? [...new Set([...draft.remove, id])]
+                : draft.remove.filter((item) => item !== id);
+              draft.selectedMods = draft.selectedMods.filter((item) => item.id !== id);
+              draft.selectedLocal = draft.selectedLocal.filter((item) => item !== id);
               preview = null;
             }}
             lines={pending}
@@ -374,7 +391,7 @@
               multiple
               disabled={busy || adding}
               onchange={(e) => {
-                files = Array.from(e.currentTarget.files ?? []);
+                draft.files = Array.from(e.currentTarget.files ?? []);
                 preview = null;
               }}
             />
@@ -394,7 +411,7 @@
     {preview}
     {found}
     checking={busy}
-    localIds={selectedLocal}
+    localIds={draft.selectedLocal}
     {canReset}
     locked={busy || adding || !!app.busy}
     unready={snapshotLoading || !!snapshotError}
@@ -404,12 +421,6 @@
     }}
     onapply={apply}
     onreset={reset}
-    oncancel={app.status?.installed
-      ? () => {
-          app.screen = "overview";
-          void goto(resolve("/app"));
-        }
-      : undefined}
     onconfirm={() => {
       if (preview) install(preview);
     }}
