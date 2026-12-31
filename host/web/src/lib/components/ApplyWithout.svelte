@@ -3,6 +3,7 @@
   // still presses Apply.
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
   import { draft } from "#web/mod-draft.svelte.ts";
   import type { NamedMod } from "#web/mod-review.ts";
@@ -18,11 +19,12 @@
     const { error, failed } = app;
     draft.without = mod;
     if (failed) app.error = app.failed = null;
-    // stayed, for settings that are not saved
-    goto(resolve("/app/install")).catch(() => {
+    const stayed = () => {
       draft.without = null;
       if (failed && !app.error) { app.error = error; app.failed = failed; }
-    });
+    };
+    // to save the settings first: a navigation that the user declined ends without an error
+    goto(resolve("/app/install")).then(() => { if (page.route.id !== "/app/install") stayed(); }, stayed);
   }
 </script>
 

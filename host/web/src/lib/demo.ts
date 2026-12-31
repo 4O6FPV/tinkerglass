@@ -273,7 +273,7 @@ export async function demo(name: string) {
       connect();
       const example = { ...NETWORK[0], id: "example", name: "Example mod", requires: { sounds: "*" } } as Manifest;
       app.status = await status({}, true, true, [...MODS, example]); app.screen = "overview";
-      draft.startFrom(app.status); draft.remove = ["background"]; draft.count = 1;
+      draft.startFrom(await app.installedSnapshot()); draft.remove = ["background"]; draft.count = 1;
       app.failed = { mods: [{ id: "sounds", name: "Sounds" }, { id: "example", name: "Example mod" }], suspect: { id: "sounds", name: "Sounds" } };
       app.error = "tinkerglass started, but stopped before its final check (most likely sounds). The previous version is back.";
       break;

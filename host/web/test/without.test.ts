@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InstalledMod } from "../../core/src/mod/installed.ts";
+import type { KnownMod } from "../../core/src/mod/proxy.ts";
 import type { Manifest } from "../../core/src/mod/manifest.ts";
 import { writeModRelease } from "../../core/src/mod/release.ts";
 import { device } from "../../core/src/contract.ts";
@@ -31,6 +32,13 @@ test("a ZIP file goes with its mod: the one left out, or one that needs it", asy
   assert.deepEqual(left.files, files.slice(3), "one that cannot be read stays");
   assert.deepEqual([left.off.map(({ id }) => id), left.selectedLocal, left.remove], [["beta", "gamma"], ["mine"], []]);
   assert.deepEqual(withoutModOrZips("unknown", input, zips).files, files);
+  // a release or another file of the same mod, which does not need alpha, hides nothing
+  const release = { ...zips[3].manifest!, id: "beta" };
+  const listed = { id: "beta", name: "beta", version: "1.0.0", manifest: release, source: { url: "https://github.com/o/beta" }, sha256 } as unknown as KnownMod;
+  const both = withoutModOrZips("alpha", { ...input, selectedMods: [listed] }, zips.slice(1, 2));
+  assert.deepEqual([both.files, both.selectedMods], [[], [listed]]);
+  const twice = await readZips([zip("beta"), files[1]]);
+  for (const order of [twice, twice.toReversed()]) assert.deepEqual(withoutModOrZips("alpha", input, order).files, [twice[0].file]);
   // the installed beta needs nothing: only the one from the ZIP file goes
   const own = { id: "beta", version: "0.9.0", release: null,
     local: { sha256, meta: { manifest: { ...zips[1].manifest!, version: "0.9.0", requires: {} } } } } as unknown as InstalledMod;

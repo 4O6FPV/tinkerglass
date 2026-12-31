@@ -122,7 +122,7 @@
         draft.selectedMods = draft.selectedMods.filter(shown);
         draft.preselected = draft.preselected.filter(shown);
       }
-      const { without } = draft, zips = without ? await readZips(draft.files) : [];
+      const { without } = draft, zips = without ? await readChosenZips() : [];
       if (left) return;
       snapshot = read;
       storedHolds = readHolds();
@@ -135,6 +135,12 @@
     } finally {
       snapshotLoading = false;
     }
+  }
+  /** The user may choose other files while these are read. */
+  async function readChosenZips(): Promise<ZipMod[]> {
+    let files: File[], zips: ZipMod[];
+    do { files = draft.files; zips = await readZips(files); } while (!left && files !== draft.files);
+    return zips;
   }
   function leaveOut(mod: NamedMod, zips: ZipMod[]) {
     const { off, kept, files, ...selection } = withoutModOrZips(mod.id, needsInput, zips);
@@ -150,10 +156,10 @@
   }
   async function leaveOutNow(mod: NamedMod) {
     app.error = app.failed = null;
-    let files: File[], zips: ZipMod[];
-    // the user may choose other files while these are read
-    do { files = draft.files; zips = await readZips(files); } while (!left && files !== draft.files);
-    if (!left) leaveOut(mod, zips);
+    // when the user leaves meanwhile, the page does it once it is open again
+    draft.without = mod;
+    const zips = await readChosenZips();
+    if (!left && draft.without === mod) leaveOut(mod, zips);
   }
   function setHolds(next: StoredHolds) {
     storedHolds = next;

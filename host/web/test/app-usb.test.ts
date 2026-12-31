@@ -600,13 +600,13 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       while (!app.fwQuestion) await new Promise((r) => setTimeout(r, 1));
       app.answerFirmware(false);
       await declined;
-      assert.equal(dropped(), false, "nothing was installed");
+      assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "nothing was installed");
       const ran = app.install([]);
       while (!app.fwQuestion) await new Promise((r) => setTimeout(r, 1));
       app.answerFirmware(true);
       await ran;
       assert.ok(app.error, "the fixture cannot be installed on");
-      assert.equal(dropped(), false, "nothing was written: they can be applied again");
+      assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "nothing was written: they can be applied again");
       assert.deepEqual([app.failed, app.canLeaveOut("alpha")], [{ mods: [], suspect: null }, false]);
 
       const alpha = { manifest: { id: "alpha", name: "Alpha" }, files: [] }, dir = "v1-aaaaaaaa";
@@ -621,7 +621,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       // rolled back: whether Alpha was only to be added or was there before
       for (const mods of [[], ["alpha"]]) {
         await ends({ ok: false, error: "crashed", suspect: "alpha", rolledBack: true, status: status(mods) }, status(mods));
-        assert.equal(dropped(), false, "the old set is back");
+        assert.deepEqual([dropped(), [...draft.remove]], [false, ["alpha"]], "the old set is back");
         assert.deepEqual([app.failed?.suspect, app.canLeaveOut("alpha"), draft.count], [{ id: "alpha", name: "Alpha" }, true, 1]);
       }
       // it could not go back: the changes no longer fit, but Alpha is installed
@@ -629,7 +629,7 @@ test("the web app uses one transport at a time, and only the goggles it is conne
       assert.deepEqual([draft.fits(app.status), app.canLeaveOut("alpha")], [false, true]);
       for (const suspect of [null, "loader", "core.menu"]) {
         await ends({ ok: false, error: "crashed", suspect, rolledBack: true, status: status([]) });
-        assert.deepEqual([app.failed?.suspect, dropped()], [null, false], `${suspect}`);
+        assert.deepEqual([app.failed?.suspect, dropped(), [...draft.remove]], [null, false, ["alpha"]], `${suspect}`);
       }
       await ends(new CommitUnconfirmed("no answer"));
       assert.deepEqual([app.writeUnknown, app.failed, dropped(), app.canLeaveOut("alpha")], [true, null, true, false]);
