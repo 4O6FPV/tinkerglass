@@ -63,6 +63,7 @@
     onlist,
     onselect,
     onpreselect,
+    onpreselectUpdates,
     onchoices,
     onupdate,
     holds = {},
@@ -80,12 +81,16 @@
     onselectInstalled,
     recommended = [],
     lines = [],
+    lockedBy = new Map(),
+    updateReasons = new Map(),
   }: {
     /** the marketplace's list was read */
     onlist?: (mods: KnownMod[]) => void;
     onselect?: (mod: KnownMod, selected: boolean) => void;
     /** a mod the catalogue selects by itself, once */
     onpreselect?: (mod: KnownMod) => void;
+    /** the updates found by a read of the list, together: they are included where they fit */
+    onpreselectUpdates?: (mods: KnownMod[]) => void;
     /** the releases on offer changed */
     onchoices?: (mods: KnownMod[]) => void;
     /** the user chose the newest release of an installed mod */
@@ -107,6 +112,10 @@
     recommended?: string[];
     /** the pending changes: the switches and badges of the cards say the same as the panel */
     lines?: PendingLine[];
+    /** mod ID → the names of the mods that need it: it stays on while they do */
+    lockedBy?: ReadonlyMap<string, string[]>;
+    /** mod ID → why its update does not fit the selection */
+    updateReasons?: ReadonlyMap<string, string>;
   } = $props();
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
@@ -457,11 +466,12 @@
     }
   });
   $effect(() => onchoices?.(choices));
-  // updates are included unless the user skips them
+  // updates are included unless they do not fit the other mods, or the user skips them
   const updated = new Set<string>();
   $effect(() => {
-    if (!onpreselect || loading || error) return;
-    for (const mod of defaultUpdates(installed, choices, updated, holds)) untrack(() => onpreselect(mod));
+    if (!onpreselectUpdates || loading || error) return;
+    const updates = defaultUpdates(installed, choices, updated, holds);
+    if (updates.length) untrack(() => onpreselectUpdates(updates));
   });
   // recommended: repository URLs; their mods start out selected (once, so unselecting one sticks)
   const recommendedDone = new Set<string>();
@@ -480,7 +490,7 @@
     }
   });
   function switchLocked(item: ListedMod, on: boolean): boolean {
-    if (on) return false;
+    if (on) return lockedBy.has(item.mod.id);
     if (item.kind === "installed") return !!installedMod(item.mod.id)?.incompatible;
     const release = item.kind === "remote" && shownBuild(item).build === "release" ? item.mod : undefined;
     return release?.yanked !== undefined && !isInstalledRelease(release, installed);
@@ -493,8 +503,14 @@
     const names: Record<string, string> = { latest: "Newest", installed: "On your goggles", local: "Local build" };
     return { ...option, label: version, note: [...(notes?.split(", ") ?? []).map((note) => names[note] ?? note), variant.replace(" · ", "")].filter(Boolean).join(" · ") };
   }
-  /** What a card says about the version on the goggles, and its button. */
-  function noteOf(item: ListedMod): { text: string; label?: string; action?: () => void } | undefined {
+  /** What a card says below the summary, and its button. */
+  function noteOf(item: ListedMod): ReturnType<typeof versionNote> {
+    const note = versionNote(item), needed = onselect && lockedBy.get(item.mod.id);
+    if (!needed) return note;
+    return note ? { ...note, text: `Needed by ${needed.join(", ")}. ${note.text}` } : { text: `Needed by ${needed.join(", ")}` };
+  }
+  /** About the version on the goggles. */
+  function versionNote(item: ListedMod): { text: string; label?: string; action?: () => void } | undefined {
     const id = item.mod.id, own = installedMod(id);
     if (!own || !onselect) return undefined;
     const outcome = cardOutcome(id, installed, lines);
@@ -513,8 +529,9 @@
       return { text: localChangeText(change, checkout.manifest.version), label: change === "older" ? "Use it" : "Update", action: () => onselectLocal?.(id) };
     const updates = item.kind === "remote" ? updatesOf(id) : [];
     if (!updates.length) return undefined;
+    const reason = updateReasons.get(id);
     return updates.length > 1 ? { text: `${updates[0].version} is available in several builds`, label: "Choose one", action: () => openDetails(item, true) }
-      : { text: `${updates[0].version} is available`, label: "Update", action: () => chooseVersion(updates[0]) };
+      : { text: `${updates[0].version} is available${reason ? `, but ${reason}` : ""}`, label: "Update", action: () => chooseVersion(updates[0]) };
   }
   /** The repositories that offer a mod, and the installed one's where the marketplace does not list it. */
   function repositoriesOf(id: string) {

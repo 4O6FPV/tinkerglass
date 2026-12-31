@@ -10,6 +10,7 @@
   import { storageEstimate } from "#core/sysinfo.ts";
   import { pendingChanges, pendingWarnings, sameSelection, unshown, type Finding, type PendingInput, type Shortage } from "#web/pending.ts";
   import {
+    availableUpdates,
     DEFAULT_MODS,
     isLegacyMod,
     localCheckoutSha256,
@@ -17,6 +18,8 @@
     modSelectionKey,
     modVariantKey,
   } from "#web/mod-catalog.ts";
+  import { fittingUpdates, resolveNeeds, updateReason, type Fix, type NeedsInput } from "#web/requirements.ts";
+  import { isCore } from "#core/mod/manifest.ts";
   import { currentHolds, holdsAfter, readHolds, withoutHold, writeHolds, type StoredHolds } from "#web/version-holds.ts";
   import AddRepository from "./AddRepository.svelte";
   import ModCatalog from "./ModCatalog.svelte";
@@ -57,19 +60,31 @@
       sha256: localCheckoutSha256(app.localBundle, id, app.fw?.platform),
     })),
   );
-  const selected = $derived(selectedMods.map(modSelectionKey));
+  // a local build brings the tinkerglass of its own bundle, as previewMarketplace does
+  const offered = $derived((selectedLocal.length ? app.localBundle : null) ?? app.bundle);
+  const needsInput = $derived<NeedsInput>({
+    installed, selectedMods, selectedLocal, locals, remove, files, choices,
+    core: offered && offered.meta.mods.map((mod) => mod.manifest).filter((manifest) => isCore(manifest.id)),
+  });
+  /** the selection as it is applied: with what the chosen mods need */
+  const needs = $derived(resolveNeeds(needsInput));
+  const updateReasons = $derived(new Map(installed.flatMap((own) => {
+    const updates = availableUpdates(own, choices);
+    if (updates.length !== 1 || remove.includes(own.id) || [...selectedLocal, ...selectedMods.map(({ id }) => id)].includes(own.id)) return [];
+    const reason = updateReason(updates[0], needsInput);
+    return reason ? [[own.id, reason] as const] : [];
+  })));
+  const selected = $derived(needs.selectedMods.map(modSelectionKey));
   const selectedVariants = $derived(
     Object.fromEntries(
-      selectedMods.map((mod) => [modSelectionKey(mod), modVariantKey(mod)]),
+      needs.selectedMods.map((mod) => [modSelectionKey(mod), modVariantKey(mod)]),
     ),
   );
   const sources = $derived([
     ...new Set(selectedMods.map((mod) => mod.source.url)),
   ]);
-  // a local build brings the tinkerglass of its own bundle, as previewMarketplace does
-  const offered = $derived((selectedLocal.length ? app.localBundle : null) ?? app.bundle);
   const input = $derived<PendingInput>({
-    installed, selectedMods, selectedLocal, locals, remove, files,
+    installed, selectedMods: needs.selectedMods, selectedLocal, locals, remove: needs.remove, files, addedFor: needs.addedFor,
     platform: offered && {
       installed: snapshot?.version ?? null,
       offered: offered.meta.version,
@@ -81,7 +96,7 @@
   const kept = $derived(files.length ? [] : installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
     .map((own) => ({ id: own.id, name: own.release?.manifest.name ?? own.local?.meta.manifest.name ?? own.id })));
   const download = $derived.by(() => {
-    const mods = selectedMods.filter(({ id }) => pending.some((line) => line.id === id && line.source?.kind === "release"));
+    const mods = needs.selectedMods.filter(({ id }) => pending.some((line) => line.id === id && line.source?.kind === "release"));
     // a listing without sizes, and a local build, which is not downloaded from there
     return mods.some(({ size }) => size === undefined) ? null : mods.reduce((sum, { size }) => sum + (size ?? 0), 0);
   });
@@ -133,11 +148,20 @@
     selectedLocal = selectedLocal.filter((id) => id !== mod.id);
     preview = null;
   }
+  const isChosen = (id: string) => remove.includes(id) || selectedLocal.includes(id) || selectedMods.some((item) => item.id === id);
+  /** What Reset goes back to must be free of problems, and so must the selection as the user left it meanwhile. */
+  function preselectUpdates(updates: KnownMod[]) {
+    const fitting = fittingUpdates(updates, { ...needsInput, selectedMods: preselected, selectedLocal: [], remove: [], files: [] });
+    const now = fittingUpdates(fitting.filter((mod) => !isChosen(mod.id)), needsInput);
+    for (const mod of fitting) {
+      if (now.includes(mod)) preselect(mod);
+      else preselected = [...preselected.filter((item) => item.id !== mod.id), mod];
+    }
+  }
   function preselect(mod: KnownMod) {
     preselected = [...preselected.filter((item) => item.id !== mod.id), mod];
     // found by a later read of the list: what the user chose for this mod meanwhile stays
-    const chosen = remove.includes(mod.id) || selectedLocal.includes(mod.id) || selectedMods.some((item) => item.id === mod.id);
-    if (!chosen) toggleMod(mod, false);
+    if (!isChosen(mod.id)) toggleMod(mod, false);
   }
   function reset() {
     selectedMods = preselected;
@@ -183,6 +207,13 @@
     remove = remove.filter((item) => item !== id);
     preview = null;
   }
+  function applyFix(fix: Fix) {
+    if ("keep" in fix) return keepVersion(fix.keep);
+    selectedMods = selectedMods.filter((mod) => !fix.off.includes(mod.id));
+    selectedLocal = selectedLocal.filter((id) => !fix.off.includes(id));
+    remove = [...new Set([...remove, ...fix.off.filter((id) => installed.some((mod) => mod.id === id))])];
+    preview = null;
+  }
   /** Where the files to install are larger than the free space; nothing when it cannot be read (`tgd` refuses then). */
   async function shortages({ prepared }: MarketplacePreview): Promise<Shortage[]> {
     try {
@@ -200,14 +231,14 @@
     preview = null;
     // what the user agreed to: later changes of the panel do not count
     const shown = { lines: pending, warnings, selectedLocal };
-    const requested = selectedMods, removals = remove, chosenFiles = files, installed = snapshot, local = selectedLocal;
+    const requested = needs, chosenFiles = files, installed = snapshot, local = selectedLocal;
     try {
-      const ready = await app.previewMarketplace(requested, removals, chosenFiles, installed, local);
+      const ready = await app.previewMarketplace([...requested.selectedMods], [...requested.remove], chosenFiles, installed, local);
       const short = await shortages(ready);
       // leaving the page takes the click back
       if (left) return;
       // a selection that changed while it ran makes this review stale
-      if (requested !== selectedMods || removals !== remove || chosenFiles !== files || installed !== snapshot || local !== selectedLocal) return;
+      if (!sameSelection(requested.selectedMods, needs.selectedMods) || requested.remove.join() !== needs.remove.join() || chosenFiles !== files || installed !== snapshot || local !== selectedLocal) return;
       found = unshown(shown, ready, short);
       if (found.length || app.busy) preview = ready;
       else install(ready);
@@ -222,7 +253,7 @@
     const selected = checked.prepared.plan.mods
       .filter((mod) => !mod.manifest.id.startsWith("core."))
       .map((mod) => mod.manifest.id);
-    const requested = selectedMods, offers = choices;
+    const requested = needs.selectedMods, offers = choices;
     // whatever happened, a plan is prepared again for the goggles as they are now
     void app.install(selected, {
       marketplace: checked,
@@ -284,6 +315,7 @@
             recommended={app.status?.installed ? [] : DEFAULT_MODS}
             onselect={toggleMod}
             onpreselect={preselect}
+            onpreselectUpdates={preselectUpdates}
             onchoices={(mods) => {
               choices = mods;
             }}
@@ -297,7 +329,7 @@
             {locals}
             {selectedLocal}
             onselectLocal={toggleLocal}
-            removed={remove}
+            removed={[...needs.remove]}
             onselectInstalled={(id, isSelected) => {
               remove = isSelected
                 ? [...new Set([...remove, id])]
@@ -307,6 +339,8 @@
               preview = null;
             }}
             lines={pending}
+            lockedBy={needs.lockedBy}
+            {updateReasons}
             revision={catalogRevision}
           />
         {/if}
@@ -354,6 +388,9 @@
     lines={pending}
     {kept}
     {download}
+    problems={needs.problems}
+    blocked={needs.blocked}
+    onfix={applyFix}
     {warnings}
     {preview}
     {found}

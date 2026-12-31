@@ -91,7 +91,7 @@
       <label class="switch">
         <input type="checkbox" role="switch" name="on" checked={on} disabled={disabled || locked}
           onchange={(event) => { const box = event.currentTarget; onselect(); void tick().then(() => { box.checked = on; }); }}
-          aria-label={manifest ? name : `${name} (${id})`} aria-describedby={outcome ? `${uid}-outcome` : undefined} />
+          aria-label={manifest ? name : `${name} (${id})`} aria-describedby={[outcome && `${uid}-outcome`, locked && note && `${uid}-note`].filter(Boolean).join(" ") || undefined} />
       </label>
     {/if}
   </div>
@@ -103,7 +103,7 @@
   {/if}
 
   {#if note}
-    <p class="note-line">{note.text}{#if note.label}
+    <p class="note-line" id="{uid}-note">{note.text}{#if note.label}
       <button type="button" class="link" {disabled} aria-label={`${note.label}: ${name}`} onclick={note.action}>{note.label}</button>{/if}</p>
   {/if}
 
