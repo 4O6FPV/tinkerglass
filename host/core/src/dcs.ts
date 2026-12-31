@@ -216,6 +216,9 @@ export function sysPerfHookPaths(cfg: SysPerfConfig, command: string): string[] 
   return paths;
 }
 
+/** What the name of every uploaded trigger tar starts with. */
+export const DCS_TAR_PREFIX = "tgroot-";
+
 /** The switch script the sys_perf hook runs, matching OpenDJI's live N3 1000/1300 DCS chain,
  *  plus cleanup of the hooks, tar and itself so queued hook runs cannot switch USB twice. */
 export const DCS_ADB_SCRIPT = [
@@ -235,6 +238,8 @@ export function dcsAdbScript(cfg: DcsConfig, tarName: string, hookPattern = "tg-
     "#!/system/bin/sh",
     `rm -f /blackbox/system/sys_perf/*/*${hookPattern}*`,
     `rm -f ${cfg.export_dir}/${tarName} ${cfg.exist_dir}/${tarName}`,
+    // an attempt that was cut off (page reloaded, cable pulled) leaves its own tar
+    `rm -f ${cfg.export_dir}/${DCS_TAR_PREFIX}*.tar ${cfg.exist_dir}/${DCS_TAR_PREFIX}*.tar`,
     `rm -f ${cfg.adb_script}`,
     ...DCS_ADB_SCRIPT.slice(1),
   ].join("\n") + "\n";

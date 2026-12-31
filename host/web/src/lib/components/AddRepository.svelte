@@ -1,6 +1,7 @@
 <script lang="ts">
   import { addBrowserRepository } from "#web/mod-proxy.ts";
   import { app } from "#web/app.svelte.ts";
+  import { draft } from "#web/mod-draft.svelte.ts";
   import ErrorNote from "./ErrorNote.svelte";
   import type { KnownMod } from "#core/mod/proxy.ts";
 
@@ -19,10 +20,13 @@
   async function add(event: SubmitEvent) {
     event.preventDefault();
     error = "";
+    const drops = draft.drops;
     try {
       busy = true;
       onbusychange(true);
       const mods = await addBrowserRepository(url, sources, app.fw?.version ?? "", app.bundle?.meta.sdk, app.allowUntrusted, app.fw?.platform);
+      // disconnected or installed meanwhile: the mod was chosen for goggles as they no longer are
+      if (draft.drops !== drops) return;
       onadd(mods);
       url = "";
     } catch (e) {

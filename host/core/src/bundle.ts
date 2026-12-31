@@ -33,13 +33,9 @@ export interface BundleMeta {
   built?: string;
   runtime: { files: FileEntry[] };
   mods: BundleMod[];
-  /** for goggles with firmware on the flat layout: its files, each as `flat/<path>`. They take the
-   *  place of the file at <path>, or add one. */
+  /** kept so older schema-2 bundles carrying files/flat/* still verify when read */
   flat?: { files: FileEntry[] };
 }
-
-/** The path in a bundle of the flat layout's variant of a file. */
-export const flatVariant = (path: string): string => `flat/${path}`;
 
 export type Source = "official" | "preview" | "local";
 

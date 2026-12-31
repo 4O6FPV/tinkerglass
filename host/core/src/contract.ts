@@ -12,7 +12,6 @@ interface FirmwareEntry {
   incremental?: string;
   boot_start?: boolean;
   boot_start_note?: string;
-  install?: "vendor_flat";
 }
 
 /** The hook filenames the N3's stock sys_perf_monitor runs (the ADB enable, dcs.ts). */
@@ -46,21 +45,12 @@ export interface SelinuxPolicyConfig {
   property: string;
 }
 
-export interface FlatInstallConfig {
-  vendor_prefix: string;
-  loader: string;
-  boot_so: string;
-  boot_rc: string;
-  stage_dir: string;
-  data_current: string;
-}
-
 interface PlatformFirmware {
+  legacy_flat?: { vendor_prefix: string; data_current: string };
   name?: string;
   /** the badge of the mods page, e.g. "G3" */
   short?: string;
   latest: string | null;
-  install_flat?: FlatInstallConfig;
   selinux_policy?: SelinuxPolicyConfig;
   selinux_state?: string[];
   adb_cmd_id: number | null;
@@ -137,12 +127,8 @@ export interface FirmwareInfo {
   dcs: DcsConfig | null;
   selinuxState: string[];
   selinuxEnforceOffset: number;
-  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id>; "vendor_flat" = flat /vendor files on enforcing goggles (zv300 up to 01.00.0900) */
-  installLayout: "versioned" | "vendor_flat";
-  /** how goggles without a known selinuxState become permissive; null on the others and on the flat layout, which runs enforcing */
+  /** how goggles without a known selinuxState become permissive; null on the others */
   policy: SelinuxPolicyConfig | null;
-  /** the flat layout, where installLayout says so */
-  flat: FlatInstallConfig | null;
   /** whether init on this firmware reads our .rc (boot start possible) */
   bootStart: boolean;
   bootStartNote?: string;
@@ -165,7 +151,6 @@ function supportedVersions(platform: PlatformFirmware | undefined): string[] {
 export function firmwareInfo(version: string | null, platform: string = targetPlatform()): FirmwareInfo {
   const p = platforms[platform];
   const e = version ? p?.firmware[version] : undefined;
-  const flat = e?.install === "vendor_flat" ? flatLayoutOf(platform) : null;
   return {
     platform,
     version,
@@ -179,13 +164,23 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     dcs: p?.dcs ?? null,
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
-    installLayout: flat ? "vendor_flat" : "versioned",
-    policy: flat ? null : p?.selinux_policy ?? null,
-    flat,
+    policy: p?.selinux_policy ?? null,
     bootStart: e?.boot_start === true,
     bootStartNote: e ? e.boot_start_note : "untested firmware",
   };
 }
+
+/** What to tell the owner of goggles on a supported firmware older than the platform's latest; null on
+ *  any other: an unsupported one has its own warning. */
+export function oldFirmwareNote(fw: FirmwareInfo): string | null {
+  if (fw.status !== "supported" || !fw.version || !fw.latest || fw.version >= fw.latest) return null;
+  return `Firmware ${fw.version} still works with this version of tinkerglass, but new updates will focus on ` +
+    `firmware ${fw.latest}. Update the goggles' firmware to get all of them.`;
+}
+
+/** Where older flat installs of this platform kept their index; null when it never had that layout. */
+export const legacyFlatDir = (platform: string = targetPlatform()): string | null =>
+  platforms[platform]?.legacy_flat?.data_current ?? null;
 
 /** Device path of a file in a contract dir. */
 export const devPath = (dir: keyof typeof device.paths, name?: string) =>
@@ -194,16 +189,6 @@ export const devPath = (dir: keyof typeof device.paths, name?: string) =>
 /** The running firmware's identity as a shell word in double quotes, as tgd_build_id has it. An install
  *  keeps it in state/build; tgd starts nothing at power-on on another one. */
 export const BUILD_ID_SH = device.init.build_properties.map((p) => `$(getprop ${p})`).join("|");
-
-/** The flat layout some firmware of these goggles uses (a bundle for them carries its variant too), or null. */
-export const flatLayoutOf = (platform: string): FlatInstallConfig | null => platforms[platform]?.install_flat ?? null;
-
-/** Whether this platform switches SELinux by loading a patched policy (contract/firmware.json selinux_policy). */
-export const platformHasPolicy = (id: string): boolean => !!platforms[id]?.selinux_policy;
-
-/** The flat layout whose directory this is (a status' `dir`), null for a versioned install's. */
-export const flatLayoutAt = (dir: string | undefined): FlatInstallConfig | null =>
-  Object.values(platforms).find((p) => p.install_flat?.data_current === dir)?.install_flat ?? null;
 
 /** The command for an interactive root shell (web terminal, `tg dev shell` without a command).
  * DJI's /system/etc/mkshrc, which every interactive mksh runs, loops on `check_secure_debug` on

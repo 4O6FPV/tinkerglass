@@ -179,7 +179,7 @@
               {#if detail.source}<a href={detail.source.url}>Source on {new URL(detail.source.url).hostname === "github.com" ? "GitHub" : new URL(detail.source.url).hostname}</a>{/if}
               {#if issues}<a href={issues}>Report an issue</a>{/if}
               {#if homepage}<a href={homepage}>Homepage</a>{/if}
-              {#each manifest.links?.companions ?? [] as { label, url } (url)}{#if safeModLink(url)}<a href={safeModLink(url)}>{label}</a>{:else}<span>{label}</span>{/if}{/each}
+              {#each manifest.links?.companions ?? [] as { label, url }}{#if safeModLink(url)}<a href={safeModLink(url)}>{label}</a>{:else}<span>{label}</span>{/if}{/each}
             </dd></div>{/if}
             {#if manifest.authors?.length}<div><dt>Authors</dt><dd><AuthorLinks authors={manifest.authors} /></dd></div>{/if}
             {#if manifest.license}<div><dt>License</dt><dd>{#if licenseUrl}<a href={licenseUrl}>{manifest.license}</a>{:else}{manifest.license}{/if}</dd></div>{/if}

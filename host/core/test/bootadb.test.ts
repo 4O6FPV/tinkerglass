@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { tmpDir } from "../../leftovers.ts";
 import { BOOT_ADB_FILE, BOOT_ADB_SCRIPT, BOOT_ADB_TMP, bootAdbCommitCommand, bootAdbLineCommand, bootAdbProvisionCommands, provisionBootAdb } from "../src/bootadb.ts";
-import { serviceCommandBytes } from "../src/vendorpush.ts";
+import { serviceCommandBytes } from "../src/blackbox.ts";
 import { firmware } from "../src/contract.ts";
 
 const N3 = { command_prefix: "foo;", max_client_bytes: 254 } as const;

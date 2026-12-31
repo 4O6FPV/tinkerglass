@@ -1,6 +1,7 @@
 // SELinux permissive policy staging, rollback and restore (permissive.ts), on a fake root ADB device.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { device } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
 import { makePermissive, permissiveState, restoreEnforcing } from "../src/permissive.ts";
 
@@ -81,6 +82,13 @@ function fakeDevice(opts: {
     get cleaned() { return cleaned; },
   };
 }
+
+test("staging gives a data root that no install has made yet the contract's mode", async () => {
+  const fake = fakeDevice({});
+  await makePermissive(fake.dev, () => {}, { stock: STOCK, patched: PATCHED });
+  const { data_root } = device.paths, prepare = fake.commands.find((c) => c.includes("mkdir -p"));
+  assert.ok(prepare?.includes(`[ -d '${data_root}' ] || { mkdir '${data_root}' && chmod ${device.tree.data.mode} '${data_root}'; }`), prepare);
+});
 
 test("makePermissive rolls back when staging a policy file fails", async () => {
   const fake = fakeDevice({ failPush: "/stock" });

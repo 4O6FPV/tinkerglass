@@ -14,7 +14,7 @@ export const STEPS: { key: StepKey; label: string }[] = [
   { key: "prepare", label: "Prepare" },
   { key: "upload", label: "Upload the mods" },
   { key: "commit", label: "Install" },
-  { key: "start", label: "Start the mods" },
+  { key: "start", label: "Start tinkerglass" },
   { key: "health", label: "Check the mods stay up" },
 ];
 
@@ -154,7 +154,7 @@ export function estimate(t: Timeline, now: number): Estimate {
         if (t.step === "finish") { add(Math.max(0.5, TYPICAL.finish - inStep)); detail = "finishing up"; break; }
         const h = toHealthy();
         add((h ?? HEALTH_S + POLL_S) + TYPICAL.finish);
-        if (now_) detail = runningEarly && h !== null ? `the mods are running · final check in ${Math.ceil(h)} s`
+        if (now_) detail = runningEarly && h !== null ? `tinkerglass is running · final check in ${Math.ceil(h)} s`
           : "the goggles' menu is starting with the mods";
         break;
       }

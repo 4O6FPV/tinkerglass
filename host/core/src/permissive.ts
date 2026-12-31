@@ -4,7 +4,7 @@
 // precompiled_sepolicy (policydb.ts), have init load it from an .rc (`setprop ctl.loadrc`, which the
 // root ADB shell may set, and an rc `copy` into selinuxfs, which init may do), then `setenforce 0`
 // as su. It lives in RAM only: a restart restores the stock policy and enforcing.
-import { devPath } from "./contract.ts";
+import { device, devPath } from "./contract.ts";
 import { pushFile, shOk, shq, sleep, type Device } from "./device.ts";
 import { patchPolicyPermissive } from "./policydb.ts";
 
@@ -68,7 +68,10 @@ export async function permissiveState(dev: Device): Promise<PermissiveState> {
 async function preparePolicyDir(dev: Device): Promise<void> {
   // The ADB shell's umask is 000: set umask 022 so parent dirs created by mkdir are not 0777,
   // and chmod the staging directory so only root can replace its files.
-  await shOk(dev, `umask 022; rm -rf ${shq(DIR)}; mkdir -p ${shq(DIR)} && chmod 700 ${shq(DIR)}`);
+  // Before the first install no tgd has made the data tree yet: its root gets the contract's mode here.
+  const data = shq(device.paths.data_root);
+  await shOk(dev, `umask 022; [ -d ${data} ] || { mkdir ${data} && chmod ${device.tree.data.mode} ${data}; }; `
+    + `rm -rf ${shq(DIR)}; mkdir -p ${shq(DIR)} && chmod 700 ${shq(DIR)}`);
 }
 
 async function stagePolicyFiles(dev: Device, { stock, patched }: UnitPolicy): Promise<void> {
