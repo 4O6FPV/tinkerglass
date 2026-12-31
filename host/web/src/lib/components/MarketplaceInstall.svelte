@@ -17,6 +17,7 @@
     modSelectionKey,
     modVariantKey,
   } from "#web/mod-catalog.ts";
+  import { currentHolds, holdsAfter, readHolds, withoutHold, writeHolds, type StoredHolds } from "#web/version-holds.ts";
   import AddRepository from "./AddRepository.svelte";
   import ModCatalog from "./ModCatalog.svelte";
   import ErrorNote from "./ErrorNote.svelte";
@@ -38,11 +39,15 @@
   let preview = $state<MarketplacePreview | null>(null);
   let found = $state<Finding[]>([]);
   let listed = $state.raw<KnownMod[]>([]);
+  /** the releases the catalogue offers for these goggles */
+  let choices = $state.raw<KnownMod[]>([]);
+  let storedHolds = $state.raw<StoredHolds>({});
   let left = false;
   let snapshot = $state<InstalledMods | null>(null);
   let snapshotLoading = $state(true);
   let snapshotError = $state("");
   const installed = $derived(snapshot?.mods ?? []);
+  const holds = $derived(currentHolds(storedHolds, installed));
   const locals = $derived(
     localMods.map(({ id, directory }) => ({
       id,
@@ -89,6 +94,7 @@
     snapshotError = "";
     try {
       snapshot = await app.installedSnapshot();
+      storedHolds = readHolds();
       // a plan is only valid for the installed mods it was prepared for
       preview = null;
     } catch (e) {
@@ -96,6 +102,10 @@
     } finally {
       snapshotLoading = false;
     }
+  }
+  function setHolds(next: StoredHolds) {
+    storedHolds = next;
+    writeHolds(next);
   }
   // a rebuild while the page is open shows when the user comes back to it
   const loadLocalMods = (ifChanged = false) => {
@@ -148,26 +158,6 @@
       wasSelected && installed.some((item) => item.id === id)
         ? [...new Set([...remove, id])]
         : remove.filter((item) => item !== id);
-    preview = null;
-  }
-  function selectVersion(mod: KnownMod) {
-    const key = modSelectionKey(mod);
-    const previous = installed.find(
-      (item) =>
-        item.id === mod.id && item.release?.identity.source === mod.source.url,
-    );
-    if (
-      selected.includes(key) ||
-      (previous && !remove.includes(mod.id) && !selectedLocal.includes(mod.id))
-    ) {
-      selectedMods = selectedMods.filter((item) => item.id !== mod.id);
-      if (
-        !previous?.release ||
-        previous.release.identity.tag !== mod.tag ||
-        previous.release.identity.sha256 !== mod.sha256
-      )
-        selectedMods = [...selectedMods, mod];
-    }
     preview = null;
   }
   function addMods(mods: KnownMod[]) {
@@ -232,10 +222,14 @@
     const selected = checked.prepared.plan.mods
       .filter((mod) => !mod.manifest.id.startsWith("core."))
       .map((mod) => mod.manifest.id);
+    const requested = selectedMods, offers = choices;
     // whatever happened, a plan is prepared again for the goggles as they are now
     void app.install(selected, {
       marketplace: checked,
       downgrade: !!checked.downgrade,
+    }).then((ended) => {
+      // it also ends without a throw when it was rolled back (app.error says so) or the firmware question was declined
+      if (ended && !app.error) setHolds(holdsAfter(readHolds(), requested, offers, app.status?.mods ?? []));
     }).finally(() => {
       preview = null;
     });
@@ -290,7 +284,11 @@
             recommended={app.status?.installed ? [] : DEFAULT_MODS}
             onselect={toggleMod}
             onpreselect={preselect}
-            onversion={selectVersion}
+            onchoices={(mods) => {
+              choices = mods;
+            }}
+            {holds}
+            onupdate={(mod) => setHolds(withoutHold(readHolds(), mod, installed))}
             onkeep={keepVersion}
             {selectedVariants}
             disabled={busy || adding}

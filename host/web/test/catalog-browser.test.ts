@@ -79,7 +79,9 @@ class Page {
   }
 }
 
-interface Card { repository: string; selectValue: string; version: string; versions: string[]; options: string[]; checked: boolean; outcome: string; text: string }
+interface Card { repository: string; checked: boolean; outcome: string; text: string }
+/** what the details dialog offers: the repositories and versions, and the chosen ones */
+interface Choices { repository: string; repositories: string[]; version: string; versions: string[] }
 const CARD = `document.querySelector('li[data-card="remote%3Aalpha"]')`;
 
 async function withCatalog(scenario: string, body: (page: Page) => Promise<void>) {
@@ -144,26 +146,39 @@ async function stopBrowser(browser: ChildProcess | undefined, shutdown: (() => P
 
 const card = (page: Page) => page.eval<Card>(`(() => {
   const li = ${CARD};
-  const select = li?.querySelector('select[name="repository"]');
-  // the repository the card shows is the one its title links to (the select's own value is only what the user last set)
+  // the repository the card shows is the one its title links to
   const [, host, owner, repo] = new URL(li?.querySelector("h3 a")?.getAttribute("href") ?? "x:/", location.href).pathname.match(/^\\/mod\\/([^/]+)\\/([^/]+)\\/([^/]+)/) ?? [];
-  return { repository: host && "https://" + host + "/" + owner + "/" + repo, selectValue: select?.value, options: [...(select?.options ?? [])].map((o) => o.value),
-    version: li?.querySelector('select[name="version"]')?.value, versions: [...(li?.querySelectorAll('select[name="version"] option') ?? [])].map((o) => o.value),
+  return { repository: host && "https://" + host + "/" + owner + "/" + repo,
     checked: li?.querySelector('input[type="checkbox"]')?.checked, outcome: li?.querySelector(".outcome")?.textContent ?? "",
     text: li?.innerText ?? "" };
 })()`);
-const chooseRepository = async (page: Page, url: string) => {
-  await page.eval(`(() => { const select = ${CARD}.querySelector('select[name="repository"]');
-    select.value = ${JSON.stringify(url)}; select.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-  // with a local build selected the title links to that build
-  await page.until(`${url} shown`, `["/mod/local/", "/mod/" + ${JSON.stringify(url.replace("https://", ""))}]
-    .some((path) => ${CARD}.querySelector('h3 a').getAttribute("href").startsWith(path))`);
-};
-const chooseVersion = async (page: Page, value: string) => {
-  await page.eval(`(() => { const select = ${CARD}.querySelector('select[name="version"]');
-    select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-  await page.until(`${value} chosen`, `${CARD}.querySelector('select[name="version"]').value === ${JSON.stringify(value)}`);
-};
+/** Opens the details of a card, with the list of versions where there is one, for `body`, and closes them again. */
+async function inDetails<T>(page: Page, body: () => Promise<T>, selector = CARD): Promise<T> {
+  await page.eval(`${selector}.querySelector("h3 a").click()`);
+  await page.until("the details dialog", `document.querySelector("dialog[open] .outcome-bar")`);
+  await page.eval(`document.querySelector("dialog .outcome-bar button[aria-expanded]")?.click()`);
+  await delay(50);
+  const result = await body();
+  await page.eval(`document.querySelector("dialog[open] button[aria-label='Close']").click()`);
+  await page.until("the dialog closed", `!document.querySelector("dialog") && window.shallow.entries === 0`);
+  return result;
+}
+const option = (name: string, value: string) => `document.querySelector('dialog button[name="${name}"][value=${JSON.stringify(value)}]')`;
+const choices = (page: Page, selector = CARD) => inDetails(page, () => page.eval<Choices>(`(() => {
+  const all = (name) => [...document.querySelectorAll('dialog button[name="' + name + '"]')];
+  const chosen = (name) => all(name).find((b) => b.getAttribute("aria-pressed") === "true")?.value;
+  return { repository: chosen("repository"), repositories: all("repository").map((b) => b.value),
+    version: chosen("version"), versions: all("version").map((b) => b.value) };
+})()`), selector);
+const chooseRepository = (page: Page, url: string) => inDetails(page, async () => {
+  await page.eval(`${option("repository", url)}.click()`);
+  await page.until(`${url} chosen`, `${option("repository", url)}.getAttribute("aria-pressed") === "true"`);
+});
+const chooseVersion = (page: Page, value: string, selector = CARD) => inDetails(page, async () => {
+  await page.eval(`${option("version", value)}.click()`);
+  await page.until("the list closed", `!${option("version", value)}`);
+  assert.equal(await page.eval("document.activeElement.textContent"), "Other versions", "the focus stays in the dialog");
+}, selector);
 const cardButton = (name: string) => `[...${CARD}.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`;
 const toggle = (page: Page) => page.eval(`${CARD}.querySelector('input[type="checkbox"]').click()`);
 const APPLY = `document.querySelector("aside button.primary")`;
@@ -180,10 +195,12 @@ async function preview(page: Page) {
 
 test("keeping the installed version shows its repository again; removing the install keeps the remembered one", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   await withCatalog("installed", async (page) => {
-    await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
+    await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]')`);
     let shown = await card(page);
     assert.deepEqual([shown.repository, shown.checked, shown.outcome], [A, true, ""], "the installed repository is shown and kept");
-    assert.deepEqual(shown.options.toSorted(), [A, B]);
+    assert.match(shown.text, /in 2 places/);
+    assert.equal(await page.eval(`${CARD}.querySelector("select")`), null, "the choices are in the details");
+    assert.deepEqual((await choices(page)).repositories.toSorted(), [A, B]);
 
     await chooseRepository(page, B);
     shown = await card(page);
@@ -195,7 +212,7 @@ test("keeping the installed version shows its repository again; removing the ins
     await page.eval(`(() => { const keep = ${cardButton("Keep 1.0.0")}; keep.focus(); keep.click(); })()`);
     await page.until("the installed repository again", `${CARD}.querySelector('h3 a').getAttribute("href").startsWith("/mod/github.com/owner-a/")`);
     shown = await card(page);
-    assert.equal(shown.selectValue, A, "and the dropdown agrees");
+    assert.equal((await choices(page)).repository, A, "and the details agree");
     assert.deepEqual([shown.repository, shown.checked, shown.outcome], [A, true, ""], "keeping A drops the replacement");
     assert.equal(await page.eval(`document.activeElement === ${CARD}.querySelector('input[role="switch"]')`), true, "the focus stays on the card");
     assert.doesNotMatch(shown.text, /installing this replaces it/);
@@ -212,9 +229,9 @@ test("keeping the installed version shows its repository again; removing the ins
   });
 });
 
-test("an installed release the marketplace no longer lists has one card, which its repository dropdown does not pin", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+test("an installed release the marketplace no longer lists has one card, which its repository choice does not pin", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   await withCatalog("unlisted", async (page) => {
-    await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
+    await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]')`);
     assert.equal(await page.eval<number>(`document.querySelectorAll("li[data-card]").length`), 1);
     let shown = await card(page);
     assert.deepEqual([shown.repository, shown.checked, shown.outcome], [A, true, "Will be updated"]);
@@ -223,7 +240,8 @@ test("an installed release the marketplace no longer lists has one card, which i
     await toggle(page);
     await page.until("the update again", `/Will be updated/.test(${CARD}.innerText)`);
     await page.eval(`${cardButton("Skip")}.click()`);
-    await page.until("the installed release", `${CARD}.querySelector('select[name="version"]').value === "installed-local"`);
+    await page.until("the installed release", `!${CARD}.querySelector(".outcome")`);
+    assert.equal((await choices(page)).version, "installed-local");
     shown = await card(page);
     assert.deepEqual([shown.checked, shown.outcome], [true, ""]);
     assert.match(shown.text, /0\.9\.0[\s\S]*1\.0\.0 is available/);
@@ -234,47 +252,51 @@ test("an installed release the marketplace no longer lists has one card, which i
     shown = await card(page);
     assert.deepEqual([shown.repository, shown.checked, shown.outcome], [A, true, "Will be updated"]);
     await page.eval(`${cardButton("Skip")}.click()`);
-    await page.until("the installed release", `${CARD}.querySelector('select[name="version"]').value === "installed-local"`);
+    await page.until("the installed release", `!${CARD}.querySelector(".outcome")`);
+    assert.equal((await choices(page)).version, "installed-local");
     assert.deepEqual(await preview(page), { selections: [], remove: [], local: [] });
     await toggle(page);
     await page.until("the removal", `/Will be removed/.test(${CARD}.innerText)`);
     assert.deepEqual(await preview(page), { selections: [], remove: ["alpha"], local: [] });
     await toggle(page);
     await page.until("no change", `!${CARD}.querySelector(".outcome")`);
-    assert.deepEqual([(await card(page)).version, (await card(page)).checked], ["installed-local", true], "switched on again it stays as it was");
+    assert.deepEqual([(await choices(page)).version, (await card(page)).checked], ["installed-local", true], "switched on again it stays as it was");
   });
 });
 
 test("choosing another repository while a local checkout is selected shows its releases and keeps the checkout", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   await withCatalog("local", async (page) => {
-    await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
+    await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]')`);
     let shown = await card(page);
     const release = (letter: string) => `v1.0.0:${letter.repeat(64)}`;
-    assert.deepEqual([shown.repository, shown.version, shown.checked], [A, release("a"), true]);
-    assert.ok(shown.versions.includes("local"), "the card offers the local checkout");
+    let offered = await choices(page);
+    assert.deepEqual([shown.repository, offered.version, shown.checked], [A, release("a"), true]);
+    assert.ok(offered.versions.includes("local"), "the details offer the local checkout");
 
     await chooseVersion(page, "local");
     shown = await card(page);
-    assert.deepEqual([shown.selectValue, shown.version, shown.checked, shown.outcome], [A, "local", true, "Will be replaced"]);
+    offered = await choices(page);
+    assert.deepEqual([offered.repository, offered.version, shown.checked, shown.outcome], [A, "local", true, "Will be replaced"]);
     assert.deepEqual(await preview(page), { selections: [], remove: [], local: ["alpha"] });
 
     await chooseRepository(page, B);
     shown = await card(page);
-    assert.equal(shown.selectValue, B);
-    assert.deepEqual(shown.versions.filter((value) => value !== "local"), [release("b")], "B's releases are listed");
-    assert.deepEqual([shown.version, shown.checked, shown.outcome], ["local", true, "Will be replaced"], "the local checkout stays selected");
+    offered = await choices(page);
+    assert.equal(offered.repository, B);
+    assert.deepEqual(offered.versions.filter((value) => value !== "local"), [release("b")], "B's releases are listed");
+    assert.deepEqual([offered.version, shown.checked, shown.outcome], ["local", true, "Will be replaced"], "the local checkout stays selected");
     assert.deepEqual(await preview(page), { selections: [], remove: [], local: ["alpha"] }, "and nothing of B is staged");
 
     await chooseVersion(page, release("b"));
     shown = await card(page);
-    assert.deepEqual([shown.repository, shown.version, shown.checked], [B, release("b"), true], "choosing B's release replaces the checkout");
+    assert.deepEqual([shown.repository, (await choices(page)).version, shown.checked], [B, release("b"), true], "choosing B's release replaces the checkout");
     assert.deepEqual(await preview(page), { selections: [`${B}@v1.0.0`], remove: [], local: [] });
   });
 });
 
 test("a mod's details open in a dialog over the installer, which keeps its choices", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   await withCatalog("installed", async (page) => {
-    await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
+    await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]')`);
     await chooseRepository(page, B);
     await page.eval(`${CARD}.querySelector("h3 a").click()`);
     await page.until("the details dialog", `document.querySelector("dialog[open]")`);
@@ -296,13 +318,13 @@ test("a mod's details open in a dialog over the installer, which keeps its choic
   });
 });
 
-test("a card, its links and the search describe the version its dropdown shows", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+test("a card, its links and the search describe the version chosen for it", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   const LOCAL = `document.querySelector('li[data-card="local%3Aalpha"]')`;
   const shows = async (page: Page, selector: string, version: string, value: string, href: string, github: string | null) => {
     await page.until(`${version} shown`, `${selector}?.querySelector(".summary")?.textContent === "Alpha as of ${version}"`);
-    const links = await page.eval<unknown[]>(`(() => { const li = ${selector}; return [li.querySelector('select[name="version"]').value,
-      li.querySelector("h3 a").getAttribute("href").split("?")[0]]; })()`);
-    assert.deepEqual(links, [value, href]);
+    const links = await page.eval<unknown[]>(`(() => { const li = ${selector}; return [li.querySelector("h3 a").getAttribute("href").split("?")[0]]; })()`);
+    assert.deepEqual(links, [href]);
+    assert.equal((await choices(page, selector)).version, value);
     await page.eval(`${selector}.querySelector("h3 a").click()`);
     await page.until(`the details of ${version}`, `document.querySelector("dialog[open] .lead")?.textContent === "Alpha as of ${version}"`);
     assert.equal(await page.eval(`document.querySelector("dialog[open] .facts a")?.getAttribute("href") ?? null`), github);
@@ -326,8 +348,7 @@ test("a card, its links and the search describe the version its dropdown shows",
   });
   await withCatalog("local-only", async (page) => {
     await shows(page, LOCAL, "1.5.0", "installed-local", "/mod/installed/alpha", null);
-    await page.eval(`(() => { const select = ${LOCAL}.querySelector('select[name="version"]');
-      select.value = "local"; select.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await chooseVersion(page, "local", LOCAL);
     await shows(page, LOCAL, "2.0.0", "local", "/mod/local/alpha", null);
   });
 });
@@ -335,7 +356,7 @@ test("a card, its links and the search describe the version its dropdown shows",
 test("the panel lists the pending changes, and Reset goes back to what the page selected by itself", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   const panel = (page: Page) => page.eval<string[]>(`[...document.querySelectorAll("aside li")].map((li) => li.innerText.replace(/\\s+/g, " "))`);
   await withCatalog("installed", async (page) => {
-    await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
+    await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]')`);
     // an installed mod keeps the badges of its listing
     assert.deepEqual(await page.eval(`[...${CARD}.querySelectorAll(".facts [role=img]")].map((badge) => badge.getAttribute("aria-label").split(/[,.]/)[0])`),
       ["1 star", "1 download served by this marketplace", "0 attestations"]);
@@ -414,8 +435,8 @@ test("an update is included until it is skipped, and Reset brings it back", { sk
     await shows(page, "Will be removed");
     await page.eval("publish()");
     await preview(page);
-    await page.until("the new release listed", `[...${CARD}.querySelectorAll('select[name="version"] option')].some((o) => o.value.startsWith("v1.1.0:"))`);
-    await delay(200);
+    await delay(500);
+    assert.ok((await choices(page)).versions.some((value) => value.startsWith("v1.1.0:")), "the new release is listed");
     await shows(page, "Will be removed");
     assert.deepEqual(await panel(page), ["Alpha Remove 1.0.0"], "an update found later does not bring a removed mod back");
     await page.eval(`${button("Reset")}.click()`);
@@ -423,10 +444,66 @@ test("an update is included until it is skipped, and Reset brings it back", { sk
   });
 });
 
+test("an older version that was applied stays, with its update on offer, until the user updates", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const outcome = (page: Page, text: string) => page.until(text || "no outcome", `${CARD}?.querySelector('input[role="switch"]') &&
+    (${CARD}.querySelector(".outcome")?.textContent ?? "") === ${JSON.stringify(text)}`);
+  const stored = (page: Page) => page.eval(`JSON.parse(localStorage.getItem("tg.heldVersions") ?? "{}")`);
+  const old = `v1.0.0:${"a".repeat(64)}`, hold = { [`${A}\0alpha`]: ["1.0.0"] };
+  // 1.1.0 is on the goggles, and 1.0.0 chosen
+  const goBack = async (page: Page) => {
+    await outcome(page, "");
+    await inDetails(page, async () => {
+      await page.eval(`${option("version", old)}.click()`);
+      await page.until("the outcome in the dialog", `/Will be downgraded 1.1.0 → 1.0.0/.test(document.querySelector("dialog .outcome-bar").innerText)`);
+      await page.until("the details of 1.0.0", `document.querySelector("dialog .lead")?.textContent === "Alpha as of 1.0.0"`);
+    });
+    await outcome(page, "Will be downgraded");
+    assert.deepEqual(await stored(page), {}, "choosing alone holds nothing");
+    await page.eval("app.plan = planBack()");
+    await page.eval(`${APPLY}.click()`);
+    await page.until("the install", "app.installs.length");
+    await delay(100);
+  };
+  const reload = async (page: Page, scenario: string) => {
+    await page.eval(`void setTimeout(() => { location.search = "?scenario=${scenario}"; })`);
+    await page.until("the page again", `location.search === "?scenario=${scenario}" && document.readyState === "complete"`);
+  };
+  await withCatalog("newest", async (page) => {
+    await page.eval(`app.ends = { mods: [{ id: "alpha", version: "1.1.0" }], error: "The previous version is back." }`);
+    await goBack(page);
+    assert.deepEqual(await stored(page), {}, "a rolled back install holds nothing");
+    await reload(page, "newest");
+    await outcome(page, "");
+    await page.eval(`app.ends = { mods: [{ id: "alpha", version: "1.1.0" }] }`);
+    await goBack(page);
+    assert.deepEqual(await stored(page), {}, "nor does one that ended without installing");
+    await reload(page, "newest");
+    await outcome(page, "");
+    await page.eval(`app.ends = { mods: [{ id: "alpha", version: "1.0.0" }] }`);
+    await goBack(page);
+    assert.deepEqual(await stored(page), hold);
+
+    await reload(page, "update");
+    await outcome(page, "");
+    assert.match((await card(page)).text, /1\.1\.0 is available/);
+    assert.equal(await page.eval<boolean>(`${APPLY}.disabled`), true, "the update is not selected by itself");
+    await page.eval(`${cardButton("Update")}.click()`);
+    await outcome(page, "Will be updated");
+    assert.deepEqual(await stored(page), {}, "asking for the update ends the hold");
+    await reload(page, "update");
+    await outcome(page, "Will be updated");
+
+    await page.eval(`localStorage.setItem("tg.heldVersions", ${JSON.stringify(JSON.stringify({ [`${A}\0alpha`]: ["0.9.0"] }))})`);
+    await reload(page, "update");
+    await outcome(page, "Will be updated");
+    assert.deepEqual(await stored(page), { [`${A}\0alpha`]: ["0.9.0"] }, "a hold of another version may be of other goggles");
+  });
+});
+
 test("Apply installs what the panel showed, and asks about anything else the check finds", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   const installs = (page: Page) => page.eval<unknown[]>("window.app.installs");
   const chooseB = async (page: Page) => {
-    await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
+    await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]')`);
     assert.equal(await page.eval<boolean>(`${APPLY}.disabled`), true, "nothing to apply");
     await chooseRepository(page, B);
     await page.until("one change", `${APPLY}.textContent.trim() === "Apply 1 change" && !${APPLY}.disabled`);
