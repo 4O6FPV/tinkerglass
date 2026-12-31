@@ -48,7 +48,7 @@ They apply at once: while a link is up, its holder sees a change of the mode or 
 mode uses, takes the link down and runs `up` again; a link that is down
 uses them when it next comes up. `tg network` and the web app check each value as the program
 does ([network-settings.ts](../../../host/core/src/network-settings.ts)) and refuse a bad one. `tg config network` hides
-the join password unless `--show-secrets`, and the goggles show it only as set or not set; that masks it only: `config/core.network.conf` holds both passwords in plain
+the join password unless `--show-secrets`, and the goggles show it only as set or not set; that masks it only: `config/network.conf` holds both passwords in plain
 text, readable by any process on the goggles. Set the country in the web app or with `tg network`.
 
 For compatibility, `tg network --channel_5g=off` turns 5 GHz off and a numbered `--channel_5g`
@@ -136,7 +136,7 @@ network toggle [up|down]         the menu entry: down when up, else up; with an 
 ```
 
 Run it with the environment of a mod's program (`TG_RUN_DIR` = `$TG_RUN_ROOT/network`,
-`TG_CONFIG_FILE` = the absolute `TG_PATH_CONFIG "/core.network.conf"`, as the menu passes it); a program of
+`TG_CONFIG_FILE` = the absolute `TG_PATH_CONFIG "/network.conf"`, as the menu passes it); a program of
 another mod sets these two for the child.
 
 `up` is idempotent: when the link is already up it changes nothing and prints the state with

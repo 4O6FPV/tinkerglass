@@ -178,7 +178,7 @@ static int read_hostname(char *out, size_t n) {
     char path[256], text[CONFIG_MAX], v[TG_MDNS_HOSTNAME_MAX + 2];
     const char *env = getenv("TG_CONFIG_FILE");
     if (env && *env) snprintf(path, sizeof path, "%s", env);
-    else snprintf(path, sizeof path, "%s/" TG_NETWORK_ID ".conf", TG_PATH_CONFIG);
+    else snprintf(path, sizeof path, "%s/" TG_NETWORK_CONFIG, TG_PATH_CONFIG);
     snprintf(out, n, "%s", g_default);
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return errno == ENOENT ? 0 : -1;

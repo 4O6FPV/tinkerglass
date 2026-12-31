@@ -78,7 +78,7 @@ static inline int wifi_dry_run(void) { return 0; }
 /* net_cli.c */
 int net_cli(int argc, char **argv);
 
-/* net_config.c: $TG_CONFIG_FILE (config/core.network.conf); a missing or malformed value keeps the default.
+/* net_config.c: $TG_CONFIG_FILE (config/network.conf); a missing or malformed value keeps the default.
  * net_config_mode: the settings as they would be in that mode. */
 void net_config_mode(net_cfg_t *c, net_mode_t mode);
 void net_config(net_cfg_t *c);

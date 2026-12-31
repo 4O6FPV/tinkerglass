@@ -179,6 +179,7 @@ export function menuText(mods: BundleMod[]): string {
  *                           while that setting holds one of the values (bool as 1|0)
  *   string <id> <key> <default> <label>   read-only on the goggles (no keyboard there): set in the web app
  *   secret <id> <key>      after its string: a password, shown only as set or not
+ * A core module's fields come once more under each id it provides, after its own and without a `mod` line.
  * Readers skip
  * lines they don't know, so a new line kind needs no new version.
  */
@@ -205,17 +206,23 @@ export function settingsText(mods: BundleMod[]): string {
       if (m.manifest.page?.status) lines.push(["page", id, clean(m.manifest.page.idle ?? ""), clean(m.manifest.page.hint ?? "")].join("\t"));
     }
     for (const { e, i } of entries) lines.push(["open", id, `${id}.${i}`, clean(e.page_label ?? e.label)].join("\t"));
-    for (const [k, f] of fields) {
-      if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
-      else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
-      else if (f.type === "string") lines.push(["string", id, k, clean(f.default), clean(f.label)].join("\t"));
-      else lines.push(["int", id, k, String(f.default), f.label,
-        [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
-      if (f.live) lines.push(["live", id, k].join("\t"));
-      if (f.secret) lines.push(["secret", id, k].join("\t"));
-      for (const [ref, want] of Object.entries(f.when ?? {}))
-        lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
-    }
+    const declare = (id: string) => {
+      for (const [k, f] of fields) {
+        if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
+        else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
+        else if (f.type === "string") lines.push(["string", id, k, clean(f.default), clean(f.label)].join("\t"));
+        else lines.push(["int", id, k, String(f.default), f.label,
+          [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
+        if (f.live) lines.push(["live", id, k].join("\t"));
+        if (f.secret) lines.push(["secret", id, k].join("\t"));
+        for (const [ref, want] of Object.entries(f.when ?? {}))
+          lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
+      }
+    };
+    declare(id);
+    // also under the id of a mod it stands in for, without a `mod` line (no page): a tg from before asks for
+    // the settings by that id, and runs a control server of its own on the goggles, so only this file can answer it
+    if (m.manifest.schema === 3) for (const stood of Object.keys(m.manifest.provides ?? {})) declare(stood);
   }
   return lines.join("\n") + "\n";
 }

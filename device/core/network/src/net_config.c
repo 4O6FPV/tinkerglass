@@ -92,7 +92,7 @@ static void config_load(net_cfg_t *c, int mode) {
     char path[NET_PATH_MAX], text[CONFIG_MAX], v[128];
     const char *env = getenv("TG_CONFIG_FILE");
     if (env && *env) snprintf(path, sizeof path, "%s", env);
-    else sys_path(path, sizeof path, "%s/" TG_NETWORK_ID ".conf", TG_PATH_CONFIG);
+    else sys_path(path, sizeof path, "%s/" TG_NETWORK_CONFIG, TG_PATH_CONFIG);
     c->source = config_text(path, text, sizeof text);
     if (c->source == CFG_UNREADABLE) return;
     c->mode = mode >= 0 ? (net_mode_t)mode : cfg_value(text, "mode", v, sizeof v) ? mode_parse(v) : NET_AP;

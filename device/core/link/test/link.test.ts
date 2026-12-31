@@ -435,6 +435,34 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.close();
   });
 
+  const NET = (...ids: string[]) => [...SETTINGS, `mod\t${ids[0]}\tNetwork`,
+    ...ids.flatMap((id) => [`string\t${id}\tap_psk\ttinkerglass\tHotspot password`, `live\t${id}\tap_psk`])];
+  test("settings: core.network answers to the Network mod's id and keeps its file; that mod itself is left alone", async () => {
+    const r = makeRoot(), conf = join(r.dir, "data/tinkerglass/config/network.conf");
+    writeFileSync(conf, "ap_psk=hunter2 hunter2\n");
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(Role.WEB_APP, "tg 0.4.0", 4000);
+    const seen: string[] = [];
+    l.onEvent((e) => { if (e.$case === "config") seen.push(e.value.mod); });
+    await l.subscribe([Topic.CONFIG]);
+    const psk = async (id: string) => (await l.getConfig(id)).mods.map((m) => [m.mod, settings(m.values)]);
+    await assert.rejects(l.getConfig("network"), (e: LinkError) => e.code === Code.NOT_FOUND, "neither is installed");
+    writeFileSync(join(r.version, "settings"), NET("core.network", "network").join("\n") + "\n");
+    for (const id of ["core.network", "network"]) assert.deepEqual(await psk(id), [[id, { ap_psk: "hunter2 hunter2" }]], id);
+    assert.equal((await l.setConfig("network", { ap_psk: "correct horse" }, true)).reloadNeeded, false);
+    assert.deepEqual(await psk("core.network"), [["core.network", { ap_psk: "correct horse" }]]);
+    await l.setConfig("core.network", { ap_psk: "battery staple" }, true);
+    assert.equal(readFileSync(conf, "utf8"), "ap_psk=battery staple\n");
+    assert.deepEqual(readdirSync(dirname(conf)).filter((f) => f.endsWith(".conf")), ["network.conf"]);
+    await until(() => seen.length > 0, 3000, "the config event");
+    assert.deepEqual([...new Set(seen)], ["core.network"]);
+    writeFileSync(join(r.version, "settings"), NET("network").join("\n") + "\n");
+    assert.deepEqual(await psk("network"), [["network", { ap_psk: "battery staple" }]]);
+    await assert.rejects(l.getConfig("core.network"), (e: LinkError) => e.code === Code.NOT_FOUND);
+    await l.close();
+  });
+
   test("settings: defaults from the schema, values checked, merged key by key, other lines kept", async () => {
     const r = makeRoot();
     await holdSession(r);                          // a reload needs a session to do it

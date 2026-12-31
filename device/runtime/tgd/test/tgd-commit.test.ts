@@ -273,18 +273,22 @@ describe("commit", () => {
     assert.equal(s.vendor_ro, true);
   });
 
-  test("a commit copies the Network mod's settings to core.network's file, once, and keeps the old one", () => {
-    const r = makeRoot();
-    const cfg = join(r.dir, "data/tinkerglass/config");
+  test("the Network settings stay one file, as they are, through an update to core.network, a rollback and an update again", () => {
+    const r = makeRoot(), cfg = join(r.dir, "data/tinkerglass/config"), conf = "mode=join\nssid=home\npsk=hunter2 hunter2\n";
+    const update = (id: string, version: string) => stage(r, { version, extra: [`mod ${id} 1.0.0 ${id.startsWith("core.") ? "core" : "mod"}`, "dir network"] });
     mkdirSync(cfg, { recursive: true });
-    writeFileSync(join(cfg, "network.conf"), "mode=join\nssid=home\n");
-    assert.equal(tgd(r, "commit", stage(r)).ok, true);
-    assert.equal(readFileSync(join(cfg, "core.network.conf"), "utf8"), "mode=join\nssid=home\n");
-    assert.equal(readFileSync(join(cfg, "network.conf"), "utf8"), "mode=join\nssid=home\n", "a downgrade still finds it");
-    writeFileSync(join(cfg, "core.network.conf"), "mode=hotspot\n");
-    writeFileSync(join(cfg, "network.conf"), "mode=join\nssid=other\n");
-    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0" })).ok, true);
-    assert.equal(readFileSync(join(cfg, "core.network.conf"), "utf8"), "mode=hotspot\n", "what core.network has stays");
+    writeFileSync(join(cfg, "network.conf"), conf);
+    const check = (step: string) => {
+      assert.equal(readFileSync(join(cfg, "network.conf"), "utf8"), conf, step);
+      assert.deepEqual(readdirSync(cfg).filter((f) => f.includes("network")), ["network.conf"], `${step}: no second copy of a password`);
+    };
+    assert.equal(tgd(r, "commit", update("network", "0.1.0")).ok, true);
+    assert.equal(tgd(r, "commit", update("core.network", "0.2.0")).ok, true);
+    check("update");
+    assert.equal(tgd(r, "rollback").ok, true);
+    check("rollback");
+    assert.equal(tgd(r, "commit", update("core.network", "0.2.0")).ok, true);
+    check("second update");
   });
 
   test("skips an index line of spaces as it skips an empty one", () => {

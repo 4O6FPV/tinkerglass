@@ -63,7 +63,7 @@ static int host_path_for(const char *mod_id, int kind, const char *mod, char *ou
     switch (kind) {
     case TG_PATH_KIND_RUN: snprintf(abs, sizeof abs, "%s/%s", TG_PATH_RUN, dir_name(m)); break;
     case TG_PATH_KIND_DATA: snprintf(abs, sizeof abs, "%s/%s", TG_PATH_DATA, dir_name(m)); break;
-    case TG_PATH_KIND_CONFIG: snprintf(abs, sizeof abs, "%s/%s.conf", TG_PATH_CONFIG, m); break;
+    case TG_PATH_KIND_CONFIG: tgc_cfg_path(m, out, (size_t)outlen); return (int)strlen(out);
     case TG_PATH_KIND_FILES:
         if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", current_dir());
         else snprintf(abs, sizeof abs, "%s/mods/%s", current_dir(), m);

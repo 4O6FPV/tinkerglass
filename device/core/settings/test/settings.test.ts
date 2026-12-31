@@ -103,13 +103,23 @@ test("the goggles' 5 GHz switch reads legacy off before saving the next press", 
     channel_5g: {type: "enum", label: "Channel", default: "36", options: ["36", "48"], live: true},
   } });
   const r = root(undefined, bundle(network));
-  writeFileSync(join(r, "data/tinkerglass/config/core.network.conf"), "channel_5g=off\n");
+  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
   run(r, `${RAIL},OK,RIGHT,BACK,BACK`);
-  assert.equal(conf(r, "core.network"), "channel_5g=off\nhotspot_5g=1\n");
-  writeFileSync(join(r, "data/tinkerglass/config/core.network.conf"), "channel_5g=off\n");
+  assert.equal(conf(r, "network"), "channel_5g=off\nhotspot_5g=1\n");
+  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
   run(r, `${RAIL},OK,DOWN,RIGHT,BACK,BACK`);
-  assert.match(conf(r, "core.network"), /^channel_5g=48$/m);
-  assert.match(conf(r, "core.network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
+  assert.match(conf(r, "network"), /^channel_5g=48$/m);
+  assert.match(conf(r, "network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
+});
+
+test("a core module's settings answer to the id it provides too, on one page", () => {
+  const network = validateManifest({ ...background, id: "core.network", name: "Network", schema: 3, sdk: "^1.1.0", version: "1.0.0", platforms: { zv902: "*" }, provides: { network: "*" },
+    config: { ap_psk: { type: "string", label: "Hotspot password", default: "tinkerglass", live: true, secret: true } } });
+  const own = ["string\tcore.network\tap_psk\ttinkerglass\tHotspot password", "live\tcore.network\tap_psk", "secret\tcore.network\tap_psk"];
+  const text = settingsText(bundle(network));
+  assert.ok(text.endsWith([...own, ...own.map((l) => l.replace("core.network", "network"))].join("\n") + "\n"), text);
+  assert.equal(text.match(/^mod\t/gm)!.length, 1);
+  assert.deepEqual(last(root(undefined, bundle(network)), MODS_LIST).items.map((i) => i.label), ["Network"]);
 });
 
 test("schema lines come from mod.json config (strings too: read-only on the goggles)", () => {

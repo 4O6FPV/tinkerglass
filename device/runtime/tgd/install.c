@@ -342,17 +342,6 @@ static void move_legacy_data(void) {
     else tgc_log('I', "tgd", "data tree moved from %s to %s", TG_PATH_LEGACY_DATA_ROOT, TG_PATH_DATA_ROOT);
 }
 
-/* The Network mod became core.network and its settings file was renamed with it. The old one is copied, not
- * moved: a downgrade to a version that reads it still finds it. Whatever core.network already has stays. */
-static void copy_network_config(void) {
-    char from[TGC_PATH_MAX], to[TGC_PATH_MAX];
-    tgc_join(from, sizeof from, TG_PATH_CONFIG, TG_NETWORK_MOD ".conf");
-    tgc_join(to, sizeof to, TG_PATH_CONFIG, TG_NETWORK_ID ".conf");
-    if (!tgc_exists(from) || tgc_exists(to)) return;
-    if (tgc_copy_file(from, to, 0644) < 0)
-        tgc_log('W', "tgd", "copy %s to %s: %s", from, to, strerror(errno));
-}
-
 #ifdef TG_FLAT_PREFIX
 /* What an install of these goggles' older firmware left (the flat layout, removed from this tree):
  * its files next to the vendor root and its tree under /data. Its settings and state are in the
@@ -458,7 +447,7 @@ int cmd_commit(const char *stage_arg, const char *forced_id) {
         if (rc_ready < 0) { fail = 1; what = "prepare boot rc"; }
     }
     /* before the receipt creates the new state directory, or the old state would stay behind */
-    if (!fail) { move_legacy_data(); copy_network_config(); }
+    if (!fail) move_legacy_data();
     char id[33] = "";
     int receipt = fail ? -1 : new_install_id(id, dirname, prev, forced_id);
     if (!fail && receipt != 0) { fail = 1; what = receipt > 0 ? "receipt directory not synced" : "record install ID"; }

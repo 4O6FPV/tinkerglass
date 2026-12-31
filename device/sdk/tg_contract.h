@@ -321,6 +321,7 @@
 #define TG_CAST_NET_LOG_LINES_PER_MIN 60
 #define TG_NETWORK_ID "core.network"
 #define TG_NETWORK_MOD "network"
+#define TG_NETWORK_CONFIG "network.conf"
 #define TG_NETWORK_BIN "core/bin/network"
 #define TG_NETWORK_ENTRY "core.network.0"
 #define TG_NETWORK_STATE "network.state"

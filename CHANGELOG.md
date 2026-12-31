@@ -117,9 +117,10 @@ Newest first.
 - The Network mod (the goggles' own hotspot, a Wi-Fi network to join, and the mDNS name `<name>.local`) is now a
   core module, [device/core/network](device/core/network), for the Goggles 3 (firmware 1.0.1600) only: on other platforms or
   firmware an install leaves it out. Its program is `core/bin/network` (`TG_NETWORK_BIN`), its module id `core.network`
-  (`TG_NETWORK_ID`; `TG_NETWORK_MOD` stays the name of its run folder and its program) and its settings are in
-  `config/core.network.conf`. A mod that needs it lists `core.network` in `requires`; the external `network` mod
-  conflicts with it, so an install removes it (the review says so). That install copies the old `config/network.conf` to `config/core.network.conf` once (the old file stays, and an existing new one is kept). The control protocol's `Status.network` tells what it is doing (the link, the IP addresses, the mDNS name, the devices on the hotspot); the web app's More tab shows it, has its two switches and its settings, and `tg network` and `tg config network` still work.
+  (`TG_NETWORK_ID`; `TG_NETWORK_MOD` stays the name of its run folder and its program). Its settings stay in `config/network.conf`
+  (`TG_NETWORK_CONFIG`), where the Network mod had them: nothing to move, and a rollback reads them too. Requests for the
+  settings of `network` are answered as `core.network`. A new mod lists `core.network` in `requires`; one that requires `network`
+  (0.3.0 up to 1.0.0) goes on working. The Network mod itself conflicts with it, so an install removes it (the review says so). The control protocol's `Status.network` tells what it is doing (the link, the IP addresses, the mDNS name, the devices on the hotspot); the web app's More tab shows it, has its two switches and its settings, and `tg network` and `tg config network` still work.
 - `network toggle up|down` and `network_mdns toggle up|down` set a switch instead of flipping it; a launch request for the entry with that argument (`device.network.entry`, `mdns_entry`) is how the web app presses them.
 - core.link reports core.network's state in the control protocol's `Status.network` (the link, the mDNS name, the IPv4 addresses that are up, the hotspot's devices, why the last press failed), read from the module's run folder; a status event follows a change of it.
 - A core module may name its `platforms` (schema 3, with a `core.` id); the install leaves it out where they do not match.
