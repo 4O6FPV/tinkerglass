@@ -207,6 +207,18 @@ test("local mods are discovered from ./mods and reject duplicate IDs", () => {
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test("checkouts in ./mods-external, their folder until 0.5.0, are still read, beside those in ./mods", (t) => {
+  const project = makeProjectRoot(), said: string[] = [];
+  t.mock.method(process.stderr, "write", (text: string) => { said.push(text); return true; });
+  try {
+    writeMod(join(project, "mods-external", "tinkerglass-mod-old"), "old");
+    writeMod(join(project, "mods", "new"), "new");
+    for (let i = 0; i < 2; i++)
+      assert.deepEqual(selectedLocalMods(project).map(({ manifest, directory }) => [manifest.id, directory]), [["new", "new"], ["old", "tinkerglass-mod-old"]]);
+    assert.deepEqual(said, ["./mods-external is deprecated: move its checkouts to ./mods (both are read)\n"], "said once");
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
 test("build selection includes local checkouts regardless of maturity", () => {
   const project = makeProjectRoot();
   try {

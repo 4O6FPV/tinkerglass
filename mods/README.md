@@ -8,7 +8,7 @@ One checkout per mod, in a directory of any name (`mods/<id>`, ID from its `mod.
 git clone https://github.com/<owner>/tinkerglass-mod-<id> mods/<id>
 ```
 
-A checkout whose `mod.json` sits directly in `mods/` works too.
+A checkout whose `mod.json` sits directly in `mods/` works too. `mods-external/`, their folder until 0.5.0, is still read, but deprecated.
 
 ```sh
 pnpm tg dev build                              # compile; errors, ELF check, size budget

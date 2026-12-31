@@ -11,13 +11,13 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, normalize, relative, sep } from "node:path";
+import { basename, extname, join, normalize, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { bundleFileName, readBundle } from "../../core/src/bundle.ts";
 import { device, KNOWN_PLATFORMS, platformName, targetPlatform } from "../../core/src/contract.ts";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { isCore } from "../../core/src/mod/manifest.ts";
-import { build, findNdk, localBuildModDirs, selectBuildMods } from "./build.ts";
+import { build, findNdk, localBuildModDirs, localModRoots, selectBuildMods } from "./build.ts";
 import { headCiBundle } from "./ci.ts";
 import { watchLocalMods } from "./local-watch.ts";
 import { proxyDirOptions, proxyOptions, type ProxyOpts } from "./proxy-options.ts";
@@ -30,8 +30,9 @@ const WEB = join(ROOT, "host/web");
 /** `platform`: the one the bundle is built for, as `requires` may differ by platform. */
 export function selectedLocalMods(root: string, platform?: string) {
   const localDirs = new Set(localBuildModDirs(root));
+  const roots = localModRoots(root);
   return selectBuildMods(root, { platform }).filter(({ dir }) => localDirs.has(dir))
-    .map((mod) => ({ ...mod, directory: relative(join(root, "mods"), mod.dir) }));
+    .map((mod) => ({ ...mod, directory: roots.includes(mod.dir) ? "" : basename(mod.dir) }));
 }
 
 export function devServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -271,12 +272,11 @@ web.action(act<WebOpts>(async ({ opts, out, json }) => {
     }
     setProxyEnv(opts, env);
     const staticBuild = !!opts.build;
-    const modsRoot = join(ROOT, "mods");
     const ndk = !!findNdk();
     const found = staticBuild || opts.bundle || opts.pr !== undefined ? [] : localBuildModDirs(ROOT);
     if (found.length && !ndk) out("no Android NDK: local mods in ./mods are not built");
     const localMods = ndk ? found : [];
-    const dirs = localMods.length ? [modsRoot] : [];
+    const dirs = localMods.length ? localModRoots(ROOT) : [];
     if (opts.pr !== undefined) {
       const pr = String(opts.pr);
       const repo = ghRepo(opts.repo);

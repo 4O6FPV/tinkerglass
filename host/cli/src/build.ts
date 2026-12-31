@@ -183,10 +183,20 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
   });
 }
 
+const OLD_LOCAL_MODS = "mods-external";
+let toldOldLocalMods = false;
+
+/** The folders with local checkouts: mods/, and mods-external/, where they were until 0.5.0. */
+export const localModRoots = (root: string): string[] =>
+  ["mods", OLD_LOCAL_MODS].map((name) => join(root, name)).filter((dir) => existsSync(dir));
+
 export function localBuildModDirs(root: string): string[] {
-  const dir = join(root, "mods");
-  if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
+  const dirs = modDirsAt(localModRoots(root), true);
+  if (!toldOldLocalMods && dirs.some((dir) => !relative(join(root, OLD_LOCAL_MODS), dir).startsWith(".."))) {
+    toldOldLocalMods = true;
+    process.stderr.write(`./${OLD_LOCAL_MODS} is deprecated: move its checkouts to ./mods (both are read)\n`);
+  }
+  return dirs;
 }
 
 export function selectBuildMods(
