@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -62,6 +63,7 @@ static int g_nsvc;
 static char g_host[TG_MDNS_HOSTNAME_MAX + 1];
 static int g_sock = -1, g_nl = -1, g_sig[2] = { -1, -1 };
 static volatile sig_atomic_t g_stop;
+static volatile sig_atomic_t g_held;    /* started for mods, not by the user's switch: ends with the last holder */
 static FILE *g_log;
 static int g_foreground;
 static size_t g_logged;
@@ -124,6 +126,15 @@ static void on_signal(int sig) {
     int e = errno;
     g_stop = 1;
     if (write(g_sig[1], "x", 1) < 0) {}
+    errno = e;
+}
+
+/* the user's switch on while mods hold it: it is the user's from here on */
+static void on_keep(int sig) {
+    (void)sig;
+    int e = errno;
+    g_held = 0;
+    if (write(g_sig[1], "k", 1) < 0) {}
     errno = e;
 }
 
@@ -352,6 +363,7 @@ static int state_publish(void) {
     char b[sizeof g_state];
     int k = tg_status_self(b, sizeof b);
     k += snprintf(b + k, sizeof b - (size_t)k, "tone=%s\nvalue=%s\n", g_host[0] ? "green" : "grey", g_host[0] ? "Announcing" : "Idle");
+    if (g_held) k += snprintf(b + k, sizeof b - (size_t)k, "held=1\n");
     if (g_host[0]) k += snprintf(b + k, sizeof b - (size_t)k, "detail=%s.%s\nhostname=%s.%s\n", g_host, TG_MDNS_DOMAIN, g_host, TG_MDNS_DOMAIN);
     for (int i = 0; i < g_nsvc && (size_t)k < sizeof b; i++)
         k += snprintf(b + k, sizeof b - (size_t)k, "service=%s\t%s\t%u\n", g_svc[i].type, g_svc[i].instance, g_svc[i].port);
@@ -622,6 +634,44 @@ static void svc_load(long long now) {
     g_nsvc = n;
 }
 
+/* 1 while a process that asked for the responder lives (tg_mdns_ensure's file); a dead one's file is removed */
+static int holders(void) {
+    char dir[300];
+    DIR *d = svc_dir(dir, sizeof dir) == 0 ? opendir(dir) : NULL;
+    int n = 0;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        if (strncmp(e->d_name, ".hold-", 6) || !e->d_name[6] || e->d_name[6 + strspn(e->d_name + 6, "0123456789")]) continue;
+        char path[600], text[256];
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        tg_status s;
+        memset(&s, 0, sizeof s);
+        if (tg_status_read(path, text, sizeof text) < 0) continue;
+        tg_status_parse(text, &s);
+        if (s.pid > 1 && tg_status_writer_alive(&s)) n++;
+        else unlink(path);
+    }
+    if (d) closedir(d);
+    return n > 0;
+}
+
+/* 1 when the last holder is gone. The state file goes first and the holders are looked at again: a process that holds
+ * and still found the state file is seen here, one that did not asks for a start, which waits for the lock (kept until exit). */
+static int let_go(void) {
+    if (!g_held || holders()) return 0;
+    char path[256];
+    mdns_run_path(path, sizeof path, TG_MDNS_LOCK_FILE);
+    int lock = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (lock < 0) return 0;
+    if (flock(lock, LOCK_EX | LOCK_NB) < 0) { close(lock); return 0; }
+    mdns_run_path(path, sizeof path, TG_MDNS_STATE_FILE);
+    unlink(path);
+    if (g_held && !holders()) return 1;
+    g_state[0] = 0;
+    state_publish();
+    close(lock);
+    return 0;
+}
+
 static iface_t *by_index(unsigned idx) {
     for (int i = 0; i < g_n; i++)
         if (g_if[i].idx == idx) return &g_if[i];
@@ -703,7 +753,8 @@ static void ready(int fd, const char *err) {
     close(fd);
 }
 
-int mdns_daemon(int ready_fd, int foreground, int lock_fd) {
+int mdns_daemon(int ready_fd, int foreground, int lock_fd, int held) {
+    g_held = held;
     g_foreground = foreground;
     char path[256], err[160], h[TG_MDNS_HOSTNAME_MAX + 2];
     mdns_run_path(path, sizeof path, TG_MDNS_LOG_FILE);
@@ -720,6 +771,8 @@ int mdns_daemon(int ready_fd, int foreground, int lock_fd) {
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
+    sa.sa_handler = on_keep;
+    sigaction(SIGUSR1, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     g_sock = sock_open(err, sizeof err);
@@ -765,6 +818,8 @@ int mdns_daemon(int ready_fd, int foreground, int lock_fd) {
         now = now_ms();
         if (r > 0) {
             if (fds[0].revents & POLLIN) serve(now);
+            char keep[8];
+            if (!g_stop && (fds[1].revents & POLLIN) && read(g_sig[0], keep, sizeof keep) > 0) rescan = 1;
             if (g_nl >= 0 && (fds[2].revents & POLLIN) && netlink_drain()) rescan = 1;
         }
         if (g_stop) break;
@@ -773,6 +828,10 @@ int mdns_daemon(int ready_fd, int foreground, int lock_fd) {
             sync_ifaces(now);
             svc_load(now);
             state_publish();
+            if (let_go()) {
+                say("no mod needs it any more");
+                break;
+            }
             tick = now + TG_MDNS_TICK_MS;
             rescan = 0;
         }

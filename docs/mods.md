@@ -931,11 +931,11 @@ declares `"requires": { "core.network": "^1.0.0" }` and `"sdk": "^1.10.0"`). The
 #include "tg_mdns.h"
 
 const char *txt[] = { "version=2", "path=/api" };
-int started = tg_mdns_ensure(5000);        /* turns the responder on if it is off: 0 it was on, 1 we did, -1 failed */
+tg_mdns_ensure(5000);                       /* holds the responder for this process, turns it on if it is off; -1: failed */
 tg_mdns_publish("mymod.http", "_http._tcp", "My service", 8080, txt, 2);   /* file name: <mod id>.<name> */
 /* ... on exit: */
 tg_mdns_withdraw("mymod.http");
-tg_mdns_release(started);                   /* turns it off again if we turned it on and nothing else is registered */
+tg_mdns_release();                          /* it goes off with the last mod that holds it, unless the user turned it on */
 ```
 
 The type is `_name._tcp` or `_udp` (name of 1 to 15 characters of a-z, 0-9, `-`), the instance 1 to 63 printable

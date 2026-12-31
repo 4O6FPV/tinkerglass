@@ -82,7 +82,7 @@ Newest first.
 - `tg_mdns_publish` and friends in [tg_mdns.h](device/sdk/tg_mdns.h): any mod can announce a service on the network
   (DNS-SD, for example `_airplay._tcp`) through `core.network`'s mDNS responder instead of running one of its own
   (core.network 1.0.0): a file in the Network mod's run folder, kept for as long as the mod's process lives.
-  `tg_mdns_ensure` and `tg_mdns_release` turn the responder on and off again.
+  `tg_mdns_ensure` and `tg_mdns_release` hold the responder for as long as the mod needs it.
 - `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
   reaches what an app draws itself, reported as `TG_UI_CUSTOM`.
 - `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
@@ -112,7 +112,7 @@ Newest first.
 
 - The mDNS responder announces the services of other mods too (DNS-SD: PTR, SRV, TXT, and the type enumeration), up to eight, from
   files in its run folder that [tg_mdns.h](device/sdk/tg_mdns.h) writes; a service goes when its writer ends.
-  `network_mdns toggle up` and `toggle down` start and stop it from a launch request.
+  `network_mdns toggle up`, `toggle hold` and `toggle down` start and stop it from a launch request.
 
 - The Network mod (the goggles' own hotspot, a Wi-Fi network to join, and the mDNS name `<name>.local`) is now a
   core module, [device/core/network](device/core/network), for the Goggles 3 (firmware 1.0.1600) only: on other platforms or

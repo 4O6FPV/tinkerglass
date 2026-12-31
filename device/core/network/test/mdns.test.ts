@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createSocket } from "node:dgram";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -385,7 +385,7 @@ linuxC.test("usage", () => {
   const e = { run: TMP, conf: "", data: TMP, env: { PATH: process.env.PATH } } as Env;
   const r = cli(e, "start");
   assert.equal(r.status, 2);
-  assert.match(r.err, /usage: network_mdns up \| down \| toggle \[up\|down\] \| status \| run/);
+  assert.match(r.err, /usage: network_mdns up \| down \| toggle \[up\|down\|hold\] \| status \| run/);
 });
 
 import platform from "../../../../contract/device.json" with { type: "json" };
@@ -479,4 +479,72 @@ linuxC.test("services of other mods: a new file is announced to the group, a rem
   l.close();
   p.kill("SIGTERM");
   assert.equal(await exited(p), 0);
+});
+
+/** a mod that uses tg_mdns.h: holds the responder, says how that went, lets go when its input ends */
+const HOLDER = join(TMP, "holder");
+function holder(e: Env): { p: ChildProcess; said: () => string } {
+  if (!existsSync(HOLDER)) {
+    writeFileSync(`${HOLDER}.c`, '#include "tg_mdns.h"\nint main(void) { char c; printf("%d\\n", tg_mdns_ensure(5000)); fflush(stdout); if (read(0, &c, 1) < 0) {} tg_mdns_release(); return 0; }\n');
+    execFileSync("cc", ["-Wall", "-Werror", "-I", resolve(import.meta.dirname, "../../../sdk"), "-o", HOLDER, `${HOLDER}.c`]);
+  }
+  const root = join(e.run, "../root");
+  if (!existsSync(root)) {
+    mkdirSync(join(root, "menu"), { recursive: true });
+    mkdirSync(serviceDir(e), { recursive: true });
+    symlinkSync(e.run, join(root, "network"));
+  }
+  let out = "";
+  const p = spawn(HOLDER, [], { env: { ...e.env, TG_RUN_ROOT: root }, stdio: ["pipe", "pipe", "inherit"] });
+  p.stdout!.on("data", (d) => { out += d; });
+  return { p, said: () => out.trim() };
+}
+/** core.menu's part: the launch requests, taken, each run as the entry of the mDNS switch */
+function menu(e: Env): string[] {
+  const dir = join(e.run, "../root/menu");
+  return readdirSync(dir).filter((f) => f.startsWith("launch-")).map((f) => {
+    const [entry, arg] = readFileSync(join(dir, f), "utf8").trim().split(" ");
+    rmSync(join(dir, f));
+    assert.equal(entry, platform.network.mdns_entry);
+    assert.equal(cli(e, "toggle", arg!).status, 0);
+    return arg!;
+  });
+}
+const running = (e: Env) => cli(e, "status").out[0] === "running=1";
+
+linuxC.test("mods that hold the responder: it ends with the last one, also when that one crashes", async () => {
+  const e = await fixture("hostname=held\n");
+  const a = holder(e), b = holder(e);
+  await until("both ask", () => readdirSync(join(e.run, "../root/menu")).filter((f) => f.startsWith("launch-")).length === 2);
+  assert.deepEqual(menu(e), ["hold", "hold"]);
+  await until("both have it", () => a.said() === "0" && b.said() === "0");
+  a.p.stdin!.end();
+  await exited(a.p);
+  await sleep(2 * contract.mdns.tick_ms + 300);
+  assert.ok(running(e), "the other one still needs it");
+  b.p.kill("SIGKILL");
+  await until("off with the last", () => !running(e));
+  assert.deepEqual(readdirSync(serviceDir(e)), [], "a dead holder leaves nothing");
+});
+
+linuxC.test("the user's switch wins over the mods that hold the responder", async () => {
+  const e = await fixture("hostname=mine\n");
+  const a = holder(e);
+  await until("it asks", () => menu(e).length > 0);
+  await until("it has it", () => a.said() === "0");
+  assert.match(stateText(e), /^held=1$/m);
+  assert.deepEqual(cli(e, "up").out[2], "changed=0");
+  await until("the user's", () => stateText(e) !== "" && !/^held=1$/m.test(stateText(e)));
+  a.p.stdin!.end();
+  await exited(a.p);
+  await sleep(2 * contract.mdns.tick_ms + 300);
+  assert.ok(running(e), "turned on by hand while a mod held it: it stays");
+  const b = holder(e);
+  await until("it runs already", () => b.said() === "0");
+  assert.deepEqual(menu(e), [], "nothing to ask for");
+  assert.equal(cli(e, "toggle").out[0], "running=0", "and off is off, whoever holds it");
+  await sleep(contract.mdns.tick_ms + 300);
+  assert.ok(!running(e));
+  b.p.stdin!.end();
+  await exited(b.p);
 });

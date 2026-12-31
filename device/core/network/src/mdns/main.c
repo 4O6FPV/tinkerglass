@@ -112,7 +112,7 @@ static void run_dir(void) {
     mkdir(p, 0771);
 }
 
-static int cmd_up(void) {
+static int cmd_up(int held) {
     run_dir();
     int lock = lock_take();
     if (lock < 0) {
@@ -121,6 +121,9 @@ static int cmd_up(void) {
     }
     long pid = running();
     if (pid) {
+        char path[256], b[1024];
+        mdns_run_path(path, sizeof path, TG_MDNS_STATE_FILE);
+        if (!held && read_text(path, b, sizeof b) >= 0 && strstr(b, "\nheld=1\n")) kill((pid_t)pid, SIGUSR1);
         close(lock);
         printf("running=1\npid=%ld\nchanged=0\n", pid);
         return 0;
@@ -148,7 +151,7 @@ static int cmd_up(void) {
             dup2(null, 2);
             if (null > 2) close(null);
         }
-        _exit(mdns_daemon(p[1], 0, lock));
+        _exit(mdns_daemon(p[1], 0, lock, held));
     }
     close(p[1]);
     char b[200] = "";
@@ -184,7 +187,7 @@ static int cmd_run(void) {
         fprintf(stderr, PROGRAM ": already running (pid %ld)\n", pid);
         return EXIT_FAIL;
     }
-    return mdns_daemon(-1, 1, lock);
+    return mdns_daemon(-1, 1, lock, 0);
 }
 
 static int cmd_down(void) {
@@ -222,18 +225,20 @@ static int cmd_status(void) {
 
 int main(int argc, char **argv) {
     const char *cmd = argc > 1 ? argv[1] : "";
-    if (argc == 2 && !strcmp(cmd, "up")) return cmd_up();
+    if (argc == 2 && !strcmp(cmd, "up")) return cmd_up(0);
     if (argc == 2 && !strcmp(cmd, "down")) return cmd_down();
     if (argc >= 2 && argc <= 3 && !strcmp(cmd, "toggle")) {
-        /* a launch request adds its argument: up or down is then idempotent (tg_mdns.h) */
-        if (argc == 3 && !strcmp(argv[2], "up")) return cmd_up();
+        /* a launch request adds its argument: up or down is then idempotent, hold is up for as long as a mod
+         * holds it (tg_mdns.h) */
+        if (argc == 3 && !strcmp(argv[2], "up")) return cmd_up(0);
+        if (argc == 3 && !strcmp(argv[2], "hold")) return cmd_up(1);
         if (argc == 3 && !strcmp(argv[2], "down")) return cmd_down();
         if (argc == 3) goto usage;
-        return running() ? cmd_down() : cmd_up();
+        return running() ? cmd_down() : cmd_up(0);
     }
     if (argc == 2 && !strcmp(cmd, "status")) return cmd_status();
     if (argc == 2 && !strcmp(cmd, "run")) return cmd_run();
 usage:
-    fprintf(stderr, "usage: " PROGRAM " up | down | toggle [up|down] | status | run\n");
+    fprintf(stderr, "usage: " PROGRAM " up | down | toggle [up|down|hold] | status | run\n");
     return EXIT_USAGE;
 }

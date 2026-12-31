@@ -55,8 +55,9 @@ size_t mdns_answer_svc(const uint8_t *q, size_t len, const char *host, uint32_t 
 size_t mdns_announce_svc(const char *host, uint32_t addr, const mdns_svc_t *s, uint32_t ttl, uint8_t *out, size_t cap);
 
 /* daemon.c: the responder in this process until SIGTERM. ready_fd (or -1) gets "ok\n" once it answers, else the
- * reason; foreground: the log also goes to stderr. lock_fd (or -1) is closed once the state file is published. 0 or 1. */
-int mdns_daemon(int ready_fd, int foreground, int lock_fd);
+ * reason; foreground: the log also goes to stderr. lock_fd (or -1) is closed once the state file is published.
+ * held: it runs for the mods that hold it (tg_mdns.h) and ends with the last; SIGUSR1 makes it the user's. 0 or 1. */
+int mdns_daemon(int ready_fd, int foreground, int lock_fd, int held);
 
 /* a file in the network mod's run dir ($TG_RUN_DIR) */
 void mdns_run_path(char *out, size_t n, const char *name);

@@ -12,16 +12,16 @@
  *   port=<1..65535>
  *   txt=<key=value>          one line for each TXT entry, at most 255 bytes each and 1300 in all
  *
- * The responder runs only while the network mod's mDNS switch is on: tg_mdns_ensure() turns it on (a launch request
- * for core.menu) when it is off, tg_mdns_release() turns it off again if this process had to and no other service
- * is registered. Needs SDK 1.10.0 and core.network 1.0.0 (requires "core.network": "^1.0.0").
+ * The responder runs while the user has the mDNS switch on, or while a process holds it: tg_mdns_ensure() leaves
+ * this process's holder file (".hold-<pid>" in the same folder, only pid= and start=) and starts the responder when it is
+ * off, tg_mdns_release() takes the file away. One that only holders keep up ends with the last of them, also when they
+ * crash; a user's switch on keeps it, a user's switch off ends it. Needs SDK 1.10.0 and core.network 1.0.0 (requires "core.network": "^1.0.0").
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #ifndef TG_MDNS_H
 #define TG_MDNS_H
 
-#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -117,41 +117,33 @@ static inline int tg_mdns_launch(const char *arg) {
     return tg_request_put(prefix, "mdns", line, (size_t)n, req, sizeof req);
 }
 
-/* Makes sure the responder runs: 0 when it did already, 1 when this call started it (give that to tg_mdns_release),
- * -1 when it is not running after timeout_ms. Not on a UI thread: it waits. */
-static inline int tg_mdns_ensure(int timeout_ms) {
-    if (tg_mdns_running()) return 0;
-    if (tg_mdns_launch("up") < 0) return -1;
-    for (int waited = 0; waited < timeout_ms; waited += 50) {
-        if (tg_mdns_running()) return 1;
-        usleep(50000);
-    }
-    return tg_mdns_running() ? 1 : -1;
+static inline int tg_mdns_hold_path(char *out, size_t n) {
+    char name[32];
+    snprintf(name, sizeof name, ".hold-%ld", (long)getpid());
+    return tg_mdns_path(name, out, n);
 }
 
-/* Stops the responder when started is 1 (what tg_mdns_ensure returned) and no live service is registered: withdraw
- * your own first. */
-static inline void tg_mdns_release(int started) {
-    if (started != 1) return;
-    char dir[512];
-    if (tg_mdns_path(NULL, dir, sizeof dir) == 0) {
-        DIR *d = opendir(dir);
-        if (d) {
-            for (struct dirent *e; (e = readdir(d));) {
-                if (e->d_name[0] == '.') continue;
-                char path[640], text[TG_MDNS_FILE_MAX];
-                snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
-                tg_status s;
-                memset(&s, 0, sizeof s);
-                if (tg_status_read(path, text, sizeof text) == 0) {
-                    tg_status_parse(text, &s);
-                    if (s.pid > 1 && tg_status_writer_alive(&s)) { closedir(d); return; }
-                }
-            }
-            closedir(d);
-        }
+/* Lets go of the responder (what tg_mdns_ensure took). */
+static inline void tg_mdns_release(void) {
+    char path[512];
+    if (tg_mdns_hold_path(path, sizeof path) == 0) unlink(path);
+}
+
+/* Holds the responder for this process and makes sure it runs: 0, or -1 when it does not run after timeout_ms (then
+ * nothing is held). One hold for a process, however often this is called. Not on a UI thread: it waits. */
+static inline int tg_mdns_ensure(int timeout_ms) {
+    char path[512], self[64];
+    tg_status_self(self, sizeof self);
+    if (tg_mdns_hold_path(path, sizeof path) < 0 || tg_status_store(path, self) < 0) return -1;
+    if (tg_mdns_running()) return 0;    /* after the hold: a responder about to end looks for one once more */
+    int asked = tg_mdns_launch("hold");
+    for (int waited = 0; asked == 0 && waited < timeout_ms; waited += 50) {
+        if (tg_mdns_running()) return 0;
+        usleep(50000);
     }
-    tg_mdns_launch("down");
+    if (asked == 0 && tg_mdns_running()) return 0;
+    tg_mdns_release();
+    return -1;
 }
 
 #endif

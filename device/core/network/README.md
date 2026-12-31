@@ -320,7 +320,7 @@ the USB network (`rndis0`, 192.168.60.2). It is off after a boot, like the Netwo
   is withdrawn (a goodbye with TTL 0) while the interface is still there. Stopping withdraws every address.
   `hostname` is read each second: a rename withdraws the old name and announces the new one, without restarting
   anything.
-- **A process of its own**, `core/bin/network_mdns`: `toggle` (the switch; `toggle up` and `toggle down` do not flip: a launch request adds its argument), `up`, `down`, `status` and `run`
+- **A process of its own**, `core/bin/network_mdns`: `toggle` (the switch; `toggle up`, `toggle down` and `toggle hold` do not flip: a launch request adds its argument), `up`, `down`, `status` and `run`
   (foreground). Its state file `$TG_RUN_ROOT/network/mdns.state` starts with `pid` and `start` like the Network
   state file, then `tone`, `value` (`Announcing` or `Idle` for an empty name), `hostname` and one
   `interface=<name>\t<address>` line per interface it answers on. The log is `mdns.log` in the same folder.
@@ -340,10 +340,11 @@ the USB network (`rndis0`, 192.168.60.2). It is off after a boot, like the Netwo
   with SRV, TXT and the address along, SRV and TXT for its instance, and lists the type in the type enumeration,
   and withdraws it (ttl 0) when the file goes, its writer ends or the file changes. The records of a service
   carry the goggles' name as the SRV target, so they follow a rename. `mdns.state` has a `service=<type>\t<instance>\t<port>`
-  line for each. The responder runs only while the mDNS switch is on: `tg_mdns_ensure()` leaves core.menu a
-  launch request (`core.network.1 up`, the entry of the mDNS switch; the id is in `contract/device.json`
-  `network.mdns_entry`) when it is off, and `tg_mdns_release()` a request to stop it again if this call started it
-  and no live service remains. Still no probing, so two services of one name on a network are not noticed.
+  line for each. The responder runs while the mDNS switch is on, or while a mod holds
+  it: `tg_mdns_ensure()` leaves `.hold-<pid>` in the folder and, when the responder is off, core.menu a launch request
+  (`core.network.1 hold`, the entry of the mDNS switch; the id is in `contract/device.json` `network.mdns_entry`);
+  `tg_mdns_release()` removes the file. A responder started this way (`held=1` in `mdns.state`) ends with the last live
+  holder, so two mods can need it at once and a crash leaves nothing on. The user's switch wins: on makes it stay, off ends it. Still no probing, so two services of one name on a network are not noticed.
 - **What it does not do.** No probing or conflict resolution: a second device with the same name is not noticed. No
   known-answer suppression (a reply a peer already has is only redundant), no queries of its own, no DNS-SD subtypes.
   No random delay of 20 to 120 ms before a browse reply (RFC 6762 6), so the replies of several goggles on one network
