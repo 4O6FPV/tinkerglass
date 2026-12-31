@@ -55,6 +55,7 @@
 
   let {
     onselect,
+    onpreselect,
     onversion,
     onkeep,
     selectedVariants = {},
@@ -71,6 +72,8 @@
     recommended = [],
   }: {
     onselect?: (mod: KnownMod, selected: boolean) => void;
+    /** a mod the catalogue selects by itself, once */
+    onpreselect?: (mod: KnownMod) => void;
     onversion?: (mod: KnownMod) => void;
     onkeep?: (id: string) => void;
     selectedVariants?: Record<string, string>;
@@ -423,7 +426,7 @@
   // a legacy or incompatible mod starts out migrating to its marketplace release
   const preselected = new Set<string>();
   $effect(() => {
-    if (!onselect || loading || error) return;
+    if (!onpreselect || loading || error) return;
     for (const item of available) {
       if (
         item.kind !== "remote" ||
@@ -433,13 +436,13 @@
       )
         continue;
       preselected.add(item.mod.id);
-      untrack(() => onselect(item.mod, false));
+      untrack(() => onpreselect(item.mod));
     }
   });
   // recommended: repository URLs; their mods start out selected (once, so unselecting one sticks)
   const recommendedDone = new Set<string>();
   $effect(() => {
-    if (!onselect || loading || error || !recommended.length) return;
+    if (!onpreselect || loading || error || !recommended.length) return;
     for (const item of releaseItems) {
       if (
         item.kind !== "remote" ||
@@ -449,7 +452,7 @@
         continue;
       recommendedDone.add(modSelectionKey(item.mod));
       if (item.mod.yanked === undefined && !untrack(() => itemSelected(item)))
-        untrack(() => onselect(item.mod, false));
+        untrack(() => onpreselect(item.mod));
     }
   });
   function migration(

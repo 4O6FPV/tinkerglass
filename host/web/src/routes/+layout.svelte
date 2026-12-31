@@ -57,6 +57,7 @@
   const running = $derived(connection.connected && app.running && !app.lost);
   // in the app the page scrolls by itself, not the window, which SvelteKit puts back to the top
   let main: HTMLElement;
+  let banners = $state(0);   // their height: what sticks below them needs it
   afterNavigate(({ to }) => { if (inApp && !to?.url.hash) main.scrollTop = 0; });
   /** The app's menu opens under its button. */
   const openMenu = (e: MouseEvent & { currentTarget: HTMLElement }) => {
@@ -88,7 +89,7 @@
   </button>
 {/snippet}
 
-<div class="banners">
+<div class="banners" bind:offsetHeight={banners}>
   {#if inApp}
     <header class="bar">
       <nav class="row" aria-label="Pages">
@@ -162,7 +163,7 @@
   </div>
 </header>{/if}
 
-<main bind:this={main}>{@render children()}</main>
+<main bind:this={main} style:--banners={`${banners}px`}>{@render children()}</main>
 
 <footer>
   <div class="wrap foot">

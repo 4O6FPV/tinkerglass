@@ -6,9 +6,9 @@ export const localMods: { id: string; directory: string }[] = [];
 export const app = {
   allowUntrusted: true,
   fw: { version: "01.00.1600" },
-  bundle: null as { meta: { sdk: string; mods: { manifest: unknown }[] } } | null,
+  bundle: null as { meta: { version: string; sdk: string; mods: { manifest: unknown }[] } } | null,
   live: { error: null as string | null },
-  localBundle: null as { meta: { sdk: string; mods: { manifest: unknown }[] }; files: Map<string, Uint8Array> } | null,
+  localBundle: null as { meta: { version: string; sdk: string; mods: { manifest: unknown }[] }; files: Map<string, Uint8Array> } | null,
   busy: null,
   status: { installed: true },
   backend: { ram: false },

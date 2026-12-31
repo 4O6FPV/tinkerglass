@@ -51,6 +51,8 @@ Newest first.
   and turns start at power-on off. Goggles set to never count as off after the update.
 - The web app's overview has one button, Stop tinkerglass or Start tinkerglass; Restart tinkerglass is
   under More.
+- The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset; the
+  review opens in it.
 
 ### Web app and CLI
 
