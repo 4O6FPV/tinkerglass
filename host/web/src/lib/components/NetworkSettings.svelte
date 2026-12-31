@@ -63,6 +63,10 @@
     return () => { live = false; clearTimeout(timer); };
   });
 
+  // ap_psk is no `secret` in the manifest: the goggles show it, to be typed into a phone; here it is hidden like the other
+  const isPassword = (key: string, secret?: boolean) => !!secret || key === "ap_psk";
+  let shown = $state<Record<string, boolean>>({});
+
   const running = $derived(!!app.status?.session.running);
   const linkOn = $derived(pending.link ? pending.link.on : net?.wifi.state === "starting" || net?.wifi.state === "up");
   const mdnsOn = $derived(pending.mdns ? pending.mdns.on : !!net?.mdns.running);
@@ -104,7 +108,7 @@
 
   <div class="facts" aria-live="polite">
     <div><span class="k">Wi-Fi</span><span class="v"><span class="pill {reading.tone}">{reading.text}</span>
-      {#if net?.wifi.state === "up" && net.wifi.band}<span class="small muted">{BANDS[net.wifi.band] ?? ""}</span>{/if}</span></div>
+      {#if net?.wifi.state === "up" && net.wifi.mode === "join"}<span class="small muted">{BANDS[net.wifi.band] ?? ""}</span>{/if}</span></div>
     <div><span class="k">IP address</span><span class="v">
       {#each net?.addresses ?? [] as a (a.address)}<span class="mono">{a.address}</span><span class="small muted">{a.interface}</span>{:else}<span class="muted">none</span>{/each}</span></div>
     <div><span class="k">mDNS name</span><span class="v">
@@ -146,9 +150,10 @@
               onchange={(e) => edit(key, Number(e.currentTarget.value))} /></label>
         {:else}
           <label class="small">{f.label}
-            <input id="network-{key}" type={f.secret ? "password" : "text"} value={String(values[key] ?? f.default)}
+            <input id="network-{key}" type={isPassword(key, f.secret) && !shown[key] ? "password" : "text"} autocomplete="off" value={String(values[key] ?? f.default)}
               aria-invalid={refused[key] ? "true" : undefined}
               oninput={(e) => edit(key, e.currentTarget.value, false)} onchange={(e) => edit(key, e.currentTarget.value)} /></label>
+          {#if isPassword(key, f.secret)}<label class="check"><input type="checkbox" bind:checked={shown[key]} /> Show</label>{/if}
         {/if}
         {#if refused[key]}<span class="small error" role="alert">Not saved: {refused[key]}</span>
         {:else if f.help}<span class="small muted">{f.help}</span>{/if}
