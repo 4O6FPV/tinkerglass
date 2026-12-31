@@ -6,7 +6,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateModContractSchema, type ModContract, type ModContractValue } from "../../core/src/schema.ts";
 import { targetPlatform } from "../../core/src/contract.ts";
-import { FLAT_INDEX, flatBinName } from "../../core/src/flat.ts";
 import { parse, valid } from "semver";
 import device from "../../../contract/device.json" with { type: "json" };
 import firmware from "../../../contract/firmware.json" with { type: "json" };
@@ -23,7 +22,7 @@ interface PlatformContract {
   liveview?: Record<string, unknown>;
   liveview_clean?: Record<string, unknown>;
   clock?: Record<string, number>;
-  install_flat?: { vendor_prefix: string; loader: string; boot_rc: string; data_current: string };
+  legacy_flat?: { vendor_prefix: string; data_current: string };
   selinux_policy?: { file: string; boot_rc: string; property: string };
 }
 
@@ -41,14 +40,12 @@ function ownBlock(name: "liveview" | "liveview_clean", platform: string): Record
 }
 
 /** The platform contract as C defines. A platform's own limits, clock and liveview
- *  values (firmware.json) replace device.json's. `flatLayout`: for the platform's flat layout, with
- *  its paths and TG_FLAT, which picks tgd's flat variant. */
-export function genHeader(platform: string = targetPlatform(), flatLayout = false): string {
-  const own = (firmware.platforms as Record<string, PlatformContract>)[platform], flat = flatLayout ? own?.install_flat : undefined;
-  if (flatLayout && !flat) throw new Error(`contract firmware ${platform}: no install_flat`);
-  const policy = flat ? undefined : own?.selinux_policy;
-  const devicePaths = flat ? { ...device.paths, current: flat.data_current, boot_rc: flat.boot_rc } : device.paths;
-  const files = flat ? { ...device.files, index: FLAT_INDEX } : device.files;
+ *  values (firmware.json) replace device.json's. */
+export function genHeader(platform: string = targetPlatform()): string {
+  const own = (firmware.platforms as Record<string, PlatformContract>)[platform];
+  const policy = own?.selinux_policy;
+  const devicePaths = device.paths;
+  const files = device.files;
   const sdk = parse(device.sdk);
   if (!sdk || valid(device.sdk) !== device.sdk) throw new Error(`contract device.sdk must be a SemVer version: ${device.sdk}`);
   const L: string[] = [
@@ -75,8 +72,7 @@ export function genHeader(platform: string = targetPlatform(), flatLayout = fals
   L.push(`#define TG_FIRMWARE_BUILDS { ${builds.join(", ")} }`);
   L.push("");
   for (const [k, v] of Object.entries(devicePaths)) L.push(`#define TG_PATH_${up(k)} ${str(v)}`);
-  // where a program of ours can be run from differs between the layouts
-  L.push(`#define TG_PATH_HUB_PROGRAM ${str((flat && flatBinName(device.files.hub, flat)) ?? `${devicePaths.current}/${device.files.hub}`)}`);
+  L.push(`#define TG_PATH_HUB_PROGRAM ${str(`${devicePaths.current}/${device.files.hub}`)}`);
   L.push("");
   for (const [k, v] of Object.entries(files)) if (!k.startsWith("$")) L.push(`#define TG_FILE_${up(k)} ${str(v)}`);
   L.push("");
@@ -132,15 +128,9 @@ export function genHeader(platform: string = targetPlatform(), flatLayout = fals
     L.push("/* permissive through a patched copy of the unit's own policy (contract/firmware.json selinux_policy) */",
       `#define TG_POLICY_FILE ${str(policy.file)}`, `#define TG_PATH_POLICY_RC ${str(policy.boot_rc)}`, `#define TG_POLICY_PROPERTY ${str(policy.property)}`, "");
   }
-  if (own?.install_flat && !flat) {
-    L.push("/* the flat layout of these goggles' older firmware: a commit removes what such an install left */",
-      `#define TG_FLAT_PREFIX ${str(own.install_flat.vendor_prefix)}`, `#define TG_FLAT_CURRENT ${str(own.install_flat.data_current)}`, "");
-  }
-  if (flat) {
-    const tgd = flatBinName(device.files.tgd, flat);
-    if (!tgd) throw new Error(`contract firmware ${platform}: ${device.files.tgd} has no flat name`);
-    L.push("/* the flat layout (contract/firmware.json install_flat): programs and libraries are TG_FLAT_PREFIX<name> */", "#define TG_FLAT 1",
-      `#define TG_FLAT_PREFIX ${str(flat.vendor_prefix)}`, `#define TG_FLAT_LOADER ${str(flat.loader)}`, `#define TG_FLAT_TGD ${str(tgd)}`, "");
+  if (own?.legacy_flat) {
+    L.push("/* the flat layout of earlier N3 installs: a commit removes what such an install left */",
+      `#define TG_FLAT_PREFIX ${str(own.legacy_flat.vendor_prefix)}`, `#define TG_FLAT_CURRENT ${str(own.legacy_flat.data_current)}`, "");
   }
   L.push(`#define TG_SCREEN_W ${device.screen.w}`);
   L.push(`#define TG_SCREEN_H ${device.screen.h}`);
