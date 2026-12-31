@@ -123,6 +123,9 @@ typedef struct {
     int live;
 } tgc_cfg_field;
 
+/* A mod's settings file. core.network keeps the Network mod's: that mod, in a version a rollback returns to, and the
+ * mods that start core.network's program with it (TG_CONFIG_FILE) read the same settings and passwords. */
+void tgc_cfg_path(const char *mod, char *out, size_t n);
 /* The fields of one mod (of every mod with NULL), in schema order; how many (at most max), -1
  * without a schema. */
 int tgc_cfg_fields(const char *mod, tgc_cfg_field *out, int max);

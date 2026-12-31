@@ -1,7 +1,8 @@
 // tgd's status as hosts use it: the control protocol's TgdStatus (core.link fills it the way
 // `tgd status` does), with null for "none". Every change a host makes goes through core.link too,
 // which runs tgd on the goggles (link.ts); tgd itself prints text for people in an ADB shell.
-import { ModKind, type LoaderHealth, type SessionInfo, type TgdStatus as LinkTgdStatus } from "./gen/tinkerglass-control.ts";
+import { ModKind, type LoaderHealth, type NetworkStatus, type SessionInfo, type TgdStatus as LinkTgdStatus } from "./gen/tinkerglass-control.ts";
+import { fromNetworkStatus, type NetworkState } from "./network-state.ts";
 
 export interface TgdStatus {
   ok: true;
@@ -37,10 +38,12 @@ export interface TgdStatus {
   /** the goggles' own battery, from the pack's MCU report (the log line dji_sys keeps);
    * null while no report was read. `temp_c10`: tenths of °C */
   battery: { soc: number; charging: boolean; temp_c10: number } | null;
+  /** core.network's state; only the control link reports it (core.link), and only a version that has the module */
+  network?: NetworkState;
 }
 
 /** The control link's TgdStatus in the hosts' shape (null for none). */
-export function fromLink(s: LinkTgdStatus): TgdStatus {
+export function fromLink(s: LinkTgdStatus, network?: NetworkStatus): TgdStatus {
   const opt = (v = "") => v || null;
   return {
     ok: true,
@@ -64,6 +67,7 @@ export function fromLink(s: LinkTgdStatus): TgdStatus {
     session: { running: !!s.session?.running, info: s.session?.info ?? null, health: s.session?.health ?? null },
     stock_ui: s.stockUi,
     vendor_ro: s.vendorRo ?? null,
+    ...(network ? { network: fromNetworkStatus(network) } : {}),
   };
 }
 

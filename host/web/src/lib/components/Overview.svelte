@@ -12,6 +12,8 @@
   import Logs from "./Logs.svelte";
   import SystemStats from "./SystemStats.svelte";
   import Clock from "./Clock.svelte";
+  import NetworkSettings from "./NetworkSettings.svelte";
+  import { NETWORK_ID } from "#core/network-settings.ts";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
   import ErrorNote from "./ErrorNote.svelte";
@@ -289,6 +291,7 @@
       </div>
       {#if app.devMode}<Developer />{/if}
       <Clock />
+      {#if s?.mods?.some((m) => m.id === NETWORK_ID)}<NetworkSettings />{/if}
       <SystemStats {info} />
       <div class="card danger-zone">
         <h3>Uninstall</h3>

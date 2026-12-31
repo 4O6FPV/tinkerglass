@@ -15,6 +15,8 @@
   import { modSource } from "#core/mod/source.ts";
   import {
     availableUpdates,
+    builtInMods,
+    coreModules,
     catalogChoices,
     catalogReleases,
     compatibleManifest,
@@ -124,6 +126,7 @@
   const offline = $derived(browseAllWhenDisconnected && !firmwareVersion);
   let chosenPlatforms = $state<Record<string, string>>({});
   const sdk = $derived(app.bundle?.meta.sdk ?? device.sdk);
+  const builtIn = $derived(builtInMods(app.bundle && coreModules(app.bundle, platform, firmwareVersion)));
   let variants = $state<Record<string, string>>({});
   // the repository a card shows for a mod ID that more than one repository lists
   let repositories = $state<Record<string, string>>({});
@@ -376,7 +379,7 @@
   });
   const updatesOf = (id: string) => {
     const own = installedMod(id);
-    return own?.release ? availableUpdates(own, choicesByMod.get(`${own.release.identity.source}\0${id}`) ?? []) : [];
+    return own?.release && !builtIn.has(id) ? availableUpdates(own, choicesByMod.get(`${own.release.identity.source}\0${id}`) ?? []) : [];
   };
   function matchesState(
     item: ListedMod,
@@ -458,6 +461,7 @@
         item.kind !== "remote" ||
         item.mod.yanked !== undefined ||
         !legacyIds.has(item.mod.id) ||
+        builtIn.has(item.mod.id) ||
         preselected.has(item.mod.id)
       )
         continue;
@@ -470,7 +474,7 @@
   const updated = new Set<string>();
   $effect(() => {
     if (!onpreselectUpdates || loading || error) return;
-    const updates = defaultUpdates(installed, choices, updated, holds);
+    const updates = defaultUpdates(installed.filter(({ id }) => !builtIn.has(id)), choices, updated, holds);
     if (updates.length) untrack(() => onpreselectUpdates(updates));
   });
   // recommended: repository URLs; their mods start out selected (once, so unselecting one sticks)
@@ -512,7 +516,7 @@
   /** About the version on the goggles. */
   function versionNote(item: ListedMod): { text: string; label?: string; action?: () => void } | undefined {
     const id = item.mod.id, own = installedMod(id);
-    if (!own || !onselect) return undefined;
+    if (!own || !onselect || builtIn.has(id)) return undefined;
     const outcome = cardOutcome(id, installed, lines);
     if (item.kind === "installed" && own.incompatible)
       return { text: "Built for another tinkerglass version, and the marketplace has no release for this one" };
@@ -772,6 +776,7 @@
     trust={release?.trust}
     origin={release && sourceLabel(release) || undefined}
     replaces={release && replacedOwner(release, installed) || undefined}
+    builtIn={builtIn.has(id)}
     versions={onselect ? [] : optionsOf(item, chosenPlatform)}
     versionValue={chosenOption(item)}
     onversion={(variant) => {
@@ -823,7 +828,7 @@
 {/each}
 {#snippet places()}
   {@const own = detailed && installedMod(detailed.mod.id)}
-  {@const options = detailed?.kind === "remote" ? repositoriesOf(detailed.mod.id) : []}
+  {@const options = detailed?.kind === "remote" && !builtIn.has(detailed.mod.id) ? repositoriesOf(detailed.mod.id) : []}
   {#if detailed?.kind === "remote" && options.length > 1}
     <div class="offers">
       <ChoiceList title="Offered in {options.length} places" name="repository" {options} {disabled}
@@ -834,7 +839,9 @@
   {/if}
 {/snippet}
 {#snippet outcomeBar()}
-  {#if detailed}
+  {#if detailed && builtIn.has(detailed.mod.id)}
+    <div class="outcome-bar"><p class="state" role="status"><strong>Part of tinkerglass</strong> <span class="muted">Nothing to install</span></p></div>
+  {:else if detailed}
     {@const item = detailed}
     {@const outcome = cardOutcome(item.mod.id, installed, lines)}
     {@const options = optionsOf(item)}

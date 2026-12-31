@@ -5,6 +5,7 @@ import { BUNDLE_SCHEMA, sha256Hex, type Bundle, type FileEntry } from "#core/bun
 import { device, firmwareInfo } from "#core/contract.ts";
 import type { InstalledMod } from "#core/mod/installed.ts";
 import { isCore, type Manifest } from "#core/mod/manifest.ts";
+import type { NetworkState } from "#core/network-state.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import { formatOtherModsError, type ModFinding } from "#core/other-mods.ts";
 import { formatDiagnosticsFilename, type DiagnosticsSummary } from "#core/diagnostics.ts";
@@ -42,12 +43,20 @@ const fakeDev = {
   reconnect: async () => {},
 } as unknown as WebAdbDevice;
 
-// what the goggles have installed: real manifests of this repository, without the panels (their
-// built files are not here), so each mod shows its plain settings
+// what the goggles have installed: the checkouts in ./mods, without the panels (their built files are not here), so each
+// mod shows its plain settings; where there are none, two made-up ones
 const manifests = (files: Record<string, unknown>) => (Object.values(files) as Manifest[]).map(({ web: _, ...m }) => m as Manifest);
-const MODS = manifests(import.meta.glob(["../../../../mods/*/mod.json", "!**/{crashtest,template,network}/mod.json"], { eager: true, import: "default" }));
-const NETWORK = manifests(import.meta.glob("../../../../mods/network/mod.json", { eager: true, import: "default" }));
 const CORE = manifests(import.meta.glob("../../../../device/core/*/mod.json", { eager: true, import: "default" }));
+const sample = (id: string, name: string, summary: string, more: Partial<Manifest> = {}): Manifest =>
+  ({ schema: 3, id, name, version: "1.0.0", summary, platforms: { zv902: "1.0.1600" }, authors: [{ name: "Demo" }], ...more }) as Manifest;
+const CHECKOUTS = manifests(import.meta.glob("../../../../mods/*/mod.json", { eager: true, import: "default" }));
+const MODS = CHECKOUTS.length ? CHECKOUTS : [
+  sample("sounds", "Sounds", "Choose how the button clicks sound.", {
+    config: { volume: { type: "int", label: "Volume", default: 60, min: 0, max: 100 } } } as Partial<Manifest>),
+  sample("pcdisplay", "PC Display", "Shows a computer's screen in the goggles."),
+];
+// the Network mod as it was before it became core.network
+const NETWORK = CORE.filter(({ id }) => id === "core.network").map((m) => ({ ...m, id: device.network.mod, version: "0.3.0", provides: undefined, conflicts: undefined }) as Manifest);
 
 // the installed version's index and mod metadata, as readInstalledMods checks them
 const files = new Map<string, Uint8Array>();
@@ -84,7 +93,7 @@ async function status(p: Partial<TgdStatus> = {}, running = true, healthy = true
   const entries: FileEntry[] = [];
   const contents: Uint8Array[] = [];
   for (const manifest of mods) {
-    if (NETWORK.includes(manifest)) continue;   // no release metadata: the site's own panel shows
+    if (NETWORK.includes(manifest)) continue;   // no release metadata: installed before the marketplace
     const data = strToU8(JSON.stringify({
       schema: 1, source: `https://github.com/tinkerglass-org/tinkerglass-mod-${manifest.id.replaceAll("_", "-")}`,
       tag: `v${manifest.version}`, releaseId: 1, assetId: 1, sha256: await sha256Hex(strToU8(manifest.id)),
@@ -179,7 +188,7 @@ export async function demo(name: string) {
     case "apply-asks": {
       // Apply stops: whatever is selected, the check finds an unlisted third-party mod, a warning and too little space
       connect(); app.status = await status(); app.screen = "marketplace";
-      const added: Manifest = { ...NETWORK[0], id: "example", name: "Example mod" };
+      const added: Manifest = sample("example", "Example mod", "A mod of somebody else.");
       app.previewMarketplace = async () => {
         const snapshot = (await app.installedSnapshot())!;
         const mods = [...CORE, ...MODS, added].map((manifest) => ({ manifest, files: [] }));
@@ -279,13 +288,31 @@ export async function demo(name: string) {
       app.screen = "overview"; break;
     }
     case "network":
-    case "network-join": {
-      // the Network panel: the hotspot with the public password, or a joined network
+    case "network-join":
+    case "network-off": {
+      // the Network card: a hotspot with a device, a joined network, or the link off; the switches change the status
       connect();
-      configs.network = base === "network-join" ? { mode: "join", ssid: "home", psk: "correct horse" } : { mode: "hotspot" };
-      if (app.bundle && !app.bundle.meta.mods.some((m) => m.manifest.id === "network"))
-        app.bundle.meta.mods.push(...NETWORK.map((manifest) => ({ manifest, files: [] })));
-      app.status = await status({}, true, true, [...MODS, ...NETWORK]); app.screen = "overview";
+      const join = base === "network-join";
+      const wifi = (on: boolean) => on
+        ? { state: "up" as const, mode: join ? "join" as const : "hotspot" as const, ssid: join ? "home" : "tinkerglass", interface: "wlan0",
+            address: join ? "192.168.68.70" : "192.168.4.1", since: 1, band: "24" }
+        : { state: "down" as const, mode: "" as const, ssid: "", interface: "", address: "", since: 0, band: "" };
+      const network = (link: boolean, mdns: boolean): NetworkState => ({
+        wifi: wifi(link),
+        mdns: { running: mdns, hostname: mdns ? "tinkerglass-ab12.local" : "" },
+        addresses: [{ interface: "rndis0", address: "192.168.42.2" }, ...(link ? [{ interface: "wlan0", address: wifi(true).address }] : [])],
+        devices: link && !join ? [{ address: "192.168.4.50", name: "phone" }] : [],
+        failure: null,
+      });
+      app.status = await status({ network: network(base !== "network-off", base !== "network-off") }); app.screen = "overview";
+      configs["core.network"] = join ? { mode: "join", ssid: "home", psk: "correct horse" } : { mode: "hotspot" };
+      app.setNetworkSwitch = async (entry, on) => {
+        await new Promise((r) => setTimeout(r, 800));
+        const n = app.status!.network!;
+        const link = entry === device.network.entry ? on : n.wifi.state === "up", mdns = entry === device.network.mdns_entry ? on : n.mdns.running;
+        app.status = { ...app.status!, network: network(link, mdns) };
+        return true;
+      };
       break;
     }
     case "downgrade": connect(); app.status = await status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;

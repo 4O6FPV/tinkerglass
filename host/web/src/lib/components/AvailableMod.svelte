@@ -12,7 +12,7 @@
   import ImageCarousel from "./ImageCarousel.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, places = 1, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, onselect, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
+  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, places = 1, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, builtIn = false, onselect, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
     /** screenshot URLs: a catalogue card, with a picture on top */
     images?: string[];
     platforms?: VersionOption[];
@@ -51,6 +51,8 @@
     disabled?: boolean;
     /** the switch alone cannot be used */
     locked?: boolean;
+    /** part of tinkerglass now: there is nothing to choose */
+    builtIn?: boolean;
     /** a card of the installer, with a switch */
     onselect?: () => void;
     detailHref?: string;
@@ -87,7 +89,7 @@
       {#if origin}<p class="origin" class:untrusted={!!trust && !isTrusted(trust)}>from {#if source}<a href={source.url} title={source.url}
         target="_blank" rel="noopener noreferrer">{origin}</a>{:else}<strong>{origin}</strong>{/if}</p>{/if}
     </div>
-    {#if onselect}
+    {#if onselect && !builtIn}
       <label class="switch">
         <input type="checkbox" role="switch" name="on" checked={on} disabled={disabled || locked}
           onchange={(event) => { const box = event.currentTarget; onselect(); void tick().then(() => { box.checked = on; }); }}
@@ -102,6 +104,7 @@
     {#if version && !onselect}<div class="facts"><span class="fact">v{version}</span></div>{/if}
   {/if}
 
+  {#if builtIn}<p class="note-line">Part of tinkerglass: nothing to install</p>{/if}
   {#if note}
     <p class="note-line" id="{uid}-note">{note.text}{#if note.label}
       <button type="button" class="link" {disabled} aria-label={`${note.label}: ${name}`} onclick={note.action}>{note.label}</button>{/if}</p>

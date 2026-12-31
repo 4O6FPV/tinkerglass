@@ -6,8 +6,8 @@ import { releaseIdentity, verifyModReleaseIdentity, type ModReleaseIdentity } fr
 import { composeLocalMods, composeMods, readLocalModRelease, type LocalModRelease } from "./compose.ts";
 import { fetchInstalledMods, incompatibleNote, stableJson, type InstalledMod, type InstalledMods } from "./installed.ts";
 import { modSource, sameModSource, type ModSource } from "./source.ts";
-import { IncompatibleModError, readModRelease, writeModRelease, type ModReleaseMeta } from "./release.ts";
-import { makePlan, type Plan } from "../plan.ts";
+import { IncompatibleModError, readModRelease, writeModRelease, type ModRelease, type ModReleaseMeta } from "./release.ts";
+import { makePlan, replacedByCore, type Plan } from "../plan.ts";
 import { lt, prerelease } from "semver";
 
 export interface MarketplaceModSelection {
@@ -31,7 +31,9 @@ export type MarketplaceUpdateSelection = Pick<MarketplaceModSelection, "id"> & {
 
 export interface MarketplaceChange {
   id: string;
-  action: "keep" | "add" | "update" | "replace-source" | "migrate" | "remove";
+  /** built-in: the mod became the core module `core`, which has its settings and programs; nothing is lost */
+  action: "keep" | "add" | "update" | "replace-source" | "migrate" | "remove" | "built-in";
+  core?: string;
   from: { version: string; identity: ModReleaseIdentity | null; localSha256?: string } | null;
   to: { version: string; identity: ModReleaseIdentity | null; localSha256?: string; capabilities: string[]; panel: boolean } | null;
 }
@@ -47,7 +49,8 @@ export interface LocalPlan {
   plan: Plan;
   changes: {
     id: string;
-    action: "keep" | "add" | "update" | "replace-source" | "migrate" | "add-local" | "replace-with-local" | "remove";
+    action: "keep" | "add" | "update" | "replace-source" | "migrate" | "add-local" | "replace-with-local" | "remove" | "built-in";
+    core?: string;
     from: { version: string; identity: ModReleaseIdentity | null; localSha256?: string } | null;
     to: { version: string; identity: ModReleaseIdentity | null; localSha256?: string; capabilities: string[]; panel?: boolean } | null;
   }[];
@@ -112,6 +115,18 @@ export function releaseAction(mod: InstalledMod, identity: Pick<ModReleaseIdenti
     : previous.source !== identity.source ? "replace-source"
     : previous.tag !== identity.tag || previous.sha256 !== identity.sha256 ? "update" : "keep";
 }
+
+/** Takes out the mods asked for that a core module of this install already is, and says so. Not an error: the catalogue
+ *  still lists Network, and the web app asks for its newest release wherever it is installed. */
+function dropReplaced<T extends { mod: ModRelease }>(requested: Map<string, T>, platform: Bundle, installed: InstalledMods | null,
+  firmware: string | null, devicePlatform: string): string[] {
+  const parts = replacedByCore(platform, [...requested.values()].map(({ mod }) => mod.meta.manifest), firmware, devicePlatform);
+  for (const id of parts.keys()) requested.delete(id);
+  return [...parts].filter(([id]) => !installed?.mods.some((mod) => mod.id === id))
+    .map(([id, core]) => `${id} is already part of tinkerglass (${core}): there is nothing to add`);
+}
+
+const withReplaced = (remove: string[], replaced: Map<string, string>) => [...remove, ...[...replaced.keys()].filter((id) => !remove.includes(id))];
 
 /** What installing this local build does to the installed mod of the same ID; an unknown digest counts as another build. */
 export function localAction(mod: InstalledMod, sha256: string | undefined): "keep" | "update" | "replace-source" | "migrate" {
@@ -252,19 +267,23 @@ export async function planLocalMods(
   const requested = additional ? await resolveRequestedMods(additional.sources, additional.readLatest) : new Map<string, GitHubRelease>();
   for (const id of requested.keys())
     if (selected.has(id)) throw new Error(`mod id ${id} is selected from both a local directory and a repository`);
-  const kept = (installed?.mods ?? []).filter((mod) => !selected.has(mod.id) && !requested.has(mod.id));
+  const platform = localPlatformBundle(localBundle);
+  validatePlatform(platform);
+  const dropNotes = dropReplaced(requested, platform, installed, firmware, devicePlatform);
+  for (const [id, core] of replacedByCore(platform, local.map((mod) => mod.manifest), firmware, devicePlatform))
+    throw new Error(`${id} is part of tinkerglass now (${core}): remove its checkout`);
+  const replaced = replacedByCore(platform, installed?.mods ?? [], firmware, devicePlatform);
+  const kept = (installed?.mods ?? []).filter((mod) => !selected.has(mod.id) && !requested.has(mod.id) && !replaced.has(mod.id));
   const dropped = kept.filter((mod) => mod.incompatible);
   const retained = kept.filter((mod) => !mod.incompatible);
   const releases = installed ? await fetchInstalledMods({ ...installed, mods: retained.filter((mod) => !mod.local) }, readExact) : [];
   releases.push(...requested.values());
   const retainedLocal = await retainedLocalMods(retained, readLocal);
-  const platform = localPlatformBundle(localBundle);
-  validatePlatform(platform);
   const base = await composeMods(platform, releases);
   for (const mod of local) retainedLocal.push(await localBuildRelease(localBundle, mod));
   const bundle = await composeLocalMods(base, retainedLocal);
   const plan = await makePlan(bundle, { mods: [...retained.map((mod) => mod.id), ...requested.keys(), ...localIds], bootStart: false }, firmware, devicePlatform, policy);
-  plan.warnings.push(...dropped.map(incompatibleNote));
+  plan.warnings.push(...dropped.map(incompatibleNote), ...dropNotes);
   const changes: LocalPlan["changes"] = retained.map((mod) => ({
     id: mod.id, action: "keep",
     from: installedIdentity(mod),
@@ -273,6 +292,9 @@ export async function planLocalMods(
       capabilities: mod.release?.manifest.capabilities ?? mod.local?.meta.manifest.capabilities ?? [] },
   }));
   for (const mod of dropped) changes.push({ id: mod.id, action: "remove", from: installedIdentity(mod), to: null });
+  for (const mod of (installed?.mods ?? []).filter((m) => replaced.has(m.id))) {
+    changes.push({ id: mod.id, action: "built-in", core: replaced.get(mod.id)!, from: installedIdentity(mod), to: null });
+  }
   for (const [id, release] of requested) {
     const old = previous.get(id);
     const identity = releaseIdentity(release);
@@ -306,7 +328,8 @@ export async function planMarketplaceUpdates(
   devicePlatform: string = targetPlatform(),
   policy?: Uint8Array,
 ): Promise<MarketplacePlan> {
-  const removed = new Set(remove);
+  const removing = withReplaced(remove, replacedByCore(platform, installed?.mods ?? [], firmware, devicePlatform));
+  const removed = new Set(removing);
   const legacy = (installed?.mods ?? []).filter((mod) => !removed.has(mod.id) && !mod.release && !mod.local && !mod.incompatible);
   if (legacy.length) throw new Error(`legacy mods need an explicit repository or removal: ${legacy.map((mod) => mod.id).join(", ")}`);
   const sourceOf = (mod: InstalledMod) => mod.release?.identity.source ?? mod.incompatible?.source;
@@ -350,7 +373,7 @@ export async function planMarketplaceUpdates(
     trustedReleases.add(verified);
     return verified;
   };
-  const selection = validateMarketplaceInput(platform, installed, remove);
+  const selection = validateMarketplaceInput(platform, installed, removing);
   const requested = await resolveRequestedMods(sources, readUpdate, trustedReleases);
   return planMarketplaceResolved(platform, installed, requested, selection, firmware, readExact, [], readLocal, devicePlatform, policy);
 }
@@ -393,16 +416,16 @@ async function planMarketplaceResolved(
   policy?: Uint8Array,
 ): Promise<MarketplacePlan> {
   const { previous, removed } = selection;
-  for (const id of requested.keys()) {
-    if (removed.has(id)) throw new Error(`${id}: cannot remove and select a repository together`);
-  }
   const requestedLocal = new Map<string, LocalModRelease>();
   for (const item of local) {
     const id = item.mod.meta.manifest.id;
     if (requested.has(id) || requestedLocal.has(id)) throw new Error(`duplicate requested mod id ${id}`);
-    if (removed.has(id)) throw new Error(`${id}: cannot remove and select a ZIP together`);
     requestedLocal.set(id, item);
   }
+  const drop = (asked: Map<string, { mod: ModRelease }>) => dropReplaced(asked, platform, installed, firmware, devicePlatform);
+  const dropNotes = [...drop(requested), ...drop(requestedLocal)];
+  for (const [asked, what] of [[requested, "repository"], [requestedLocal, "ZIP"]] as const)
+    for (const id of asked.keys()) if (removed.has(id)) throw new Error(`${id}: cannot remove and select a ${what} together`);
   const kept = (installed?.mods ?? []).filter((mod) => !removed.has(mod.id) && !requested.has(mod.id) && !requestedLocal.has(mod.id));
   const dropped = new Set(kept.filter((mod) => mod.incompatible).map((mod) => mod.id));
   const retained = kept.filter((mod) => !dropped.has(mod.id));
@@ -415,10 +438,13 @@ async function planMarketplaceResolved(
   releases.push(...requested.values());
   const bundle = await composeLocalMods(await composeMods(platform, releases), locals);
   const plan = await makePlan(bundle, { mods: [...releases.map((release) => release.mod.meta.manifest.id), ...locals.map((item) => item.mod.meta.manifest.id)], bootStart: false }, firmware, devicePlatform, policy);
+  plan.warnings.push(...dropNotes);
   const changes: MarketplaceChange[] = [];
   for (const mod of installed?.mods ?? []) {
     const from = installedIdentity(mod);
     if (dropped.has(mod.id)) plan.warnings.push(incompatibleNote(mod));
+    const core = replacedByCore(platform, [mod], firmware, devicePlatform).get(mod.id);
+    if (core && removed.has(mod.id)) { changes.push({ id: mod.id, action: "built-in", core, from, to: null }); continue; }
     if (removed.has(mod.id) || dropped.has(mod.id)) { changes.push({ id: mod.id, action: "remove", from, to: null }); continue; }
     const local = locals.find((item) => item.mod.meta.manifest.id === mod.id);
     if (local) {
@@ -466,7 +492,8 @@ export async function planMarketplace(
   devicePlatform: string = targetPlatform(),
   policy?: Uint8Array,
 ): Promise<MarketplacePlan> {
-  const selection = validateMarketplaceInput(platform, installed, remove);
+  const selection = validateMarketplaceInput(platform, installed,
+    withReplaced(remove, replacedByCore(platform, installed?.mods ?? [], firmware, devicePlatform)));
   const requested = await resolveRequestedMods(sources, readLatest);
   return planMarketplaceResolved(platform, installed, requested, selection, firmware, readExact, local, readLocal, devicePlatform, policy);
 }
