@@ -4,7 +4,7 @@
 // same with nothing listed in the marketplace. ?scenario=installed: alpha is installed from repository A at
 // a release the marketplace lists; ?scenario=unlisted: from A at a release it no longer lists. Repositories A and
 // B both list alpha 1.0.0. ?scenario=legacy: alpha 0.5.0 is installed from before the marketplace.
-import { mount } from "svelte";
+import { mount, unmount } from "svelte";
 import { validateManifest } from "../../../core/src/mod/manifest.ts";
 import type { ModReleaseMeta } from "../../../core/src/mod/release.ts";
 import MarketplaceInstall from "../../src/lib/components/MarketplaceInstall.svelte";
@@ -57,5 +57,15 @@ if (localInstalled) {
     local: { sha256: digest("d"), meta: { manifest: manifest("1.5.0") } as ModReleaseMeta } }];
 }
 if (scenario === "legacy") app.snapshot.mods = [{ id: "alpha", version: "0.5.0", release: null }];
-(globalThis as unknown as { app: typeof app }).app = app;
-mount(MarketplaceInstall, { target: document.getElementById("app")! });
+const page = mount(MarketplaceInstall, { target: document.getElementById("app")! });
+/** the full check's plan for alpha 1.0.0 of repository B in place of A's, as app.previewMarketplace returns it */
+const planOfB = () => {
+  const from = { version: "1.0.0", identity: app.snapshot!.mods[0].release!.identity };
+  return {
+    snapshot: app.snapshot, bootStart: false, downgrade: null, localBuild: false, trustedIds: [] as string[],
+    prepared: { bundle: null, plan: { version: "1.0.0", dir: "v1.0.0-test", files: [], index: "", mods: [{ manifest: manifest("1.0.0"), files: [] }], warnings: [] as string[] },
+      changes: [{ id: "alpha", action: "replace-source", from,
+        to: { version: "1.0.0", identity: { ...from.identity, source: B, sha256: digest("b") }, capabilities: [] as string[], panel: false } }] },
+  };
+};
+Object.assign(globalThis, { app, planOfB, leave: () => unmount(page) });

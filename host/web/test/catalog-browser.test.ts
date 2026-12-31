@@ -1,6 +1,6 @@
 // The marketplace page in a real browser: a Vite dev server serves it (catalog-ui/) over a fake marketplace proxy
 // and a fake installed snapshot, and Chromium is driven over the DevTools protocol (select changes, checkbox clicks,
-// the Review button). Skipped where there is no Chrome or Chromium (set CHROME to point at one).
+// the Apply button). Skipped where there is no Chrome or Chromium (set CHROME to point at one).
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { test } from "node:test";
@@ -165,11 +165,15 @@ const chooseVersion = async (page: Page, value: string) => {
   await page.until(`${value} chosen`, `${CARD}.querySelector('select[name="version"]').value === ${JSON.stringify(value)}`);
 };
 const toggle = (page: Page) => page.eval(`${CARD}.querySelector('input[type="checkbox"]').click()`);
-/** what the Review button would send: the selected releases and the mods to remove */
+const APPLY = `document.querySelector("aside button.primary")`;
+const button = (name: string) => `[...document.querySelectorAll("aside button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`;
+/** what the Apply button would send: the selected releases and the mods to remove; nothing when there is no change */
 async function preview(page: Page) {
+  if (await page.eval<boolean>(`${APPLY}.disabled`)) return { selections: [], remove: [], local: [] };
   const before = await page.eval<number>("window.app.previews.length");
-  await page.eval(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Review").click()`);
-  await page.until("a review request", `window.app.previews.length > ${before}`);
+  await page.eval(`${APPLY}.click()`);
+  await page.until("a check request", `window.app.previews.length > ${before} && !${APPLY}.disabled`);
+  assert.deepEqual(await page.eval("window.app.installs"), [], "a failed check installs nothing");
   return page.eval<{ selections: string[]; remove: string[]; local: string[] }>("window.app.previews.at(-1)");
 }
 
@@ -306,14 +310,13 @@ test("a card, its links and the search describe the version its dropdown shows",
 
 test("the panel lists the pending changes, and Reset goes back to what the page selected by itself", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
   const panel = (page: Page) => page.eval<string[]>(`[...document.querySelectorAll("aside li")].map((li) => li.innerText.replace(/\\s+/g, " "))`);
-  const button = (name: string) => `[...document.querySelectorAll("aside button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`;
   await withCatalog("installed", async (page) => {
     await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
     assert.deepEqual(await panel(page), []);
     assert.match(await page.eval<string>(`document.querySelector("aside").innerText`), /No changes yet/);
     assert.equal(await page.eval<boolean>(`${button("Reset")}.disabled`), true);
     await toggle(page);
-    await page.until("the removal", `document.querySelector("aside li.remove")`);
+    await page.until("the removal", `document.querySelector("aside li .mark.remove")`);
     assert.deepEqual(await panel(page), ["Alpha Remove 1.0.0"]);
     await chooseRepository(page, B);
     await toggle(page);
@@ -333,8 +336,95 @@ test("the panel lists the pending changes, and Reset goes back to what the page 
     await page.until("the preselected release", migrates);
     assert.equal(await page.eval<boolean>(`${button("Reset")}.disabled`), true, "the page's own selection is nothing to reset");
     await toggle(page);
-    await page.until("the removal", `document.querySelector("aside li.remove")`);
+    await page.until("the removal", `document.querySelector("aside li .mark.remove")`);
     await page.eval(`${button("Reset")}.click()`);
     await page.until("the preselected release again", migrates);
+  });
+});
+
+test("Apply installs what the panel showed, and asks about anything else the check finds", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const installs = (page: Page) => page.eval<unknown[]>("window.app.installs");
+  const chooseB = async (page: Page) => {
+    await page.until("the alpha card", `${CARD}?.querySelector('select[name="repository"]')`);
+    assert.equal(await page.eval<boolean>(`${APPLY}.disabled`), true, "nothing to apply");
+    await chooseRepository(page, B);
+    await page.until("one change", `${APPLY}.textContent.trim() === "Apply 1 change" && !${APPLY}.disabled`);
+  };
+  const press = (page: Page) => page.eval(`${APPLY}.click()`);
+  const asked = (page: Page) => page.until("the question", `${button("Apply anyway")} && !${button("Apply anyway")}.disabled`);
+  const text = (page: Page) => page.eval<string>(`document.querySelector("aside").innerText`);
+
+  await withCatalog("installed", async (page) => {
+    await chooseB(page);
+    assert.match(await text(page), /Alpha does not come from the tinkerglass organization/, "the third-party warning is there before the click");
+    assert.equal(await page.eval<boolean>(`document.querySelector("aside").textContent.includes(${JSON.stringify("b".repeat(64))})`), true, "with its digest");
+
+    await page.eval("app.plan = planOfB(); app.hold = true");
+    await press(page);
+    await page.until("the check", `app.check && ${APPLY}.disabled && ${APPLY}.textContent.trim() === "Checking…"`);
+    assert.equal(await page.eval<boolean>(`${CARD}.querySelector('input[type="checkbox"]').disabled`), true, "the selection is locked");
+    await press(page);
+    assert.deepEqual(await installs(page), []);
+    await page.eval("app.check()");
+    await page.until("the install", "app.installs.length");
+    assert.deepEqual(await installs(page), [{ mods: ["alpha"], downgrade: false, checked: true }], "straight on, once, with the checked plan");
+    assert.equal(await page.eval("app.previews.length"), 1);
+    assert.equal(await page.eval<boolean>(`!!${button("Apply anyway")}`), false);
+  });
+
+  await withCatalog("installed", async (page) => {
+    await chooseB(page);
+    // another archive than the one shown
+    await page.eval(`app.plan = planOfB(); app.plan.prepared.changes[0].to.identity.sha256 = "${"c".repeat(64)}"`);
+    await press(page);
+    await asked(page);
+    assert.match(await text(page), /Check before applying[\s\S]*Different from the list[\s\S]*Alpha: Change source/);
+    assert.equal(await page.eval<string>("document.activeElement.id"), "pending-heading");
+    assert.deepEqual(await installs(page), [], "it waits for an answer");
+    await page.eval(`${button("Back")}.click()`);
+    await page.until("the list again", `${button("Apply 1 change")}`);
+    assert.deepEqual(await installs(page), []);
+
+    // a warning of the plan; changing the selection drops the checked plan
+    await page.eval(`app.plan = planOfB(); app.plan.prepared.plan.warnings.push("Alpha is end-of-life")`);
+    await press(page);
+    await asked(page);
+    assert.match(await text(page), /Alpha is end-of-life/);
+    await toggle(page);
+    await page.until("the list again", `!${button("Apply anyway")}`);
+    assert.deepEqual(await installs(page), []);
+
+    await chooseRepository(page, B);
+    // too little space, read from the goggles
+    await page.eval(`app.plan = planOfB(); app.plan.prepared.plan.files.push({ data: { length: 4096 } });
+      app.g = { systemInfo: async () => ({ disks: [{ mount: "/vendor", freeKb: 1 }] }) }`);
+    await press(page);
+    await asked(page);
+    assert.match(await text(page), /There may not be enough space/);
+    await page.eval(`${button("Apply anyway")}.click()`);
+    await page.until("the install", "app.installs.length");
+    assert.deepEqual(await installs(page), [{ mods: ["alpha"], downgrade: false, checked: true }]);
+  });
+
+  await withCatalog("installed", async (page) => {
+    await chooseB(page);
+    await page.eval(`app.plan = planOfB(); app.plan.downgrade = { from: "1.0.0", to: "0.9.0" }`);
+    await press(page);
+    await page.until("the downgrade question", button("Downgrade permanently"));
+    assert.deepEqual(await installs(page), []);
+    await page.eval(`${button("Downgrade permanently")}.click()`);
+    await page.until("the install", "app.installs.length");
+    assert.deepEqual(await installs(page), [{ mods: ["alpha"], downgrade: true, checked: true }]);
+  });
+
+  await withCatalog("installed", async (page) => {
+    await chooseB(page);
+    await page.eval("app.plan = planOfB(); app.hold = true");
+    await press(page);
+    await page.until("the check", "app.check");
+    await page.eval("leave()");
+    await page.eval("app.check()");
+    await delay(300);
+    assert.deepEqual(await installs(page), [], "leaving the page during the check installs nothing");
   });
 });

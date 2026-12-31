@@ -61,7 +61,7 @@ The marketplace instructions below apply only to web-app builds that include the
 The production web app may not include it yet.
 
 Install trusted mods from the catalog in the web app: connect the goggles, select a mod, then
-**Review** and **Install**.
+**Apply** (**Install** the first time).
 
 In the web app, to install a mod from a repository URL, turn on Developer mode and then
 **Show and install untrusted mods** (this page session only); that setting is also needed for
@@ -84,7 +84,7 @@ monitoring).
 
 1. Power on the goggles (Goggles 3: firmware `01.00.1600`; Goggles N3: `01.00.0900` or `01.00.1500`) and connect them over USB.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `tg web` locally, see below).
-3. Click **Connect**, select the mods you want (see [Mods](#mods): the preselection does not install everything), then **Install** (in web-app builds that include the marketplace: **Review**, then **Install**). Every install is permanent, but the mods start at power-on only once you turn that on in the overview; until then a restart brings back the stock goggles. The web app uses a configured mod proxy.
+3. Click **Connect**, select the mods you want (see [Mods](#mods): the preselection does not install everything), then **Install**. Every install is permanent, but the mods start at power-on only once you turn that on in the overview; until then a restart brings back the stock goggles. The web app uses a configured mod proxy.
 
 The `tg` CLI is on [npmjs.com](https://www.npmjs.com/package/tinkerglass). Each version carries its own device bundle and web app,
 so it needs only [Node.js](https://nodejs.org) 24 or newer (it comes with npm) and `adb` to talk to the goggles:

@@ -142,6 +142,34 @@ export async function demo(name: string) {
     case "needclick": app.needClick = true; break;
     case "install": connect(); app.status = null; app.screen = "install"; break;
     case "installed-mods": connect(); app.status = await status(); app.screen = "marketplace"; break;
+    case "apply-asks": {
+      // Apply stops: whatever is selected, the check finds an unlisted third-party mod, a warning and too little space
+      connect(); app.status = await status(); app.screen = "marketplace";
+      const added: Manifest = { ...NETWORK[0], id: "example", name: "Example mod" };
+      app.previewMarketplace = async () => {
+        const snapshot = (await app.installedSnapshot())!;
+        const mods = [...CORE, ...MODS, added].map((manifest) => ({ manifest, files: [] }));
+        const data = { length: 200e6 } as Uint8Array;
+        return {
+          snapshot, bootStart: false, downgrade: null, localBuild: false, trustedIds: snapshot.mods.map((mod) => mod.id),
+          prepared: {
+            bundle: app.bundle!,
+            plan: { version: snapshot.version, id: "demo", dir: `v${snapshot.version}-demo`, index: "", bootStart: false, mods,
+              files: [{ path: "demo", data, entry: { path: "demo", sha256: "", size: data.length, mode: "0644", label: "file" } }],
+              warnings: ["Example mod is end-of-life and no longer maintained"] },
+            changes: [
+              ...snapshot.mods.map((mod) => {
+                const same = { version: mod.version, identity: mod.release?.identity ?? null };
+                return { id: mod.id, action: "keep" as const, from: same, to: { ...same, capabilities: [], panel: false } };
+              }),
+              { id: added.id, action: "add", from: null, to: { version: added.version, identity: null, localSha256: "0".repeat(64),
+                capabilities: added.capabilities ?? [], panel: false } },
+            ],
+          },
+        };
+      };
+      break;
+    }
     case "riskdialog": app.riskQuestion = { answer: () => {} }; break;
     case "devicedialog": {
       // a class instance, as a real USBDevice is: $state would proxy a plain object, and the

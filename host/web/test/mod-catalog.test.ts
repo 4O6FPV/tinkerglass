@@ -444,10 +444,11 @@ test("review warns for unverified releases and local archives, not verified rele
       { id: "removed", action: "remove", from: { version: "1.0.0", identity }, to: null },
     ],
   } satisfies Parameters<typeof reviewWarnings>[0];
-  assert.deepEqual(reviewWarnings(prepared).untrusted, ["beta", "gamma"]);
+  const ids = (mods: { id: string }[]) => mods.map(({ id }) => id);
+  assert.deepEqual(ids(reviewWarnings(prepared).untrusted), ["beta", "gamma"]);
   const result = reviewWarnings(prepared, ["beta", "gamma"]);
-  assert.deepEqual(result.untrusted, ["gamma"]);
-  assert.deepEqual(result.experimental, ["alpha", "gamma"]);
+  assert.deepEqual(ids(result.untrusted), ["gamma"]);
+  assert.deepEqual(ids(result.experimental), ["alpha", "gamma"]);
 });
 
 test("the plan says what happens to tinkerglass itself", () => {

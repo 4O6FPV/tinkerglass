@@ -37,7 +37,7 @@ Newest first.
   trusted installed release with an untrusted one, and its review names untrusted updates, also
   with the flag. Only a mod whose metadata this version cannot read is removed, unless the install
   replaces it; the review says so.
-- The web app's steps are Review (what changes) and Install; "plan" and "Preview" are gone.
+- The web app no longer says "plan" and "Preview".
 - Start at power-on stands out on the overview until the goggles first started with it on.
 - `tg install` is the one install command: it takes what `tg mod plan` and `tg mod apply` took,
   shows the review and asks `[y/N]`. `--yes` installs without the question, `--dry-run` shows the
@@ -51,8 +51,8 @@ Newest first.
   and turns start at power-on off. Goggles set to never count as off after the update.
 - The web app's overview has one button, Stop tinkerglass or Start tinkerglass; Restart tinkerglass is
   under More.
-- The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset; the
-  review opens in it.
+- The web app's install page lists the pending changes in a panel beside the mods, "When you apply", with Reset. One button
+  applies them after the full check, and asks first when the check finds something the panel did not show.
 
 ### Web app and CLI
 
