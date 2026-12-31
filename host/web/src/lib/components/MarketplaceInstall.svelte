@@ -96,9 +96,6 @@
     },
   });
   const pending = $derived(snapshotLoading || snapshotError ? [] : pendingChanges(input));
-  // which mod a ZIP file replaces shows only in the check
-  const kept = $derived(draft.files.length ? [] : installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
-    .map((own) => ({ id: own.id, name: own.release?.manifest.name ?? own.local?.meta.manifest.name ?? own.id })));
   const download = $derived.by(() => {
     const mods = needs.selectedMods.filter(({ id }) => pending.some((line) => line.id === id && line.source?.kind === "release"));
     // a listing without sizes, and a local build, which is not downloaded from there
@@ -451,7 +448,6 @@
 
   <PendingChanges
     lines={pending}
-    {kept}
     {download}
     problems={needs.problems}
     blocked={needs.blocked}
