@@ -32,7 +32,7 @@ goggles' own menu. There is nothing to download and no account, the stock system
 are never modified, and one click puts the goggles back the way they were.
 
 > [!WARNING]
-> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600` (Goggles 3) and `01.00.0900` and `01.00.1500` (Goggles N3); use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
+> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600` (Goggles 3), `01.00.0900` and `01.00.1500` (Goggles N3). Use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
 
 <p align="center">
   <img src="docs/images/settings-on-goggles.png" alt="The tinkerglass settings on the goggles, over the stock home screen with the Aurora background" width="720">

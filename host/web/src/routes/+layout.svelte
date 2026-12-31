@@ -133,9 +133,9 @@
     tinkerglass is tested on firmware {firmware.platforms.zv902.latest} only. Firmware 01.00.1700 is not supported yet — stay on {firmware.platforms.zv902.latest} and do not update with DJI Fly or DJI Assistant 2 until support is announced.
   </Banner>
   {#if fwWarn}
-    <!-- per platform and version: another untested firmware warns again -->
-    <Banner id={noticeId("fw-untested", connection.fw?.platform ?? "unknown", connection.fw?.version || "unknown")}
-      tone="warn" testid="fw-warning" title={`${fwWarn.title}: mods may not work`}>
+    <!-- per platform and version: another firmware warns again -->
+    <Banner id={noticeId(`fw-${fwWarn.kind}`, connection.fw?.platform ?? "unknown", connection.fw?.version || "unknown")}
+      tone="warn" testid="fw-warning" title={fwWarn.title}>
       {fwWarn.body}
     </Banner>
   {/if}

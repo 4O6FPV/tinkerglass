@@ -3,6 +3,7 @@ import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
+import { supportsFirmware, validateManifest } from "../../core/src/mod/manifest.ts";
 import { genHeader, genMod, genModHeader, modContractHeader } from "../src/gen.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import firmware from "../../../contract/firmware.json" with { type: "json" };
@@ -122,4 +123,13 @@ test("a platform's own liveview values replace device.json's in its header only"
       assert.throws(() => genHeader("zv300"), /does not match a value/);
     }
   } finally { n3.liveview = own; }
+});
+
+test("a mod that is on by default accepts every listed N3 firmware, or the default install fails there", () => {
+  for (const path of globSync("mods/*/mod.json", { cwd: root })) {
+    const m = validateManifest(JSON.parse(readFileSync(join(root, path), "utf8")));
+    if (!m.default || !m.platforms?.zv300) continue;
+    for (const version of Object.keys(firmware.platforms.zv300.firmware))
+      assert.ok(supportsFirmware(m, "zv300", version), `${path}: ${version}`);
+  }
 });

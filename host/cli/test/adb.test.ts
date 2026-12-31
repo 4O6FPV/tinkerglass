@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
@@ -115,4 +115,12 @@ test("permissive lives under tg dev permissive with on/off/status and bundle opt
     assert.ok(help.text.includes(token), `missing ${token} in:\n${help.text}`);
   }
   assert.equal((await runCli("dev", "permissive", "bogus")).code, 1);
+});
+
+test("a failed `adb devices` is an error, not an empty list", { skip: process.platform === "win32" }, () => {
+  const url = new URL("../src/adb.ts", import.meta.url).href;
+  const p = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
+    `const { adbDevices } = await import(${JSON.stringify(url)}); await adbDevices().then(() => console.log("listed"), (e) => console.log(e.message));`],
+    { env: { ...process.env, ADB: "false" }, encoding: "utf8", timeout: 20000 });
+  assert.match(p.stdout, /^adb devices failed: exit 1/, p.stderr);
 });

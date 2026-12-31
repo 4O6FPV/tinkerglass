@@ -13,6 +13,7 @@ import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } f
 import { device, firmwareInfo } from "../src/contract.ts";
 import { LinkGoggles } from "../src/goggles.ts";
 import { Role } from "../src/link.ts";
+import { flatInstallWarning } from "../src/mod/installed.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { patchPolicyPermissive } from "../src/policydb.ts";
 import { connected } from "../src/selinux.ts";
@@ -41,12 +42,10 @@ async function bundle(version: string) {
     files.set(path, data);
     return { path, sha256: await sha256Hex(data), size: data.length, mode, label } satisfies FileEntry;
   };
-  const flat = await entry("flat/boot.rc", txt("flat rc"), "file");
   const meta: BundleMeta = {
     schema: 2, name: "tinkerglass", version, sdk: device.sdk,
     runtime: { files: [await entry("bin/tgd", new Uint8Array(readFileSync(TGD)), "exec", "0755"), await entry("lib/loader.so", txt("loader"), "lib"),
       await entry("boot.rc", txt("rc"), "file")] },
-    flat: { files: [flat] },
     mods: [{
       manifest: validateManifest({ schema: 2, id: "core.link", name: "Link", version, summary: "s", build: { bins: { tinkerglass_link: { src: ["link.c"] } } } }),
       files: [await entry(device.files.link, new Uint8Array(readFileSync(LINK)), "exec", "0755")],
@@ -77,21 +76,21 @@ function rootWith(permissive: boolean): string {
   return root;
 }
 
-async function goggles(permissive = true) {
+async function goggles(permissive = true, incremental = "41539", build = "10.00.69.07") {
   const root = rootWith(permissive);
   const dev = new FakeGoggles(root);
   dev.props = {
     "ro.product.device": "e3t_zv300", "ro.product.name": "e3t_zv300",
-    "ro.dji.build.version": "10.00.69.07", "ro.build.version.incremental": "41539",
+    "ro.dji.build.version": build, "ro.build.version.incremental": incremental,
   };
   fakes.push(dev);
   await connected(dev);
   const b = await bundle("0.1.0");
-  const s = serverOf(b, dev.firmware);
+  const s = serverOf(b);
   const g = new LinkGoggles(await connectAdb(dev, s, Role.CLI, "test", () => {}), "adb");
-  const logs: string[] = [], o = { log: (line: string) => { logs.push(line); }, service: undefined };
+  const logs: string[] = [], o = { log: (line: string) => { logs.push(line); } };
   return { dev, g, b, logs, o, root,
-    install: (opts: { bootStart?: boolean; version?: string } = {}) => N3.install(g, b, { mods: ["demo"], bootStart: opts.bootStart ?? false },
+    install: (opts: { bootStart?: boolean; version?: string } = {}) => backendOf(dev.firmware!).install(g, b, { mods: ["demo"], bootStart: opts.bootStart ?? false },
       { ...o, firmware: dev.firmware!, healthTimeoutMs: 15000 }),
     read: (path: string) => existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : "",
   };
@@ -99,7 +98,7 @@ async function goggles(permissive = true) {
 
 test("install on 01.00.1500 carries the unit's patched policy as a versioned file and arms boot start", async () => {
   const { g, dev, o, root, install, read } = await goggles();
-  assert.deepEqual([dev.firmware?.version, dev.firmware?.installLayout, !!dev.firmware?.policy], ["01.00.1500", "versioned", true]);
+  assert.deepEqual([dev.firmware?.version, !!dev.firmware?.policy], ["01.00.1500", true]);
   const res = await install({ bootStart: true });
   assert.equal(res.ok, true, res.error);
   assert.equal(res.status?.version, "0.1.0");
@@ -123,17 +122,61 @@ test("install on 01.00.1500 carries the unit's patched policy as a versioned fil
   assert.equal(await g.status(), null);
 });
 
-test("connecting over ADB makes an enforcing N3 1500 permissive before the server runs", async () => {
+test("install on 01.00.0900 uses the same versioned layout and policy file", async () => {
+  const { g, dev, o, root, install, read } = await goggles(true, "29024", "10.00.59.41");
+  assert.deepEqual([dev.firmware?.version, dev.firmware?.policy?.file], ["01.00.0900", "sepolicy"]);
+  const res = await install({ bootStart: true });
+  assert.equal(res.ok, true, res.error);
+  const patched = patchPolicyPermissive(syntheticPolicy());
+  assert.deepEqual(new Uint8Array(readFileSync(join(root, "vendor/tinkerglass/current/sepolicy"))), patched);
+  assert.match(read("data/tinkerglass/state/policy.rc"), /copy \/vendor\/tinkerglass\/current\/sepolicy \/sys\/fs\/selinux\/load/);
+  await g.link.stop();
+  await N3.uninstall(g, false, o);
+});
+
+test("the review of an install over a flat one names what it does not keep", async () => {
+  const { g, root, install } = await goggles(true, "29024", "10.00.59.41");
+  assert.equal(await flatInstallWarning(g, "zv300", []), null, "nothing installed");
+  mkdirSync(join(root, "data/tinkerglass/current"), { recursive: true });
+  writeFileSync(join(root, "data/tinkerglass/current/flat.index"),
+    "tinkerglass-flat 1\nversion 0.1.0\nmod core.display 1.2.0 core\nmod demo 1.0.0 mod\nmod analog 0.7.0 mod\n");
+  const said = await flatInstallWarning(g, "zv300", ["core.display", "demo"]);
+  assert.match(said!, /settings are kept, start at power-on is turned off, and these mods are removed until you add them again: analog$/);
+  assert.match((await flatInstallWarning(g, "zv300", ["demo", "analog"]))!, /is turned off$/);
+  assert.equal(await flatInstallWarning(g, "zv902", []), null, "the Goggles 3 never had that layout");
+  assert.equal((await install()).ok, true);
+  assert.equal(await flatInstallWarning(g, "zv300", []), null, "gone with the install");
+  await g.link.stop();
+});
+
+test("uninstall over a flat install alone fails and says so; an install over it cleans up", async () => {
+  const { g, o, root, install, read } = await goggles(true, "29024", "10.00.59.41");
+  mkdirSync(join(root, "data/tinkerglass/current"), { recursive: true });
+  writeFileSync(join(root, "vendor/tg_boot.rc"), "old flat rc");
+  await assert.rejects(N3.uninstall(g, false, o), /older tinkerglass install .* nothing was removed: install this version over it/);
+  assert.equal(read("vendor/tg_boot.rc"), "old flat rc");
+  const res = await install();
+  assert.equal(res.ok, true, res.error);
+  assert.equal(existsSync(join(root, "vendor/tg_boot.rc")), false);
+  await g.link.stop();
+  assert.equal((await N3.uninstall(g, false, o)).left, 0);
+  // nothing at all left: that is the plain "nothing installed"
+  assert.equal((await N3.uninstall(g, false, o)).left, null);
+});
+
+for (const [version, build, incremental] of [["01.00.0900", "10.00.59.41", "29024"], ["01.00.1500", "10.00.69.07", "41539"]])
+test(`connecting over ADB makes an enforcing N3 on ${version} permissive before the server runs`, async () => {
   const root = rootWith(false);
   const dev = new FakeGoggles(root);
   dev.props = {
     "ro.product.device": "e3t_zv300", "ro.product.name": "e3t_zv300",
-    "ro.dji.build.version": "10.00.69.07", "ro.build.version.incremental": "41539",
+    "ro.dji.build.version": build, "ro.build.version.incremental": incremental,
   };
   fakes.push(dev);
   await connected(dev);
+  assert.equal(dev.firmware?.version, version);
   const logs: string[] = [];
-  const g = await connectAdb(dev, serverOf(await bundle("0.1.0"), dev.firmware), Role.CLI, "test", (s) => logs.push(s));
+  const g = await connectAdb(dev, serverOf(await bundle("0.1.0")), Role.CLI, "test", (s) => logs.push(s));
   assert.ok(logs.some((line) => /loading the patched policy/.test(line)), logs.join("\n"));
   assert.equal(readFileSync(join(root, "sys/fs/selinux/enforce"), "utf8").trim(), "0");
   await g.close();
