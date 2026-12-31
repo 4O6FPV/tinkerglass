@@ -119,7 +119,7 @@
   </header>
 
   {#if !incompatible && !hasPanel && hasConfig && app.status && !app.status.session.running}
-    <p class="stopped">Mods are stopped. What you change here is kept for the next start.</p>
+    <p class="stopped">tinkerglass is stopped. What you change here is kept for the next start.</p>
   {/if}
   {#if incompatible}
     <p class="small" role="alert">
