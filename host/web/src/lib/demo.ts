@@ -158,6 +158,23 @@ export async function demo(name: string) {
       app.screen = "marketplace";
       break;
     }
+    case "mods-update-breaks": {
+      // Network's update is not included: the installed VPN does not accept it
+      connect();
+      const vpn = { ...NETWORK[0], id: "vpn", name: "VPN", version: "0.1.1", requires: { network: "^0.3.0" } } as Manifest;
+      app.status = await status({}, true, true, [...MODS, { ...NETWORK[0] }, vpn]);
+      app.screen = "marketplace";
+      break;
+    }
+    case "mods-conflict": {
+      // a mod that cannot be with Sounds, and one that needs a mod the marketplace does not have
+      connect();
+      const made = (id: string, name: string, extra: object) => ({ ...NETWORK[0], id, name, ...extra }) as Manifest;
+      app.status = await status({}, true, true, [...MODS, made("example", "Example mod", { conflicts: { sounds: "*" } }),
+        made("example_two", "Second example", { requires: { example_missing: "^1.0.0" } })]);
+      app.screen = "marketplace";
+      break;
+    }
     case "apply-asks": {
       // Apply stops: whatever is selected, the check finds an unlisted third-party mod, a warning and too little space
       connect(); app.status = await status(); app.screen = "marketplace";

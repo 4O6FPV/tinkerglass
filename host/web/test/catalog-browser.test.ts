@@ -578,3 +578,55 @@ test("Apply installs what the panel showed, and asks about anything else the che
     assert.deepEqual(await installs(page), [], "leaving the page during the check installs nothing");
   });
 });
+
+test("a mod with the platform's name has its own line", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 60000 }, async () => {
+  await withCatalog("same-name", async (page) => {
+    const own = `document.querySelector('li[data-card="remote%3Atinkerglass"] input[type="checkbox"]')`;
+    await page.until("the card", own);
+    await page.eval(`${own}.click()`);
+    await page.until("both lines", `document.querySelectorAll("aside li").length === 2`);
+  });
+});
+
+test("a needed mod comes and goes with the one that needs it, and a conflict is solved before Apply", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 60000 }, async () => {
+  await withCatalog("needs", async (page) => {
+    const card = (id: string) => `document.querySelector('li[data-card="remote%3A${id}"]')`;
+    const box = (id: string) => `${card(id)}.querySelector('input[role="switch"]')`;
+    await page.until("the cards", `${card("beta")} && ${card("gamma")} && ${card("delta")}`);
+    await page.eval(`${box("beta")}.click()`);
+    await page.until("both mods", button("Apply 2 changes"));
+    assert.deepEqual(await page.eval(`[${box("gamma")}.checked, ${box("gamma")}.disabled]`), [true, true]);
+    assert.match(await page.eval<string>(`${card("gamma")}.innerText`), /Will be added[\s\S]*Needed by Beta/);
+    assert.match(await page.eval<string>(`document.querySelector("aside").innerText`), /Gamma\s+Add 1.0.0, needed by Beta/);
+    assert.deepEqual((await preview(page)).selections.toSorted(), ["https://github.com/owner-c/beta-mod@v1.0.0", "https://github.com/owner-c/gamma-mod@v1.0.0"]);
+    await page.eval(`${box("beta")}.click()`);
+    await page.until("neither", `!${box("gamma")}.checked && !${box("gamma")}.disabled && ${APPLY}.disabled`);
+
+    await page.eval(`${box("delta")}.click()`);
+    await page.until("the conflict", `document.querySelector("aside [role=alert]").innerText.includes("Delta and Alpha can't be on the goggles together")
+      || document.querySelector("aside [role=alert]").innerText.includes("Alpha and Delta can't be on the goggles together")`);
+    assert.equal(await page.eval<boolean>(`${APPLY}.disabled`), true);
+    await page.eval(`${button("Switch off Alpha")}.click()`);
+    await page.until("the way out", `${button("Apply 2 changes")} && !${APPLY}.disabled`);
+    assert.equal(await page.eval<string>("document.activeElement.id"), "pending-heading");
+    assert.deepEqual((await preview(page)).remove, ["alpha"]);
+  });
+});
+
+test("an update that another mod does not accept is offered, not included", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 60000 }, async () => {
+  await withCatalog("breaks", async (page) => {
+    const reason = `${CARD}?.querySelector(".note-line")?.textContent.includes("1.1.0 is available, but Beta needs ~1.0.0")`;
+    const problem = `document.querySelector("aside .problems").innerText`;
+    await page.until("the reason", reason);
+    assert.match(await page.eval<string>(`document.querySelector("aside").innerText`), /No changes yet/);
+    assert.equal(await page.eval<string>(problem), "");
+    await page.eval(`${cardButton("Update")}.click()`);
+    await page.until("the problem", `${problem}.includes("Beta needs Alpha ~1.0.0") && ${APPLY}.disabled`);
+    await page.eval(`${button("Reset")}.click()`);
+    await page.until("no update after Reset", `${reason} && !${problem} && !document.querySelector("aside li")`);
+    await page.eval(`${cardButton("Update")}.click()`);
+    await page.until("the way back", button("Keep Alpha 1.0.0"));
+    await page.eval(`${button("Keep Alpha 1.0.0")}.click()`);
+    await page.until("the update offered again", `${reason} && !${problem}`);
+  });
+});
