@@ -17,7 +17,7 @@ export type ListedMod =
 export const LOCAL_VERSION = "local";
 export const INSTALLED_LOCAL_VERSION = "installed-local";
 
-export interface VersionOption { value: string; label: string; disabled?: boolean }
+export interface VersionOption { value: string; label: string; disabled?: boolean; note?: string }
 
 /** The digest a local install of this checkout records. Release archives are built for one goggles model: a live
  *  bundle built for another model says nothing about the installed build. */
@@ -155,10 +155,14 @@ export function isInstalledRelease(mod: KnownMod, installed: InstalledMod[]): bo
     item.release.identity.tag === mod.tag && item.release.identity.sha256 === mod.sha256);
 }
 
-export function availableUpdates(mod: InstalledMod, choices: KnownMod[]): KnownMod[] {
-  if (!mod.release || !valid(mod.version)) return [];
+export const availableUpdates = (mod: InstalledMod, choices: readonly KnownMod[]): KnownMod[] =>
+  mod.release ? newerReleases({ id: mod.id, version: mod.version, source: mod.release.identity.source }, choices) : [];
+
+/** The archives of the newest release that updates this version from its own repository. */
+export function newerReleases(mod: { id: string; version: string; source: string }, choices: readonly KnownMod[]): KnownMod[] {
+  if (!valid(mod.version)) return [];
   const updates = choices.filter((choice) => choice.id === mod.id &&
-    choice.source.url === mod.release!.identity.source && choice.yanked === undefined &&
+    choice.source.url === mod.source && choice.yanked === undefined &&
     !prerelease(choice.version) && gt(choice.version, mod.version));
   if (!updates.length) return [];
   updates.sort((a, b) => rcompare(a.version, b.version) || a.tag.localeCompare(b.tag) || a.sha256.localeCompare(b.sha256));
@@ -167,13 +171,15 @@ export function availableUpdates(mod: InstalledMod, choices: KnownMod[]): KnownM
 
 /** The updates that installed mods start out selected for: the newest release of a mod's own repository, where only
  *  one archive has that version. `seen` (mod IDs) keeps each mod from being selected twice, so that skipping an update
- *  sticks when the list is read again. */
-export function defaultUpdates(installed: readonly InstalledMod[], choices: KnownMod[], seen: Set<string>): KnownMod[] {
+ *  sticks when the list is read again. `holds`: the mods that stay at an older version (version-holds.ts). */
+export function defaultUpdates(
+  installed: readonly InstalledMod[], choices: KnownMod[], seen: Set<string>, holds: Readonly<Record<string, string>> = {},
+): KnownMod[] {
   return installed.flatMap((own) => {
     const updates = seen.has(own.id) ? [] : availableUpdates(own, choices);
     if (updates.length !== 1) return [];
     seen.add(own.id);
-    return updates;
+    return holds[modSelectionKey(updates[0])] === own.version ? [] : updates;
   });
 }
 

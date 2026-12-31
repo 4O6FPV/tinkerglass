@@ -55,6 +55,8 @@ Newest first.
   applies them after the full check, and asks first when the check finds something the panel did not show.
 - The install page shows each mod as a card with one switch: on means the mod is on the goggles after Apply, and a coloured
   badge says what changes. Updates are included unless you skip them; "Update all", "Select all" and "Deselect all" are gone.
+- The install page's choice of version and repository moved from the cards to a mod's details, under "Other versions". An older
+  version you apply stays until you choose Update on its card; the browser remembers it.
 
 ### Web app and CLI
 

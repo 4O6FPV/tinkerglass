@@ -4,6 +4,7 @@
 // same with nothing listed in the marketplace. ?scenario=installed: alpha is installed from repository A at
 // a release the marketplace lists; ?scenario=unlisted: from A at a release it no longer lists. Repositories A and
 // B both list alpha 1.0.0. ?scenario=legacy: alpha 0.5.0 is installed from before the marketplace.
+// ?scenario=newest: as update, with 1.1.0 installed.
 // ?scenario=update: as installed, and A also lists 1.1.0; ?scenario=late-update: only once the test calls publish().
 import { mount, unmount } from "svelte";
 import { validateManifest } from "../../../core/src/mod/manifest.ts";
@@ -37,7 +38,7 @@ globalThis.fetch = async (input) => {
 };
 
 const scenario = new URLSearchParams(location.search).get("scenario");
-let published = scenario === "update";
+let published = scenario === "update" || scenario === "newest";
 const listed = scenario !== "unlisted";
 const localInstalled = scenario === "local-update" || scenario === "local-only";
 if (scenario === "local" || localInstalled) {
@@ -59,6 +60,11 @@ if (localInstalled) {
   app.snapshot.mods = [{ id: "alpha", version: "1.5.0", release: null,
     local: { sha256: digest("d"), meta: { manifest: manifest("1.5.0") } as ModReleaseMeta } }];
 }
+if (scenario === "newest") {
+  const [own] = app.snapshot.mods, release = own.release!;
+  app.snapshot.mods = [{ ...own, version: "1.1.0", release: { ...release, manifest: manifest("1.1.0"),
+    identity: { ...release.identity, tag: "v1.1.0", sha256: digest("e") } } }];
+}
 if (scenario === "legacy") app.snapshot.mods = [{ id: "alpha", version: "0.5.0", release: null }];
 const page = mount(MarketplaceInstall, { target: document.getElementById("app")! });
 /** the full check's plan for alpha 1.0.0 of repository B in place of A's, as app.previewMarketplace returns it */
@@ -71,4 +77,11 @@ const planOfB = () => {
         to: { version: "1.0.0", identity: { ...from.identity, source: B, sha256: digest("b") }, capabilities: [] as string[], panel: false } }] },
   };
 };
-Object.assign(globalThis, { app, planOfB, leave: () => unmount(page), publish: () => { published = true; } });
+/** the same for going back from alpha 1.1.0 to 1.0.0 of repository A */
+const planBack = () => {
+  const plan = planOfB(), [change] = plan.prepared.changes;
+  const from = { version: "1.1.0", identity: app.snapshot!.mods[0].release!.identity };
+  const to = { ...change.to, identity: { ...from.identity, tag: "v1.0.0", sha256: digest("a") } };
+  return { ...plan, prepared: { ...plan.prepared, changes: [{ ...change, action: "update", from, to }] } };
+};
+Object.assign(globalThis, { app, planOfB, planBack, leave: () => unmount(page), publish: () => { published = true; } });

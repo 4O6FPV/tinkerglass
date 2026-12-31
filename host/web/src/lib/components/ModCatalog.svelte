@@ -44,10 +44,13 @@
     LOCAL_VERSION,
     type ListedMod,
     type LocalCheckout,
+    type VersionOption,
     picturedRelease,
   } from "#web/mod-catalog.ts";
   import { cardOutcome, staysOn, type PendingLine } from "#web/pending.ts";
+  import type { Holds } from "#web/version-holds.ts";
   import AvailableMod from "./AvailableMod.svelte";
+  import ChoiceList from "./ChoiceList.svelte";
   import { TRUST_POLICY, type TrustRole } from "#core/mod/trust.ts";
   import ErrorNote from "./ErrorNote.svelte";
   import MultiSelect from "./MultiSelect.svelte";
@@ -60,7 +63,9 @@
     onlist,
     onselect,
     onpreselect,
-    onversion,
+    onchoices,
+    onupdate,
+    holds = {},
     onkeep,
     selectedVariants = {},
     disabled = false,
@@ -81,7 +86,12 @@
     onselect?: (mod: KnownMod, selected: boolean) => void;
     /** a mod the catalogue selects by itself, once */
     onpreselect?: (mod: KnownMod) => void;
-    onversion?: (mod: KnownMod) => void;
+    /** the releases on offer changed */
+    onchoices?: (mods: KnownMod[]) => void;
+    /** the user chose the newest release of an installed mod */
+    onupdate?: (mod: KnownMod) => void;
+    /** the mods whose update is offered, but not selected by itself */
+    holds?: Holds;
     onkeep?: (id: string) => void;
     selectedVariants?: Record<string, string>;
     disabled?: boolean;
@@ -122,9 +132,11 @@
     "stars",
   );
   let loadRevision = 0;
-  /** the mod whose details show in a dialog over the catalogue */
-  let details = $state<ModDetailsTarget | null>(null);
+  /** the mod whose details show in a dialog over the catalogue; `target`: what its card showed when it opened */
+  let details = $state.raw<{ id: string; target: ModDetailsTarget } | null>(null);
+  let versionsOpen = $state(false);
   let filtersOpen = $state(false);
+  let versionsButton = $state<HTMLButtonElement>();
   const permitted = $derived(
     mods.filter((mod) => app.allowUntrusted || mod.trusted || installedFrom(installed, mod.source.url, mod.id)),
   );
@@ -213,7 +225,7 @@
     return localChosen(id) || installedLocalKept(id);
   }
   type Shown = { build: "release" | "checkout" | "installed"; manifest?: Manifest };
-  /** The build a card shows: the one its version dropdown names. Its text and links, the search and the sorting
+  /** The build a card shows: the one chosen for it. Its text and links, the search and the sorting
    *  all describe this one. */
   function shownBuild(item: ListedMod): Shown {
     const id = item.mod.id;
@@ -262,8 +274,21 @@
   }
   function chooseVersion(mod: KnownMod) {
     variants = { ...variants, [modSelectionKey(mod)]: modVariantKey(mod) };
-    if (installedMod(mod.id) || localChosen(mod.id)) onselect?.(mod, false);
-    else onversion?.(mod);
+    const update = updatesOf(mod.id).includes(mod);
+    onselect?.(mod, false);
+    if (update) onupdate?.(mod);
+  }
+  function chooseBuild(item: ListedMod, variant: string) {
+    const id = item.mod.id;
+    if (variant === INSTALLED_LOCAL_VERSION) onkeep?.(id);
+    else if (variant === LOCAL_VERSION) {
+      if (localChosen(id)) return;
+      if (isSameLocalBuild(installedMod(id), item.kind === "local" ? item.mod : item.kind === "remote" ? item.local : undefined)) onkeep?.(id);
+      else onselectLocal?.(id);
+    } else if (item.kind === "remote") {
+      const mod = versionsFor(item.mod).find((choice) => modVariantKey(choice) === variant);
+      if (mod) chooseVersion(mod);
+    }
   }
   // installed before the marketplace or built for another tinkerglass version (both without a release): replaced by a
   // marketplace release, or removed
@@ -303,7 +328,7 @@
     ),
   );
   // a card shows the repository that is selected, else the installed one while it stays installed and no local checkout
-  // is active (cancelling a replacement returns to it), else the one picked in its dropdown
+  // is active (cancelling a replacement returns to it), else the one picked for it
   function shownRepository(id: string): string | undefined {
     const key = selected.find((value) => value.split("\0")[1] === id);
     if (key) return key.split("\0")[0];
@@ -425,11 +450,12 @@
       untrack(() => onpreselect(item.mod));
     }
   });
+  $effect(() => onchoices?.(choices));
   // updates are included unless the user skips them
   const updated = new Set<string>();
   $effect(() => {
     if (!onpreselect || loading || error) return;
-    for (const mod of defaultUpdates(installed, choices, updated)) untrack(() => onpreselect(mod));
+    for (const mod of defaultUpdates(installed, choices, updated, holds)) untrack(() => onpreselect(mod));
   });
   // recommended: repository URLs; their mods start out selected (once, so unselecting one sticks)
   const recommendedDone = new Set<string>();
@@ -453,6 +479,14 @@
     const release = item.kind === "remote" && shownBuild(item).build === "release" ? item.mod : undefined;
     return release?.yanked !== undefined && !isInstalledRelease(release, installed);
   }
+  const nameOf = (item: ListedMod) => shownBuild(item).manifest?.name ?? item.mod.id;
+  /** The label of the dropdown, as a row: the version, then what there is to know about it. */
+  function versionRow(option: VersionOption): VersionOption {
+    const [, version, notes, variant = ""] = /^v(\S+)(?: \(([^)]*)\))?(.*)$/.exec(option.label) ?? [];
+    if (!version) return option;
+    const names: Record<string, string> = { latest: "Newest", installed: "On your goggles", local: "Local build" };
+    return { ...option, label: version, note: [...(notes?.split(", ") ?? []).map((note) => names[note] ?? note), variant.replace(" · ", "")].filter(Boolean).join(" · ") };
+  }
   /** What a card says about the version on the goggles, and its button. */
   function noteOf(item: ListedMod): { text: string; label?: string; action?: () => void } | undefined {
     const id = item.mod.id, own = installedMod(id);
@@ -473,14 +507,55 @@
       return { text: localChangeText(change, checkout.manifest.version), label: change === "older" ? "Use it" : "Update", action: () => onselectLocal?.(id) };
     const updates = item.kind === "remote" ? updatesOf(id) : [];
     if (!updates.length) return undefined;
-    return updates.length > 1 ? { text: `${updates[0].version} is available in several builds: choose one below` }
+    return updates.length > 1 ? { text: `${updates[0].version} is available in several builds`, label: "Choose one", action: () => openDetails(item, true) }
       : { text: `${updates[0].version} is available`, label: "Update", action: () => chooseVersion(updates[0]) };
   }
   /** The repositories that offer a mod, and the installed one's where the marketplace does not list it. */
   function repositoriesOf(id: string) {
-    const options = repositoryOptions(releases, id), source = installedMod(id)?.release?.identity.source;
+    const source = installedMod(id)?.release?.identity.source;
+    const options = repositoryOptions(releases, id).map((option) => {
+      const mod = releases.find((release) => release.id === id && release.source.url === option.value)!;
+      const about = option.value === source ? "On your goggles" : isUntrustedItem({ kind: "remote", mod }) ? "Not trusted by maintainers" : "";
+      return { ...option, note: [mod.version, about].filter(Boolean).join(" · ") };
+    });
     return !source || options.some(({ value }) => value === source) ? options
       : [...options, { value: source, label: `${new URL(source).pathname.slice(1)} (installed)` }];
+  }
+  function optionsOf(item: ListedMod, platform?: string) {
+    const versions = item.kind === "remote" ? versionsFor(item.mod) : [];
+    return versionOptions(
+      versions,
+      (release) => item.kind === "remote" && installedReleaseKeys.has(`${modSelectionKey(item.mod)}\0${modVariantKey(release)}`),
+      item.kind === "local" ? item.mod : item.kind === "remote" ? item.local : undefined,
+      unlistedBuild(item.mod.id),
+      platform,
+    );
+  }
+  function chosenOption(item: ListedMod): string {
+    const { build } = shownBuild(item);
+    return build === "checkout" ? LOCAL_VERSION
+      : build === "installed" ? INSTALLED_LOCAL_VERSION
+      : item.kind === "remote" ? modVariantKey(item.mod) : "";
+  }
+  const detailed = $derived(available.find((item) => item.mod.id === details?.id));
+  /** for the details of a version without pictures */
+  const pictures = $derived.by(() => {
+    if (detailed?.kind !== "remote") return [];
+    const { source, tag, id, sha256, manifest } = picturedRelease(detailed.mod, versionsFor(detailed.mod));
+    return proxiedImageUrls(source, tag, id, sha256, manifest.images);
+  });
+  // the dialog follows the choice made in it; compared as text, as a new object would load the same details again
+  const detailsKey = $derived(details && JSON.stringify(detailed ? detailsOf(detailed, shownBuild(detailed).build).target : details.target));
+  const detailsTarget = $derived<ModDetailsTarget | null>(detailsKey && JSON.parse(detailsKey));
+  function openDetails(item: ListedMod, versions = false) {
+    details = { id: item.mod.id, target: detailsOf(item, shownBuild(item).build).target };
+    versionsOpen = false;
+    if (versions) void showVersions();
+  }
+  async function showVersions() {
+    versionsOpen = true;
+    await tick();
+    document.querySelector<HTMLElement>('#mod-versions [aria-pressed="true"]')?.focus();
   }
   function resetFilters() {
     query = "";
@@ -638,7 +713,6 @@
   {@const info = detailsOf(item, shown.build)}
   {@const listing = item.kind === "remote" ? item.mod : undefined}
   {@const release = shown.build === "release" ? listing : undefined}
-  {@const checkout = item.kind === "local" ? item.mod : item.kind === "remote" ? item.local : undefined}
   {@const versions = listing ? versionsFor(listing) : []}
   {@const key = listing ? modSelectionKey(listing) : ""}
   {@const isOn = !!onselect && staysOn(id, installed, lines)}
@@ -649,13 +723,6 @@
       ? chosenPlatforms[key] : fittingPlatforms[0] ?? shownPlatforms[0]}
   {@const offered = (offline ? platformOptions(versions) : [])
     .filter(({ value }) => !wantedPlatforms.length || wantedPlatforms.includes(value))}
-  {@const options = versionOptions(
-    versions,
-    (release) => installedReleaseKeys.has(`${key}\0${modVariantKey(release)}`),
-    checkout,
-    unlistedBuild(id),
-    chosenPlatform,
-  )}
   <AvailableMod
     {id}
     manifest={shown.manifest}
@@ -682,29 +749,18 @@
     trust={release?.trust}
     origin={release && sourceLabel(release) || undefined}
     replaces={release && replacedOwner(release, installed) || undefined}
-    versions={options.length > 1 || !onselect ? options : []}
-    versionValue={shown.build === "checkout"
-      ? LOCAL_VERSION
-      : shown.build === "installed"
-        ? INSTALLED_LOCAL_VERSION
-        : release ? modVariantKey(release) : ""}
+    versions={onselect ? [] : optionsOf(item, chosenPlatform)}
+    versionValue={chosenOption(item)}
     onversion={(variant) => {
       keepFocus(item, "version");
-      if (variant === INSTALLED_LOCAL_VERSION) onkeep?.(id);
-      else if (variant === LOCAL_VERSION) {
-        if (localChosen(id)) return;
-        if (isSameLocalBuild(own, checkout)) onkeep?.(id);
-        else onselectLocal?.(id);
-      } else {
-        const mod = versions.find((choice) => modVariantKey(choice) === variant);
-        if (mod) chooseVersion(mod);
-      }
+      chooseBuild(item, variant);
     }}
-    repositories={listing ? repositoriesOf(id) : []}
+    places={onselect && listing ? repositoriesOf(id).length : 1}
+    repositories={!onselect && listing ? repositoriesOf(id) : []}
     repository={shown.build === "installed" && own?.release ? own.release.identity.source : listing?.source.url}
     onrepository={(url) => chooseRepository(item, url)}
     detailHref={shown.manifest && info.href}
-    ondetails={shown.manifest && (() => { details = info.target; })}
+    ondetails={shown.manifest && (() => openDetails(item))}
     yanked={release?.yanked}
     on={isOn}
     outcome={onselect && cardOutcome(id, installed, lines)}
@@ -742,7 +798,59 @@
     </ul>
   </section>
 {/each}
-{#if details}<ModDetailDialog target={details} onclose={() => { details = null; }} />{/if}
+{#snippet places()}
+  {@const own = detailed && installedMod(detailed.mod.id)}
+  {@const options = detailed?.kind === "remote" ? repositoriesOf(detailed.mod.id) : []}
+  {#if detailed?.kind === "remote" && options.length > 1}
+    <div class="offers">
+      <ChoiceList title="Offered in {options.length} places" name="repository" {options} {disabled}
+        text={localActive(detailed.mod.id) ? "This changes which versions are listed. The local build stays until you choose one of them." : "Only one of them can be on your goggles."}
+        value={shownBuild(detailed).build === "installed" && own?.release ? own.release.identity.source : detailed.mod.source.url}
+        onchange={(url) => { if (detailed) chooseRepository(detailed, url); }} />
+    </div>
+  {/if}
+{/snippet}
+{#snippet outcomeBar()}
+  {#if detailed}
+    {@const item = detailed}
+    {@const outcome = cardOutcome(item.mod.id, installed, lines)}
+    {@const options = optionsOf(item)}
+    {#if versionsOpen}
+      <div class="versions" id="mod-versions">
+        <ChoiceList title="Choose a version" name="version"
+          text={outcome?.tone === "older" ? `${nameOf(item)} then stays on this version until you choose to update it. Settings the older version doesn't know are ignored.`
+            : "An older version stays until you choose to update it."}
+          options={options.map(versionRow)} {disabled} value={chosenOption(item)}
+          onchange={(variant) => { chooseBuild(item, variant); versionsOpen = false; versionsButton?.focus(); }} />
+      </div>
+    {/if}
+    {@const note = noteOf(item)}
+    {@const on = staysOn(item.mod.id, installed, lines)}
+    <div class="outcome-bar">
+      <div class="state">
+      <p role="status"><strong class={outcome?.tone}>{outcome?.label ?? (installedMod(item.mod.id) ? "Installed" : "Not installed")}</strong>
+        <span class="muted">{note?.text ?? ""}</span></p>
+      {#if note?.label}<button type="button" class="link" {disabled} onclick={note.action}>{note.label}</button>{/if}
+      {#if options.length > 1}
+        <button type="button" class="link" bind:this={versionsButton} aria-expanded={versionsOpen} aria-controls="mod-versions"
+          onclick={() => { if (versionsOpen) versionsOpen = false; else void showVersions(); }}>{versionsOpen ? "Hide versions" : "Other versions"}</button>
+      {/if}
+      </div>
+      <div class="do">
+        <label class="switch">On your goggles
+          <input type="checkbox" role="switch" checked={on} disabled={disabled || switchLocked(item, on)}
+            onchange={(event) => { const box = event.currentTarget; toggleItem(item); void tick().then(() => { box.checked = staysOn(item.mod.id, installed, lines); }); }} /></label>
+      </div>
+    </div>
+  {/if}
+{/snippet}
+{#if details && detailsTarget}
+  <ModDetailDialog id={details.id} target={detailsTarget} {pictures} manifest={detailed && shownBuild(detailed).manifest} version={installedMod(details.id)?.version} top={onselect && places} footer={onselect && outcomeBar} onclose={() => {
+    // the choice may have drawn its card anew
+    if (detailed) keepFocus(detailed, "on");
+    details = null;
+  }} />
+{/if}
 
 <style>
   .catalog-controls {
@@ -913,6 +1021,70 @@
   }
   .group h3.untrusted {
     color: var(--bad);
+  }
+  .versions {
+    flex: none;
+    max-height: 58%;
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 16px 24px 14px;
+    border-top: 1px solid var(--line-strong);
+    background: var(--bg);
+  }
+  .outcome-bar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 20px;
+    padding: 14px 24px;
+    line-height: 1.5;
+    border-top: 1px solid var(--line-strong);
+    background: var(--surface);
+    font-size: 14.5px;
+  }
+  .outcome-bar strong {
+    font-weight: 680;
+  }
+  .state,
+  .do {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+    min-width: 0;
+  }
+  .state .link {
+    margin: -10px 0;
+    padding-inline: 0;
+    font-size: 13.5px;
+  }
+  .do {
+    gap: 10px 20px;
+    font-size: 15px;
+  }
+  .do label {
+    min-height: 44px;
+    font-weight: 650;
+  }
+  .offers {
+    margin: 18px 24px;
+    padding: 14px 16px 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+  }
+  .add {
+    color: var(--accent);
+  }
+  .remove {
+    color: var(--bad);
+  }
+  .change {
+    color: var(--accent-2);
+  }
+  .older {
+    color: var(--warn);
   }
   .empty {
     display: grid;

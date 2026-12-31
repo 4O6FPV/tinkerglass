@@ -320,6 +320,10 @@ test("available updates use the newest compatible non-yanked release from the in
   assert.deepEqual(updates([newer]), [newer.sha256]);
   assert.deepEqual(updates([newer]), [], "once per mod, however often the list is read");
   assert.deepEqual(availableUpdates(installed, [mod("2.0.0-rc.1")]), []);
+  const held = { [modSelectionKey(newer)]: installed.version };
+  assert.deepEqual(defaultUpdates([installed], [newer], new Set(), held), [], "a held mod keeps its version");
+  assert.deepEqual(availableUpdates(installed, [newer]), [newer], "its update stays on offer");
+  assert.deepEqual(defaultUpdates([installed], [newer], new Set(), { [modSelectionKey(newer)]: "0.0.1" }), [newer], "a hold of another version counts for nothing");
 });
 
 test("license links use SPDX license pages only for single identifiers", () => {
