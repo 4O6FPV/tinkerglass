@@ -106,6 +106,7 @@ async function withCatalog(scenario: string, body: (page: Page) => Promise<void>
     const address = server.httpServer!.address();
     assert.ok(address && typeof address !== "string");
     browser = spawn(chrome!, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-breakpad", "--disable-crash-reporter", "--no-first-run", "--remote-debugging-port=0",
+      "--window-size=1280,900",
       `--user-data-dir=${profile}/chrome`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
     const endpoint = await new Promise<string>((resolve, reject) => {
       let log = "";
@@ -160,7 +161,7 @@ async function inDetails<T>(page: Page, body: () => Promise<T>, selector = CARD)
   await delay(50);
   const result = await body();
   await page.eval(`document.querySelector("dialog[open] button[aria-label='Close']").click()`);
-  await page.until("the dialog closed", `!document.querySelector("dialog") && window.shallow.entries === 0`);
+  await page.until("the dialog closed", `!document.querySelector("dialog[open]") && window.shallow.entries === 0`);
   return result;
 }
 const option = (name: string, value: string) => `document.querySelector('dialog button[name="${name}"][value=${JSON.stringify(value)}]')`;
@@ -684,5 +685,91 @@ test("an update that another mod does not accept is offered, not included", { sk
     await page.until("the way back", button("Keep Alpha 1.0.0"));
     await page.eval(`${button("Keep Alpha 1.0.0")}.click()`);
     await page.until("the update offered again", `${reason} && !${problem}`);
+  });
+});
+
+test("on a phone a bar opens the changes as a sheet, and only the sheet applies them", { skip: !chrome && "needs Chrome or Chromium (CHROME)", timeout: 120000 }, async () => {
+  const BAR = `document.querySelector(".apply-bar")`, SHEET = `document.querySelector("dialog.apply-sheet[open]")`;
+  const inSheet = (name: string) => `[...(${SHEET}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`;
+  const summary = (page: Page, text: string) => page.until(`the bar's ${text}`, `${BAR}?.querySelector("p").textContent === ${JSON.stringify(text)}`);
+  const width = (page: Page, px: number) => page.send("Emulation.setDeviceMetricsOverride", { width: px, height: 640, deviceScaleFactor: 1, mobile: false });
+  const review = async (page: Page) => {
+    await page.eval(`${BAR}.querySelector("button").click()`);
+    await page.until("the sheet", `${SHEET} && document.activeElement.id === "pending-heading"`);
+  };
+  const close = async (page: Page) => {
+    await page.eval(`${SHEET}.querySelector("[aria-label=Close]").click()`);
+    await page.until("the sheet closed", `!${SHEET}`);
+  };
+  const ready = async (page: Page) => {
+    await width(page, 390);
+    await page.until("the alpha card", `${CARD}?.querySelector('input[role="switch"]') && !document.querySelector("aside")`);
+  };
+
+  await withCatalog("installed", async (page) => {
+    await ready(page);
+    assert.equal(await page.eval(`!!${BAR}`), false, "no bar without changes");
+    await chooseRepository(page, B);
+    await summary(page, "Update 1");
+    await page.eval("app.plan = planOfB()");
+    await review(page);
+    assert.equal(await page.eval("app.previews.length"), 0, "the bar's button only opens the sheet");
+    assert.match(await page.eval<string>(`${SHEET}.innerText`), /Change source[\s\S]*Alpha does not come from the tinkerglass organization/);
+    const size = (height: number) => page.send("Emulation.setDeviceMetricsOverride", { width: 390, height, deviceScaleFactor: 1, mobile: false });
+    await size(380);
+    await page.until("who it concerns beside the button", `/Third-party: Alpha/.test(${SHEET}.innerText)`);
+    await size(640);
+    await page.until("only the note again", `!/Third-party: Alpha/.test(${SHEET}.innerText)`);
+    assert.equal(await page.eval("getComputedStyle(document.documentElement).overflow"), "hidden");
+    await close(page);
+    assert.notEqual(await page.eval("getComputedStyle(document.documentElement).overflow"), "hidden");
+
+    // what the check finds opens the sheet again, also when it was closed meanwhile
+    await page.eval(`app.plan.prepared.plan.warnings.push("Alpha is end-of-life"); app.hold = true`);
+    await review(page);
+    await page.eval(`${inSheet("Apply 1 change")}.click()`);
+    await page.until("the check", "app.check");
+    await close(page);
+    await summary(page, "Checking…");
+    // closed and opened again before the browser reports the closing
+    await review(page);
+    await page.eval(`${SHEET}.querySelector("[aria-label=Close]").click(); app.check()`);
+    await page.until("the question", `${inSheet("Apply anyway")} && !${inSheet("Apply anyway")}.disabled`);
+    assert.match(await page.eval<string>(`${SHEET}.innerText`), /Alpha is end-of-life/);
+    await close(page);
+    await summary(page, "Update 1");
+    assert.deepEqual(await page.eval("app.installs"), []);
+
+    // so does an error
+    await page.eval("app.plan = null; app.hold = false");
+    await review(page);
+    await page.eval(`${inSheet("Apply 1 change")}.click()`);
+    await page.until("the error", `/preview recorded/.test(${SHEET}?.innerText)`);
+    await close(page);
+    await summary(page, "Something went wrong");
+
+    await page.eval("app.plan = planOfB()");
+    await review(page);
+    await page.eval(`${inSheet("Apply 1 change")}.click()`);
+    await page.until("the install", "app.installs.length");
+    // the page goes with the sheet open, as when the progress takes its place
+    await page.eval("leave()");
+    await page.until("the page left", `!document.querySelector("dialog")`);
+    assert.notEqual(await page.eval("getComputedStyle(document.documentElement).overflow"), "hidden", "nothing stays locked");
+  });
+
+  await withCatalog("needs", async (page) => {
+    await ready(page);
+    await page.eval(`document.querySelector('li[data-card="remote%3Adelta"] input[role="switch"]').click()`);
+    await summary(page, "1 problem · Add 1");
+    await review(page);
+    assert.equal(await page.eval(`${SHEET}.querySelector(".primary").disabled`), true);
+    await page.eval(`${inSheet("Reset")}.click()`);
+    await page.until("neither sheet nor bar", `!${SHEET} && !${BAR}`);
+    // a wider window has the panel beside the mods
+    await page.eval(`document.querySelector('li[data-card="remote%3Adelta"] input[role="switch"]').click()`);
+    await review(page);
+    await width(page, 1000);
+    await page.until("the panel", `document.querySelector("aside li") && !document.querySelector("dialog") && !${BAR}`);
   });
 });

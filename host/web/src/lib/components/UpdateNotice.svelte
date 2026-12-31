@@ -21,11 +21,11 @@
 
 <style>
   .update {
-    position: fixed; z-index: 15; right: 16px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); max-width: 420px;
+    position: fixed; z-index: 15; right: 16px; bottom: calc(var(--apply-bar, 0px) + max(16px, env(safe-area-inset-bottom, 0px))); max-width: 420px;
     display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r);
     background: var(--surface); border: 1px solid var(--accent); box-shadow: 0 10px 30px rgb(0 0 0 / 0.18);
     font-size: 14px;
   }
   .room { height: 150px; }
-  @media (max-width: 600px) { .update { left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom, 0px)); max-width: none; } }
+  @media (max-width: 600px) { .update { left: 12px; right: 12px; bottom: calc(var(--apply-bar, 0px) + max(12px, env(safe-area-inset-bottom, 0px))); max-width: none; } }
 </style>
