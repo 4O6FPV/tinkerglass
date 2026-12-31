@@ -75,7 +75,8 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
 
 export async function demo(name: string) {
   await app.loadBundle().catch(() => {});
-  const fw = name.includes("untested") ? firmwareInfo("01.00.1500") : firmwareInfo("01.00.1600");
+  const fw = name.includes("untested") ? firmwareInfo("01.00.1500")
+    : name.includes("oldfw") ? firmwareInfo("01.00.0900", "zv300") : firmwareInfo("01.00.1600");
   const connect = () => {
     app.dev = fakeDev;
     app.g = new LinkGoggles(fakeLink, "adb");
@@ -85,7 +86,7 @@ export async function demo(name: string) {
   };
   app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
   const now = Date.now();
-  const base = name.replace(/-untested$/, "");
+  const base = name.replace(/-(untested|oldfw)$/, "");
   switch (base) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
     case "connecting-dcs": app.screen = "connecting"; app.stage = "usb"; app.busy = "Connecting"; app.connectWait = { phase: "wait", startedAt: now - 18_000, expectedMaxS: 60 }; break;

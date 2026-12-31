@@ -47,3 +47,11 @@ test("status: not installed, and many mods fill columns within the width", () =>
   assert.ok(grid.length > 1 && grid.length < 12);
   assert.ok(lines.every((l) => l.length <= 80), "fits the width");
 });
+
+test("status: an older supported firmware is told to update, installed or not; the latest is not", () => {
+  const note = /Firmware 01\.00\.0900 still works .* will focus on firmware 01\.00\.1500/;
+  const old = firmwareInfo("01.00.0900", "zv300"), latest = firmwareInfo("01.00.1500", "zv300");
+  assert.match(statusText(status(), old), note);
+  assert.match(statusText(null, old), note);
+  for (const s of [status(), null]) assert.doesNotMatch(statusText(s, latest), /still works/);
+});

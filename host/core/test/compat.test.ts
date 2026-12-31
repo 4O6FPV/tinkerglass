@@ -168,7 +168,7 @@ test("N3 and G3 compatibility profiles come from the contract", () => {
   assert.equal(n3.firmware, "01.00.1500");
   assert.deepEqual([n3.enforcing, n3.flatVendor, n3.usbMode], [false, false, true]);
   const n3_0900 = getCompatProfile("n3", "01.00.0900");
-  assert.deepEqual([n3_0900.platform, n3_0900.firmware, n3_0900.enforcing, n3_0900.flatVendor, n3_0900.usbMode, n3_0900.bootStart], ["zv300", "01.00.0900", true, true, false, true]);
+  assert.deepEqual([n3_0900.platform, n3_0900.firmware, n3_0900.enforcing, n3_0900.flatVendor, n3_0900.usbMode, n3_0900.bootStart], ["zv300", "01.00.0900", false, false, true, true]);
   const g3 = getCompatProfile("g3");
   assert.equal(g3.platform, "zv902");
   assert.equal(g3.firmware, "01.00.1600");
@@ -260,13 +260,11 @@ test("source rules catch N3 hazards, strip comments and skip tests", () => {
     assert.equal(byRule(r, "n3.boot-trigger")[0].file, "main.c");
     const old = checkModDir(dir, { target: "n3", firmware: "01.00.0900" });
     const oldCount = (rule: string) => byRule(old, rule).length;
-    assert.equal(oldCount("n3.selinux-bypass"), 2);
-    assert.equal(oldCount("n3.usb-mode"), 1);
-    assert.equal(oldCount("n3.data-exec"), 1);
-    assert.equal(byRule(old, "n3.data-exec")[0].line, 10);
+    assert.equal(oldCount("n3.selinux-bypass"), 0, "01.00.0900 runs permissive on the shared layout");
+    assert.equal(oldCount("n3.usb-mode"), 0, "01.00.0900 has the tinkerglass USB mode on the shared layout");
+    assert.equal(oldCount("n3.data-exec"), 0, "01.00.0900 runs permissive on the shared layout");
     assert.equal(oldCount("source.hardcoded-path"), 2);
-    assert.ok(byRule(old, "source.hardcoded-path").every((i) => i.severity === "error"));
-    assert.equal(byRule(old, "n3.selinux-bypass")[0].line, 5);
+    assert.ok(byRule(old, "source.hardcoded-path").every((i) => i.severity === "warning"));
 
     const g3 = checkModDir(dir, { target: "g3" });
     assert.ok(byRule(g3, "source.hardcoded-path").every((i) => i.severity === "warning"));
@@ -335,10 +333,11 @@ test("built release checks read the archive and scan artifacts for N3 hazards", 
   assert.equal(good.issues[0].severity, "info");
 
   const risky = preloadElf({ usb: "/dev/usb-ffs/tgv/ep1", g3: "ZV902Resources_GetBackgroundExternalBitmap" });
-  const badZip = await releaseZip(manifest, [{ path: "mods/demo/demo.so", data: risky, mode: "0644", label: "lib" }]);
+  const bothManifest = baseManifest({ platforms: { zv300: "1.0.900 || 1.0.1500" } });
+  const badZip = await releaseZip(bothManifest, [{ path: "mods/demo/demo.so", data: risky, mode: "0644", label: "lib" }]);
   const bad = await checkRelease(badZip, { target: "n3", firmware: "01.00.0900" });
-  assert.equal(bad.ok, false);
-  assert.ok(byRule(bad, "n3.usb-mode").some((i) => i.file === "mods/demo/demo.so"));
+  assert.equal(bad.ok, true, JSON.stringify(bad.issues));
+  assert.deepEqual(byRule(bad, "n3.usb-mode"), [], "01.00.0900 supports the USB mode");
   assert.ok(byRule(bad, "n3.g3-symbol").some((i) => i.file === "mods/demo/demo.so"));
   const current = await checkRelease(badZip, { target: "n3" });
   assert.deepEqual(byRule(current, "n3.usb-mode"), [], "01.00.1500 supports the USB mode");

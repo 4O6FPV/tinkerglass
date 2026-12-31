@@ -11,14 +11,6 @@
  *   dir <name>                 run/<name> and data/<name> dirs to create
  *   boot_rc <relpath>          fixed rc init parses after ctl.loadrc (boot start)
  *
- * The flat layout (TG_FLAT) has absolute paths, as its files lie in /vendor and /data, no labels,
- * and tells the hosts more. Its records that differ (host/core/src/flat.ts writes them):
- *
- *   tinkerglass-flat 1
- *   file <vendor|data> <path> <mode octal> <sha256> <size>
- *   preload <path> <path in the bundle>
- *   layout|data|boot_so <value>        not used here
- *
  * Unknown record types, duplicates, bad paths or missing references make the
  * whole index invalid. SPDX-License-Identifier: AGPL-3.0-or-later */
 #ifndef INDEX_H
@@ -60,15 +52,9 @@ typedef struct {
     char rc[TG_LIMIT_MAX_PATH + 1];   /* empty: no boot start */
 } idx_t;
 
-#ifdef TG_FLAT
-#define IDX_HEADER "tinkerglass-flat"
-#define IDX_LOADER TG_FLAT_LOADER
-#define IDX_TGD TG_FLAT_TGD
-#else
 #define IDX_HEADER "tinkerglass-index"
 #define IDX_LOADER TG_FILE_LOADER
 #define IDX_TGD TG_FILE_TGD
-#endif
 
 /* Parse; returns 0 or -1 with a message in err. */
 int idx_load(idx_t *x, const char *path, char *err, int errlen);
