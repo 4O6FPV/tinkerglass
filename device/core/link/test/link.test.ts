@@ -453,6 +453,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     await assert.rejects(l.getConfig("network"), (e: LinkError) => e.code === Code.NOT_FOUND, "neither is installed");
     writeFileSync(join(r.version, "settings"), NET("core.network", "network").join("\n") + "\n");
     for (const id of ["core.network", "network"]) assert.deepEqual(await psk(id), [[id, { ap_psk: "hunter2 hunter2" }]], id);
+    assert.deepEqual((await l.getConfig()).mods.map((m) => m.mod).filter((id) => id.endsWith("network")), ["core.network"], "not twice where every mod is asked for");
     assert.equal((await l.setConfig("network", { ap_psk: "correct horse" }, true)).reloadNeeded, false);
     assert.deepEqual(await psk("core.network"), [["core.network", { ap_psk: "correct horse" }]]);
     await l.setConfig("core.network", { ap_psk: "battery staple" }, true);

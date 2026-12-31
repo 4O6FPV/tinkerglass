@@ -592,13 +592,14 @@ static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
     dst[len] = 0;
 }
 
-/* Calls fn for each field of mod (of every mod when mod is NULL), with its live mark; stops when
- * fn returns nonzero and returns that. -1: no schema. */
+/* Calls fn for each field of mod, with its live mark; stops when fn returns nonzero and returns that. -1: no schema.
+ * mod NULL: of every mod, but not a mod's fields once more under an id it stands in for, which follow its `mod` line. */
 static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char *mod, void *), void *ctx) {
     char *buf = malloc(65536);
     if (!buf) return -1;
     if (cfg_schema(buf, 65536) < 0) { free(buf); return -1; }
     int r = 0;
+    const char *page = NULL;
     char *line = buf;
     while (line && *line && !r) {
         char *nl = strchr(line, '\n');
@@ -614,7 +615,8 @@ static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char
         }
         int field = nf >= 5 && (!strcmp(t[0], "bool") || !strcmp(t[0], "int") || !strcmp(t[0], "enum") ||
                                 !strcmp(t[0], "string"));
-        if (field && (!mod || !strcmp(t[1], mod))) {
+        if (nf >= 2 && !strcmp(t[0], "mod")) page = t[1];
+        if (field && (mod ? !strcmp(t[1], mod) : !page || !strcmp(t[1], page))) {
             tgc_cfg_field f;
             memset(&f, 0, sizeof f);
             cfg_copy(f.type, sizeof f.type, t[0], strlen(t[0]));
@@ -730,7 +732,7 @@ static int cfg_is_network(const char *mod) { return mod && (!strcmp(mod, TG_NETW
 
 void tgc_cfg_path(const char *mod, char *out, size_t n) {
     char name[96];
-    if (!strcmp(mod, TG_NETWORK_ID)) snprintf(name, sizeof name, "%s", TG_NETWORK_CONFIG);
+    if (mod && !strcmp(mod, TG_NETWORK_ID)) snprintf(name, sizeof name, "%s", TG_NETWORK_CONFIG);
     else snprintf(name, sizeof name, "%s.conf", mod);
     tgc_join(out, n, TG_PATH_CONFIG, name);
 }
