@@ -8,18 +8,17 @@ import { tgdSources } from "../../../../host/cli/src/build.ts";
 import { gen, genHeader } from "../../../../host/cli/src/gen.ts";
 import { device } from "../../../../host/core/src/contract.ts";
 
-/** tgd for the Goggles 3, or as it is built for `platform` (`flat`: for its firmware on the flat
- *  layout): its contract header lies next to `out`. */
-export function buildHostTgd(repo: string, out: string, platform?: string, flat = false): void {
+/** tgd for the Goggles 3, or as it is built for `platform`: its contract header lies next to `out`. */
+export function buildHostTgd(repo: string, out: string, platform?: string): void {
   gen(repo, false);   // the contract header, as tg dev build writes it
   const header = platform ? [`${out}.contract.h`] : [];
-  for (const h of header) writeFileSync(h, genHeader(platform, flat));
+  for (const h of header) writeFileSync(h, genHeader(platform));
   const control = join(repo, "device/core/link/gen"), pb = join(repo, "device/lib/nanopb");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", ...header.flatMap((h) => ["-include", h]), "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
     "-I", control, "-I", pb,
-    "-o", out, ...tgdSources(repo, flat),
+    "-o", out, ...tgdSources(repo),
     join(repo, "device/runtime/common/tgc.c"),
   ], { stdio: "inherit" });
 }
@@ -50,11 +49,11 @@ printf 'Resp message, len 1\\n 00 \\n'
 `;
 
 /** The hub (core.hub) for the host: paths under $TG_ROOT, a fake MCU instead of DJI's bus
- *  ($TG_ROOT/mcu, mcu.log; behaviour from $TG_TEST_IMU, see device/core/hub/mcu_fake.c). `platform` and `flat` as for buildHostTgd. */
-export function buildHostHub(repo: string, out: string, platform?: string, flat = false): void {
+ *  ($TG_ROOT/mcu, mcu.log; behaviour from $TG_TEST_IMU, see device/core/hub/mcu_fake.c). `platform` as for buildHostTgd. */
+export function buildHostHub(repo: string, out: string, platform?: string): void {
   gen(repo, false);
   const header = platform ? [`${out}.contract.h`] : [];
-  for (const h of header) writeFileSync(h, genHeader(platform, flat));
+  for (const h of header) writeFileSync(h, genHeader(platform));
   const hub = join(repo, "device/core/hub");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
@@ -71,11 +70,11 @@ const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "even
 const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb", "selinux"];
 
 /** The link (core.link) for the host: paths under $TG_ROOT; its endpoints are files (fifos in the
- *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. `platform` and `flat` as for buildHostTgd. */
-export function buildHostLink(repo: string, out: string, platform?: string, flat = false): void {
+ *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. `platform` as for buildHostTgd. */
+export function buildHostLink(repo: string, out: string, platform?: string): void {
   gen(repo, false);
   const header = platform ? [`${out}.contract.h`] : [];
-  for (const h of header) writeFileSync(h, genHeader(platform, flat));
+  for (const h of header) writeFileSync(h, genHeader(platform));
   const link = join(repo, "device/core/link"), pb = join(repo, "device/lib/nanopb");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",

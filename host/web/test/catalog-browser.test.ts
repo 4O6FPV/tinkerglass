@@ -350,6 +350,10 @@ test("the panel lists the pending changes, and Reset goes back to what the page 
     await page.until("no changes", `!document.querySelector("aside li")`);
     assert.equal(await page.eval<string>("document.activeElement.id"), "pending-heading", "the focus stays in the panel");
     assert.equal((await card(page)).checked, true, "alpha stays installed");
+    await page.eval(`(() => { const list = new DataTransfer(); list.items.add(new File(["x"], "mod.zip"));
+      const input = document.querySelector('input[type="file"]'); input.files = list.files; input.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await page.until("the ZIP file", `/mod.zip/.test(document.querySelector("aside li")?.innerText)`);
+    assert.doesNotMatch(await page.eval<string>(`document.querySelector("aside").innerText`), /No change/, "the ZIP file may replace alpha");
   });
   await withCatalog("legacy", async (page) => {
     const migrates = `/Replace 0.5.0 with 1.0.0 from the list/.test(document.querySelector("aside li")?.innerText)`;

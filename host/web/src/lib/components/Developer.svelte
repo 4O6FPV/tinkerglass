@@ -109,7 +109,7 @@
       <div class="row between">
         <div class="stack tight">
           <strong class="small">Goggles power</strong>
-          <span class="small muted">As with the power button: the mods stop on the way.</span>
+          <span class="small muted">As with the power button: tinkerglass stops on the way.</span>
         </div>
         <div class="row">
           <button onclick={() => (confirm = "reboot")} disabled={!!app.busy}><Icon name="reboot" size={18} /> Reboot</button>
