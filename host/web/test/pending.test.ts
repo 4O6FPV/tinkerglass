@@ -296,3 +296,23 @@ test("the warnings known before the check", () => {
   assert.deepEqual(known({ selectedLocal: ["mine"], installed, locals: [{ id: "mine", directory: "mine", manifest: manifest("mine", "2.0.0", { maturity: "alpha" }) }] }),
     [["mine"], ["mine"]]);
 });
+
+test("a mod that became part of tinkerglass is no removal, whatever is chosen for it, and the check agrees", () => {
+  const builtIn = new Map([["alpha", "Alpha"]]);
+  const text = ["Alpha: 1.0.0 is now part of tinkerglass; its settings stay"];
+  for (const own of [fromRelease("alpha", "1.0.0"), legacy("alpha", "1.0.0"), { ...legacy("alpha", "1.0.0"), incompatible: { reason: "schema" } }])
+    for (const more of [{}, { selectedMods: [release("alpha", "1.1.0")] }, { remove: ["alpha"] }])
+      assert.deepEqual(texts({ installed: [own], builtIn, ...more }), text);
+  assert.deepEqual(texts({ builtIn, selectedMods: [release("alpha", "1.1.0")] }), [], "nothing to add");
+
+  assert.deepEqual(pendingWarnings({ installed: [localBuild("alpha", "1.0.0", "b")], builtIn, selectedMods: [], selectedLocal: [], locals: [], remove: [], files: [] }, []),
+    { experimental: [], untrusted: [] });
+
+  const installed = [fromRelease("alpha", "1.0.0")], lines = pending({ installed, builtIn });
+  assert.deepEqual(cardOutcome("alpha", installed, lines), { label: "Now built in", tone: "change" });
+  const change = { id: "alpha", action: "built-in", core: "core.alpha", from: { version: "1.0.0", identity: null }, to: null } as MarketplaceChange;
+  assert.deepEqual(unshown({ lines, warnings: { experimental: [], untrusted: [] }, selectedLocal: [] }, {
+    snapshot: { version: "1.0.0" }, prepared: { plan: { version: "1.0.0", mods: [], warnings: [] }, changes: [change] },
+    downgrade: null, localBuild: false, bootStart: false, trustedIds: [],
+  }), [], "nothing to ask about");
+});

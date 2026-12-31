@@ -592,13 +592,14 @@ static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
     dst[len] = 0;
 }
 
-/* Calls fn for each field of mod (of every mod when mod is NULL), with its live mark; stops when
- * fn returns nonzero and returns that. -1: no schema. */
+/* Calls fn for each field of mod, with its live mark; stops when fn returns nonzero and returns that. -1: no schema.
+ * mod NULL: of every mod, but not a mod's fields once more under an id it stands in for, which follow its `mod` line. */
 static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char *mod, void *), void *ctx) {
     char *buf = malloc(65536);
     if (!buf) return -1;
     if (cfg_schema(buf, 65536) < 0) { free(buf); return -1; }
     int r = 0;
+    const char *page = NULL;
     char *line = buf;
     while (line && *line && !r) {
         char *nl = strchr(line, '\n');
@@ -614,7 +615,8 @@ static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char
         }
         int field = nf >= 5 && (!strcmp(t[0], "bool") || !strcmp(t[0], "int") || !strcmp(t[0], "enum") ||
                                 !strcmp(t[0], "string"));
-        if (field && (!mod || !strcmp(t[1], mod))) {
+        if (nf >= 2 && !strcmp(t[0], "mod")) page = t[1];
+        if (field && (mod ? !strcmp(t[1], mod) : !page || !strcmp(t[1], page))) {
             tgc_cfg_field f;
             memset(&f, 0, sizeof f);
             cfg_copy(f.type, sizeof f.type, t[0], strlen(t[0]));
@@ -725,9 +727,13 @@ int tgc_cfg_normalize(const tgc_cfg_field *f, const char *v, char *out, size_t n
     return 1;
 }
 
-static void cfg_path(const char *mod, char *out, size_t n) {
+/* both ids the installed settings file has core.network's settings under (host/core/src/plan.ts settingsText) */
+static int cfg_is_network(const char *mod) { return mod && (!strcmp(mod, TG_NETWORK_ID) || !strcmp(mod, TG_NETWORK_MOD)); }
+
+void tgc_cfg_path(const char *mod, char *out, size_t n) {
     char name[96];
-    snprintf(name, sizeof name, "%s.conf", mod);
+    if (mod && !strcmp(mod, TG_NETWORK_ID)) snprintf(name, sizeof name, "%s", TG_NETWORK_CONFIG);
+    else snprintf(name, sizeof name, "%s.conf", mod);
     tgc_join(out, n, TG_PATH_CONFIG, name);
 }
 
@@ -749,14 +755,14 @@ int tgc_cfg_get_many(const char *mod, int count, const char *const *keys, char *
     enum { MAXK = 32 };
     if (count < 0 || count > MAXK || (count && (!keys || !out)) || !n) { errno = EINVAL; return -1; }
     char p[TGC_PATH_MAX], text[8192], v[TGC_CFG_VALUE];
-    cfg_path(mod, p, sizeof p);
+    tgc_cfg_path(mod, p, sizeof p);
     int read = tgc_read(p, text, sizeof text) >= 0;
     for (int i = 0; i < count; i++) {
         if (!keys[i] || !out[i]) { errno = EINVAL; return -1; }
         int have = read && cfg_stored(text, keys[i], v, sizeof v);
         tgc_cfg_field f;
         if (tgc_cfg_field_get(mod, keys[i], &f)) {
-            if (read && !have && mod && !strcmp(mod, TG_NETWORK_MOD) && !strcmp(keys[i], "hotspot_5g") &&
+            if (read && !have && cfg_is_network(mod) && !strcmp(keys[i], "hotspot_5g") &&
                 cfg_stored(text, "channel_5g", v, sizeof v) && !strcmp(v, "off")) {
                 strcpy(v, "0");
                 have = 1;
@@ -800,7 +806,7 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
     tgc_join(lock, sizeof lock, TG_PATH_CONFIG, ".lock");
     int lfd = open(lock, O_RDONLY | O_CREAT | O_CLOEXEC, 0644);
     if (lfd >= 0) flock(lfd, LOCK_EX);
-    cfg_path(mod, p, sizeof p);
+    tgc_cfg_path(mod, p, sizeof p);
     char old[8192] = "", out[8192], cur[TGC_CFG_VALUE];
     tgc_read(p, old, sizeof old);
     for (int i = 0; i < count && reload; i++) {
@@ -809,7 +815,7 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
         if (strcmp(had ? cur : f[i].def, val[i])) *reload = 1;
     }
     size_t len = 0;
-    if (!strcmp(mod, TG_NETWORK_MOD) && !cfg_stored(old, "hotspot_5g", cur, sizeof cur) &&
+    if (cfg_is_network(mod) && !cfg_stored(old, "hotspot_5g", cur, sizeof cur) &&
         cfg_stored(old, "channel_5g", cur, sizeof cur) && !strcmp(cur, "off")) {
         int channel = 0, toggle = 0;
         for (int i = 0; i < count; i++) {

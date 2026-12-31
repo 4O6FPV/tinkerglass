@@ -7,6 +7,7 @@ import { resolveSelection } from "../../core/src/plan.ts";
 import type { KnownMod } from "../../core/src/mod/proxy.ts";
 import { modSource } from "../../core/src/mod/source.ts";
 import { cardOutcome, pendingChanges, pendingText, staysOn } from "../src/lib/pending.ts";
+import { builtInMods, coreModules } from "../src/lib/mod-catalog.ts";
 import { fittingUpdates, resolveNeeds, updateReason, withoutMod, type NeedsInput } from "../src/lib/requirements.ts";
 
 // one-letter IDs, for short: no real manifest has them
@@ -25,18 +26,18 @@ const needs = (...ids: string[]) => ({ requires: Object.fromEntries(ids.map((id)
 const core = [{ ...manifest("core.display", "1.3.0"), name: "core.display" }];
 
 /** The needs of a selection; whether it is blocked is what the check says about the mods it ends with. */
-function resolve(input: Partial<NeedsInput>) {
+function resolve(input: Partial<NeedsInput>, builtIn?: ReadonlyMap<string, string>) {
   const all: NeedsInput = { installed: [], selectedMods: [], selectedLocal: [], locals: [], remove: [], files: [], choices: [], core, ...input };
   const result = resolveNeeds(all);
   const kept = all.installed.filter((own) => own.release && !result.remove.includes(own.id) && !result.selectedMods.some(({ id }) => id === own.id));
-  const manifests = [...core, ...result.selectedMods.map((mod) => mod.manifest), ...kept.map((own) => own.release!.manifest)];
+  const manifests = [...all.core ?? [], ...[...result.selectedMods.map((mod) => mod.manifest), ...kept.map((own) => own.release!.manifest)].filter(({ id }) => !builtIn?.has(id))];
   const bundle = { meta: { sdk: "1.0.0", mods: manifests.map((manifest) => ({ manifest, files: [] })) } } as unknown as Bundle;
   const check = () => resolveSelection(bundle, manifests.map(({ id }) => id), "01.00.1600", "zv902");
   if (!all.files.length && !all.selectedLocal.length) {
     if (result.blocked) assert.throws(check, "blocked, but the check would pass");
     else check();
   }
-  const lines = pendingChanges({ ...all, selectedMods: result.selectedMods, remove: result.remove, addedFor: result.addedFor });
+  const lines = pendingChanges({ ...all, selectedMods: result.selectedMods, remove: result.remove, addedFor: result.addedFor, builtIn });
   return {
     ...result, lines,
     texts: lines.map((line) => `${line.id}: ${pendingText(line)}`),
@@ -278,4 +279,30 @@ test("without a mod that only a selected version needs, the installed version of
   assert.deepEqual(without("a", { installed: [on(a), on(old)], selectedMods: [c], choices: [next] }), { selected: [], remove: ["a"], off: ["C"], kept: [] });
   const both = release("b", "1.0.0", needs("a"));
   assert.deepEqual(without("a", { installed: [on(a), on(both)], selectedMods: [next] }), { selected: [], remove: ["a", "b"], off: ["B"], kept: [] });
+});
+
+test("the Network mod is not added for a mod that needs it where core.network provides it, and is where it does not", () => {
+  const network = { ...manifest("core.network", "1.0.0", { platforms: { zv902: "1.0.1600" }, provides: { network: ">=0.3.0 <1.0.0" }, conflicts: { network: "*" } }), name: "Network" };
+  const bundle = { meta: { mods: [...core, network].map((manifest) => ({ manifest, files: [] })) } } as unknown as Bundle;
+  const choices = [release("network", "0.5.0"), release("network", "0.3.2")];
+  const cast = release("cast", "0.8.0", needs("network@>=0.3.0 <1.0.0")), vpn = release("vpn", "0.1.1", needs("network@^0.3.0"));
+  const inside = coreModules(bundle, "zv902", "01.00.1600"), builtIn = builtInMods(inside);
+
+  const added = resolve({ core: inside, choices, selectedMods: [cast, vpn] }, builtIn);
+  assert.deepEqual([added.texts, added.locked, added.said], [["cast: Add 0.8.0", "vpn: Add 0.1.1"], {}, []]);
+  // the goggles have the mod: it becomes the built-in one, whatever was chosen for it, and nothing breaks
+  const installed = [on(choices[1]), on(cast), on(vpn)];
+  for (const more of [{}, { selectedMods: [choices[0]] }, { remove: ["network"] }]) {
+    const update = resolve({ core: inside, choices, installed, ...more }, builtIn);
+    assert.deepEqual([update.texts, update.locked, update.said, update.blocked],
+      [["network: 0.3.2 is now part of tinkerglass; its settings stay"], {}, [], false]);
+  }
+  assert.deepEqual(resolve({ core: inside, choices, selectedMods: [release("new", "1.0.0", needs("network@^1.0.0"))] }, builtIn).said,
+    [["NEW needs Network (core.network) ^1.0.0.", "Switch off NEW"]]);
+
+  // an older tinkerglass, and this one on goggles that core.network is not for
+  for (const without of [core, coreModules(bundle, "zv902", "01.00.1700")]) {
+    assert.deepEqual(resolve({ core: without, choices, selectedMods: [cast] }, builtInMods(without)).texts, ["cast: Add 0.8.0", "network: Add 0.5.0, needed by CAST"]);
+    assert.deepEqual(resolve({ core: without, choices, selectedMods: [cast, vpn] }, builtInMods(without)).texts[2], "network: Add 0.3.2, needed by CAST, VPN");
+  }
 });

@@ -21,12 +21,14 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
-| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see [analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog)) |
 | A web panel | `web.panel` | sandboxed browser iframe from its installed release or local checkout |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
-`core.` are first-party and always installed (display, menu, settings, hub); their run and data
-folders drop the prefix (`core.hub` → `run/hub/`), and their menu entries stay in the More menu.
+`core.` are first-party and always installed (display, menu, settings, hub, network); their run and data
+folders drop the prefix (`core.hub` → `run/hub/`), and their menu entries stay in the More menu. A core
+module with a schema 3 manifest names its `platforms`: it is left out of the install on the others (and
+where the firmware is outside its range), so a mod that needs one lists it in `requires` and names the platforms too.
 
 ## Version compatibility
 
@@ -60,7 +62,8 @@ The compatibility contract is:
 
 Before installation, the planner checks each selected schema 3 mod's `sdk` range against the
 bundle's SDK version. It checks that every required mod is selected with a matching version, and
-rejects a selected conflicting mod only when its version matches the conflict range. Requirements
+rejects a selected conflicting mod only when its version matches the conflict range; an installed mod that a core module of the install conflicts with gives way to it instead (the review says "Now built in"), as the Network mod did when it became `core.network`. A core module's `provides` names mods it stands in for and the
+versions of them it still answers as: a mod that requires `network` needs no new release while `core.network` provides it. Requirements
 are not selected automatically. The planner also checks `platforms` against the target platform
 and known firmware; installation rejects an unknown firmware version. An offline preview warns
 when firmware compatibility cannot be checked.
@@ -260,10 +263,6 @@ may import shared styles from `#tg/panel.css`.
 A panel or a program built from `host/index.ts` may use npm packages: list them in a `package.json` with its `pnpm-lock.yaml` in the root of the
 mod's repository. The workflows install them (without their install scripts) before building; locally run `pnpm install` there.
 
-The in-tree Network panel is a legacy site-bundled panel, not a standalone release panel. It uses
-`web/LegacyPanel.svelte` and its manifest does not declare `web.panel`; an app without that bundled
-panel shows generic settings instead.
-
 Build and pack a standalone panel with:
 
 ```sh
@@ -303,7 +302,7 @@ installed panels. Panel-specific styles can override the app's defaults with mor
 Panels have no separate open/close controls. Device access
 closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
 need a reinstall; panels are never downloaded from the marketplace.
-For local checkout development, put the checkout under `./mods-external`, install it with
+For local checkout development, put the checkout under `./mods`, install it with
 `tg dev push` or from the app that `tg web` serves. Web edits rebuild the panel and reload its sandboxed iframe without
 reinstalling the mod. Reloading resets panel state and closes its device session. The client
 is scoped to the installed manifest. For a local checkout only the rebuilt `index.html` is
@@ -527,7 +526,7 @@ from `h->path()` or the TG_* variables and needs neither the USB mode nor permis
 
 | Command | Does |
 |---|---|
-| `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
+| `tg dev check [mod ...]` | check the mod checkouts in `mods/` against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
 | `tg dev check --target=g3 ...` | use the G3 profile instead of N3 |
@@ -656,7 +655,7 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   options exactly; an `int` a whole number inside `min`..`max` on its `step`; a `string` up to 95 bytes
   (the goggles turn line breaks into spaces), and a longer one fails the whole change before anything
   is written. An unknown key or one bad value
-  refuses the whole change (`--json`: `refused` lists each with what is allowed; for `network`
+  refuses the whole change (`--json`: `refused` lists each with what is allowed; for `network` (`core.network`)
   also what the mod's own check refuses first). These are
   `cfg_get`'s rules, except that a value it would replace by the default or bring into range is
   refused instead, and that `cfg_get` does not enforce `step`. When the installed settings file
@@ -810,8 +809,8 @@ flash. core.settings and core.display only read it:
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
 lines with "error", "fail", "cannot" or "refus" count as errors, "warn", "weak", "stale" or "retry"
-as warnings. [mods/template](../mods/template) declares a row and writes its status from the stock
-UI; mods/pcdisplay writes one while its bridge serves a PC. The host tests in
+as warnings. [template](https://github.com/tinkerglass-org/tinkerglass-mod-template) declares a row and writes its status from the stock
+UI; [pcdisplay](https://github.com/tinkerglass-org/tinkerglass-mod-pcdisplay) writes one while its bridge serves a PC. The host tests in
 `device/core/settings/test` run the console with fake mods that are on Home only by declaring it.
 
 ## Code inside dji_glasses
@@ -920,6 +919,31 @@ thread. `TG_CLOCK_BUSY`: another program was setting it or had the needed addres
 as head tracking has on the Goggles N3, and nothing was sent. The time jumps: not while recording or
 flying. On the Goggles 3 a time set while DJI's 2.4 GHz service is stopped, as it is with Analog on, is
 lost at the next power-off unless the service runs again before (docs/safety.md).
+
+## Announcing a service on the network
+
+A mod that listens on the network does not run an mDNS responder (two cannot share port 5353): it registers its
+service with `core.network`'s, with [`device/sdk/tg_mdns.h`](../device/sdk/tg_mdns.h) (header only; the mod
+declares `"requires": { "core.network": "^1.0.0" }` and `"sdk": "^1.10.0"`). The responder announces it under the goggles' own name
+(DNS-SD, RFC 6763) for as long as the mod's process lives.
+
+```c
+#include "tg_mdns.h"
+
+const char *txt[] = { "version=2", "path=/api" };
+tg_mdns_ensure(5000);                       /* holds the responder for this process, turns it on if it is off; -1: failed */
+tg_mdns_publish("mymod.http", "_http._tcp", "My service", 8080, txt, 2);   /* file name: <mod id>.<name> */
+/* ... on exit: */
+tg_mdns_withdraw("mymod.http");
+tg_mdns_release();                          /* it goes off with the last mod that holds it, unless the user turned it on */
+```
+
+The type is `_name._tcp` or `_udp` (name of 1 to 15 characters of a-z, 0-9, `-`), the instance 1 to 63 printable
+bytes without a dot, at most 8 services are announced in all and 1300 bytes of TXT each (limits in
+`device/core/network/contract.json`); the responder refuses and logs what does not fit (`run/network/mdns.log`) and
+removes the file of a writer that is gone. `tg_mdns_publish_dns_txt` takes a TXT record already encoded as DNS
+carries it. The format of the files, what the responder answers and its limits (no probing) are in
+`device/core/network/README.md`. `tg_mdns_ensure` and `tg_mdns_release` wait or leave requests: not on a UI thread.
 
 ## Test
 

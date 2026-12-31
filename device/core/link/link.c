@@ -342,6 +342,8 @@ static void do_status(response *r) {
     s->has_tgd_status = true;
     /* this program is the host's, not the installed version's: tgd's build is the installed one */
     if (g_adb) snprintf(s->tgd_status.tgd, sizeof s->tgd_status.tgd, "%s", s->tgd_status.version);
+    net_status_fill(&s->network);
+    s->has_network = true;
     pthread_mutex_lock(&g_launch_mu);
     static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
     static pid_t pids[MAX_ENTRIES];      /* only under g_launch_mu */

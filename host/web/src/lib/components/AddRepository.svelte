@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { addBrowserRepository } from "#web/mod-proxy.ts";
   import { app } from "#web/app.svelte.ts";
   import { draft } from "#web/mod-draft.svelte.ts";
@@ -16,6 +17,8 @@
   let url = $state("");
   let busy = $state(false);
   let error = $state("");
+  let destroyed = false;
+  onDestroy(() => { destroyed = true; });
 
   async function add(event: SubmitEvent) {
     event.preventDefault();
@@ -25,16 +28,19 @@
       busy = true;
       onbusychange(true);
       const mods = await addBrowserRepository(url, sources, app.fw?.version ?? "", app.bundle?.meta.sdk, app.allowUntrusted, app.fw?.platform);
-      // disconnected or installed meanwhile: the mod was chosen for goggles as they no longer are
-      if (draft.drops !== drops) return;
+      // disconnected, installed, or left the page meanwhile: the mod was chosen for an earlier view
+      if (destroyed || draft.drops !== drops) return;
       onadd(mods);
       url = "";
     } catch (e) {
+      if (destroyed) return;
       error = e instanceof Error ? e.message : String(e);
       onadd([]);
     } finally {
-      busy = false;
-      onbusychange(false);
+      if (!destroyed) {
+        busy = false;
+        onbusychange(false);
+      }
     }
   }
 </script>

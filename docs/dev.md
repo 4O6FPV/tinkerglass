@@ -8,7 +8,7 @@
 | Android NDK r25+ | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `tg web`, `tg dev push --pr=<n>` and the commands that read the goggles (`tg status`, `config`, `network`, `logs`, `doctor`) use the bundle CI built (for the reads and `tg web`: of this commit, so it must be pushed with CI done; downloaded once per commit into `out/cache/ci`), or `--bundle=<zip>` |
 | adb (platform-tools) | talking to the goggles from the CLI |
 | gh | `--pr=<n>`; `tg web` and the reads without an NDK |
-| a C compiler on Linux, or Docker/Podman | the host tests of the C code (`tgd`, hub, link, core modules, bridge): `tg dev test` runs them natively on Linux with a C compiler, elsewhere in a container (`host/dev/Dockerfile`); without either they are reported as skipped |
+| a C compiler on Linux, or Docker/Podman | the host tests of the C code (`tgd`, hub, link, core modules): `tg dev test` runs them natively on Linux with a C compiler, elsewhere in a container (`host/dev/Dockerfile`); without either they are reported as skipped |
 
 `tg` is the CLI, in two forms. In a checkout, `pnpm tg <command>` runs this tree's copy (`bin/tg.js`, which runs the TypeScript with `tsx`).
 Everywhere else `npm i -g tinkerglass` installs the published package (or `npx tinkerglass <command>` runs it once); it needs only
@@ -92,7 +92,7 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 
 | Command | Does |
 |---|---|
-| `tg dev build [--only=a,b] [--experimental] [--no-cache] [--platform=<id>]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). Tracked alpha mods require `--experimental` or `--only`; local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds). `--platform=<id>` builds for another DJI platform (`TG_PLATFORM`): generated contracts carry `TG_PLATFORM` and that platform's SELinux addresses, and per-platform mod contract values take that platform's |
+| `tg dev build [--only=a,b] [--experimental] [--no-cache] [--platform=<id>]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). Local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds). `--platform=<id>` builds for another DJI platform (`TG_PLATFORM`): generated contracts carry `TG_PLATFORM` and that platform's SELinux addresses, and per-platform mod contract values take that platform's |
 | `tg dev build --core-only` | build a platform-only bundle for marketplace composition, excluding local mods |
 | `tg web [--bundle=zip[,zip]\|--platform=<id,...>] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; the dev server's app also lists and installs local checkouts |
 | `tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it; without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
@@ -125,12 +125,12 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg clock [sync \| set "YYYY-MM-DD HH:MM[:SS]"]` | the goggles' clock next to the computer's; `sync` sets it to the computer's local time and time zone (the goggles keep whole hours), `set` to a given local time. Both stay set while the goggles are off; on the Goggles 3 the time does only once DJI's 2.4 GHz service has run after the set (Analog stops it). It needs tinkerglass installed: `tgd clock` runs its program (`tg_clock.h`, docs/mods.md). Not while recording or flying: the time jumps |
 | `tg dev snap [file.png] [--scale=2] [--ui]` / `tg dev shell [cmd]` | screenshot of what the panel shows (FPV video, front cameras, UI): one finished frame of the display controller's own output, which it writes to memory in the stock 1080p mode (`wrb` in `/proc/display/plane`, read from `/dev/mem`). In the 720p camera mode there is none: the controller's planes (video, both UI layers) are then blended on the PC from its register state (`/proc/display/regcfg`), a moving video may tear, and the output says so and names what the blend cannot draw (dimming, peaking, zebra, …) and planes that are on but not on the panel. Read-only, no session needed, at the panel's mode (1920x1080 or 1280x720). `--ui`: the UI canvas alone through core.display (needs a session; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `tg dev key DOWN DOWN OK [--snap=ui.png] [--ui]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards (the panel; `--ui`: the UI canvas alone) |
-| `tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
+| `tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Network`, `set Mode join`, `expect …`, `run script.txt` (below, "Driving the UI") |
 | `tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also the temp folder `/data/tinkerglass/tmp` and `/data/local/tmp/tinkerglass-*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 ### Local mod checkouts
 
-Place a checkout with a schema 3 `mod.json` under `mods-external/`, either as the `mods-external/`
+Place a checkout with a schema 3 `mod.json` under `mods/`, either as the `mods/`
 directory itself or in an immediate child directory. A checkout's own `mod.json`
 takes precedence; nested directories are ignored. `tg dev build` and `tg dev push`
 include local mods automatically (`tg dev push <mod...>` builds only the mods it names and what
@@ -143,13 +143,13 @@ Builds include external checkouts regardless of maturity; the review still warns
 alpha and beta mods.
 
 ```sh
-git clone https://github.com/example/tinkerglass-mod-sounds ./mods-external/sounds
+git clone https://github.com/example/tinkerglass-mod-sounds ./mods/sounds
 pnpm tg dev build
 pnpm tg dev push sounds --yes --no-boot-start
 pnpm tg web
 ```
 
-The web development server watches mod checkouts under `mods-external/`, rebuilds and
+The web development server watches mod checkouts under `mods/`, rebuilds and
 restarts after changes, and retains the last successful bundle on a build
 failure. The app lists the checkouts in its mod catalogue (`/mods`, and **Mods** in the app)
 and installs the selected ones, as `tg dev push` does. Start at power-on stays as it is: to have a
@@ -204,8 +204,7 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
   it, where Connect and Install install it too. Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `writing`, `settle`, `health`, `final`, `overview`,
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `devicedialog`, `connecting`,
-  `needclick`, `nonechosen`, `disconnected`, `network`, `network-join`). The last two show the Network panel (a default hotspot,
-  or join for `network-join`). Append `-untested` for the firmware warning, `-oldfw` for the note on an older supported one, `#logs`/`#more`
+  `needclick`, `nonechosen`, `disconnected`). Append `-untested` for the firmware warning, `-oldfw` for the note on an older supported one, `#logs`/`#more`
   for these parts of My goggles.
 - Someone's PR, no checkout: `tg dev push --pr=<n> --no-boot-start` installs its bundle; a
   restart brings back the stock goggles. Installing the release again and `tg boot on` bring back
@@ -373,9 +372,9 @@ With a session running (`tg dev push`):
 
 ```sh
 tg ui open                              # the console, as a menu tap opens it
-tg ui go "Mods/Button sounds"           # the Mods tab, then OK on that row
-tg ui set Volume 30                     # toggles, choices, sliders, lists; checked afterwards
-tg ui expect 'path="Mods/Button sounds" row:Volume=30'
+tg ui go "Mods/Network"                 # the Mods tab, then OK on that row
+tg ui set Mode join                     # toggles, choices, sliders, lists; checked afterwards
+tg ui expect 'path="Mods/Network" row:Mode=join'
 tg ui back                              # leaves the page (applying staged edits, as Back does)
 tg ui state [--json]                    # what is shown: path, rows and values, the selection
 tg ui close
@@ -396,7 +395,7 @@ tg ui run steps.txt                     # one of these commands per line (# comm
   `note`, `focus` (rail or content), `sel` (the selected row's label), `modal` (its kind),
   `option`, `rail`, `app`, `view` and `row:<label>` (that row's value; `40` matches `40%`, `on`
   matches `1`). Terms are separate arguments, or one argument with quoted values inside
-  (`'path="Mods/Button sounds" row:Volume=30'`). A failure prints what is on screen.
+  (`'path="Mods/Network" row:Mode=join'`). A failure prints what is on screen.
 - **Guard rails**: no key goes out unless one of our apps has the screen (else it would reach
   DJI's UI underneath), a batch stops at a key that closed the app, and no key goes out once the
   app took one `tg ui` did not press (someone on the buttons: the selection may have moved). OK

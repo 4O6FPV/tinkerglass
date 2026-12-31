@@ -40,7 +40,7 @@ test("an in-place WebADB reconnect cannot swap the goggles behind revealed setti
   });
 
   const dev = await WebAdbDevice.connect(false);
-  const psk = async () => JSON.parse((await dev.sh("tgd config get network")).out).config.ap_psk;
+  const psk = async () => JSON.parse((await dev.sh("tgd config get core.network")).out).config.ap_psk;
   assert.equal(await psk(), "fixture-goggles-a");
   granted = [b, aBack];
   await dev.reconnect();

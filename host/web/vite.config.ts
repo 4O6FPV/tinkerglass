@@ -50,6 +50,6 @@ export default defineConfig({
     // the mod bundle's version rule (buildVersion: -dev-/-pr- suffixes), so the footer matches it
     "import.meta.env.VITE_TG_VERSION": JSON.stringify(buildVersion(repo)),
   },
-  // host/core, contract/ and mods/*/web live outside host/web
+  // host/core and contract/ live outside host/web
   server: { fs: { allow: [repo] }, port: 5173 },
 });

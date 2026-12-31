@@ -14,7 +14,7 @@
   const names = $derived(new Map(prepared.plan.mods.map(({ manifest }) => [manifest.id, manifest.name])));
   const labels: Record<LocalPlan["changes"][number]["action"] | MarketplaceChange["action"] | "downgrade", string> = {
     keep: "Keep", add: "Add", update: "Update", "replace-source": "Change source", migrate: "Migrate",
-    remove: "Remove", downgrade: "Downgrade", "add-local": "Add local", "replace-with-local": "Use local",
+    remove: "Remove", "built-in": "Now built in", downgrade: "Downgrade", "add-local": "Add local", "replace-with-local": "Use local",
   };
   const changed = $derived(prepared.changes.filter((change) => changeAction(change) !== "keep"));
   const kept = $derived(prepared.changes.filter((change) => changeAction(change) === "keep"));
@@ -45,15 +45,16 @@
   {@const action = changeAction(change)}
   <li class="change">
     <div class="change-head">
-      <div class="title"><strong>{names.get(change.id) ?? change.id}</strong><span class="small muted mono">{change.id}</span></div>
+      <div class="title"><strong>{names.get(change.core ?? change.id) ?? change.id}</strong><span class="small muted mono">{change.id}</span></div>
       <span class="pill" class:idle={action === "keep"} class:warn={action === "remove" || action === "downgrade"}
         class:accent={action !== "keep" && action !== "remove" && action !== "downgrade"}>{labels[action]}</span>
     </div>
     <div class="versions">
       <span><span class="muted small">Current</span> {change.from?.version ?? "Not installed"}</span>
       <span aria-hidden="true">→</span>
-      <span><span class="muted small">New</span> {change.to?.version ?? "Removed"}</span>
+      <span><span class="muted small">New</span> {change.to?.version ?? (action === "built-in" ? "Part of tinkerglass" : "Removed")}</span>
     </div>
+    {#if action === "built-in"}<p class="small">It no longer needs a mod of its own. Your settings and passwords stay, and mods that use it keep working.</p>{/if}
     {#if change.to?.capabilities.length}<p class="small"><strong>Declared behavior:</strong> {change.to.capabilities.join("; ")}</p>{/if}
     {#if change.to?.panel}<p class="small muted">Includes a web panel</p>{/if}
     <details>
