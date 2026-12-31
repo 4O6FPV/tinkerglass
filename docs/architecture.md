@@ -370,7 +370,7 @@ session), and the client reconnects on the same interface, with no re-enumeratio
 `run/session` names the supervisor's build (`version=`): a supervisor without it predates the
 switch request, so a host stops and starts it instead. A boot session
 that is not yet healthy counts as a good boot when it switches. Restarting a running
-session (`tg start`, the app's Restart) uses the reload request the same way.
+session (`tg start`, the app's Restart tinkerglass) uses the reload request the same way.
 
 ### Starting apps: launch requests
 
@@ -1112,8 +1112,8 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    touches no `/vendor` file); everything that would change `/vendor` or restart the mods is
    locked until the check, finalize and arming are done — and looks locked; pressing a locked
    control flashes that box (and the progress card of a restart).
-4. **Overview.** Status and chips (connection, firmware, version, power-on start), Restart/Stop,
-   then **Start automatically at power-on**: the switch arms or disarms boot start
+4. **Overview.** Status and chips (connection, firmware, version, power-on start), Stop or Start
+   (Restart is under More), then **Start automatically at power-on**: the switch arms or disarms boot start
    (`setBootStart`: the `/cache` trigger and state, no restart), with the rules when it steps
    aside by itself ([bootstart.ts](../host/core/src/bootstart.ts), the same text `tg boot on`
    prints), the last boot and the failed-start counter. Tabs: Mods (settings, uploads), Logs

@@ -93,7 +93,7 @@
     <header class="bar">
       <nav class="row" aria-label="Pages">
         <a class="home" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}><Icon name="goggles" size={18} /> Goggles
-          {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}</a>
+          {#if running}<span class="dot live" title="tinkerglass is running"></span><span class="sr">(tinkerglass is running)</span>{/if}</a>
         <a href={resolve("/app/settings")} aria-current={here("/app/settings/")}><Icon name="settings" size={18} /> Settings</a>
       </nav>
       <div class="tools">
@@ -152,7 +152,7 @@
          the layout flow, so the header never changes size or moves) -->
     <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
       <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
-      {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
+      {#if running}<span class="dot live" title="tinkerglass is running"></span><span class="sr">(tinkerglass is running)</span>{/if}
     </a>
     <nav class="row">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>

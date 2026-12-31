@@ -196,6 +196,8 @@ export async function demo(name: string) {
       break;
     }
     case "overview": connect(); app.status = await status(); app.screen = "overview"; break;
+    case "starting": connect(); app.status = await status({}, true, false); app.status.session.health = null; app.screen = "overview"; break;
+    case "stopped": connect(); app.status = await status({}, false); app.screen = "overview"; break;
     case "lost": connect(); app.status = await status(); app.screen = "overview"; app.lost = true; break;
     case "boot-on": connect(); app.status = await status({ armed: true, boot_trigger: true, last_boot: "2026-11-23T08:12:40.000Z ok" }); app.screen = "overview"; break;
     case "boot-paused": connect(); app.status = await status({ armed: true, attempts: 2, last_boot: "2026-11-23T08:12:40.000Z failed: boot start paused until `tg arm`" }, false); app.screen = "overview"; break;

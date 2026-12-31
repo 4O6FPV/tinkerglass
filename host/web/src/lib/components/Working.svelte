@@ -26,7 +26,7 @@
   let showLog = $state(false);
   /** the write warning sits in the line that is always there: the card keeps its height */
   const WRITE_WARN = "Do not unplug them or switch them off until this step ends.";
-  const verb = $derived(({ update: "Updating", downgrade: "Downgrading", install: "Installing", restart: "Restarting", save: "Applying" } as const)[app.op?.kind ?? "install"]);
+  const verb = $derived(({ update: "Updating", downgrade: "Downgrading", install: "Installing", restart: app.busy === "Starting" ? "Starting" : "Restarting", save: "Applying" } as const)[app.op?.kind ?? "install"]);
 
   // a press on a control this operation disabled (app.nudges): the progress and its time left
   // flash twice

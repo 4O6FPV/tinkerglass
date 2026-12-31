@@ -1268,7 +1268,7 @@ class App {
     return { ok: !!s && isHealthy(s) && sessionView(s).ui !== before, status: s };
   }
 
-  restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting the mods",
+  restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting tinkerglass",
     () => this.changing(true, (g) => this.backend.reload(g, this.session()))));
 
   /** Over the USB link the link ends with the mods: the answer comes first, then the page
@@ -1286,7 +1286,7 @@ class App {
     const before = this.status?.session.info?.uiPid ?? 0;
     const r = await this.g!.setConfig(mod, values);
     if (!r.reload || !this.status?.session.running) return;
-    if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
+    if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart tinkerglass (under More)");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
   }).then((ok) => { if (ok) this.flashSaved(mod); });
 
@@ -1382,7 +1382,7 @@ class App {
   });
 
   /** Start the mods (they are stopped: no link). */
-  start = () => this.guard("Starting", () => this.watched("restart", "Starting the mods",
+  start = () => this.guard("Starting", () => this.watched("restart", "Starting tinkerglass",
     () => this.changing(false, async (g0) => {
       let g = g0;
       const o = { ...this.session(), reconnected: (n: LinkGoggles) => { g = n; } };
