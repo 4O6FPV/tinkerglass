@@ -512,6 +512,39 @@ static int tgd_changes(const char *version_dir) {
     return tgc_sha256_file("/proc/self/exe", a, NULL) == 0 && tgc_sha256_file(next, b, NULL) == 0 && strcmp(a, b);
 }
 
+/* Asks the new version's tgd, while this session still has its UI, whether it would start that version. Only a
+ * clear no keeps this one running: it refuses (1), or it does not run here at all. A tgd from before `check`
+ * answers with its usage (2) and gets the session, as it did. */
+static int new_tgd_refuses(const char *version_dir, char *why, size_t n) {
+    char next[PATH_MAX];
+    snprintf(next, sizeof next, "%s/%s", version_dir, TG_FILE_TGD);
+    pid_t pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {
+        signal(SIGTERM, SIG_DFL);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+        execl(next, "tgd", "check", (char *)NULL);
+        _exit(126);
+    }
+    int st = 0, done = 0;
+    for (int t = 0; t < TG_LIMIT_STOP_TIMEOUT_MS && !done; t += 50) {
+        done = waitpid(pid, &st, WNOHANG) == pid;
+        if (!done) tgc_sleep_ms(50);
+    }
+    if (!done) {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        snprintf(why, n, "its tgd did not answer");
+        return 1;
+    }
+    if (WIFSIGNALED(st)) snprintf(why, n, "its tgd ended with signal %d", WTERMSIG(st));
+    else if (WEXITSTATUS(st) == 126) snprintf(why, n, "its tgd cannot run here");
+    else if (WEXITSTATUS(st) == 1) snprintf(why, n, "its tgd refuses it");
+    else return 0;
+    return 1;
+}
+
 /* LD_PRELOAD and the module count from the resolved current version dir (so an install
  * during the session doesn't change what a respawn loads), and the core processes of that version. */
 static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char *real, int *pin) {
@@ -805,6 +838,7 @@ static int session(int boot, int detach, int handover) {
                 tgc_join(ip, sizeof ip, nreal, TG_FILE_INDEX);
                 npin = open(ip, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
                 if (npin < 0) snprintf(err, sizeof err, "cannot open index");
+                else if (new_tgd_refuses(nreal, err, sizeof err)) { close(npin); npin = -1; }
             } else if (tgd_load_current(&nx, err, sizeof err) == 0) {
                 char terr[300] = "";
                 if (tgd_tree_ensure(&nx, terr, sizeof terr) != 0) tgc_log('W', "tgd", "%s: %s", mode, terr);
@@ -947,6 +981,25 @@ static int session(int boot, int detach, int handover) {
     runf(p, sizeof p, TG_FILE_SESSION);
     unlink(p);
     close(lock);
+    return rc;
+}
+
+/* `tgd check`: whether a session of the installed version would start, as far as that shows without changing
+ * anything. A running session of another tgd asks this before it gives up its UI (new_tgd_refuses). */
+int cmd_check(void) {
+    idx_t x;
+    char err[300], cur[TGC_PATH_MAX], real[PATH_MAX], dir[96], f[PATH_MAX];
+    if (tgd_load_current(&x, err, sizeof err) < 0) return tgd_fail("check: index: %s", err);
+    tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+    idx_dirname(&x, dir, sizeof dir);
+    int rc = 0;
+    if (!realpath(cur, real) || strcmp(dir, strrchr(real, '/') + 1)) rc = tgd_fail("check: cannot resolve %s", TG_PATH_CURRENT);
+    for (int i = 0; !rc && i < x.npreload; i++) {
+        snprintf(f, sizeof f, "%s/%s", real, x.preload[i]);
+        if (access(f, R_OK) < 0) rc = tgd_fail("check: %s: %s", x.preload[i], strerror(errno));
+    }
+    idx_free(&x);
+    if (!rc) printf("ok\n");
     return rc;
 }
 

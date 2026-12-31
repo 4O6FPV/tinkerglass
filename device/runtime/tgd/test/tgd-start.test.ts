@@ -245,6 +245,32 @@ describe("start", () => {
     } finally { tgd(r, "stop"); await exited(worker); }
   });
 
+  test("a new version whose tgd refuses it or cannot run keeps the old session, with its UI", async () => {
+    const own = readFileSync(TGD);
+    const cases: [Buffer, string | null, RegExp][] = [
+      [Buffer.concat([own, Buffer.from("\0other")]), "sdk 99.0.0", /its tgd refuses it\); this one keeps running/],
+      [Buffer.from("not a program\n"), null, /its tgd cannot run here\); this one keeps running/],
+    ];
+    for (const [next, sdk, said] of cases) {
+      const r = makeRoot();
+      tgd(r, "commit", stage(r, { binaries: { "bin/tgd": own } }));
+      const vendor = join(r.dir, "vendor/tinkerglass");
+      const worker = spawn(join(vendor, String(tgd(r, "status").dir), "bin/tgd"), ["start"], { env: r.env, stdio: "ignore" });
+      const log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
+      try {
+        await until(() => healthyNow(r));
+        const v2 = String(tgd(r, "commit", stage(r, { version: "0.2.0", binaries: { "bin/tgd": next } })).dir);
+        const index = join(vendor, v2, "index");
+        if (sdk) writeFileSync(index, readFileSync(index, "utf8").replace(/^sdk .*$/m, sdk));
+        writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "");
+        await until(() => said.test(log()));
+        assert.equal(worker.exitCode, null, "the old session keeps running");
+        assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, 1, "the UI was not touched");
+        assert.doesNotMatch(log(), /starting the stock UI/);
+      } finally { if (worker.exitCode === null) { tgd(r, "stop"); await exited(worker); } }
+    }
+  });
+
   test("a switch to another SDK hands over to that version's tgd; with the same tgd it is refused", async () => {
     for (const newTgd of [true, false]) {
       const r = makeRoot();
@@ -256,8 +282,8 @@ describe("start", () => {
       const log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
       try {
         await until(() => healthyNow(r));
-        // stands in for a tgd built for the newer SDK
-        const next = newTgd ? Buffer.from(`#!/bin/sh\necho "$$ $*" > "${join(r.dir, "handover")}"\n`) : own;
+        // stands in for a tgd built for the newer SDK, from before `tgd check`
+        const next = newTgd ? Buffer.from(`#!/bin/sh\n[ "$1" = check ] && exit 2\necho "$$ $*" > "${join(r.dir, "handover")}"\n`) : own;
         const v2 = String(tgd(r, "commit", stage(r, { version: "0.2.0", binaries: { "bin/tgd": next } })).dir);
         const index = join(vendor, v2, "index");
         writeFileSync(index, readFileSync(index, "utf8").replace(/^sdk .*$/m, "sdk 99.0.0"));

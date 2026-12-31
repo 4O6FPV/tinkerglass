@@ -329,7 +329,8 @@ the stock UI. This is what lets an update over a session's connection (the USB l
 core.link restarts with the session, the USB functions stay (they belong to `tg-usbd`, not the
 session), and the client reconnects on the same interface, with no re-enumeration.
 The running `tgd` loads and checks a new version (index, SDK) only when both have the same `tgd`;
-otherwise the new one does. Some untagged builds' supervisors refuse another SDK before handing
+otherwise the new one does, and is asked first (`tgd check`) while the old UI still runs: a version its
+own `tgd` refuses, or whose `tgd` does not run, leaves the old session as it is. Some untagged builds' supervisors refuse another SDK before handing
 over and keep running: the host then stops the session and starts the installed version.
 `run/session` names the supervisor's build (`version=`): a supervisor without it predates the
 switch request, so a host stops and starts it instead. A boot session
