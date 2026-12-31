@@ -102,8 +102,10 @@ export async function adbKillServer(): Promise<void> {
   await adb(["kill-server"]);
 }
 
+/** Throws when adb cannot list: that is not the same as no device. */
 export async function adbDevices(): Promise<{ serial: string; state: string }[]> {
   const r = await adb(["devices"]);
+  if (r.code !== 0) throw new Error(`adb devices failed: ${r.err.trim().slice(-200) || `exit ${r.code}`}`);
   return r.out.toString().split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 2)
     .map(([serial, state]) => ({ serial, state }));
 }

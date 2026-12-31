@@ -96,7 +96,12 @@ test("firmware warning: whenever connected goggles run anything but the tested f
   const n3Old = firmwareWarning(firmwareInfo("01.00.1300", "zv300"), true)!;
   assert.match(n3Old.title, /Untested firmware 01\.00\.1300/);
   assert.match(n3Old.body, /supports firmware 01\.00\.0900 and 01\.00\.1500/);
-  assert.equal(firmwareWarning(firmwareInfo("01.00.0900", "zv300"), true), null, "0900 stays supported");
+  assert.equal(n3Old.kind, "untested");
+  const n3Previous = firmwareWarning(firmwareInfo("01.00.0900", "zv300"), true)!;
+  assert.equal(n3Previous.kind, "old");
+  assert.match(n3Previous.title, /New tinkerglass updates will focus on firmware 01\.00\.1500/);
+  assert.match(n3Previous.body, /01\.00\.0900 still works .* will focus on firmware 01\.00\.1500/);
+  assert.equal(firmwareWarning(firmwareInfo("01.00.0900", "zv300"), false), null, "not connected: no note");
   assert.equal(firmwareWarning(firmwareInfo("01.00.1500", "zv300"), true), null, "the latest is supported");
   const n3Unknown = firmwareWarning(firmwareInfo("01.00.9999", "zv300"), true)!;
   assert.match(n3Unknown.body, /supports firmware 01\.00\.0900/);

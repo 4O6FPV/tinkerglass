@@ -77,7 +77,8 @@
     },
   });
   const pending = $derived(snapshotLoading || snapshotError ? [] : pendingChanges(input));
-  const kept = $derived(installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
+  // which mod a ZIP file replaces shows only in the check
+  const kept = $derived(files.length ? [] : installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
     .map((own) => ({ id: own.id, name: own.release?.manifest.name ?? own.local?.meta.manifest.name ?? own.id })));
   const download = $derived.by(() => {
     const mods = selectedMods.filter(({ id }) => pending.some((line) => line.id === id && line.source?.kind === "release"));
