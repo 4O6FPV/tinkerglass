@@ -343,7 +343,7 @@ static void move_legacy_data(void) {
 }
 
 #ifdef TG_FLAT_PREFIX
-/* What an install of these goggles' older firmware left (the flat layout, host/core/src/flat.ts):
+/* What an install of these goggles' older firmware left (the flat layout, removed from this tree):
  * its files next to the vendor root and its tree under /data. Its settings and state are in the
  * folders every version uses. A file in use stays (deleted, it would keep /vendor writable) until
  * a later call. /vendor must be writable. */
@@ -351,13 +351,10 @@ static void remove_flat_install(void) {
     char dir[TGC_PATH_MAX], p[TGC_PATH_MAX];
     int gone = 0, kept = 0;
     tgc_path(dir, sizeof dir, TG_PATH_VENDOR_MOUNT);
-    const char *prefix = strrchr(TG_FLAT_PREFIX, '/') + 1;
     DIR *d = opendir(dir);
     for (struct dirent *e; d && (e = readdir(d));) {
-        struct stat st;
-        if (strncmp(e->d_name, prefix, strlen(prefix))) continue;
+        if (!tgd_flat_file(dir, e->d_name)) continue;
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-        if (lstat(p, &st) < 0 || !S_ISREG(st.st_mode)) continue;
         if (busy(p) || unlink(p) < 0) kept++; else gone++;
     }
     if (d) closedir(d);
@@ -422,6 +419,9 @@ int cmd_commit(const char *stage_arg, const char *forced_id) {
     int identical = !strcmp(old, dirname), known = !old[0] || read_receipt(old, NULL, prev);
     if (!identical && (!prev[0] || !strcmp(prev, dirname))) strcpy(prev, old);
 
+    /* A host sees no version here, so it takes boot start as off; left armed, the start below would
+     * plant the trigger for a version that has not become healthy. */
+    if (!old[0] && tgd_flat_install() && tgd_arm(0, err, sizeof err) < 0) { idx_free(&x); return tgd_fail("%s", err); }
     if (stop_flat_session(old) < 0) { idx_free(&x); return tgd_fail("the session of the older install did not stop"); }
     tgc_log('I', "tgd", "commit %s (%d files, %lld KB)", dirname, x.nfiles, total / 1024);
     if (vendor_rw() < 0) { idx_free(&x); vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
@@ -628,10 +628,10 @@ int cmd_uninstall(int purge) {
     vendor_root(root, sizeof root);
     int r = check_root();
     if (r < 0) return tgd_fail("%s is not a directory", TG_PATH_VENDOR_ROOT);
-    if (r == 0) {
+    if (r == 0 || tgd_flat_install()) {
         if (vendor_rw() < 0) { vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
-        if (remove_rc() < 0) fail = 1;
-        if (rm_vendor_tree(root, &left) < 0) fail = 1;
+        if (r == 0 && remove_rc() < 0) fail = 1;
+        if (r == 0 && rm_vendor_tree(root, &left) < 0) fail = 1;
         remove_flat_install();
         ro_fail = vendor_ro() < 0;
         if (left) tgc_log('I', "tgd", "%d busy version(s) stay on /vendor until idle", left);

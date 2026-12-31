@@ -89,7 +89,8 @@
     },
   });
   const pending = $derived(snapshotLoading || snapshotError ? [] : pendingChanges(input));
-  const kept = $derived(installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
+  // which mod a ZIP file replaces shows only in the check
+  const kept = $derived(draft.files.length ? [] : installed.filter(({ id }) => !pending.some((line) => line.kind === "mod" && line.id === id))
     .map((own) => ({ id: own.id, name: own.release?.manifest.name ?? own.local?.meta.manifest.name ?? own.id })));
   const download = $derived.by(() => {
     const mods = needs.selectedMods.filter(({ id }) => pending.some((line) => line.id === id && line.source?.kind === "release"));
@@ -111,8 +112,10 @@
       // the setting may have been turned off since: what it hides cannot stay chosen
       if (!app.allowUntrusted) {
         draft.files = [];
-        draft.selectedMods = draft.selectedMods.filter((mod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag)) ||
-          installedFrom(read?.mods, mod.source.url, mod.id));
+        const shown = (mod: KnownMod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag)) ||
+          installedFrom(read?.mods, mod.source.url, mod.id);
+        draft.selectedMods = draft.selectedMods.filter(shown);
+        draft.preselected = draft.preselected.filter(shown);
       }
       snapshot = read;
       storedHolds = readHolds();
