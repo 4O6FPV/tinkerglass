@@ -1180,7 +1180,7 @@ class App {
         const selected = confirmed.prepared.plan.mods.filter((mod) => !isCore(mod.manifest.id)).map((mod) => mod.manifest.id);
         if (JSON.stringify(mods) !== JSON.stringify(selected)) throw new Error("selection changed; review the changes again");
       } else if (snapshot?.mods.length) {
-        throw new Error("installed mods require a review of the changes; open Add or remove mods");
+        throw new Error("installed mods require a review of the changes; open Mods");
       }
       const bundle = confirmed?.prepared.bundle ?? await this.loadBundle();
       this.op = {

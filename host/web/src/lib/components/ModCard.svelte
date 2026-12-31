@@ -109,8 +109,8 @@
   {/if}
   {#if incompatible}
     <p class="small" role="alert">
-      Built for another tinkerglass version ({incompatible.reason}). Install its current release with Add or remove
-      mods; the next install removes it otherwise.
+      Built for another tinkerglass version ({incompatible.reason}). Install its current release under Mods;
+      the next install removes it otherwise.
     </p>
   {/if}
 
