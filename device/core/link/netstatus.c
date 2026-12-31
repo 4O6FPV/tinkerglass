@@ -89,6 +89,14 @@ static void fill_wifi(tinkerglass_control_v1_WifiStatus *w, const char *text) {
     field(text, "band", w->band, sizeof w->band);
 }
 
+/* the status file's reason= line, as core.network's net_cli.c writes it; the order is NetworkFailureReason's */
+static int failure_reason(const char *word) {
+    static const char *const words[] = { "", "start", "no_network", "settings", "dji_wifi", "join" };
+    for (int i = 1; i < (int)(sizeof words / sizeof words[0]); i++)
+        if (!strcmp(word, words[i])) return i;
+    return tinkerglass_control_v1_NetworkFailureReason_NETWORK_FAILURE_REASON_UNSPECIFIED;
+}
+
 static void fill_addresses(net_status *n) {
     struct ifaddrs *all, *a;
     if (getifaddrs(&all) < 0) return;
@@ -124,6 +132,7 @@ void net_status_fill(net_status *n) {
     /* the Home status: the hotspot's devices, or why the last press failed */
     static __thread char status[TG_HOME_STATUS_MAX + 1];
     static __thread tg_status s;
+    char reason[24];
     if (read_run(TG_HOME_STATUS, status, sizeof status) < 0) return;
     tg_status_parse(status, &s);
     if (!tg_status_writer_alive(&s)) return;
@@ -135,9 +144,9 @@ void net_status_fill(net_status *n) {
             copy(d->address, sizeof d->address, s.peer[i].addr);
             copy(d->name, sizeof d->name, s.peer[i].name);
         }
-    } else if (n->wifi.state == tinkerglass_control_v1_LinkState_LINK_STATE_DOWN && s.tone == TG_TONE_RED && s.pid == 0) {
+    } else if (n->wifi.state == tinkerglass_control_v1_LinkState_LINK_STATE_DOWN && *field(status, "reason", reason, sizeof reason)) {
         n->has_failure = true;
-        copy(n->failure.reading, sizeof n->failure.reading, s.value);
+        n->failure.reason = failure_reason(reason);
         copy(n->failure.detail, sizeof n->failure.detail, s.detail);
     }
 }

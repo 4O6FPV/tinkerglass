@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Device } from "../src/device.ts";
-import { LinkState, WifiMode, type NetworkStatus } from "../src/gen/tinkerglass-control.ts";
+import { LinkState, NetworkFailureReason, WifiMode, type NetworkStatus } from "../src/gen/tinkerglass-control.ts";
 import type { LinkGoggles } from "../src/goggles.ts";
-import { fromNetworkStatus, setSwitch } from "../src/network-state.ts";
+import { failureText, fromNetworkStatus, setSwitch } from "../src/network-state.ts";
 
 const empty: NetworkStatus = { wifi: undefined, mdns: undefined, addresses: [], devices: [], failure: undefined };
 
@@ -37,8 +37,10 @@ test("the states of a link on its way, and why a press failed", () => {
   const wifi = (state: LinkState) => ({ state, mode: WifiMode.JOIN, ssid: "home", interface: "wlan0", address: "", since: 0, band: "24" });
   assert.equal(fromNetworkStatus({ ...empty, wifi: wifi(LinkState.STARTING) }).wifi.state, "starting");
   assert.equal(fromNetworkStatus({ ...empty, wifi: wifi(LinkState.STOPPING) }).wifi.state, "stopping");
-  assert.deepEqual(fromNetworkStatus({ ...empty, failure: { reading: "Not connected", detail: "Set the network name" } }).failure,
-    { reading: "Not connected", detail: "Set the network name" });
+  const why = (reason: NetworkFailureReason, detail: string) => failureText(fromNetworkStatus({ ...empty, failure: { reason, detail } }).failure!);
+  assert.deepEqual(why(NetworkFailureReason.JOIN, "no DHCP address within 15 s"), { title: "The goggles could not join the network", text: "no DHCP address within 15 s" });
+  assert.match(why(NetworkFailureReason.DJI_WIFI, "x").text, /Turn it off on the goggles/, "the advice is the host's, not the goggles' English");
+  assert.deepEqual(why(77 as NetworkFailureReason, "what newer goggles say"), { title: "The network did not come up", text: "what newer goggles say" });
 });
 
 test("a switch asks for a state, not for a flip", async () => {

@@ -6,7 +6,7 @@
   import { app } from "#web/app.svelte.ts";
   import { parseConfig, settingShown } from "#core/mod/manifest.ts";
   import { checkedEdit, formConfig, NETWORK_ID, NETWORK_MANIFEST } from "#core/network-settings.ts";
-  import { LINK_ENTRY, MDNS_ENTRY } from "#core/network-state.ts";
+  import { failureText, LINK_ENTRY, MDNS_ENTRY } from "#core/network-state.ts";
   import Icon from "./Icon.svelte";
 
   type Value = boolean | string | number;
@@ -115,7 +115,8 @@
     {/if}
   </div>
   {#if net?.failure}
-    <div class="note warn"><Icon name="alert" /><strong>{net.failure.reading}.</strong> <span>{net.failure.detail}</span></div>
+    {@const failed = failureText(net.failure)}
+    <div class="note warn"><Icon name="alert" /><strong>{failed.title}.</strong> <span>{failed.text}</span></div>
   {/if}
 
   <div class="switches">

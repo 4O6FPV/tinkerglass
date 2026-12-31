@@ -248,9 +248,19 @@ message NetworkDevice {
   string name = 2;                  // "" when unknown
 }
 
+// Why a press of the switch brought nothing up: the client words it.
+enum NetworkFailureReason {
+  NETWORK_FAILURE_REASON_UNSPECIFIED = 0;  // none that this protocol names: show the detail
+  NETWORK_FAILURE_REASON_START = 1;        // the hotspot or the radio did not start
+  NETWORK_FAILURE_REASON_NO_NETWORK = 2;   // no name of a network to join is set
+  NETWORK_FAILURE_REASON_SETTINGS = 3;     // a setting the link cannot start with (the detail names it)
+  NETWORK_FAILURE_REASON_DJI_WIFI = 4;     // DJI's own Wi-Fi holds the radio; nothing was touched
+  NETWORK_FAILURE_REASON_JOIN = 5;         // the network was not joined in time: password, range, band
+}
+
 message NetworkFailure {
-  string reading = 1;               // "Not connected", "DJI's Wi-Fi is on", ...
-  string detail = 2;                // what to do
+  NetworkFailureReason reason = 1;
+  string detail = 2;                // the program's own words (English, its log's line), for people; may be ""
 }
 
 // `tgd status`: its fields (tgd prints them as text), "" for none. Over --socket the host's

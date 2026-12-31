@@ -12,6 +12,7 @@ import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink, buildHostTgd, fakeMem, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
 import { BootMode, ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, FrameReader, LinkError, LinkState, PROTOCOL, PowerAction, SessionMode, Role, ServerMessage, Topic, UsbAction, WifiMode, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
+import { NetworkFailureReason } from "../../../../host/core/src/gen/tinkerglass-control.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
 import { readyLine, socketPipe } from "../../../../host/cli/src/adb.ts";
 import { connect as netConnect, createServer, type Socket } from "node:net";
@@ -283,9 +284,11 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.equal((await l.status()).network?.wifi?.state, LinkState.DOWN);
 
     // the red reading of a press that brought nothing up, only while down
-    writeFileSync(join(net, "status"), "tone=red\nvalue=Not connected\ndetail=Set the network name and password in the web app\n");
+    writeFileSync(join(net, "status"), "tone=red\nvalue=Not connected\ndetail=Set the network name and password in the web app\nreason=no_network\n");
     const failed = (await l.status()).network!;
-    assert.deepEqual([failed.failure?.reading, failed.failure?.detail], ["Not connected", "Set the network name and password in the web app"]);
+    assert.deepEqual([failed.failure?.reason, failed.failure?.detail], [NetworkFailureReason.NO_NETWORK, "Set the network name and password in the web app"]);
+    writeFileSync(join(net, "status"), "tone=red\nvalue=x\ndetail=y\nreason=of a later version\n");
+    assert.deepEqual((await l.status()).network!.failure, { reason: NetworkFailureReason.UNSPECIFIED, detail: "y" });
     writeFileSync(join(net, "network.state"), lines(real.pid!, "up"));
     assert.equal((await l.status()).network?.failure, undefined, "no failure while the link is up");
 

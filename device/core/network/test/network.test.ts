@@ -870,11 +870,11 @@ test("Home status: a press that brings nothing up says why and what to do, until
   const e = fakeRoot({ conf: "mode=join\n" });
   assert.equal(cli(e, "toggle").code, 1);
   assert.equal(statusText(e), "tone=red\nvalue=Not connected\ndetail=Set the network name and password in the web app\nshort=Failed\n" +
-    "tag=ERROR\nglyph=signal\npill=signal red -\npill=person grey -\n");
+    "tag=ERROR\nglyph=signal\npill=signal red -\npill=person grey -\nreason=no_network\n");
   assert.match(readFileSync(join(e.run, "network.log"), "utf8"), /ssid must be 1 to 32 bytes/, "the log keeps the program's reason");
   const psk = fakeRoot({ conf: "mode=join\nssid=home\npsk=short\n" });
   assert.equal(cli(psk, "toggle").code, 1);
-  assert.match(statusText(psk), /^tone=red\nvalue=Check the settings\ndetail=psk must be empty \(open network\) or 8 to 63 characters\n/);
+  assert.match(statusText(psk), /^tone=red\nvalue=Check the settings\ndetail=psk must be empty \(open network\) or 8 to 63 characters\n[^]*\nreason=settings\n$/);
   assert.ok(!existsSync(stateFile(e)));
   writeFileSync(e.conf, "mode=hotspot\n");
   const up = fields(cli(e, "toggle").out);
@@ -884,7 +884,7 @@ test("Home status: a press that brings nothing up says why and what to do, until
 
   const dji = fakeRoot({ conf: "mode=hotspot\n", procs: { 321: "hostapd" } });
   assert.equal(cli(dji, "toggle").code, 1);
-  assert.match(statusText(dji), /^tone=red\nvalue=DJI's Wi-Fi is on\ndetail=Turn the goggles' own Wi-Fi off first; nothing was touched\n/);
+  assert.match(statusText(dji), /^tone=red\nvalue=DJI's Wi-Fi is on\ndetail=Turn the goggles' own Wi-Fi off first; nothing was touched\n[^]*\nreason=dji_wifi\n$/);
 });
 
 test("the failed starter still owns its reservation when it publishes the reason", async () => {

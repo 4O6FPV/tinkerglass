@@ -80,5 +80,4 @@ tinkerglass.control.v1.NetworkStatus.addresses max_count:8
 tinkerglass.control.v1.NetworkDevice.address max_size:16
 tinkerglass.control.v1.NetworkDevice.name max_size:32
 tinkerglass.control.v1.NetworkStatus.devices max_count:8
-tinkerglass.control.v1.NetworkFailure.reading max_size:48
 tinkerglass.control.v1.NetworkFailure.detail max_size:200

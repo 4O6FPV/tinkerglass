@@ -3,7 +3,7 @@
 import { launchApp } from "./apps.ts";
 import { device } from "./contract.ts";
 import type { LinkGoggles } from "./goggles.ts";
-import { LinkState, WifiMode, type NetworkStatus } from "./gen/tinkerglass-control.ts";
+import { LinkState, NetworkFailureReason, WifiMode, type NetworkStatus } from "./gen/tinkerglass-control.ts";
 
 export type LinkStateName = "down" | "starting" | "up" | "stopping";
 
@@ -30,7 +30,7 @@ export interface NetworkState {
   /** devices on the hotspot */
   devices: { address: string; name: string }[];
   /** why the last press of the switch brought nothing up, while the link is down */
-  failure: { reading: string; detail: string } | null;
+  failure: { reason: NetworkFailureReason; detail: string } | null;
 }
 
 const STATES: Partial<Record<LinkState, LinkStateName>> = {
@@ -49,7 +49,7 @@ export function fromNetworkStatus(s: NetworkStatus): NetworkState {
     mdns: { running: !!s.mdns?.running, hostname: s.mdns?.hostname ?? "" },
     addresses: s.addresses.map(({ interface: name, address }) => ({ interface: name, address })),
     devices: s.devices.map(({ address, name }) => ({ address, name })),
-    failure: s.failure ? { reading: s.failure.reading, detail: s.failure.detail } : null,
+    failure: s.failure ? { reason: s.failure.reason, detail: s.failure.detail } : null,
   };
 }
 
@@ -61,4 +61,18 @@ export const MDNS_ENTRY = device.network.mdns_entry;
 /** Press a switch: it takes the request only while the mods run (core.menu reads it). */
 export async function setSwitch(g: Pick<LinkGoggles, "device">, entry: string, on: boolean): Promise<void> {
   await launchApp(g.device(), entry, [on ? "up" : "down"]);
+}
+
+const FAILURES: Partial<Record<NetworkFailureReason, { title: string; advice?: string }>> = {
+  [NetworkFailureReason.START]: { title: "The network could not start" },
+  [NetworkFailureReason.NO_NETWORK]: { title: "No network to join", advice: "Set its name and password below, then switch Network on again." },
+  [NetworkFailureReason.SETTINGS]: { title: "A setting does not work" },
+  [NetworkFailureReason.DJI_WIFI]: { title: "DJI's own Wi-Fi is on", advice: "Turn it off on the goggles first; nothing was changed." },
+  [NetworkFailureReason.JOIN]: { title: "The goggles could not join the network" },
+};
+
+/** What to tell people about a failed press: the goggles' own words where they say more than the reason does. */
+export function failureText({ reason, detail }: NonNullable<NetworkState["failure"]>): { title: string; text: string } {
+  const known = FAILURES[reason];
+  return { title: known?.title ?? "The network did not come up", text: known?.advice ?? detail };
 }

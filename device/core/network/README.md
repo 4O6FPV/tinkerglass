@@ -217,7 +217,8 @@ file changes and by the holder each poll, only when its text changes. It names t
 rows of the ARP table on its interface, named from dnsmasq's leases), join (the network, address
 and `signal`'s dBm as bars; amber below `network.weak_dbm`), starting or stopping (amber). While
 the link is down there is no file and Home shows Off. A press that brings nothing up leaves a red file without `pid`
-that says why and what to do, until the next state change replaces it; the Network page shows it under the switch:
+that says why and what to do, until the next state change replaces it; the Network page shows it under the switch. Its
+`reason=` line names the cause for programs: `start`, `no_network`, `settings`, `dji_wifi` or `join`.
 
 | Cause | Reading | Line under it |
 |---|---|---|
