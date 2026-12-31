@@ -5,7 +5,7 @@ import { modSource } from "../../core/src/mod/source.ts";
 import type { Bundle } from "../../core/src/bundle.ts";
 import type { InstalledMods } from "../../core/src/mod/installed.ts";
 import type { KnownMod } from "../../core/src/mod/proxy.ts";
-import { availableUpdates, catalogChoices, catalogReleases, compatibleManifest, compatibleReleases, defaultUpdates, filterMods, hasLocalUpdate, INSTALLED_LOCAL_VERSION, localChange, localChangeText, isInstalledRelease, isLegacyMod, isSameLocalBuild, isUntrustedItem, LOCAL_VERSION, localCheckoutSha256, marketplaceSelection, needsReplacement, mergeRepositories, modSelectionKey, modVariantKey, replacedOwner, repositoryOptions, sourceLabel, spdxLicenseUrl, versionOptions, fitsPlatforms, onPlatforms, platformOptions, releaseForPlatform, type ListedMod, picturedRelease } from "../src/lib/mod-catalog.ts";
+import { availableUpdates, builtInMods, coreModules, catalogChoices, catalogReleases, compatibleManifest, compatibleReleases, defaultUpdates, filterMods, hasLocalUpdate, INSTALLED_LOCAL_VERSION, localChange, localChangeText, isInstalledRelease, isLegacyMod, isSameLocalBuild, isUntrustedItem, LOCAL_VERSION, localCheckoutSha256, marketplaceSelection, needsReplacement, mergeRepositories, modSelectionKey, modVariantKey, replacedOwner, repositoryOptions, sourceLabel, spdxLicenseUrl, versionOptions, fitsPlatforms, onPlatforms, platformOptions, releaseForPlatform, type ListedMod, picturedRelease } from "../src/lib/mod-catalog.ts";
 import { changeAction, platformAction, reviewWarnings } from "../src/lib/mod-review.ts";
 import { loadModDetails, type ModDetailsTarget } from "../src/lib/mod-details.ts";
 import { highlightJson } from "../src/lib/json-highlight.ts";
@@ -528,6 +528,14 @@ test("untrusted marketplace releases are listed after the rest whatever the sort
   assert.deepEqual(mods.map(isUntrustedItem), [true, false, false, false], "a local checkout is the user's own, not untrusted");
   assert.deepEqual(filterMods(mods, "", "all", "all", "name", "all", "all", () => false).map((item) => item.mod.id),
     ["alpha", "beta", "delta", "gamma"], "a card showing its local checkout is not grouped as untrusted");
+});
+
+test("a mod that a core module provides is part of tinkerglass, where that module is installed", () => {
+  const core = manifest("core.network", "1.0.0", { platforms: { zv902: "1.0.1600" }, provides: { network: ">=0.3.0 <1.0.0" } });
+  const bundle = { meta: { mods: [{ manifest: core, files: [] }] } } as unknown as Bundle;
+  const on = (platform: string, firmware: string) => [...builtInMods(coreModules(bundle, platform, firmware)).keys()];
+  assert.deepEqual([on("zv902", "01.00.1600"), on("zv902", "")], [["network"], ["network"]]);
+  assert.deepEqual([on("zv902", "01.00.1700"), on("zv300", ""), [...builtInMods(null)]], [[], [], []]);
 });
 
 test("a release without pictures shows those of the newest one that has some", () => {

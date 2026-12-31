@@ -31,15 +31,15 @@ import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, adbKillServer, connectDevice, type AdbDevice } from "./adb.ts";
-import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
+import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing } from "./build.ts";
 import { Argument, Command, Option } from "commander";
 import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
 import { embeddedBundle } from "./packaged.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./ci.ts";
 import { treeServer } from "./treeserver.ts";
-import { installedNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
-import { toConfig } from "../../../mods/network/web/settings.ts";
+import { installedNetwork, missingNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
+import { installedNetworkId, NETWORK_ID, toConfig } from "../../core/src/network-settings.ts";
 import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
 import { ensureProgram, lastProgram, programEnd, releasedProgram, startProgram } from "./mod-program.ts";
 import { windowsUsb0 } from "./libusb0.ts";
@@ -425,7 +425,7 @@ function reviewLines(prepared: LocalPlan | MarketplacePlan, version: string, boo
       : "localSha256" in item && item.localSha256 ? `local ZIP sha256:${item.localSha256}` : "(local directory, or legacy)"}`
     : "none";
   const lines = [`review: tinkerglass ${version}, ${prepared.plan.dir}${dryRun ? "; no device changes" : ""}`];
-  for (const change of prepared.changes) lines.push(`${change.action} ${change.id}: ${describe(change.from)} -> ${describe(change.to)}`);
+  for (const change of prepared.changes) lines.push(`${change.action} ${change.id}: ${describe(change.from)} -> ${change.action === "built-in" ? `part of tinkerglass (${change.core}), its settings stay` : describe(change.to)}`);
   lines.push(`boot start: ${bootStart}`);
   for (const change of prepared.changes)
     if (change.to) {
@@ -598,7 +598,7 @@ interface PushOpts extends ReviewOpts { experimental?: boolean }
 async function devPush(r: Run<PushOpts>): Promise<number> {
   const { opts, args, out } = r;
   if (opts.pr !== undefined) return withPrBundle(r, () => devPush(r));
-  const hasLocalMods = !opts.bundle && [...trackedBuildModDirs(ROOT), ...localBuildModDirs(ROOT)].length > 0;
+  const hasLocalMods = !opts.bundle && localBuildModDirs(ROOT).length > 0;
   const localNames = args.filter((arg) => !isUrl(arg));
   const sources = args.filter(isUrl).map((arg) => modSource(arg));
   return withGoggles(r, async ({ g, firmware: fwOf, o }) => {
@@ -609,7 +609,7 @@ async function devPush(r: Run<PushOpts>): Promise<number> {
     const policy = fw.policy ? (await readUnitPolicy(g.device())).patched : undefined;
     const { readExact, readLatest, readLocal, untrusted } = modReaders(opts, g, snapshot, { platform: fw.platform, firmware: fw.version, sdk: bundle.meta.sdk });
     const localIds = bundle.meta.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id);
-    if (localNames.some((id) => !localIds.includes(id))) throw new Error("mod IDs must name local mods in ./mods-external");
+    if (localNames.some((id) => !localIds.includes(id))) throw new Error("mod IDs must name local mods in ./mods");
     const prepared = localIds.length
       ? await planLocalMods(bundle, snapshot, localNames.length ? localNames : localIds, fw.version, readExact, readLocal,
         { sources, readLatest }, fw.platform, policy)
@@ -823,7 +823,7 @@ deviceOptions(program.command("clock").description("the goggles' clock next to t
  *  installed schema; a change that is not live reloads the session, or starts one. */
 async function config(c: Run<DeviceOpts & BundleOpts>, mod: string, values: Record<string, string>) {
   return withGoggles(c, async ({ g, firmware, o }) => {
-    const r = await changeConfig(g, mod, values);
+    const r = await changeConfig(g, mod === NETWORK_ID ? installedNetworkId((await g.status())?.mods) : mod, values);
     if (r.reload) {
       const fw = firmware(await g.status()), s = await backendOf(fw).reload(g, o(c.out));
       if (!s.ok) throw new Error("the mods did not come back after the reload (tg logs)");
@@ -844,7 +844,8 @@ readingOptions(program.command("config").description("show or change a mod's set
   .option("--show-secrets", "show passwords and undeclared settings")
   .action(act<DeviceOpts & BundleOpts & { showSecrets?: boolean }>(reading(async (c) => {
     const { out } = c;
-    const [mod, ...sets] = c.args;
+    const [name, ...sets] = c.args;
+    const mod = name === "network" ? NETWORK_ID : name;   // the short name from before the mod became core.network
     const values: Record<string, string> = {};
     for (const s of sets) {
       const i = s.indexOf("=");
@@ -854,7 +855,7 @@ readingOptions(program.command("config").description("show or change a mod's set
     const showAll = !!c.opts.showSecrets;
     let r;
     try {
-      if (mod === "network") {
+      if (mod === NETWORK_ID) {
         const problems = networkProblems(values);
         if (problems.length) throw new ConfigRefused(mod, problems);
         const enums = Object.entries(values).filter(([k]) => ["mode", "band", "channel_5g", "hotspot_5g", "country"].includes(k));
@@ -863,6 +864,7 @@ readingOptions(program.command("config").description("show or change a mod's set
       }
       r = await config(c, mod, values);
     } catch (e) {
+      if (mod === NETWORK_ID) { const gone = missingNetwork(e); if (gone) throw gone; }
       if (!(e instanceof ConfigRefused)) throw e;
       out(`error: ${e.message}`, { ok: false, error: e.message, mod, refused: e.problems });
       return 1;
@@ -1114,11 +1116,11 @@ program.command("diagnostics").description("read-only scan over plain ADB: colle
     return 0;
   }));
 
-networkOptions(readingOptions(program.command("network").description("show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → tinkerglass → Mods → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg run screencast --discover)")))
+networkOptions(readingOptions(program.command("network").description("show or change the Network module's hotspot, join and mDNS settings; passwords show only with --show-psk. the More → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg run screencast --discover)")))
   .option("--show-psk", "show the passwords")
   .action(act<DeviceOpts & BundleOpts & NetworkFlags & { showPsk?: boolean }>(reading(async (c) => {
     const show = !!c.opts.showPsk;
-    const r = await config(c, "network", toConfig(networkChanges(c.opts)));
+    const r = await config(c, NETWORK_ID, toConfig(networkChanges(c.opts))).catch((e) => { throw missingNetwork(e) ?? e; });
     const n = installedNetwork(r.config);
     c.out(networkText(n, show), { ok: true, network: networkJson(n, show), reload: r.reload });
     return 0;

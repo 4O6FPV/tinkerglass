@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { untrack, type Component } from "svelte";
+  import { untrack } from "svelte";
+  import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { needsReload, parseConfig, settingShown, type Manifest } from "#core/mod/manifest.ts";
   import type { InstalledMods } from "#core/mod/installed.ts";
@@ -11,29 +12,14 @@
   // an incompatible mod offers no settings or panel: the manifest that would describe them is not this host's
   const incompatible = $derived(installed?.incompatible);
   const manifest = $derived(incompatible ? undefined : shown);
-  // First-party panels are compiled into the site; release panels run in the sandbox.
-  type PanelModule = { default: Component<{ manifest: Manifest }>; handles?: string[] };
-  const panels = import.meta.glob("../../../../../mods/*/web/LegacyPanel.svelte") as Record<string, () => Promise<PanelModule>>;
-  const panelKey = $derived(Object.keys(panels).find((k) => k.includes(`/mods/${id}/web/`)));
-  let panel = $state<PanelModule | null>(null);
-  $effect(() => {
-    const key = panelKey;
-    panel = null;
-    if (key)
-      panels[key]().then(
-        (m) => { if (panelKey === key) panel = m; },
-        (e: unknown) => app.log(`${id}: the settings panel did not load: ${e instanceof Error ? e.message : String(e)}`),
-      );
-  });
   let panelError = $state("");
   const hasPanel = $derived(!!snapshot && !panelError &&
     !!((installed?.release?.panel?.stored && installed.release.panel) || installed?.local?.meta.panel));
   const panelDeclared = $derived(!!(installed?.release?.panel || installed?.local?.meta.panel || manifest?.web?.panel));
   const loadingPanel = $derived(!snapshot && !!manifest?.web?.panel);
-  const legacyPanel = $derived(!!snapshot && !!installed && !installed.release && !installed.local && !!panel && !panelError);
   $effect(() => { void snapshot?.dir; void version; panelError = ""; });
   const fields = $derived(
-    !manifest?.config ? [] : Object.entries(manifest.config).filter(([k]) => !legacyPanel || !panel?.handles?.includes(k)),
+    !manifest?.config ? [] : Object.entries(manifest.config),
   );
 
   type Value = boolean | string | number;
@@ -134,8 +120,6 @@
         <ExternalPanel {snapshot} mod={installed} onerror={(message) => { panelError = message; }} />
       {/key}
     {/if}
-  {:else if legacyPanel && panel && manifest}
-    <panel.default {manifest} />
   {:else if panelError}
     <p class="small" role="alert">The panel failed to load: {panelError} Generic settings are shown instead.</p>
   {:else if panelDeclared && !loadingPanel}
@@ -185,7 +169,7 @@
     </form>
   {/if}
 
-  {#if !hasPanel && !loadingPanel && !legacyPanel && manifest?.data}
+  {#if !hasPanel && !loadingPanel && manifest?.data}
     {#each Object.entries(manifest.data) as [key, slot] (key)}
       <div class="setting">
         <div class="text"><label for="{id}-data-{key}">{slot.label}</label></div>

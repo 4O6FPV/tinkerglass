@@ -22,8 +22,8 @@ Instructions for coding agents (Claude Code, Copilot, others). Human overview: [
 | [device/runtime/tgd](device/runtime/tgd) | launcher + supervisor + installer; tests in `test/` (host build with `-DTG_HOST`) |
 | [device/runtime/loader](device/runtime/loader) | the always-preloaded library |
 | [device/runtime/usbd](device/runtime/usbd) | `tg-usbd`: holds `ep0` of our USB interfaces (the two link interfaces, the placeholders) in the USB mode; init service, outlives sessions (docs/architecture.md, "USB mode") |
-| [device/core](device/core) | `core.display`, `core.menu`, `core.settings`, `core.hub` (the process that owns shared hardware: the head IMU; tests in `hub/test`) |
-| [mods-external/](mods-external) | git-ignored; one checkout per mod repository (any repository name, e.g. `tinkerglass-mod-<id>`), in `mods-external/<id>` (ID from `mod.json`): `mod.json`, C, assets, optional `web/Panel.svelte` |
+| [device/core](device/core) | `core.display`, `core.menu`, `core.settings`, `core.network` (hotspot, joining a Wi-Fi network, mDNS; for the Goggles 3 only; tests in `network/test`), `core.hub` (the process that owns shared hardware: the head IMU; tests in `hub/test`) |
+| [mods/](mods) | git-ignored except its [README](mods/README.md); one checkout per mod repository (any repository name, e.g. `tinkerglass-mod-<id>`), in `mods/<id>` (ID from `mod.json`): `mod.json`, C, assets, optional `web/Panel.svelte` |
 | [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, control link (USB, or ADB through `adblink.ts`); `backend.ts` picks how the connected goggles are installed and started |
 | [host/cli](host/cli) | `tg` |
 | [host/web](host/web) | SvelteKit static site |
@@ -47,8 +47,8 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 tg adb                     # root ADB over USB (DUML); SELinux stays as it is until the next command starts the host's server
 tg status | tg doctor (tools + goggles) | tg dev snap [--scale=2]
 tg logs --all --since=session --grep=<regex>   # one timeline: tinkerglass, bridge (B), kernel (K)
-tg ui go "Mods/Button sounds" && tg ui set Volume 30   # drive our console by meaning (docs/dev.md)
-tg ui state | tg ui expect "row:Volume=30" | tg ui run steps.txt
+tg ui go "Mods/Network" && tg ui set Mode join   # drive our console by meaning (docs/dev.md)
+tg ui state | tg ui expect "row:Mode=join" | tg ui run steps.txt
 tg dev key DOWN OK --snap=ui.png   # raw buttons + screenshot: DJI's own UI only
 tg dev open pcdisplay              # start a mod's app as a menu tap does (no key sequences)
 tg dev shell <cmd>                 # stderr and exit code shown
@@ -60,7 +60,7 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off | tg de
 
 ## Dev loop for a mod
 
-1. Edit a mod checkout under `mods-external/<id>` (or use `mods-external/` itself as a single checkout).
+1. Edit a mod checkout under `mods/<id>` (or use `mods/` itself as a single checkout).
 2. `tg dev build`: compile errors, ELF dependency check, size budget.
 3. `tg dev push <id> --yes --no-boot-start`: install through the same review and install as
    `tg install` (without `--yes` it asks first). A running session switches to the new version in
@@ -105,7 +105,7 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off | tg de
 ## Definition of done
 
 - `pnpm typecheck`, `pnpm test`, `tg dev build --experimental`, `svelte-check` and the service
-  worker's `tsc` pass, and `device/sdk/tg_contract.h` and each `mods-external/<id>/gen/tg_<id>_contract.h` are committed as the build regenerated them (CI runs the same).
+  worker's `tsc` pass, and `device/sdk/tg_contract.h` and each mod's `gen/tg_<id>_contract.h` (a core module's under `device/core/<name>/gen/`) are committed as the build regenerated them (CI runs the same).
 - New device paths, labels or limits are in `contract/` (platform) or the mod's `contract.json` (one mod's), not in code.
 - Behaviour that changes safety (boot, supervisor, install) has a host test in
   `device/runtime/tgd/test` or `host/core/test`.

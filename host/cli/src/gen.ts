@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateModContractSchema, type ModContract, type ModContractValue } from "../../core/src/schema.ts";
 import { targetPlatform } from "../../core/src/contract.ts";
+import { dirName } from "../../core/src/mod/manifest.ts";
 import { parse, valid } from "semver";
 import device from "../../../contract/device.json" with { type: "json" };
 import firmware from "../../../contract/firmware.json" with { type: "json" };
@@ -93,6 +94,9 @@ export function genHeader(platform: string = targetPlatform()): string {
     L.push(`#define TG_TREE_${up(list)}_COUNT ${v.length}`);
     L.push(`#define TG_TREE_${up(list)} { ${v.map((k) => `TG_PATH_${up(k)}`).join(", ")} }`);
   }
+  if (!device.tree.shared_dirs.includes(`${device.network.mod}/${device.network.mdns_dir}`)) throw new Error("contract tree.shared_dirs lacks network.mdns_dir");
+  L.push(`#define TG_TREE_SHARED_DIRS_COUNT ${device.tree.shared_dirs.length}`);
+  L.push(`#define TG_TREE_SHARED_DIRS { ${device.tree.shared_dirs.map(str).join(", ")} }`);
   L.push("");
   for (const [k, v] of Object.entries(device.init)) {
     if (Array.isArray(v)) {
@@ -195,7 +199,7 @@ export function gen(root: string, check: boolean): GenResult[] {
 }
 
 export const MOD_CONTRACT = "contract.json";
-export const modContractHeader = (id: string) => `gen/tg_${id}_contract.h`;
+export const modContractHeader = (id: string) => `gen/tg_${dirName(id)}_contract.h`;
 
 const defined = (header: string) => new Set([...header.matchAll(/^#define (\w+)/gm)].map((m) => m[1]));
 

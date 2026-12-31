@@ -18,7 +18,7 @@ export interface PendingLine {
   name: string;
   kind: "platform" | "mod" | "file";
   /** as in the review (changeAction, platformAction); `file`: not known before the review */
-  action: "remove" | "downgrade" | "update" | "replace-source" | "migrate" | "add" | "install" | "file";
+  action: "remove" | "downgrade" | "update" | "replace-source" | "migrate" | "add" | "install" | "file" | "built-in";
   from: string | null;
   /** null also where the version is not known yet */
   to: string | null;
@@ -39,6 +39,8 @@ export interface PendingInput {
   selectedLocal: readonly string[];
   locals: readonly LocalCheckout[];
   remove: readonly string[];
+  /** the mods that became part of tinkerglass (builtInMods) */
+  builtIn?: ReadonlyMap<string, string>;
   files: readonly { name: string }[];
   /** tinkerglass itself: its version on the goggles (null: not installed) and the one an install brings */
   platform?: { installed: string | null; offered: string; downgrade: boolean } | null;
@@ -47,13 +49,13 @@ export interface PendingInput {
 }
 
 const ORDER: Record<PendingLine["action"], number> = {
-  install: 0, remove: 1, downgrade: 2, update: 3, "replace-source": 3, migrate: 3, add: 4, file: 5,
+  install: 0, remove: 1, downgrade: 2, update: 3, "built-in": 3, "replace-source": 3, migrate: 3, add: 4, file: 5,
 };
 
 /** What the selection changes on the goggles, by the rules the plan goes by (planMarketplace), before anything is
  *  downloaded. What goes away comes first; mods that stay as they are have no line. */
 export function pendingChanges(input: PendingInput): PendingLine[] {
-  const { installed, selectedMods, selectedLocal, locals, remove, files, platform } = input;
+  const { installed, selectedMods, selectedLocal, locals, remove, files, platform, builtIn } = input;
   const lines: PendingLine[] = [];
   if (platform) {
     const action: PlatformAction = platformAction(platform.installed, platform.offered, platform.downgrade);
@@ -76,8 +78,13 @@ export function pendingChanges(input: PendingInput): PendingLine[] {
         actionOn: (own: InstalledMod) => localAction(own, local?.sha256),
       };
     }),
-  ];
+  ].filter(({ id }) => !builtIn?.has(id));
   for (const own of installed) {
+    const core = builtIn?.get(own.id);
+    if (core !== undefined) {
+      lines.push({ id: own.id, name: core, kind: "mod", action: "built-in", from: own.version, to: null });
+      continue;
+    }
     const request = requests.find((item) => item.id === own.id);
     // an incompatible mod that nothing replaces is dropped by the plan
     if (remove.includes(own.id) || (own.incompatible && !request)) {
@@ -116,6 +123,7 @@ function changeText({ action, from, to, source }: PendingLine): string {
     case "install": return `Install ${next}`;
     case "add": return `Add ${next}`;
     case "remove": return `Remove ${from}`;
+    case "built-in": return `${from} is now part of tinkerglass; its settings stay`;
     case "update": return `Update ${from} → ${next}`;
     case "downgrade": return `Downgrade ${from} → ${next}`;
     case "migrate": return `Replace ${from} with ${next}${source?.kind === "release" ? " from the list" : ""}`;
@@ -148,6 +156,7 @@ export function cardOutcome(id: string, installed: readonly InstalledMod[], line
   const { action, from, to, source } = line;
   if (action === "add") return { label: "Will be added", tone: "add" };
   if (action === "remove") return { label: "Will be removed", tone: "remove" };
+  if (action === "built-in") return { label: "Now built in", tone: "change" };
   const next = [source?.kind === "local" ? "local build" : "", to ?? ""].filter(Boolean).join(" ");
   const own = installed.find((mod) => mod.id === id);
   const detail = `${from} → ${next}${action === "replace-source" && source?.kind === "release" ? ` from ${new URL(source.url).pathname.slice(1)}` : ""}`;
@@ -168,7 +177,7 @@ export function sameSelection(a: readonly KnownMod[], b: readonly KnownMod[]): b
 /** The warnings about the mods that will be on the goggles, as far as the listing and the installed metadata tell:
  *  the full check verifies the attestations, and may find more. */
 export function pendingWarnings(
-  { installed, selectedMods, selectedLocal, locals, remove }: PendingInput, listed: readonly KnownMod[],
+  { installed, selectedMods, selectedLocal, locals, remove, builtIn }: PendingInput, listed: readonly KnownMod[],
 ): ModWarnings {
   const experimental: NamedMod[] = [], untrusted: NamedMod[] = [];
   const claimsTrust = (mod: KnownMod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag));
@@ -180,7 +189,7 @@ export function pendingWarnings(
   for (const mod of selectedMods) add(mod.id, mod.manifest, claimsTrust(mod));
   for (const id of selectedLocal) add(id, locals.find((item) => item.id === id)?.manifest, false);
   for (const own of installed) {
-    if (remove.includes(own.id) || selectedLocal.includes(own.id) || selectedMods.some((mod) => mod.id === own.id)) continue;
+    if (builtIn?.has(own.id) || remove.includes(own.id) || selectedLocal.includes(own.id) || selectedMods.some((mod) => mod.id === own.id)) continue;
     if (own.local) add(own.id, own.local.meta.manifest, false);
     else if (own.release) {
       const { source, tag, sha256 } = own.release.identity;
@@ -242,7 +251,7 @@ function sameSource(a: PendingSource | undefined, b: PendingSource | undefined):
 const sameLine = (shown: PendingLine, planned: PendingLine): boolean =>
   shown.kind === planned.kind && shown.id === planned.id && shown.action === planned.action &&
   shown.from === planned.from && shown.to === planned.to && sameSource(shown.source, planned.source) &&
-  (planned.action === "remove" || shown.name === planned.name) &&
+  (["remove", "built-in"].includes(planned.action) || shown.name === planned.name) &&
   (planned.declares ?? []).every((text) => shown.declares?.includes(text));
 
 /** What the full check found that the panel had not shown before the click. Only when this is empty may an install

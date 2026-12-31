@@ -10,7 +10,6 @@ import { act, dev, ROOT } from "./registry.ts";
 
 const IMAGE = "tinkerglass-dev";
 const STORE = "tinkerglass-dev-pnpm-store";   // volume: pnpm's package store, kept between runs
-const BRIDGE_TESTS = "mods/pcdisplay/bridge/tests/run.sh";
 
 const ok = (cmd: string, args: string[], timeout?: number) =>
   spawnSync(cmd, args, { stdio: "ignore", timeout }).status === 0;
@@ -42,12 +41,7 @@ export function noRuntimeReason(): string {
 function native(): number {
   // npm comes with Node and runs the same script `pnpm test` does; on Windows it is npm.cmd,
   // which only a shell starts
-  const code = run("npm run --silent test", [], true);
-  if (process.platform !== "linux" || !ok("gcc", ["--version"])) {
-    process.stderr.write(`(skipped ${BRIDGE_TESTS}: needs Linux and gcc; tg dev test --container runs it)\n`);
-    return code;
-  }
-  return run("bash", [BRIDGE_TESTS]) || code;
+  return run("npm run --silent test", [], true);
 }
 
 function container(): number {
@@ -65,7 +59,6 @@ function container(): number {
     "tar --exclude=./node_modules --exclude=./out --exclude=./.git -cf - . | tar -xf - -C /work",
     "cd /work && pnpm install --frozen-lockfile --store-dir /pnpm-store --reporter=silent",
     "pnpm test",
-    `bash ${BRIDGE_TESTS}`,
   ].join(" && ");
   return run(rt, ["run", "--rm", "--tmpfs", "/tmp:exec,mode=1777", "--volume", `${ROOT}:/src:ro`, "--volume", `${STORE}:/pnpm-store`, IMAGE, "sh", "-c", script]);
 }

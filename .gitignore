@@ -1,4 +1,6 @@
 node_modules/
+/mods/*
+!/mods/README.md
 mods-external/
 out/
 dist/

@@ -30,7 +30,7 @@ const FILL = { [GREEN]: "ff3ec46d", [AMBER]: "ffffb020", [RED]: "ffe5484d", [BLU
 const GREY_FILL = "a00e1213";
 const INK = "ff0a1012";
 
-// the network's and Screen Cast's declarations (mods/*/mod.json home.pills), idle or with a status
+// the network's and Screen Cast's declarations (their mod.json home.pills), idle or with a status
 const net = (status = "-") => `mod signal|person ${status}`;
 const cast = (status = "-") => `mod cast ${status}`;
 const JOINED = "pid=0|tone=green|pill=signal green - 4|pill=person grey -";

@@ -7,6 +7,7 @@
   import type { KnownMod } from "#core/mod/proxy.ts";
   import { installedFrom, type InstalledMods } from "#core/mod/installed.ts";
   import { isTrusted, summaryTrust } from "#core/mod/trust.ts";
+  import { targetPlatform } from "#core/contract.ts";
   import { platformDowngradeFor } from "#core/plan.ts";
   import { backendOf } from "#core/backend.ts";
   import { storageEstimate } from "#core/sysinfo.ts";
@@ -14,6 +15,8 @@
   import {
     availableUpdates,
     DEFAULT_MODS,
+    builtInMods,
+    coreModules,
     isLegacyMod,
     localCheckoutSha256,
     marketplaceSelection,
@@ -21,7 +24,6 @@
     modVariantKey,
   } from "#web/mod-catalog.ts";
   import { fittingUpdates, resolveNeeds, updateReason, type Fix, type NeedsInput } from "#web/requirements.ts";
-  import { isCore } from "#core/mod/manifest.ts";
   import { currentHolds, holdsAfter, readHolds, withoutHold, writeHolds, type StoredHolds } from "#web/version-holds.ts";
   import AddRepository from "./AddRepository.svelte";
   import ModCatalog from "./ModCatalog.svelte";
@@ -58,16 +60,17 @@
   );
   // a local build brings the tinkerglass of its own bundle, as previewMarketplace does
   const offered = $derived((draft.selectedLocal.length ? app.localBundle : null) ?? app.bundle);
+  const core = $derived(offered && coreModules(offered, app.fw?.platform ?? targetPlatform(), app.fw?.version ?? ""));
+  const builtIn = $derived(builtInMods(core));
   const needsInput = $derived<NeedsInput>({
     installed, selectedMods: draft.selectedMods, selectedLocal: draft.selectedLocal, locals, remove: draft.remove,
-    files: draft.files, choices: draft.choices,
-    core: offered && offered.meta.mods.map((mod) => mod.manifest).filter((manifest) => isCore(manifest.id)),
+    files: draft.files, choices: draft.choices, core,
   });
   /** the selection as it is applied: with what the chosen mods need */
   const needs = $derived(resolveNeeds(needsInput));
   const updateReasons = $derived(new Map(installed.flatMap((own) => {
     const updates = availableUpdates(own, draft.choices);
-    if (updates.length !== 1 || draft.remove.includes(own.id) || [...draft.selectedLocal, ...draft.selectedMods.map(({ id }) => id)].includes(own.id)) return [];
+    if (updates.length !== 1 || builtIn.has(own.id) || draft.remove.includes(own.id) || [...draft.selectedLocal, ...draft.selectedMods.map(({ id }) => id)].includes(own.id)) return [];
     const reason = updateReason(updates[0], needsInput);
     return reason ? [[own.id, reason] as const] : [];
   })));
@@ -82,6 +85,7 @@
   ]);
   const input = $derived<PendingInput>({
     installed, selectedMods: needs.selectedMods, selectedLocal: draft.selectedLocal, locals, remove: needs.remove, files: draft.files, addedFor: needs.addedFor,
+    builtIn,
     platform: offered && {
       installed: snapshot?.version ?? null,
       offered: offered.meta.version,

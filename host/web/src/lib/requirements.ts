@@ -4,7 +4,7 @@
 import { isCore, type Manifest } from "#core/mod/manifest.ts";
 import type { InstalledMod } from "#core/mod/installed.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
-import { prerelease, rcompare, satisfies, valid } from "semver";
+import { intersects, prerelease, rcompare, satisfies, valid } from "semver";
 import { modVariantKey, needsReplacement, type LocalCheckout } from "./mod-catalog.ts";
 
 export interface NeedsInput {
@@ -17,7 +17,7 @@ export interface NeedsInput {
   files: readonly unknown[];
   /** the releases that may be installed on these goggles (catalogChoices: permitted and compatible) */
   choices: readonly (KnownMod & { yanked?: string })[];
-  /** the core modules an install brings; null: not known */
+  /** the core modules an install brings (coreModules); null: not known */
   core: readonly Manifest[] | null;
 }
 
@@ -62,6 +62,8 @@ interface Member {
   manifest?: Manifest;
   release?: KnownMod;
   own?: InstalledMod;
+  /** a mod that a core module stands in for, and in which versions: neither added nor switched off */
+  provided?: string;
 }
 interface Want { by: string; range: string | null }
 type Members = ReadonlyMap<string, Member>;
@@ -72,6 +74,9 @@ const ranges = (field: readonly string[] | Record<string, string> | undefined): 
 
 const fits = (version: string | null, range: string | null): boolean =>
   version === null || range === null || !!valid(version) && satisfies(version, range);
+
+const meets = (member: Member, range: string | null): boolean =>
+  member.provided === undefined ? fits(member.version, range) : range === null || intersects(member.provided, range);
 
 const ofRelease = (release: KnownMod): Member =>
   ({ id: release.id, name: release.name, version: release.version, manifest: release.manifest, release });
@@ -118,6 +123,9 @@ export function resolveNeeds(input: NeedsInput): Needs {
     base.set(id, { id, name: manifest?.name ?? id, version: manifest?.version ?? null, manifest });
   }
   for (const release of selectedMods) base.set(release.id, ofRelease(release));
+  // whatever is installed or chosen under that ID gives way to the core module
+  for (const { id: by, name, ...manifest } of core ?? [])
+    if (manifest.schema === 3) for (const [id, provided] of Object.entries(manifest.provides ?? {})) base.set(id, { id, name: `${name} (${by})`, version: null, provided });
   const ownOf = (id: string) => installed.find((mod) => mod.id === id);
   const chosen = (id: string) => selectedLocal.includes(id) || selectedMods.some((mod) => mod.id === id);
 
@@ -148,7 +156,7 @@ export function resolveNeeds(input: NeedsInput): Needs {
     const next = new Map<string, Member>();
     for (const [id, wanted] of reach(base, picks).wants) {
       const have = base.get(id);
-      if (isCore(id) || chosen(id) || have && wanted.every(({ range }) => fits(have.version, range))) continue;
+      if (isCore(id) || chosen(id) || have && (have.provided !== undefined || wanted.every(({ range }) => fits(have.version, range)))) continue;
       const member = pick(id, wanted, rejected);
       if (member) next.set(id, member);
       const before = picks.get(id);
@@ -170,8 +178,8 @@ export function resolveNeeds(input: NeedsInput): Needs {
   const names = (ids: Iterable<string>) => [...new Set([...ids].map(nameOf))];
   const requirers = (id: string) => names((wants.get(id) ?? []).flatMap(({ by }) => by === id ? [] : [by]));
   const lockedBy = new Map<string, string[]>(), addedFor = new Map<string, string[]>();
-  for (const id of members.keys()) {
-    if (isCore(id)) continue;
+  for (const [id, { provided }] of members) {
+    if (isCore(id) || provided !== undefined) continue;
     if (picks.has(id)) addedFor.set(id, requirers(id));
     // mods that need each other do not hold each other: one of them has to be the first to go
     const held = [...dependents(id, wants)].some((other) => base.has(other) && other !== id && !dependents(other, wants).has(id));
@@ -200,13 +208,14 @@ export function resolveNeeds(input: NeedsInput): Needs {
   for (const [id, wanted] of wants) for (const { by, range } of wanted) {
     if (isCore(id) && !core) continue;
     const have = members.get(id);
-    if (have && fits(have.version, range)) continue;
+    if (have && meets(have, range)) continue;
     const need = needText(id, range);
     const withoutNeed = (own: Member) => ranges(own.manifest?.requires).every(([other, wants]) =>
-      other !== id || !!have && fits(have.version, wants));
+      other !== id || !!have && meets(have, wants));
     const fixes = fixesFor(by, withoutNeed);
     let text: string;
-    if (isCore(id)) text = have ? `This tinkerglass has ${have.version}.` : "This tinkerglass does not have it.";
+    if (have?.provided !== undefined) text = `This tinkerglass has it built in, for mods that need ${have.provided}.`;
+    else if (isCore(id)) text = have ? `This tinkerglass has ${have.version}.` : "This tinkerglass does not have it.";
     else if (have) {
       text = `${have.version} is ${chosen(id) ? "selected" : "on your goggles"}. Choose another version in its details, if one fits.`;
       fixes.unshift(...fixesFor(id, (own) => fits(own.version, range)).filter((fix) => "keep" in fix));

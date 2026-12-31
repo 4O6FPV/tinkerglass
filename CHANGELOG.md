@@ -87,9 +87,14 @@ Newest first.
 
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
+- A core module's menu entries are on its console page and Home card like a mod's (only the console's own entry is not).
 
 ### SDK 1.10.0
 
+- `tg_mdns_publish` and friends in [tg_mdns.h](device/sdk/tg_mdns.h): any mod can announce a service on the network
+  (DNS-SD, for example `_airplay._tcp`) through `core.network`'s mDNS responder instead of running one of its own
+  (core.network 1.0.0): a file in the Network mod's run folder, kept for as long as the mod's process lives.
+  `tg_mdns_ensure` and `tg_mdns_release` hold the responder for as long as the mod needs it.
 - `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
   reaches what an app draws itself, reported as `TG_UI_CUSTOM`.
 - `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
@@ -114,6 +119,23 @@ Newest first.
   against its `platforms` and `sdk` without a host.
 - An install built with an older SDK of the same major still commits and rolls back; a newer SDK
   or another major is refused. A bundle's index names the bundle's SDK, not the host's.
+
+### core.network 1.0.0
+
+- The mDNS responder announces the services of other mods too (DNS-SD: PTR, SRV, TXT, and the type enumeration), up to eight, from
+  files in its run folder that [tg_mdns.h](device/sdk/tg_mdns.h) writes; a service goes when its writer ends.
+  `network_mdns toggle up`, `toggle hold` and `toggle down` start and stop it from a launch request.
+
+- The Network mod (the goggles' own hotspot, a Wi-Fi network to join, and the mDNS name `<name>.local`) is now a
+  core module, [device/core/network](device/core/network), for the Goggles 3 (firmware 1.0.1600) only: on other platforms or
+  firmware an install leaves it out. Its program is `core/bin/network` (`TG_NETWORK_BIN`), its module id `core.network`
+  (`TG_NETWORK_ID`; `TG_NETWORK_MOD` stays the name of its run folder and its program). Its settings stay in `config/network.conf`
+  (`TG_NETWORK_CONFIG`), where the Network mod had them: nothing to move, and a rollback reads them too. Requests for the
+  settings of `network` are answered as `core.network`. A new mod lists `core.network` in `requires`; one that requires `network`
+  (0.3.0 up to 1.0.0) goes on working: the programs are at that mod's paths too (`mods/network/bin/`). An install takes the Network mod's place with it; the review says "Now built in". Until that install, the app shows a Network mod from before the marketplace (0.3.0 or older) with plain setting rows: the panel built into the site is gone. The control protocol's `Status.network` tells what it is doing (the link, the IP addresses, the mDNS name, the devices on the hotspot); the web app's More tab shows it, has its two switches and its settings, and `tg network` and `tg config network` still work.
+- `network toggle up|down` and `network_mdns toggle up|down` set a switch instead of flipping it; a launch request for the entry with that argument (`device.network.entry`, `mdns_entry`) is how the web app presses them.
+- core.link reports core.network's state in the control protocol's `Status.network` (the link, the mDNS name, the IPv4 addresses that are up, the hotspot's devices, why the last press failed), read from the module's run folder; a status event follows a change of it.
+- A core module may name its `platforms` (schema 3, with a `core.` id); the install leaves it out where they do not match.
 
 ### core.settings 1.9.0
 
