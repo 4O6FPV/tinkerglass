@@ -162,8 +162,11 @@ export function resolveNeeds(input: NeedsInput): Needs {
   picks = new Map([...picks].filter(([id]) => members.has(id)));
   const added = [...picks.values()].flatMap(({ release }) => release ? [release] : []);
 
-  const nameOf = (id: string) => members.get(id)?.name ?? choices.find((mod) => mod.id === id)?.name ??
-    (ownOf(id) ? ofInstalled(ownOf(id)!).name : id);
+  /** With the ID where another mod has the same name. */
+  const nameOf = (id: string) => {
+    const name = members.get(id)?.name ?? choices.find((mod) => mod.id === id)?.name ?? (ownOf(id) ? ofInstalled(ownOf(id)!).name : id);
+    return [...members.values()].some((other) => other.id !== id && other.name === name) ? `${name} (${id})` : name;
+  };
   const names = (ids: Iterable<string>) => [...new Set([...ids].map(nameOf))];
   const requirers = (id: string) => names((wants.get(id) ?? []).flatMap(({ by }) => by === id ? [] : [by]));
   const lockedBy = new Map<string, string[]>(), addedFor = new Map<string, string[]>();
@@ -185,7 +188,7 @@ export function resolveNeeds(input: NeedsInput): Needs {
     const own = ownOf(id);
     const kept = own && chosen(id) && !needsReplacement(own) ? ofInstalled(own) : undefined;
     return [
-      ...(kept && solvedBy(kept) ? [{ label: `Keep ${kept.name} ${kept.version}`, keep: id }] : []),
+      ...(kept && solvedBy(kept) ? [{ label: `Keep ${nameOf(id)} ${kept.version}`, keep: id }] : []),
       { label: `Switch off ${names(off).join(" and ")}`, off },
     ];
   };
@@ -219,11 +222,11 @@ export function resolveNeeds(input: NeedsInput): Needs {
     if (a === b || !clashes(a, b)) continue;
     const key = [a.id, b.id].sort().join(" and ");
     if (problems.has(key)) continue;
-    report(key, `${a.name} and ${b.name} can't be on the goggles together.`, isCore(a.id) || isCore(b.id) ? "" : "Switch one of them off.", [
+    report(key, `${nameOf(a.id)} and ${nameOf(b.id)} can't be on the goggles together.`, isCore(a.id) || isCore(b.id) ? "" : "Switch one of them off.", [
       ...fixesFor(a.id, (own) => !clashes(own, b) && !clashes(b, own)),
       ...fixesFor(b.id, (own) => !clashes(own, a) && !clashes(a, own)),
     ]);
-    raise(key, [a.id, b.id], [[a.id, `it can't be together with ${b.name}`], [b.id, `it can't be together with ${a.name}`]]);
+    raise(key, [a.id, b.id], [[a.id, `it can't be together with ${nameOf(b.id)}`], [b.id, `it can't be together with ${nameOf(a.id)}`]]);
   }
   for (const { id, release } of picks.values()) {
     const own = ownOf(id);

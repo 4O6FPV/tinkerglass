@@ -7,7 +7,7 @@ import { SessionMode } from "../src/gen/tinkerglass-control.ts";
 import { bootTurnedOff, bootUnconfirmed, enterUsbMode, uninstall, usbSwitchWanted } from "../src/install.ts";
 import type { LinkGoggles } from "../src/goggles.ts";
 import type { TgdStatus } from "../src/tgd.ts";
-import { isRunning, sessionPhase, sessionView, settleLeft, waitHealthy } from "../src/session.ts";
+import { isRunning, sessionPhase, sessionView, settleLeft, waitHealthy, watchTiming } from "../src/session.ts";
 import { UsbHeld } from "../src/usb.ts";
 
 /** "a=1 b=2" → { a: 1, b: 2 } */
@@ -218,4 +218,23 @@ test("a lost link without a way to reconnect ends the health wait at once", asyn
   const t0 = Date.now();
   assert.equal(await waitHealthy(g, { log: () => {}, timeoutMs: 10_000 }), null);
   assert.ok(Date.now() - t0 < 1000);
+});
+
+test("a session gone for one look only (a tgd handing over) is not a failed start; one that stays gone is", async (t) => {
+  const pollMs = watchTiming.pollMs;
+  watchTiming.pollMs = 1;
+  t.after(() => { watchTiming.pollMs = pollMs; });
+  const looks = (...all: ("up" | "gone" | "healthy")[]) => {
+    let n = 0;
+    const status = async () => {
+      const look = all[Math.min(n++, all.length - 1)], running = look !== "gone";
+      return { nowMs: 0, tgdStatus: { mods: [], session: { running, info: running ? { uiPid: 5, healthy: look === "healthy" } : undefined } } };
+    };
+    return { g: { link: { lost: null, status }, log: async () => "" } as unknown as LinkGoggles, count: () => n };
+  };
+  const over = looks("up", "gone", "up", "gone", "healthy");
+  assert.equal((await waitHealthy(over.g, { log: () => {}, timeoutMs: 2000 }))?.session.info?.healthy, true);
+  const ended = looks("up", "gone");
+  assert.equal((await waitHealthy(ended.g, { log: () => {}, timeoutMs: 2000 }))?.session.running, false);
+  assert.equal(ended.count(), 3, "without waiting for the timeout");
 });

@@ -169,6 +169,16 @@ test("mods that cannot be together", () => {
   assert.deepEqual(added.problems[0].fixes[1], { label: "Switch off B and C", off: ["b", "c"] });
 });
 
+test("mods with the same name are told apart by their IDs", () => {
+  const same = (mod: KnownMod): KnownMod => ({ ...mod, name: "Same", manifest: { ...mod.manifest, name: "Same" } });
+  const a = same(release("a", "1.0.0", { conflicts: { b: "*" } })), b = same(release("b", "1.0.0"));
+  assert.deepEqual(resolve({ selectedMods: [a, b] }).said,
+    [["Same (a) and Same (b) can't be on the goggles together.", "Switch off Same (a)", "Switch off Same (b)"]]);
+  const c = release("c", "1.0.0");
+  assert.deepEqual(resolve({ selectedMods: [same(release("a", "1.0.0", needs("c"))), same(release("b", "1.0.0", needs("c"))), c] }).locked,
+    { c: ["Same (a)", "Same (b)"] });
+});
+
 test("a ZIP file may bring what is missing: nothing is added, and the check decides", () => {
   const result = resolve({ selectedMods: [release("a", "1.0.0", needs("b"))], choices: [release("b", "1.0.0")], files: [{}] });
   assert.deepEqual([result.selectedMods.length, result.problems.length, result.blocked], [1, 1, false]);

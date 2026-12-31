@@ -1,7 +1,7 @@
 <script lang="ts">
   // "Start automatically at power-on": the one switch that makes the mods persistent, with
   // when it turns itself off, the last boot and the failed-start counter. The text is
-  // host/core's (the CLI prints the same). It sits inside the status card ("Mods are running").
+  // host/core's (the CLI prints the same). It sits inside the status card ("tinkerglass is running").
   import { app } from "#web/app.svelte.ts";
   import { bootStartNote, bootStartPause, failedStarts, lastBoot } from "#core/bootstart.ts";
   import Icon from "./Icon.svelte";

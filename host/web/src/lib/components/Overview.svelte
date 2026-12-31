@@ -95,7 +95,7 @@
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
-  const titles = { running: "Mods are running", starting: "Mods are starting", stopped: "Mods are stopped", lost: "Lost the goggles" };
+  const titles = { running: "tinkerglass is running", starting: "tinkerglass is starting", stopped: "tinkerglass is stopped", lost: "Lost the goggles" };
 </script>
 
 <div class="stack">
@@ -152,11 +152,11 @@
     </div>
   {/if}
 
-  {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<div class="op" bind:this={opBox}><Working compact /></div>{/if}
+  {#if app.progress && app.op && ["start", "restart", "save"].includes(app.op.kind)}<div class="op" bind:this={opBox}><Working compact /></div>{/if}
 
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
     <div class="note bad" role="alert" title={s.last_crash}><Icon name="alert" />
-      <strong>The mods stopped after a crash</strong>
+      <strong>tinkerglass stopped after a crash</strong>
       <span>{suspectName ? `Most likely cause: ${suspectName}. ` : ""}The goggles show their normal menu.</span>
       <div class="row">
         {#if suspectName}<button type="button" class="primary" onclick={() => without(app.suspect!)} disabled={!!app.busy}>Reinstall without it</button>{/if}

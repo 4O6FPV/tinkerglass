@@ -1,7 +1,7 @@
 // The human answer of `tg status`: sections of labelled rows, what needs attention last. Colour only where asked for.
 import { backendOf } from "../../core/src/backend.ts";
 import { failedStarts } from "../../core/src/bootstart.ts";
-import { firmwareListText, type FirmwareInfo } from "../../core/src/contract.ts";
+import { firmwareListText, oldFirmwareNote, type FirmwareInfo } from "../../core/src/contract.ts";
 import { isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 
 export interface StatusStyle {
@@ -44,6 +44,8 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
     ? tag("ok", `${fw.version ?? "unknown"}  supported`)
     : tag("warn", `${fw.version ?? "unknown"}  ${fw.status}${supported}`);
 
+  const oldFirmware = oldFirmwareNote(fw);
+
   if (!s?.installed) {
     lines.push(`${bold("tinkerglass")}  ${tag("off", "not installed")}`);
     section("Goggles");
@@ -51,6 +53,7 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
     row("firmware", firmware);
     if (s) row("/vendor", vendor(s.vendor_ro));
     if (s?.index_error) row("index", s.index_error);
+    if (oldFirmware) lines.push("", oldFirmware);
     return lines.join("\n");
   }
 
@@ -61,6 +64,7 @@ export function statusText(s: TgdStatus | null, fw: FirmwareInfo, style: StatusS
     ...(s.tree ? [`directories: ${s.tree} (repaired at the next start)`] : []),
     ...(backendOf(fw).usbMode && s.usb.restart ? ["restart the goggles once: an older boot.rc is loaded"] : []),
     ...(fw.status !== "supported" ? [`firmware ${fw.version ?? "unknown"} is ${fw.status}`] : []),
+    ...(oldFirmware ? [oldFirmware] : []),
   ];
   const state: [Tone, string] = !s.session.running ? ["off", "not running"] : healthy ? ["ok", "healthy"] : ["warn", "starting"];
   const head = `${bold("tinkerglass")} ${s.version ?? "?"}`;

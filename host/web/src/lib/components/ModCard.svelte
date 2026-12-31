@@ -175,10 +175,10 @@
 
       {#if dirty}
         <div class="save-bar" role="status">
-          <span><strong>{changed.length} {changed.length === 1 ? "change" : "changes"} not saved.</strong>{reload ? " Saving restarts the mods once." : ""}</span>
+          <span><strong>{changed.length} {changed.length === 1 ? "change" : "changes"} not saved.</strong>{reload ? " Saving restarts tinkerglass once." : ""}</span>
           <div class="row">
             <button type="button" class="ghost" onclick={discard} disabled={!!app.busy}>Discard</button>
-            <button class="primary" disabled={!!app.busy}>{reload ? "Save and restart mods" : "Save"}</button>
+            <button class="primary" disabled={!!app.busy}>{reload ? "Save and restart tinkerglass" : "Save"}</button>
           </div>
         </div>
       {/if}
