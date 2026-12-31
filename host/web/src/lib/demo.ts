@@ -3,6 +3,7 @@
 import { formatWall, hostWall } from "#core/clock.ts";
 import { BUNDLE_SCHEMA, sha256Hex, type Bundle, type FileEntry } from "#core/bundle.ts";
 import { device, firmwareInfo } from "#core/contract.ts";
+import type { InstalledMod } from "#core/mod/installed.ts";
 import { isCore, type Manifest } from "#core/mod/manifest.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import { formatOtherModsError, type ModFinding } from "#core/other-mods.ts";
@@ -142,6 +143,22 @@ export async function demo(name: string) {
     case "needclick": app.needClick = true; break;
     case "install": connect(); app.status = null; app.screen = "install"; break;
     case "installed-mods": connect(); app.status = await status(); app.screen = "marketplace"; break;
+    case "mods-mixed": {
+      // the network mod from before the marketplace, one mod built for another tinkerglass version with a release to
+      // replace it and one without, and a local build
+      connect(); app.status = await status({}, true, true, [...MODS, ...NETWORK]);
+      const snapshot = (await app.installedSnapshot())!;
+      const incompatible = { reason: "manifest schema 1" };
+      const [replaced, local] = snapshot.mods.filter((mod) => mod.release);
+      const mods: InstalledMod[] = snapshot.mods.map((mod) =>
+        mod === replaced ? { id: mod.id, version: mod.version, release: null, incompatible: { ...incompatible, source: mod.release!.identity.source } }
+        : mod === local ? { id: mod.id, version: mod.version, release: null,
+          local: { sha256: "0".repeat(64), meta: { schema: 1, sdk: device.sdk, manifest: mod.release!.manifest, files: [] } } } : mod);
+      mods.push({ id: "example", version: "0.1.0", release: null, incompatible });
+      app.installedSnapshot = async () => ({ ...snapshot, mods });
+      app.screen = "marketplace";
+      break;
+    }
     case "apply-asks": {
       // Apply stops: whatever is selected, the check finds an unlisted third-party mod, a warning and too little space
       connect(); app.status = await status(); app.screen = "marketplace";

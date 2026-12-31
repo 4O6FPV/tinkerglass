@@ -20,7 +20,7 @@
   import AddRepository from "./AddRepository.svelte";
   import ModCatalog from "./ModCatalog.svelte";
   import ErrorNote from "./ErrorNote.svelte";
-  import ExperimentalWarning from "./ExperimentalWarning.svelte";
+  import ModSkeletons from "./ModSkeletons.svelte";
   import PendingChanges from "./PendingChanges.svelte";
 
   let selectedMods = $state<KnownMod[]>([]);
@@ -125,7 +125,9 @@
   }
   function preselect(mod: KnownMod) {
     preselected = [...preselected.filter((item) => item.id !== mod.id), mod];
-    toggleMod(mod, false);
+    // found by a later read of the list: what the user chose for this mod meanwhile stays
+    const chosen = remove.includes(mod.id) || selectedLocal.includes(mod.id) || selectedMods.some((item) => item.id === mod.id);
+    if (!chosen) toggleMod(mod, false);
   }
   function reset() {
     selectedMods = preselected;
@@ -245,7 +247,7 @@
 <div class="install-page">
   <header class="intro">
     <h2>{app.status?.installed ? "Mods" : "Choose your first mods"}</h2>
-    <p class="muted">Check mods to install or keep them, uncheck installed mods to remove them, then apply the changes.</p>
+    <p class="muted">Switch on the mods you want on your goggles, then apply everything at once.{installed.length ? " Updates are included." : ""}</p>
     {#if app.allowUntrusted}<p class="note warn">
       Mods run with device privileges. Check each repository or ZIP before
       installing. Settings and data are kept.
@@ -253,28 +255,20 @@
   </header>
 
   <div class="main">
-    {#if !app.status?.installed}<ExperimentalWarning />{/if}
 
-      <section class="section" aria-labelledby="marketplace-heading">
-        <div class="section-heading">
-          <h3 id="marketplace-heading">Available mods</h3>
-        </div>
-        <p class="small muted">
-          Click on a title for details and manifest.
-        </p>
+      <div class="section">
         {#if installed.some((mod) => mod.incompatible)}
           <p class="note warn">
             {installed.filter((mod) => mod.incompatible).map((mod) => `${mod.id} ${mod.version}`).join(", ")}
             {installed.filter((mod) => mod.incompatible).length === 1 ? "was" : "were"} built for another tinkerglass version
-            and cannot stay installed. Each one is selected with its current marketplace release; one without a release is
+            and cannot stay installed. Each one is replaced by its current marketplace release; one without a release is
             removed.
           </p>
         {/if}
         {#if installed.some(isLegacyMod)}
           <p class="note info">
-            Some installed mods predate the marketplace. Each one is selected with
-            the release of the same mod and will be migrated to it; unselect a mod
-            to remove it instead.
+            Some installed mods predate the marketplace. Each one is replaced by
+            the release of the same mod; switch a mod off to remove it instead.
           </p>
         {/if}
         {#if localMods.length && app.live.error}<ErrorNote
@@ -282,9 +276,7 @@
             text={app.live.error}
             onretry={() => loadLocalMods()}
           />{/if}
-        {#if snapshotLoading}<p class="small muted" role="status">
-            Loading installed mods…
-          </p>
+        {#if snapshotLoading}<ModSkeletons text="Loading installed mods…" />
         {:else if snapshotError}<ErrorNote
             title="Could not read the installed mods"
             text={snapshotError}
@@ -316,10 +308,11 @@
               selectedLocal = selectedLocal.filter((item) => item !== id);
               preview = null;
             }}
+            lines={pending}
             revision={catalogRevision}
           />
         {/if}
-      </section>
+      </div>
 
       {#if app.allowUntrusted}
         <AddRepository
@@ -424,13 +417,6 @@
   }
   .intro .note {
     margin-top: 12px;
-  }
-  .section-heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
   }
   .options h3 + p {
     margin-top: 5px;
