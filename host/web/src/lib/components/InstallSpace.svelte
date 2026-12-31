@@ -9,7 +9,8 @@
   let bytes = $state<{ vendor: number; data: number } | null>(null);
   let failed = $state(false);
   const rows = $derived(bytes ? storageEstimate(bytes, disks) : []);
-  const partial = $derived(!!app.fw?.policy);
+  // An estimate from the bundle alone lacks the policy, which is read from the goggles at the install.
+  const partial = $derived(!!app.fw?.policy && !plan?.files.some((f) => f.path === app.fw?.policy?.file));
 
   // Changing the selection only recalculates the plan, never the device readings.
   $effect(() => {
