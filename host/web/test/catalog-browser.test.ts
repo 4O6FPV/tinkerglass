@@ -490,6 +490,13 @@ test("what was chosen is still there when the page is opened again, until the go
     await again(page, `app.snapshot = { ...app.snapshot, dir: "/data/other" }`);
     await shows(page, "Will be updated");
     assert.equal(await page.eval<boolean>(`${button("Reset")}.disabled`), true, "it starts over");
+    // leaving with a ZIP and returning after another install clears the file field too
+    await again(page, "app.allowUntrusted = true");
+    await page.eval(chooseFile);
+    await count(page, 2);
+    await again(page, `app.snapshot = { ...app.snapshot, dir: "/data/third" }`);
+    await page.until("the cleared file field", `document.querySelector('input[type="file"]')?.files.length === 0`);
+    await shows(page, "Will be updated");
     // a flat install stays in its directory
     await toggle(page);
     await shows(page, "Will be removed");
@@ -529,6 +536,12 @@ test("what was chosen is still there when the page is opened again, until the go
     await page.eval(ask);
     await page.eval("draft.drop()");
     await answer();
+    assert.deepEqual(await chosen(), []);
+    // leaving Mods before the answer arrives also ignores it
+    await page.eval(ask);
+    await page.eval("leave()");
+    await page.eval("answerRepository([gamma])");
+    await delay(100);
     assert.deepEqual(await chosen(), []);
   });
 });

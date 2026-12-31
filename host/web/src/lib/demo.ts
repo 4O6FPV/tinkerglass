@@ -48,7 +48,7 @@ const fakeDev = {
 const manifests = (files: Record<string, unknown>) => (Object.values(files) as Manifest[]).map(({ web: _, ...m }) => m as Manifest);
 const CORE = manifests(import.meta.glob("../../../../device/core/*/mod.json", { eager: true, import: "default" }));
 const sample = (id: string, name: string, summary: string, more: Partial<Manifest> = {}): Manifest =>
-  ({ schema: 3, id, name, version: "1.0.0", summary, platforms: { zv902: "1.0.1600" }, authors: [{ name: "Demo" }], ...more }) as Manifest;
+  ({ schema: 3, id, name, version: "1.0.0", summary, sdk: "^1.0.0", platforms: { zv902: "1.0.1600" }, authors: [{ name: "Demo" }], build: { preload: { src: ["main.c"] } }, ...more }) as Manifest;
 const CHECKOUTS = manifests(import.meta.glob("../../../../mods/*/mod.json", { eager: true, import: "default" }));
 const MODS = CHECKOUTS.length ? CHECKOUTS : [
   sample("sounds", "Sounds", "Choose how the button clicks sound.", {

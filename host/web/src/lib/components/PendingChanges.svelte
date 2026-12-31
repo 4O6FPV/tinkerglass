@@ -352,6 +352,7 @@
   .apply-sheet .panel { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: 14px; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
     padding: 18px 18px 0; scroll-padding-bottom: 260px; }
   .apply-sheet h2 { padding-right: 44px; }
+  h2[tabindex="-1"]:focus { outline: none; }
   .apply-sheet .foot { position: sticky; bottom: 0; margin: 0 -18px; padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px)); gap: 10px; background: var(--surface); }
   .close { position: absolute; top: 8px; right: 8px; z-index: 1; width: 44px; height: 44px; padding: 0; border-color: transparent; border-radius: 999px; }
   @media (min-width: 900px) {

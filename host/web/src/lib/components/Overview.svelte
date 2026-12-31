@@ -225,7 +225,7 @@
             onchange={(e) => { selectedId = e.currentTarget.value; view = "mods"; }}>
             {#if view !== "mods"}<option value="" disabled>Choose a mod</option>{/if}
             {#each installedMods as m (m.id)}
-              <option value={m.id}>{m.manifest?.name ?? m.id}{dirtyMods[m.id] ? " (unsaved changes)" : ""}</option>
+              <option value={m.id}>{m.manifest?.name ?? m.id}{marketplace?.mods.find((item) => item.id === m.id)?.incompatible ? " (incompatible)" : ""}{dirtyMods[m.id] ? " (unsaved changes)" : ""}</option>
             {/each}
           </select>
         {/if}
@@ -332,8 +332,9 @@
   .note > strong { font-size: 17px; font-weight: 700; }
   .op { scroll-margin-block: calc(var(--banners, 0px) + 16px) 16px; }
   .mods-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 24px; align-items: start; }
-  .rail { display: grid; gap: 4px; }
-  .rail button { justify-content: flex-start; gap: 12px; width: 100%; padding: 0 12px; border-color: transparent; background: none; color: var(--muted); font-size: 15px; font-weight: 650; text-align: left; }
+  .mods-rail { min-width: 0; }
+  .rail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .rail button { justify-content: flex-start; gap: 12px; width: 100%; min-width: 0; padding: 0 12px; border-color: transparent; background: none; color: var(--muted); font-size: 15px; font-weight: 650; text-align: left; }
   .rail button:hover { background: var(--surface-2); color: var(--ink); }
   .rail button[aria-current] { background: var(--accent-soft); color: var(--accent); }
   .rail hr { width: 100%; margin: 10px 0; border: 0; border-top: 1px solid var(--line-strong); }
