@@ -274,7 +274,14 @@
     .app { padding-inline: 18px; }
     .hide-s { display: none !important; }
   }
-  /* no room for these; the footer links to GitHub and Discord, too */
-  @media (max-width: 480px) { .bar .out { display: none; } }
+  /* no room for these; the More menu links to them, too */
+  @media (max-width: 640px) { .bar .out { display: none; } }
+  @media (max-width: 460px) {
+    .bar { gap: 2px; padding: 4px; }
+    .bar nav.row, .bar :global(.places) { gap: 2px; }
+    .bar nav a, .bar :global(.places a) { padding-inline: 7px; font-size: 14px; }
+    .bar nav :global(a > svg) { display: none; }
+    .bar .theme-btn { width: 36px; }
+  }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
 </style>
