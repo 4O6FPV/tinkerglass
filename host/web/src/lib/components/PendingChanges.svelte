@@ -21,10 +21,8 @@
   import UsbClaimNote from "./UsbClaimNote.svelte";
   import UsbHeld from "./UsbHeld.svelte";
 
-  let { lines, kept, download, problems, blocked, onfix, warnings, preview, found, checking, localIds, canReset, locked, unready, error, avoided, arrived, onwithout, ondismiss, onapply, onreset, onconfirm, onback }: {
+  let { lines, download, problems, blocked, onfix, warnings, preview, found, checking, localIds, canReset, locked, unready, error, avoided, arrived, onwithout, ondismiss, onapply, onreset, onconfirm, onback }: {
     lines: PendingLine[];
-    /** the installed mods that stay as they are */
-    kept: NamedMod[];
     /** what Apply downloads, in bytes; null: not known */
     download: number | null;
     /** mods that are missing, or cannot be together; `blocked`: the check would refuse them */
@@ -81,7 +79,7 @@
   function lookForNotes() {
     notesHidden = !!notes && !!foot && notes.offsetHeight > 0 && notes.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 1;
   }
-  $effect(() => { void [lines, about, preview, kept, problems, open]; void tick().then(lookForNotes); });
+  $effect(() => { void [lines, about, preview, problems, open]; void tick().then(lookForNotes); });
 
   // the same width as in the styles here and in MarketplaceInstall
   const beside = new MediaQuery("min-width: 900px", true);
@@ -202,10 +200,6 @@
         <p class="muted">{unready ? "Your changes show here once the mods on your goggles are read." : "Switch a mod on to add it, or off to remove it."}</p>
       {/if}
     </div>
-    {#if lines.length && kept.length}
-      <div class="kept"><span>No change</span>
-        {#each kept as { id, name } (id)}<span class="mod"><Icon name={modIcon(id)} size={14} />{name}</span>{/each}</div>
-    {/if}
     <div class="problems" role="alert">
       {#each problems as { key, title, text, fixes } (key)}
         <div class="problem" class:warn={!blocked}>
@@ -325,10 +319,6 @@
   .found li { display: list-item; }
   details { font-size: 14px; }
   summary { padding: 6px 0; color: var(--muted); font-size: 13.5px; }
-  .kept { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 13.5px; }
-  .kept > :first-child { margin-right: 2px; }
-  .kept .mod { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2);
-    color: var(--ink); font-weight: 600; }
   .trust { display: grid; gap: 14px; }
   .trust:empty { display: none; }
   .panel :global(.note) { padding: 12px; border-radius: 12px; font-size: 14px; line-height: 1.45; row-gap: 0; }
