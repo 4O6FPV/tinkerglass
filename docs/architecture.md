@@ -411,7 +411,7 @@ later version keeps three things compatible:
   changes its meaning, so an older version reads what a newer one left.
 
 An in-place switch restarts the UI and mods, not the session's `tgd`. Its old executable, like
-`tg-usbd` or a mod library still mapped by a child, must stay linked: ext4 refuses to remount
+a mod library still mapped by a child, must stay linked: ext4 refuses to remount
 `/vendor` read-only with an open, unlinked inode. The supervisor opens the selected version's
 index under the shared install lock and keeps it open while that version is in use, including
 the wait before launching the new UI. A switch retries a busy lock on its next supervisor tick;
@@ -439,7 +439,7 @@ none current it can delete them.
 An uninstall holds the exclusive `/vendor` lock from before stopping the session until `current` and the run tree are removed. A starting supervisor holds a shared
 lock until it holds `session.lock`, has cleared stale stop requests and resolved the version.
 Uninstall thus either sees a stoppable session or finishes before that start reads `current`. A version still in
-use (the previous `tg-usbd`, an init service that keeps its version open and is not stopped,
+use (by a `tg-usbd` from before it ran from memory: an init service that is not stopped,
 since that would cut USB and ADB) stays on `/vendor`; it no longer runs and is never started
 again, and the next install deletes it. With `current` gone, the host's next uninstall runs a
 copy of a leftover version's own `tgd` from `/data/local/tmp/tinkerglass-tgd.<hex>` (an older `tgd` run from `/vendor`
@@ -527,7 +527,9 @@ programs can be connected at once (the web app and eyepiece-pc). Values: `contra
   `boot.rc` sets (none before 0.5.0), so a host's newer server judges an older install right;
   the web app shows it as "Restart the goggles once". After a revert across a layout change the
   older `tgd` cannot tell: power-cycle once.
-- **`tg-usbd` outlives sessions.** `tgd stop` leaves it alone. If it dies the functions pause
+- **`tg-usbd` outlives sessions.** `tgd stop` leaves it alone. It outlives updates too, so it
+  runs from a copy of itself in memory: from its file it kept the version it was started from on
+  `/vendor` until a restart, and a second update made three. If it dies the functions pause
   (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `tg-usbd`
   binds the mode again (about 2 s without USB).
 

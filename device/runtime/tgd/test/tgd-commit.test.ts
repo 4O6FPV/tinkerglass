@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, closeSync, openSync, rmSync, symlinkSync, constants, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { device } from "../../../../host/core/src/contract.ts";
+import { buildHostUsbd } from "./hostbuild.ts";
 import { currentOf, BIN_DIR, REPO, TGD, makeRoot, withEnv, vendorEntries, published, leaseBase, leasePrerequisite, stage, tgd, read, installId, vendorRo, sleep, until, session, exited, finishUninstall, withHealthy, installArmed, CACHE, triggerFiles, triggerPresent, remounts, describe, test } from "./tgd.fixture.ts";
 
 // ---- install transaction -------------------------------------------------------
@@ -445,6 +447,59 @@ describe("commit", () => {
     assert.equal(tgd(r, "finalize").ok, true);
     assert.ok(!published(r, first.dir));
     assert.ok(vendorRo(r));
+  });
+
+  function usbRoot(base: string) {
+    const r = makeRoot(base), built = join(BIN_DIR, "tg-usbd");
+    buildHostUsbd(REPO, built);
+    for (const f of [...Object.values(device.usb.placeholders), ...Object.values(device.usb.functions)]) {
+      mkdirSync(join(r.dir, "dev/usb-ffs", f), { recursive: true });
+      assert.equal(spawnSync("mkfifo", [join(r.dir, "dev/usb-ffs", f, "ep0")]).status, 0);
+    }
+    return { r, built };
+  }
+
+  test("a tg-usbd whose copy in memory dies before main runs from its file at the next start", async t => {
+    const { r, built } = usbRoot(tmpdir());
+    mkdirSync(join(r.dir, "data/tinkerglass/log"), { recursive: true });
+    const dies = join(BIN_DIR, "dies.so");   // as a linker that cannot start it
+    assert.equal(spawnSync("cc", ["-shared", "-fPIC", "-o", dies, "-x", "c", "-"], { input: `#include <string.h>\n#include <unistd.h>\n
+      __attribute__((constructor)) static void die(int argc, char **argv) { if (argc == 2 && !strcmp(argv[1], "--from-memory")) _exit(9); }\n` }).status, 0);
+    const env = { ...r.env, LD_PRELOAD: dies }, log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
+    const first = spawnSync(built, [], { env, timeout: 5000 });
+    if (log().includes("(Permission denied)")) return t.skip("this sandbox runs no program from memory");
+    assert.equal(first.status, 9);
+    const usbd = spawn(built, [], { env, stdio: "ignore" });
+    try {
+      await until(() => log().includes("functions ready"));
+      assert.equal(readlinkSync(`/proc/${usbd.pid}/exe`), built);
+      assert.match(log(), /the copy in memory did not start/);
+    } finally { usbd.kill(); await exited(usbd); }
+  });
+
+  test("a running tg-usbd keeps no version: updates without a restart leave the running one only", async t => {
+    const base = leaseBase();
+    if (!base) return t.skip(leasePrerequisite);
+    const { r, built } = usbRoot(base);
+    const addFiles = [{ path: device.files.usbd, data: readFileSync(built), mode: "0755", label: "exec" }];
+    const a = tgd(r, "commit", stage(r, { addFiles })).dir;
+    const usbd = spawn(join(r.dir, "vendor/tinkerglass", String(a), device.files.usbd), [], { env: r.env, stdio: "ignore" });
+    try {
+      const log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
+      await until(() => log().includes("functions ready"));
+      // AppArmor's profile for bwrap does; tg-usbd then serves from its file
+      if (log().includes("cannot run from memory (Permission denied)")) return t.skip("this sandbox runs no program from memory");
+      for (const version of ["0.2.0", "0.3.0"]) {
+        const next = tgd(r, "commit", stage(r, { version, addFiles }));
+        assert.ok(vendorEntries(r).filter((e) => e.startsWith("v")).length <= 2, vendorEntries(r).join(" "));
+        assert.equal(tgd(r, "finalize").ok, true);
+        assert.deepEqual(vendorEntries(r).filter((e) => e.startsWith("v")), [next.dir]);
+      }
+      assert.equal(usbd.exitCode, null, "the same process all along");
+      assert.equal(read(r, "props/dji.tinkerglass.usbd_copy"), "0", "a later start may copy itself again");
+      assert.equal(readFileSync(`/proc/${usbd.pid}/comm`, "utf8"), "tg-usbd\n");
+      assert.ok(vendorRo(r));
+    } finally { usbd.kill(); await exited(usbd); }
   });
 
   test("a mapping alone pins a version without making the next install roll back to it", async t => {
