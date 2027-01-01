@@ -108,6 +108,8 @@ async function withCatalog(scenario: string, body: (page: Page) => Promise<void>
     assert.ok(address && typeof address !== "string");
     browser = spawn(chrome!, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-breakpad", "--disable-crash-reporter", "--no-first-run", "--remote-debugging-port=0",
       "--window-size=1280,900",
+      // without it the first page waits for the desktop's keyring, up to D-Bus' 25 s where nothing answers
+      "--password-store=basic",
       `--user-data-dir=${profile}/chrome`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
     const endpoint = await new Promise<string>((resolve, reject) => {
       let log = "";
