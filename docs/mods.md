@@ -840,6 +840,8 @@ Rules:
 - Hooks run on the UI's threads: no blocking I/O, no sleeping, no locks the UI might hold.
 - Interposed functions (`open`, `ioctl`, …) must also work in processes where `tg_mod_init` was
   never called: `dji_glasses`' children inherit `LD_PRELOAD`. Resolve the real function lazily.
+- Find the function behind a hook with `tg_sym_next(name, NULL)`, or with the address of a static of yours. The hook's own
+  address is that of the first library's hook of that name: with core.display's before yours, yours would call itself.
 - Mods interposing libc functions build with `"cflags": ["-U_FORTIFY_SOURCE"]`.
 - Paths come from `h->path()`; never hard-code device paths.
 - Log with `TG_LOG`; the log is shared, rate-limited and shown in the app.
